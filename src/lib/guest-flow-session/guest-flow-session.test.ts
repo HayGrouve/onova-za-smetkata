@@ -62,7 +62,11 @@ function fakeServer(...answers: Array<Error | 'ok'>) {
     claim: (args) => {
       claims.push(args)
       const answer = answers.shift() ?? 'ok'
-      return answer === 'ok' ? Promise.resolve() : Promise.reject(answer)
+      return answer === 'ok'
+        ? Promise.resolve({
+            coveredParticipantIds: args.coveredParticipantIds ?? [],
+          })
+        : Promise.reject(answer)
     },
     joinAsNew: (args) => {
       added.push(args)
@@ -73,7 +77,7 @@ function fakeServer(...answers: Array<Error | 'ok'>) {
     },
     release: (args) => {
       released.push(args.sessionToken)
-      return Promise.resolve({ removedName: null })
+      return Promise.resolve(null)
     },
   }
   return { server, claims, added, released }
@@ -252,6 +256,23 @@ describe('opening the join link again', () => {
         coveredParticipantIds: [],
       }),
     ])
+    expect(store.current()).toEqual({
+      billId: BILL,
+      participantId: 'ani',
+      sessionToken: 'ani-token',
+      shareToken: LINK,
+    })
+  })
+
+  it('forgets a Covered seat the server did not keep, so it cannot come back later', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    const server: SeatServer = {
+      ...fake.server,
+      // The Host freed Боби from this phone meanwhile.
+      claim: () => Promise.resolve({ coveredParticipantIds: [] }),
+    }
+    expect(await flowWith(store, server).resume(LINK)).toEqual({ to: 'claim' })
     expect(store.current()).toEqual({
       billId: BILL,
       participantId: 'ani',

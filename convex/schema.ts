@@ -109,8 +109,7 @@ export default defineSchema({
         v.object({
           tokenHash: v.string(),
           freedAt: v.number(),
-          /** Absent on entries from before seats were recorded. */
-          seatId: v.optional(v.id('participants')),
+          seatId: v.id('participants'),
           covered: v.optional(v.literal(true)),
         }),
       ),

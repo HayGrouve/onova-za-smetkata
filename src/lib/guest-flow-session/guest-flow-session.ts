@@ -51,7 +51,10 @@ export interface SeatStore {
 
 /** The server calls the Guest journey makes (Convex in the app). */
 export interface SeatServer {
-  /** Take a seat; `coveredParticipantIds` undefined keeps the Covered seats as they are. */
+  /**
+   * Take a seat; `coveredParticipantIds` undefined keeps the Covered seats as
+   * they are. Answers with the Covered seats the phone holds now.
+   */
   claim: (args: {
     billId: string
     shareToken: string
@@ -59,7 +62,7 @@ export interface SeatServer {
     sessionToken: string
     deviceId: string
     coveredParticipantIds?: string[]
-  }) => Promise<unknown>
+  }) => Promise<{ coveredParticipantIds: string[] }>
   /** Add the Guest's own seat by name and hold it (a Self-added seat). */
   joinAsNew: (args: {
     billId: string
@@ -426,8 +429,22 @@ export function createGuestFlowSession(deps: {
 
       try {
         try {
-          await claim(seat.coveredParticipantIds ?? (changed ? [] : undefined))
-          if (changed) store.write(withoutEmptyCovers(seat))
+          const held = await claim(
+            seat.coveredParticipantIds ?? (changed ? [] : undefined),
+          )
+          // Remember what the server kept: a cover the Host freed meanwhile
+          // must not wait in storage to come back once the wait is over.
+          if (
+            changed ||
+            !sameIds(held.coveredParticipantIds, seat.coveredParticipantIds)
+          ) {
+            store.write(
+              withoutEmptyCovers({
+                ...seat,
+                coveredParticipantIds: held.coveredParticipantIds,
+              }),
+            )
+          }
         } catch (error) {
           if (
             !seat.coveredParticipantIds?.length ||

@@ -486,8 +486,24 @@ function AddSelfForm({
       )
   }
 
-  if (offer && !offerTaken && !offerRemoved) {
-    const label = labels[offer] ?? ''
+  const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey
+  // The typed name is a free seat now — the Host freed the one on another
+  // phone, or adding is off and the name is on the list: ask „Ти ли си…?“
+  // as for any free seat. Never for a name the Guest said „Не“ to.
+  const typedSeat = findSeatNamed(participants, name)
+  const freeTypedSeat =
+    typedSeat &&
+    typedSeat._id !== hostParticipantId &&
+    !takenSeats.has(typedSeat._id) &&
+    !declined.current.has(participantNameKey(name)) &&
+    (addingOff || (sameAsClash && clashOnPhone))
+      ? typedSeat._id
+      : null
+  const promptSeat =
+    offer && !offerTaken && !offerRemoved ? offer : freeTypedSeat
+
+  if (promptSeat) {
+    const label = labels[promptSeat] ?? ''
     return (
       <div aria-live="polite">
         <p className="text-[15px] font-semibold">Ти ли си {label}?</p>
@@ -495,7 +511,7 @@ function AddSelfForm({
           <Button
             type="button"
             disabled={joining}
-            onClick={() => onPick(offer)}
+            onClick={() => onPick(promptSeat)}
           >
             {joining ? 'Влизаме…' : 'Да, аз съм'}
           </Button>
@@ -518,28 +534,10 @@ function AddSelfForm({
     )
   }
 
-  const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey
-  // The typed name is a free seat now — the Host freed the one on another
-  // phone, or adding is off and the name is on the list: tap it. Never for a
-  // name the Guest said „Не“ to.
-  const typedSeat = findSeatNamed(participants, name)
-  const freeTypedSeat =
-    typedSeat &&
-    typedSeat._id !== hostParticipantId &&
-    !takenSeats.has(typedSeat._id) &&
-    !declined.current.has(participantNameKey(name)) &&
-    (addingOff || (sameAsClash && clashOnPhone))
-      ? typedSeat
-      : null
   // Adding switched off is news from the Host, not a mistake: a hint.
-  const shown = freeTypedSeat
-    ? {
-        text: nameHint('free-now', labels[freeTypedSeat._id] ?? name),
-        tone: 'hint' as const,
-      }
-    : addingOff
-      ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' as const }
-      : message
+  const shown = addingOff
+    ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' as const }
+    : message
   const isError = shown?.tone === 'error'
   return (
     <form className="flex flex-col gap-1.5" onSubmit={(e) => void submit(e)}>

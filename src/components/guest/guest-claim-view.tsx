@@ -767,7 +767,7 @@ function WhoAmILine({
       className="mt-2 overflow-hidden text-[12px] text-ink-muted"
     >
       <p className="-ml-4 flex flex-wrap items-center">
-        <HeaderPart ref={firstRef}>
+        <HeaderPart ref={firstRef} text>
           Ти си <b className="text-ink">{meLabel}</b>
         </HeaderPart>
         {canRename ? (
@@ -795,16 +795,25 @@ function WhoAmILine({
   )
 }
 
-/** One part of the „Ти си …“ line, with the „·“ that separates it. */
+/**
+ * One part of the „Ти си …“ line, with the „·“ that separates it. Buttons get
+ * a full tap height; plain `text` does not, so a long name on a line of its
+ * own sits right above the buttons, without an empty line between.
+ */
 function HeaderPart({
   children,
   ref,
+  text = false,
 }: {
   children: ReactNode
   ref?: Ref<HTMLSpanElement>
+  text?: boolean
 }) {
   return (
-    <span ref={ref} className="relative flex min-h-11 items-center pl-4">
+    <span
+      ref={ref}
+      className={cn('relative flex items-center pl-4', !text && 'min-h-11')}
+    >
       <span aria-hidden className="absolute left-[5px]">
         ·
       </span>

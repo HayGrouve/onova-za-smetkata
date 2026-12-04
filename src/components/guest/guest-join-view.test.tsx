@@ -109,7 +109,7 @@ describe('a name already on the bill', () => {
     page.update([host, ani, bobi], ['ani'])
 
     expect(formMessage()?.textContent).toContain(
-      'Ани току-що се отвори другаде (друг телефон или браузър).',
+      'Мястото на Ани току-що беше заето на друг телефон.',
     )
     expect(nameField().value).toBe('Ани ')
     expect(goButton().disabled).toBe(true)
@@ -134,7 +134,7 @@ describe('a name already on the bill', () => {
     expect(nameField().value).toBe('Ани ')
     const hint = formMessage()
     expect(hint?.textContent).toBe(
-      'Ани вече е на масата. Добави буква от фамилията, напр. „Ани\u00a0К.“',
+      'Ани вече е на масата. Добави буква: „Ани\u00a0К.“',
     )
     // A hint, not an error: normal text, the field not marked invalid.
     expect(hint?.getAttribute('role')).toBe('status')
@@ -170,28 +170,45 @@ describe('news about this phone’s seat', () => {
 })
 
 describe('a typed name whose seat is free now', () => {
-  it('after the Host frees it: says so instead of asking for a letter', () => {
+  it('after the Host frees it: asks „Ти ли си Ани?“, and „Да“ takes the seat', () => {
     const view = renderPage([host, ani, bobi], ['ani'])
     fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
     typeAndGo('Ани')
-    expect(formMessage()?.textContent).toContain('Ани вече е отворено другаде')
+    expect(formMessage()?.textContent).toContain(
+      'Мястото на Ани е заето на друг телефон.',
+    )
 
     view.update([host, ani, bobi], [])
-    expect(formMessage()?.textContent).toBe(
-      'Мястото на Ани е свободно. Докосни го.',
-    )
+    expect(screen.getByText('Ти ли си Ани?')).toBeTruthy()
+    // No field with a greyed-out „Влез“ beside a hint any more.
+    expect(screen.queryByRole('textbox', { name: 'Твоето име' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Да, аз съм' }))
+    expect(flow.join).toHaveBeenCalledWith('ani')
   })
 
-  it('with adding switched off: points at the name instead', () => {
+  it('after the Host frees it, „Не“ asks for a letter and never asks again', () => {
+    const view = renderPage([host, ani, bobi], ['ani'])
+    fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
+    typeAndGo('Ани')
+    view.update([host, ani, bobi], [])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Не' }))
+    expect(formMessage()?.textContent).toBe(
+      'Ани вече е на масата. Добави буква: „Ани\u00a0К.“',
+    )
+    expect(nameField().value).toBe('Ани ')
+    expect(screen.queryByText('Ти ли си Ани?')).toBeNull()
+    expect(flow.join).not.toHaveBeenCalled()
+  })
+
+  it('with adding switched off: asks „Ти ли си Ани?“ instead', () => {
     const view = renderPage([host, ani, bobi])
     fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
     fireEvent.change(nameField(), { target: { value: 'ани' } })
     flow = joinFlow([host, ani, bobi])
     flow.data.bill.guestsMayAdd = false
     view.rerender()
-    expect(formMessage()?.textContent).toBe(
-      'Мястото на Ани е свободно. Докосни го.',
-    )
+    expect(screen.getByText('Ти ли си Ани?')).toBeTruthy()
   })
 
   it('never for a name the Guest said „Не“ to', () => {
@@ -210,7 +227,7 @@ describe('a seat on another phone', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Ани,/ }))
 
     expect(screen.getByRole('status').textContent).toBe(
-      'Ани вече е отворено другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото.',
+      'Мястото на Ани е заето на друг телефон. Ти си? Върни се там или помоли домакина.',
     )
     expect(flow.join).not.toHaveBeenCalled()
   })
@@ -223,10 +240,10 @@ describe('a seat on another phone', () => {
     typeAndGo('Ани')
 
     expect(formMessage()?.textContent).toBe(
-      'Ани вече е отворено другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото. Друг човек? Добави буква: „Ани\u00a0К.“',
+      'Мястото на Ани е заето на друг телефон. Ти си? Върни се там или помоли домакина. Друг човек? Добави буква: „Ани\u00a0К.“',
     )
     // Once, in the form: the note from the tap above gives way to it.
-    expect(screen.getAllByText(/вече е отворено другаде/)).toHaveLength(1)
+    expect(screen.getAllByText(/е заето на друг телефон/)).toHaveLength(1)
     expect(nameField().value).toBe('Ани ')
     expect(goButton().disabled).toBe(true)
   })

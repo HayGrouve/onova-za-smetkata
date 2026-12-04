@@ -74,7 +74,7 @@ export function letterPrefill(name: string): string {
  * ask. Said on tapping the taken name and in the typed-name hint alike.
  */
 export function takenElsewhereNote(name: string): string {
-  return `${displayName(name)} вече е отворено другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото.`
+  return `Мястото на ${displayName(name)} е заето на друг телефон. Ти си? Върни се там или помоли домакина.`
 }
 
 /**
@@ -82,22 +82,19 @@ export function takenElsewhereNote(name: string): string {
  * space); the copy stays gender-neutral.
  */
 export function nameHint(
-  reason: 'on-bill' | 'other-phone' | 'just-taken' | 'removed' | 'free-now',
+  reason: 'on-bill' | 'other-phone' | 'just-taken' | 'removed',
   name: string,
 ): string {
   const shown = displayName(name)
   const example = `„${shown}\u00a0К.“`
   switch (reason) {
     case 'on-bill':
-      return `${shown} вече е на масата. Добави буква от фамилията, напр. ${example}`
+      return `${shown} вече е на масата. Добави буква: ${example}`
     case 'other-phone':
       return `${takenElsewhereNote(name)} Друг човек? Добави буква: ${example}`
     case 'just-taken':
-      return `${shown} току-що се отвори другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото. Друг човек? Добави буква: ${example}`
+      return `Мястото на ${shown} току-що беше заето на друг телефон. Ти си? Върни се там или помоли домакина. Друг човек? Добави буква: ${example}`
     case 'removed':
       return `${shown} вече не е на масата. Натисни „Влез“, за да влезеш с това име.`
-    case 'free-now':
-      // The seat the name clashed with is free again (the Host freed it).
-      return `Мястото на ${shown} е свободно. Докосни го.`
   }
 }

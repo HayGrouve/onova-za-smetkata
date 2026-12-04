@@ -51,7 +51,7 @@ describe('picking a seat', () => {
         shareToken: bill.shareToken,
         ...ani,
       }),
-    ).resolves.toEqual({ ok: true })
+    ).resolves.toEqual({ ok: true, coveredParticipantIds: [] })
   })
 
   it('switching seats frees the old one', async () => {
@@ -1125,12 +1125,10 @@ describe('another phone in the minute after a lapse', () => {
   it('„Не съм Иван“ from the old token does not remove the seat', async () => {
     const t = setupConvex()
     const { bill, ivan, other } = await lapsedThenTaken(t)
-    expect(
-      await t.mutation(api.guestSessions.release, {
-        billId: bill.billId,
-        sessionToken: ivan.sessionToken,
-      }),
-    ).toEqual({ removedName: null })
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
     expect(await seat(t, ivan.participantId)).not.toBeNull()
     expect(await activeSeats(t, bill)).toEqual([
       { participantId: other.participantId },
@@ -1176,12 +1174,10 @@ describe('a live phone covering the seat of a lapsed one', () => {
   it('„Не съм Иван“ from the lapsed phone does not remove the covered seat', async () => {
     const t = setupConvex()
     const { bill, ivan } = await coveredWhileLapsed(t)
-    expect(
-      await t.mutation(api.guestSessions.release, {
-        billId: bill.billId,
-        sessionToken: ivan.sessionToken,
-      }),
-    ).toEqual({ removedName: null })
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
     expect(await seat(t, ivan.participantId)).not.toBeNull()
   })
 
@@ -1203,12 +1199,10 @@ describe('„Не съм …“ with adding off', () => {
       billId: bill.billId,
       allowed: false,
     })
-    expect(
-      await t.mutation(api.guestSessions.release, {
-        billId: bill.billId,
-        sessionToken: ivan.sessionToken,
-      }),
-    ).toEqual({ removedName: null })
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
     expect(await seat(t, ivan.participantId)).not.toBeNull()
   })
 })
@@ -1422,13 +1416,23 @@ describe('fixing a seat you added', () => {
     const bill = await seedBill(t, { guests: [] })
     const ivan = await addSelf(t, bill, 'Иван')
 
-    const released = await t.mutation(api.guestSessions.release, {
+    await t.mutation(api.guestSessions.release, {
       billId: bill.billId,
       sessionToken: ivan.sessionToken,
     })
     expect(await seat(t, ivan.participantId)).toBeNull()
-    // The phone offers „Върни“ with the name.
-    expect(released).toEqual({ removedName: 'Иван' })
+  })
+
+  it('„Не съм Иван“ on a final bill keeps the seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await setBillStatus(t, bill.billId, 'final')
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
   })
 
   it('„Не съм Иван“ keeps the seat once it holds a Unit', async () => {
@@ -1441,11 +1445,10 @@ describe('fixing a seat you added', () => {
       sessionToken: ivan.sessionToken,
     })
 
-    const released = await t.mutation(api.guestSessions.release, {
+    await t.mutation(api.guestSessions.release, {
       billId: bill.billId,
       sessionToken: ivan.sessionToken,
     })
-    expect(released).toEqual({ removedName: null })
     expect(await seat(t, ivan.participantId)).not.toBeNull()
     expect(await activeSeats(t, bill)).toEqual([])
   })
@@ -1548,6 +1551,24 @@ describe('the Host frees a seat („Освободи мястото“)', () => 
     expect(await activeSeats(t, bill)).toEqual([{ participantId: ani }])
   })
 
+  it('a freed phone that wakes after another phone took its seat hears why, not just „taken“', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const ani = bill.seats['Ани']
+    const oldPhone = await joinAsGuest(t, bill, ani)
+    await free(bill, ani)
+    await joinAsGuest(t, bill, ani)
+
+    await expect(
+      t.mutation(api.guestSessions.claim, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        participantId: ani,
+        sessionToken: oldPhone.sessionToken,
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.seatFreedByHost)
+  })
+
   it('a phone freed from a seat it covered may not take that seat as its own either', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
@@ -1562,6 +1583,43 @@ describe('the Host frees a seat („Освободи мястото“)', () => 
         sessionToken: phone.sessionToken,
       }),
     ).rejects.toThrow(GUEST_FLOW_MESSAGES.seatFreedByHost)
+  })
+
+  it('a freed cover is not a freed own seat: the phone sleeps, comes back, and gets its seat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { Ани: ani, Боби: bobi } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [bobi])
+    await free(bill, bobi)
+    // Asleep past the session's life, back well within the 10 minutes.
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1)
+    const back = await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: ani,
+      sessionToken: phone.sessionToken,
+      coveredParticipantIds: [bobi],
+    })
+    // Its own seat, without the freed cover; the answer says so.
+    expect(back.coveredParticipantIds).toEqual([])
+    expect(await activeSeats(t, bill)).toEqual([{ participantId: ani }])
+  })
+
+  it('a phone still on its seat hears which covers it kept', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Дани'] })
+    const { Ани: ani, Боби: bobi, Дани: dani } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [bobi, dani])
+    await free(bill, bobi)
+    const back = await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: ani,
+      sessionToken: phone.sessionToken,
+      coveredParticipantIds: [bobi, dani],
+    })
+    expect(back.coveredParticipantIds).toEqual([dani])
   })
 
   it('never holds back a phone already on that seat as its own', async () => {

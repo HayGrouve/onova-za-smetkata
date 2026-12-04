@@ -37,7 +37,7 @@ test('one phone claims and pays for two seats', async ({ browser }) => {
   await otherPage.goto(joinUrl)
   await otherPage.getByRole('button', { name: `${bobi}, с ${ani}` }).click()
   await expect(otherPage.getByRole('status')).toContainText(
-    `${bobi} вече е отворено другаде (друг телефон или браузър). Ти си?`,
+    `Мястото на ${bobi} е заето на друг телефон. Ти си?`,
   )
   await other.close()
 

@@ -83,7 +83,7 @@ export function SeatManageSection({
   async function freeFromPhone() {
     if (!(await confirm(getSeatFreeCopy(label)))) return
     if (await run(() => freeSeat({ participantId }))) {
-      toast(`Мястото на ${label} е свободно.`)
+      toast.success(`Мястото на ${label} е свободно.`)
     }
   }
 

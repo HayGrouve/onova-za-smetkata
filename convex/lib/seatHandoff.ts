@@ -61,9 +61,7 @@ export async function freedFromToken(
   )
   return {
     ownSeat: recent.some((entry) => !entry.covered),
-    seats: new Set(
-      recent.flatMap((entry) => (entry.seatId ? [entry.seatId] : [])),
-    ),
+    seats: new Set(recent.map((entry) => entry.seatId)),
   }
 }
 
@@ -93,9 +91,7 @@ export async function forgetFreedSeats(
   seatIds: Id<'participants'>[],
 ): Promise<void> {
   const entries = bill.freedSessions ?? []
-  const kept = entries.filter(
-    (entry) => entry.seatId === undefined || !seatIds.includes(entry.seatId),
-  )
+  const kept = entries.filter((entry) => !seatIds.includes(entry.seatId))
   if (kept.length < entries.length) {
     await ctx.db.patch(bill._id, { freedSessions: kept })
   }

@@ -364,12 +364,12 @@ export const claim = mutation({
     const holder = sessions.find((session) =>
       sessionSeatIds(session).includes(args.participantId),
     )
-    if (holder && holder.sessionToken !== args.sessionToken) {
-      throw new ConvexError(GUEST_FLOW_MESSAGES.nameTaken)
-    }
     // A phone already on this seat as its own keeps it: what the Host freed
-    // concerns seats it let go of.
-    const ownSeatAlready = holder?.participantId === args.participantId
+    // concerns seats it let go of. Checked before „taken“: a freed phone that
+    // wakes after another phone took its seat hears why it lost it.
+    const ownSeatAlready =
+      holder?.sessionToken === args.sessionToken &&
+      holder.participantId === args.participantId
     if (!ownSeatAlready) {
       await assertNotFreedByHost(
         bill,
@@ -377,6 +377,9 @@ export const claim = mutation({
         now,
         args.participantId,
       )
+    }
+    if (holder && holder.sessionToken !== args.sessionToken) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.nameTaken)
     }
 
     const coveredParticipantIds =
@@ -408,7 +411,12 @@ export const claim = mutation({
       ) {
         await ctx.db.patch(holder._id, { coveredParticipantIds })
       }
-      return { ok: true as const }
+      return {
+        ok: true as const,
+        coveredParticipantIds: changeCovered
+          ? coveredParticipantIds
+          : (holder.coveredParticipantIds ?? []),
+      }
     }
 
     await openGuestSession(ctx, {
@@ -418,7 +426,12 @@ export const claim = mutation({
       sessionToken: args.sessionToken,
       now,
     })
-    return { ok: true as const }
+    // The covers the phone holds now: one the Host freed was dropped, and the
+    // phone forgets it too.
+    return {
+      ok: true as const,
+      coveredParticipantIds: coveredParticipantIds ?? [],
+    }
   },
 })
 
@@ -655,11 +668,10 @@ export const release = mutation({
     billId: v.id('bills'),
     sessionToken: v.string(),
   },
-  /** The seat's name when „Не съм …“ took the seat off the bill. */
-  returns: v.object({ removedName: v.union(v.string(), v.null()) }),
+  returns: v.null(),
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
-    if (!guest) return { removedName: null }
+    if (!guest) return null
     // Rate-limit only real sessions: unknown tokens must not grow buckets.
     await assertRateLimit(ctx, `release:${args.sessionToken}`, 20, 60_000)
     const now = Date.now()
@@ -683,11 +695,11 @@ export const release = mutation({
         now,
       ))
     await endGuestSession(ctx, guest.session)
-    if (!dropSeat) return { removedName: null }
+    if (!dropSeat) return null
 
     await removeSeat(ctx, seat._id, guest.bill)
     await touchBill(ctx, args.billId)
-    return { removedName: seat.name }
+    return null
   },
 })
 

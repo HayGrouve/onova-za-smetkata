@@ -509,6 +509,7 @@ function HostBillTable({
             markSelfAdded={markSelfAdded}
             hint={brushable}
             holdHint={holdHint}
+            holdHintFrees={activeIds.length > 0}
           />
           {activePhase !== 'assemble' ? (
             <ActivityFeed events={events} emptyText={feedEmptyText} />
@@ -536,6 +537,7 @@ function HostBillTable({
               markSelfAdded={markSelfAdded}
               hint={brushable}
               holdHint={holdHint}
+              holdHintFrees={activeIds.length > 0}
             />
           </div>
           <div
@@ -573,7 +575,9 @@ function HostBillTable({
                     addNote="(по желание)"
                     label={brushable ? 'Избери човек' : 'Хората на масата'}
                   />
-                  {holdHint ? <SeatHoldHint /> : null}
+                  {holdHint ? (
+                    <SeatHoldHint frees={activeIds.length > 0} />
+                  ) : null}
                 </div>
               ) : null}
               <div className={cn(dockCollapsed && 'max-md:hidden')}>
@@ -774,10 +778,13 @@ function useSeatHoldHint(show: boolean): [boolean, () => void] {
   return [show && !seen, endHint]
 }
 
-function SeatHoldHint() {
+/** „освободиш“ only while a phone holds a seat: only then is there one to free. */
+function SeatHoldHint({ frees }: { frees: boolean }) {
   return (
     <p className="px-1 pt-0.5 text-[11px] leading-snug text-on-table-muted">
-      Задръж име, за да го смениш, слееш, освободиш или махнеш.
+      {frees
+        ? 'Задръж име, за да го смениш, слееш, освободиш или махнеш.'
+        : 'Задръж име, за да го смениш, слееш или махнеш.'}
     </p>
   )
 }
@@ -793,6 +800,7 @@ function TableColumn({
   markSelfAdded,
   hint,
   holdHint,
+  holdHintFrees,
 }: {
   seats: RailSeat[]
   hostId: string | undefined
@@ -804,6 +812,8 @@ function TableColumn({
   markSelfAdded: boolean
   hint: boolean
   holdHint: boolean
+  /** A phone holds some seat: the hint names „освободиш“. */
+  holdHintFrees: boolean
 }) {
   return (
     <section aria-label="Масата" className="space-y-3">
@@ -831,7 +841,7 @@ function TableColumn({
             : undefined
         }
       />
-      {holdHint ? <SeatHoldHint /> : null}
+      {holdHint ? <SeatHoldHint frees={holdHintFrees} /> : null}
     </section>
   )
 }
