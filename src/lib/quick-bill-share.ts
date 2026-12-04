@@ -38,8 +38,12 @@ export function formatQuickBillShareText(
       `Ничии бройки: ${formatEur(summary.unassignedWithTipCents)}${withTip}. Някой трябва да ги поеме.`,
     )
   }
-  // What people hand over once rounded; money nobody took never counts here.
-  if (bill.roundForCash && summary.amountsTotalCents !== summary.totalCents) {
+  // What people hand over once rounded, only when rounding moved an amount;
+  // money nobody took never counts here.
+  const rounded = summary.seats.some(
+    (seat) => seat.amountCents !== seat.shareCents,
+  )
+  if (bill.roundForCash && rounded) {
     const note =
       summary.unassignedWithTipCents > 0
         ? 'закръглено, без ничиите'

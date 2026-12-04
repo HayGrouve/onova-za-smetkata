@@ -196,6 +196,13 @@ export default defineSchema({
      * person. Stored as a negative `amountCents` on the overpaid seat.
      */
     refundToParticipantId: v.optional(v.id('participants')),
+    /**
+     * „Задръж ги“: the Guest left this seat's overpay with the Host. A row of
+     * its own with `amountCents` 0, so totals stay what was really paid, and
+     * `keptCents` taken off the money still to give back to this person.
+     */
+    keptFromParticipantId: v.optional(v.id('participants')),
+    keptCents: v.optional(v.number()),
   })
     .index('by_billId', ['billId'])
     .index('by_participantId', ['participantId']),

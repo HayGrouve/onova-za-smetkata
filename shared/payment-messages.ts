@@ -5,6 +5,8 @@ export const PAYMENT_MESSAGES = {
   refundAmountChanged: 'Сумата се промени. Погледни пак.',
   /** Note on a refund row („Върнах ги“). */
   refundNote: 'Върнати',
+  /** Note on a kept row („Задръж ги“). */
+  keptNote: 'Задържани',
   /** Removing a seat whose payments still count. */
   seatHasPayments: (name: string) =>
     `${name} има записано плащане. Първо го отмени от листчето или върни надплатеното с „Върнах ги“.`,

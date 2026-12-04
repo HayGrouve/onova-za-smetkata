@@ -51,6 +51,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
     const full = {
       title: options.title,
       description: options.description ?? '',
+      reasons: options.reasons ?? [],
       confirmLabel: options.confirmLabel ?? 'Потвърди',
       cancelLabel:
         options.cancelLabel === null ? null : (options.cancelLabel ?? 'Отказ'),
@@ -82,8 +83,17 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
         <AlertDialogContent className="max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>{request?.title}</AlertDialogTitle>
-            {request?.description ? (
-              <AlertDialogDescription className="whitespace-pre-line">
+            {request?.reasons.length ? (
+              // One reason per line, left-aligned with room between them.
+              <AlertDialogDescription asChild>
+                <ul className="space-y-2 text-left">
+                  {request.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </AlertDialogDescription>
+            ) : request?.description ? (
+              <AlertDialogDescription>
                 {request.description}
               </AlertDialogDescription>
             ) : null}

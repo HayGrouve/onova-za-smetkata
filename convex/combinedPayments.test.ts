@@ -1114,6 +1114,108 @@ describe('giving overpay back', () => {
     })
   })
 
+  it('„Задръж ги“ leaves the overpay with the Host, and the guest sees it', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await overpaidByTwo(t)
+    const keepAnis = () =>
+      bill.host.mutation(api.payments.keep, {
+        billId: bill.billId,
+        participantId: bill.seats['Вики'],
+        toParticipantId: bill.seats['Ани'],
+        amountCents: 200,
+      })
+
+    expect((await keepAnis()).amountCents).toBe(200)
+    expect((await vikiAs(t, bill, ani.sessionToken)).viki).toMatchObject({
+      overpaid: [],
+      returned: [],
+      kept: [{ toId: bill.seats['Ани'], cents: 200 }],
+    })
+    // The money stays paid: no amount moves, the row only marks it kept.
+    const rows = await paymentsFor(t, bill.seats['Вики'])
+    expect(rows.reduce((sum, row) => sum + row.amountCents, 0)).toBe(300)
+    await expect(keepAnis()).rejects.toThrow(PAYMENT_MESSAGES.nothingToReturn)
+  })
+
+  it('undo („Отмени задържането“) makes it money to give back again', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await overpaidByTwo(t)
+    await bill.host.mutation(api.payments.keep, {
+      billId: bill.billId,
+      participantId: bill.seats['Вики'],
+      toParticipantId: bill.seats['Ани'],
+      amountCents: 200,
+    })
+
+    await bill.host.mutation(api.payments.undoLast, {
+      billId: bill.billId,
+      participantId: bill.seats['Вики'],
+    })
+
+    expect(await paymentsFor(t, bill.seats['Вики'])).toHaveLength(2)
+    expect((await vikiAs(t, bill, ani.sessionToken)).viki).toMatchObject({
+      overpaid: [{ toId: bill.seats['Ани'], cents: 200 }],
+      kept: [],
+    })
+  })
+
+  it('finalize does not wait for kept money', async () => {
+    const t = setupConvex()
+    const { bill } = await overpaidByTwo(t)
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Боби'],
+      amountCents: 600,
+    })
+    await bill.host.mutation(api.payments.keep, {
+      billId: bill.billId,
+      participantId: bill.seats['Вики'],
+      toParticipantId: bill.seats['Ани'],
+      amountCents: 200,
+    })
+    await expect(
+      bill.host.mutation(api.bills.finalize, { billId: bill.billId }),
+    ).rejects.toThrow('Първо върни 1,00 € на Вики.')
+
+    await bill.host.mutation(api.payments.keep, {
+      billId: bill.billId,
+      participantId: bill.seats['Вики'],
+      toParticipantId: bill.seats['Вики'],
+      amountCents: 100,
+    })
+    await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
+      status: 'final',
+    })
+  })
+
+  it('„Задръж ги“ is refused when the amount moved since the Host looked', async () => {
+    const t = setupConvex()
+    const { bill } = await overpaidByTwo(t)
+    // Before the Host taps, Вики takes a share of Ани's beer: less is over.
+    await bill.host.mutation(api.assignments.joinUnit, {
+      itemId: bill.itemIds[0],
+      unitIndex: 0,
+      participantId: bill.seats['Вики'],
+    })
+    const keep = (toParticipantId: typeof bill.hostSeat, amountCents: number) =>
+      bill.host.mutation(api.payments.keep, {
+        billId: bill.billId,
+        participantId: bill.seats['Вики'],
+        toParticipantId,
+        amountCents,
+      })
+
+    await expect(keep(bill.seats['Вики'], 100)).rejects.toThrow(
+      PAYMENT_MESSAGES.nothingToReturn,
+    )
+    await expect(keep(bill.seats['Ани'], 200)).rejects.toThrow(
+      PAYMENT_MESSAGES.refundAmountChanged,
+    )
+    expect(await paymentsFor(t, bill.seats['Вики'])).toHaveLength(2)
+    expect((await keep(bill.seats['Ани'], 150)).amountCents).toBe(150)
+  })
+
   it('a seat whose payment still counts cannot be removed', async () => {
     const t = setupConvex()
     const { bill } = await overpaidByTwo(t)

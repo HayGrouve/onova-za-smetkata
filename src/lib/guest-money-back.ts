@@ -18,18 +18,22 @@ export function moneyBackForPhone(
     name: string
     overpaid: ReadonlyArray<{ toId: string; cents: number }>
     returned: ReadonlyArray<{ toId: string; cents: number }>
+    kept: ReadonlyArray<{ toId: string; cents: number }>
   }>,
   ownSeatId: string,
 ): {
   overpaidCents: number
   /** What the Host gave back to this phone's own seat. */
   returnedCents: number
+  /** This phone's own overpay it left with the Host („Задръж ги“). */
+  keptCents: number
   overpaid: PhoneOverpay[]
 } {
   const nameOf = (id: string) =>
     seats.find((seat) => seat.id === id)?.name ?? 'Участник'
   let overpaidCents = 0
   let returnedCents = 0
+  let keptCents = 0
   const overpaid: PhoneOverpay[] = []
   for (const seat of seats) {
     for (const back of seat.overpaid) {
@@ -44,8 +48,11 @@ export function moneyBackForPhone(
     for (const back of seat.returned) {
       if (back.toId === ownSeatId) returnedCents += back.cents
     }
+    for (const back of seat.kept) {
+      if (back.toId === ownSeatId) keptCents += back.cents
+    }
   }
-  return { overpaidCents, returnedCents, overpaid }
+  return { overpaidCents, returnedCents, keptCents, overpaid }
 }
 
 /**

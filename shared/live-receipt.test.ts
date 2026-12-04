@@ -152,16 +152,52 @@ describe('seats around the table', () => {
 
     expect(live.seat('ani')?.status).toBe('paid')
     expect(live.seat('bobi')?.status).toBe('empty')
-    expect(live.outstandingCents).toBe(0)
+    // Only the free „Бира“ is left to pay.
+    expect(live.outstandingCents).toBe(300)
   })
 
-  it('Outstanding counts the Guests only, never the Host', () => {
+  it('Outstanding counts the Guests and the free Units, never the Host', () => {
     const live = receipt()
     expect(live.seat('host')?.remainingCents).toBe(0)
+    expect(live.freeWithTipCents).toBe(300)
     expect(live.outstandingCents).toBe(
       (live.seat('ani')?.remainingCents ?? 0) +
-        (live.seat('bobi')?.remainingCents ?? 0),
+        (live.seat('bobi')?.remainingCents ?? 0) +
+        300,
     )
+  })
+
+  it('counts the tip on free Units, so Outstanding is never 0 while one is left', () => {
+    // 10% tip: the free 3,00 € beer carries 0,30 €.
+    const tipped = { ...bill, tipCents: 170 }
+    const payAll = [
+      { participantId: 'ani', amountCents: 770 },
+      { participantId: 'bobi', amountCents: 440 },
+    ]
+    const totals = calculateBillTotals({
+      participants: tipped.participants.map((p) => ({
+        id: p._id,
+        sortOrder: p.sortOrder,
+      })),
+      items: tipped.items.map((i) => ({
+        id: i._id,
+        unitPriceCents: i.unitPriceCents,
+        quantity: i.quantity,
+      })),
+      assignments: tipped.assignments,
+      payments: payAll,
+      tipCents: tipped.tipCents,
+      hostParticipantId: tipped.hostParticipantId,
+    })
+    const live = buildLiveReceipt({
+      ...tipped,
+      seatMoney: buildSeatLedger({ totals, sentRequests: [] }),
+      joinedSeatIds: [],
+    })
+    expect(live.seat('ani')?.remainingCents).toBe(0)
+    expect(live.seat('bobi')?.remainingCents).toBe(0)
+    expect(live.freeWithTipCents).toBe(330)
+    expect(live.outstandingCents).toBe(330)
   })
 })
 

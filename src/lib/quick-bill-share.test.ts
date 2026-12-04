@@ -121,6 +121,27 @@ describe('the quick bill message', () => {
     ])
   })
 
+  it('says nothing about rounding when it changed no amount', () => {
+    // 4,00 € and 9,00 € are already round; 1,50 € bread nobody took.
+    let bill = replaceQuickBillLines(
+      createQuickBill({ now: NOW, seatCount: 3 }),
+      {
+        lines: [
+          { name: 'Бира', unitPriceCents: 400, quantity: 1 },
+          { name: 'Шопска', unitPriceCents: 900, quantity: 1 },
+          { name: 'Хляб', unitPriceCents: 150, quantity: 1 },
+        ],
+      },
+    )
+    bill = take(take(bill, 'l1', 's1'), 'l2', 's2')
+    const rounding = { ...bill, roundForCash: true }
+    const text = formatQuickBillShareText(
+      rounding,
+      summarizeQuickBill(rounding),
+    )
+    expect(text).not.toMatch(/закръгл|Събирате/)
+  })
+
   it('says only „закръглено“ once every Unit has someone', () => {
     const bill = { ...take(tableOfThree(), 'l3', 's3'), roundForCash: true }
     const summary = summarizeQuickBill(bill)

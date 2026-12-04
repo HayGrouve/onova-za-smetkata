@@ -89,6 +89,35 @@ export function ReturnedNote({
   )
 }
 
+/** The phone's overpay stayed with the Host („Задръж ги“). */
+export function KeptNote({
+  cents,
+  settled = false,
+  hostName,
+}: {
+  cents: number
+  /** Nothing more goes back to this phone. */
+  settled?: boolean
+  hostName: string
+}) {
+  return (
+    <p
+      className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug"
+      data-testid="guest-kept"
+    >
+      <CheckIcon
+        className="mt-px size-3.5 shrink-0 text-ink-muted"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <span>
+        Даде {formatEur(cents)} повече, {hostName} ги задържа.
+        {settled ? ' Сметката ти е чиста.' : ''}
+      </span>
+    </p>
+  )
+}
+
 /**
  * „<Host> не вижда превода ти“: the Host rejected this phone's last transfer.
  * Shown on the claim and pay pages until the Guest closes it, once.

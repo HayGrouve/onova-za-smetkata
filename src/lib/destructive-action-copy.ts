@@ -10,6 +10,8 @@ export type TypedConfirmation = {
 export type ConfirmOptions = {
   title: string
   description?: string
+  /** Separate points, shown left-aligned one under another. */
+  reasons?: string[]
   confirmLabel?: string
   /** null: one button only, the dialog just tells something. */
   cancelLabel?: string | null
@@ -26,6 +28,7 @@ const DEFAULTS = {
 function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
   return {
     description: options.description ?? '',
+    reasons: options.reasons ?? [],
     confirmLabel: options.confirmLabel ?? DEFAULTS.confirmLabel,
     cancelLabel:
       options.cancelLabel === null
@@ -118,6 +121,14 @@ export function getRefundUndoCopy(): ConfirmOptions {
     title: 'Отмяна на връщането?',
     description: 'Парите пак ще се водят надплатени, за връщане.',
     confirmLabel: 'Отмени връщането',
+  })
+}
+
+export function getKeptUndoCopy(): ConfirmOptions {
+  return withDefaults({
+    title: 'Отмяна на задържането?',
+    description: 'Парите пак ще се водят надплатени, за връщане.',
+    confirmLabel: 'Отмени задържането',
   })
 }
 
@@ -227,8 +238,8 @@ export function getEvenSplitCopy({
       : `за ${foodAmount}`
   const units =
     freeUnits === 1
-      ? `1 свободна бройка ${money}`
-      : `${freeUnits} свободни бройки ${money}`
+      ? `1 ничия бройка ${money}`
+      : `${freeUnits} ничии бройки ${money}`
   if (onlyHostLeft) {
     // A Sent transfer is not paid until the Host confirms it.
     const guests =
@@ -237,10 +248,13 @@ export function getEvenSplitCopy({
         : paidNames.length === 0
           ? 'Всички гости пратиха превод.'
           : 'Всички гости платиха или пратиха превод.'
+    const one = freeUnits === 1
     return withDefaults({
-      title: 'Свободните бройки остават за теб?',
+      title: one
+        ? 'Ничията бройка остава за теб?'
+        : 'Ничиите бройки остават за теб?',
       description: `${guests} ${freeUnits} бр. ${money}.`,
-      confirmLabel: 'Вземи ги',
+      confirmLabel: one ? 'Вземи я' : 'Вземи ги',
       variant: 'default',
     })
   }
@@ -264,7 +278,10 @@ export function getEvenSplitCopy({
     )
   }
   return withDefaults({
-    title: 'Раздели неразпределеното поравно?',
+    title:
+      freeUnits === 1
+        ? 'Раздели ничията бройка поравно?'
+        : 'Раздели ничиите поравно?',
     description: [who, ...left].join(' '),
     confirmLabel: 'Раздели поравно',
     variant: 'default',
@@ -292,8 +309,7 @@ export function getCloseBlockedCopy(blocked: {
   }
   return withDefaults({
     title: 'Още не можеш да приключиш',
-    // One reason per line.
-    description: lines.join('\n'),
+    reasons: lines,
     confirmLabel: 'Разбрах',
     cancelLabel: null,
     variant: 'default',

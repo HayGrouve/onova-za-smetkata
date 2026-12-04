@@ -22,9 +22,7 @@ import {
 import {
   HostSlip,
   SlipStack,
-  lastRowIsRefund,
   sortSlips,
-  sumMoneyBack,
 } from '#/components/host/host-slips.tsx'
 import type { HostSlipModel } from '#/components/host/host-slips.tsx'
 import { HostUnitDrawer } from '#/components/host/host-unit-drawer.tsx'
@@ -68,12 +66,16 @@ import {
 import { cn } from '#/lib/utils.ts'
 import {
   calculateBillTotals,
-  tipForFoodCents,
   validateBillForFinalize,
 } from '../../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
-import { giveBackOf } from '../../../shared/overpay.ts'
+import {
+  giveBackOf,
+  lastRowKind,
+  routeGiveBack,
+  sentBySeat,
+} from '../../../shared/overpay.ts'
 import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
 import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
@@ -222,58 +224,46 @@ function HostBillTable({
   const { membersOf, freeUnits, freeCents } = receipt
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
 
-  const slips: HostSlipModel[] = receipt.seats.map((seat, index) => ({
-    seat: railSeats[index].seat,
-    status: seat.status,
-    totals: totals.byParticipant[seat.id],
-    units: seat.unitCount,
-    // The Host's ledger knows every seat's payments.
-    paidCents: seat.paidCents ?? 0,
-    moneyBack: {
-      open: seat.overpaid.map((back) => ({
-        toId: back.toId,
-        toLabel: labels[back.toId] ?? 'Участник',
-        cents: back.cents,
+  // Each overpay gets its one „Върнах ги“ on the Slip of whoever gets the
+  // money back; the footer, the close dialog and finalize sum the same lines.
+  const routing = routeGiveBack(
+    receipt.seats.map((seat) => ({ seatId: seat.id, open: seat.overpaid })),
+  )
+  const labelled = (back: { toId: string; cents: number }) => ({
+    ...back,
+    toLabel: labels[back.toId] ?? 'Участник',
+  })
+  const slips: HostSlipModel[] = receipt.seats.map((seat, index) => {
+    const routed = routing.bySeat.get(seat.id)
+    return {
+      seat: railSeats[index].seat,
+      status: seat.status,
+      totals: totals.byParticipant[seat.id],
+      units: seat.unitCount,
+      // The Host's ledger knows every seat's payments.
+      paidCents: seat.paidCents ?? 0,
+      sentCents: sentBySeat(payments, seat.id),
+      moneyBack: {
+        open: (routed?.open ?? []).map(labelled),
+        returned: seat.returned.map(labelled),
+        kept: seat.kept.map(labelled),
+      },
+      lastRow: lastRowKind(payments, seat.id),
+      waitingForMe: (routed?.waitingForMe ?? []).map((line) => ({
+        ...line,
+        onSeatLabel: labels[line.onSeatId] ?? 'Участник',
       })),
-      returned: seat.returned.map((back) => ({
-        toId: back.toId,
-        toLabel: labels[back.toId] ?? 'Участник',
-        cents: back.cents,
-      })),
-    },
-    lastIsRefund: lastRowIsRefund(payments, seat.id),
-    waitingForMe: [],
-    pending: seat.sent
-      ? {
-          requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
-          totalCents: seat.sent.totalCents,
-          payerId: seat.sent.payerId,
-          payerLabel: labels[seat.sent.payerId] ?? 'друг',
-        }
-      : null,
-  }))
-
-  // Money on another seat that goes back to this one: Боби's slip shows
-  // „Чака 3,30 € от теб (за Мария).“ with the one „Върнах ги“, and Мария's
-  // slip only notes it, so the same money never shows twice.
-  const slipIds = new Set(slips.map((slip) => slip.seat.id))
-  for (const slip of slips) {
-    for (const line of slip.moneyBack.open) {
-      line.onSenderSlip = line.toId !== slip.seat.id && slipIds.has(line.toId)
+      pending: seat.sent
+        ? {
+            requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
+            totalCents: seat.sent.totalCents,
+            payerId: seat.sent.payerId,
+            payerLabel: labels[seat.sent.payerId] ?? 'друг',
+          }
+        : null,
     }
-    slip.waitingForMe = slips.flatMap((other) =>
-      other.seat.id === slip.seat.id
-        ? []
-        : other.moneyBack.open
-            .filter((line) => line.toId === slip.seat.id)
-            .map((line) => ({
-              onSeatId: other.seat.id,
-              onSeatLabel: other.seat.label,
-              cents: line.cents,
-            })),
-    )
-  }
-  const moneyBackToGive = sumMoneyBack(slips)
+  })
+  const moneyBackToGive = routing.toGiveBack.map(labelled)
 
   const events = useBillActivity({
     items,
@@ -453,10 +443,7 @@ function HostBillTable({
       clearUndo={clearUndo}
       freeUnits={freeUnits}
       freeCents={freeCents}
-      freeWithTipCents={
-        freeCents +
-        tipForFoodCents(freeCents, receipt.subtotalCents, receipt.tipCents)
-      }
+      freeWithTipCents={receipt.freeWithTipCents}
       hostId={bill.hostParticipantId}
       moneyBack={moneyBackToGive}
       split={evenSplitSeats({
@@ -953,13 +940,16 @@ function PhaseActions({
   const blocked = blockedBy.length > 0 || giveBack !== null
 
   async function finalize() {
+    // Nothing may sit on top of either dialog.
+    toast.dismiss()
     if (blocked) {
       const understood = await confirm(
         getCloseBlockedCopy({ open: blockedBy, giveBack }),
       )
       if (!understood) return
-      if (giveBack) scrollToFirstGiveBack()
-      else if (freeUnitsLine && blockedBy.length === 1) onPhase?.('table')
+      // One order everywhere: free Units first, then the money to give back.
+      if (freeUnitsLine) onPhase?.('table')
+      else if (giveBack) scrollToFirstGiveBack()
       return
     }
     const confirmed = await confirm({
@@ -1057,7 +1047,10 @@ function PhaseActions({
               type="button"
               disabled={busy}
               data-blocked={blocked || undefined}
-              className={cn(blocked && 'opacity-50')}
+              // Faded, but the label stays readable in both themes.
+              className={cn(
+                blocked && 'bg-primary/35 text-foreground hover:bg-primary/45',
+              )}
               onClick={() => void finalize()}
             >
               Приключи

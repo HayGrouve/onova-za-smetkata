@@ -15,6 +15,7 @@ import { GIVE_BACK_ATTR } from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import {
   getPaymentUndoCopy,
+  getKeptUndoCopy,
   getRefundUndoCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
@@ -31,13 +32,16 @@ export interface HostSlipModel {
   units: number
   /** Every payment the seat got, before refunds. */
   paidCents: number
-  /** Overpay: still to give back by who sent it, and what already went back. */
+  /** What this person sent, for their own seat and for others. */
+  sentCents: number
+  /** Overpay: still open by who sent it, what went back, what was kept. */
   moneyBack: {
     open: MoneyBackLine[]
     returned: MoneyBackLine[]
+    kept: MoneyBackLine[]
   }
-  /** The seat's newest payment row is a refund („Върнах ги“). */
-  lastIsRefund: boolean
+  /** The seat's newest row, which its undo takes back. */
+  lastRow: 'payment' | 'refund' | 'kept' | null
   /** Money this seat sent that sits on another seat, to come back to it. */
   waitingForMe: Array<{ onSeatId: string; onSeatLabel: string; cents: number }>
   /** Awaiting the Host: the request and what it covers. */
@@ -61,43 +65,25 @@ export interface MoneyBackLine {
   onSenderSlip?: boolean
 }
 
-/** Whether a seat's newest payment row is a refund, so undo takes it back. */
-export function lastRowIsRefund(
-  payments: ReadonlyArray<{
-    participantId: string
-    paidAt: number
-    _creationTime: number
-    refundToParticipantId?: string
-  }>,
-  seatId: string,
-): boolean {
-  let last: (typeof payments)[number] | undefined
-  for (const payment of payments) {
-    if (payment.participantId !== seatId) continue
-    if (
-      !last ||
-      payment.paidAt > last.paidAt ||
-      (payment.paidAt === last.paidAt &&
-        payment._creationTime > last._creationTime)
-    ) {
-      last = payment
-    }
-  }
-  return last?.refundToParticipantId !== undefined
+/**
+ * Which undo a Slip offers. A „Върнах ги“ or „Задръж ги“ row can always be
+ * taken back, whatever the status (a seat whose Share went to 0 shows as
+ * empty once its money is back); a payment only once the seat shows paid.
+ */
+export function slipUndo(
+  slip: Pick<HostSlipModel, 'status' | 'lastRow'>,
+): 'payment' | 'refund' | 'kept' | null {
+  if (slip.status === 'host' || slip.lastRow === null) return null
+  if (slip.lastRow === 'payment')
+    return slip.status === 'paid' ? 'payment' : null
+  return slip.lastRow
 }
 
-/** Overpay still to give back across every Slip, summed per person. */
-export function sumMoneyBack(slips: HostSlipModel[]): MoneyBackLine[] {
-  const byPerson = new Map<string, MoneyBackLine>()
-  for (const slip of slips) {
-    for (const line of slip.moneyBack.open) {
-      const seen = byPerson.get(line.toId)
-      if (seen) seen.cents += line.cents
-      else byPerson.set(line.toId, { ...line })
-    }
-  }
-  return [...byPerson.values()]
-}
+const UNDO_LABEL = {
+  payment: 'Отмени плащането',
+  refund: 'Отмени връщането',
+  kept: 'Отмени задържането',
+} as const
 
 const RANK: Record<SeatStatus, number> = {
   pending: 0,
@@ -133,14 +119,23 @@ export function HostSlip({
   const addPayment = useMutation(api.payments.add)
   const undoLast = useMutation(api.payments.undoLast)
   const refund = useMutation(api.payments.refund)
+  const keep = useMutation(api.payments.keep)
   const { confirm } = useConfirmAction()
   const [busy, setBusy] = useState(false)
   const { seat, status, totals } = slip
   const remaining = Math.max(0, totals.balanceCents)
   const participantId = seat.id as Id<'participants'>
   const hasMoneyBack =
-    slip.moneyBack.open.length > 0 || slip.moneyBack.returned.length > 0
+    slip.moneyBack.open.length > 0 ||
+    slip.moneyBack.returned.length > 0 ||
+    slip.moneyBack.kept.length > 0
   const showMoneyLines = hasMoneyBack || slip.waitingForMe.length > 0
+  const undo = big && !readOnly ? slipUndo(slip) : null
+  // Paid for others too: what they actually sent, next to their own paid.
+  const sentNote =
+    slip.sentCents > slip.paidCents
+      ? `, прати ${formatEur(slip.sentCents)}`
+      : ''
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -155,11 +150,12 @@ export function HostSlip({
   }
 
   async function undoWithConfirm() {
-    if (slip.lastIsRefund) {
-      if (!(await confirm(getRefundUndoCopy()))) return
+    if (undo === 'refund' || undo === 'kept') {
+      const copy = undo === 'refund' ? getRefundUndoCopy() : getKeptUndoCopy()
+      if (!(await confirm(copy))) return
       await run(
         () => undoLast({ billId, participantId }),
-        'Връщането е отменено',
+        undo === 'refund' ? 'Връщането е отменено' : 'Задържането е отменено',
       )
       return
     }
@@ -186,27 +182,67 @@ export function HostSlip({
     )
   }
 
-  const gaveBackButton = (
+  /** „Задръж ги“: the person leaves the overpay with the Host. */
+  function keepIt(
+    onSeatId: string,
+    toId: string,
+    toLabel: string,
+    cents: number,
+  ) {
+    void run(
+      () =>
+        keep({
+          billId,
+          participantId: onSeatId as Id<'participants'>,
+          toParticipantId: toId as Id<'participants'>,
+          amountCents: cents,
+        }),
+      `${toLabel} остави ${formatEur(cents)} у теб`,
+    )
+  }
+
+  /** „Върнах ги“ and „Задръж ги“ for one open overpay. */
+  const moneyBackButtons = (
     onSeatId: string,
     toId: string,
     toLabel: string,
     cents: number,
   ) =>
     readOnly ? null : (
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        // Outlined for a moment when the close-blocked dialog leads here.
-        className="-my-1 shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp data-[flash]:ring-offset-2 data-[flash]:ring-offset-paper motion-safe:transition-shadow"
-        disabled={busy}
-        aria-label={`Върнах ${formatEur(cents)} на ${toLabel}`}
-        {...{ [GIVE_BACK_ATTR]: true }}
-        onClick={() => giveBack(onSeatId, toId, toLabel, cents)}
-      >
-        Върнах ги
-      </Button>
+      <span className="-my-1 flex shrink-0 flex-col items-end gap-1">
+        {gaveBackButton(onSeatId, toId, toLabel, cents)}
+        <button
+          type="button"
+          className="min-h-8 px-1 text-[11px] text-ink-muted underline decoration-dotted decoration-2 underline-offset-4"
+          disabled={busy}
+          aria-label={`Задръж ${formatEur(cents)} от ${toLabel}`}
+          onClick={() => keepIt(onSeatId, toId, toLabel, cents)}
+        >
+          Задръж ги
+        </button>
+      </span>
     )
+
+  const gaveBackButton = (
+    onSeatId: string,
+    toId: string,
+    toLabel: string,
+    cents: number,
+  ) => (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      // Outlined for a moment when the close-blocked dialog leads here.
+      className="shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp data-[flash]:ring-offset-2 data-[flash]:ring-offset-paper motion-safe:transition-shadow"
+      disabled={busy}
+      aria-label={`Върнах ${formatEur(cents)} на ${toLabel}`}
+      {...{ [GIVE_BACK_ATTR]: true }}
+      onClick={() => giveBack(onSeatId, toId, toLabel, cents)}
+    >
+      Върнах ги
+    </Button>
+  )
 
   async function remind() {
     const where = restaurantName.trim()
@@ -268,14 +304,15 @@ export function HostSlip({
         Напомни
       </Button>
     </>
-  ) : status === 'paid' && big ? (
+  ) : null
+  const undoButton = undo ? (
     <button
       type="button"
       className="min-h-11 px-1 text-[11px] text-ink-muted underline decoration-dotted decoration-2 underline-offset-4"
       disabled={busy}
       onClick={() => void undoWithConfirm()}
     >
-      {slip.lastIsRefund ? 'Отмени връщането' : 'Отмени плащането'}
+      {UNDO_LABEL[undo]}
     </button>
   ) : null
 
@@ -301,9 +338,9 @@ export function HostSlip({
                 ? `отбеляза превод ${formatEur(slip.pending.totalCents)}`
                 : `плаща ${slip.pending.payerLabel}`
               : hasMoneyBack && status !== 'host'
-                ? `платени ${formatEur(slip.paidCents)}, дял ${formatEur(totals.owedCents)}`
+                ? `платени ${formatEur(slip.paidCents)}, дял ${formatEur(totals.owedCents)}${sentNote}`
                 : status === 'paid'
-                  ? `платени ${formatEur(totals.paidCents)}`
+                  ? `платени ${formatEur(totals.paidCents)}${sentNote}`
                   : status === 'host'
                     ? `твой дял ${formatEur(totals.owedCents)}`
                     : totals.owedCents > 0
@@ -345,7 +382,7 @@ export function HostSlip({
           </AnimatePresence>
         </div>
       </div>
-      {status !== 'pending' && showMoneyLines ? (
+      {showMoneyLines ? (
         <ul className="mt-1.5 space-y-1.5">
           {slip.moneyBack.open.map((line) =>
             line.onSenderSlip ? (
@@ -380,7 +417,7 @@ export function HostSlip({
                     ? `${seat.label} даде ${formatEur(line.cents)} повече.`
                     : `${line.toLabel} даде ${formatEur(line.cents)} повече за ${seat.label}.`}
                 </b>
-                {gaveBackButton(seat.id, line.toId, line.toLabel, line.cents)}
+                {moneyBackButtons(seat.id, line.toId, line.toLabel, line.cents)}
               </li>
             ),
           )}
@@ -398,7 +435,7 @@ export function HostSlip({
               <b className="min-w-0 flex-1 text-stamp">
                 Чака {formatEur(line.cents)} от теб (за {line.onSeatLabel}).
               </b>
-              {gaveBackButton(line.onSeatId, seat.id, seat.label, line.cents)}
+              {moneyBackButtons(line.onSeatId, seat.id, seat.label, line.cents)}
             </li>
           ))}
           {slip.moneyBack.returned.map((line) => (
@@ -417,10 +454,29 @@ export function HostSlip({
               </span>
             </li>
           ))}
+          {slip.moneyBack.kept.map((line) => (
+            <li
+              key={`kept-${line.toId}`}
+              className="flex items-start gap-1.5 text-[12px] leading-snug text-ink-muted"
+              data-testid="slip-kept"
+            >
+              <CheckIcon
+                className="mt-px size-3.5 shrink-0"
+                strokeWidth={2}
+                aria-hidden
+              />
+              <span>
+                {line.toLabel} остави {formatEur(line.cents)} у теб.
+              </span>
+            </li>
+          ))}
         </ul>
       ) : null}
-      {actions ? (
-        <div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>
+      {actions || undoButton ? (
+        <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+          {actions}
+          {undoButton}
+        </div>
       ) : null}
     </div>
   )

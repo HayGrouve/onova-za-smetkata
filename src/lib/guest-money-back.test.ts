@@ -6,7 +6,8 @@ const seat = (
   name: string,
   overpaid: Array<{ toId: string; cents: number }> = [],
   returned: Array<{ toId: string; cents: number }> = [],
-) => ({ id, name, overpaid, returned })
+  kept: Array<{ toId: string; cents: number }> = [],
+) => ({ id, name, overpaid, returned, kept })
 
 describe('moneyBackForPhone', () => {
   it('reads this phone’s own overpay as „Даде …“', () => {
@@ -18,6 +19,7 @@ describe('moneyBackForPhone', () => {
     ).toEqual({
       overpaidCents: 880,
       returnedCents: 0,
+      keptCents: 0,
       overpaid: [{ cents: 880, forName: null, fromName: null }],
     })
   })
@@ -64,6 +66,18 @@ describe('moneyBackForPhone', () => {
     )
     expect(result.returnedCents).toBe(150)
     expect(result.overpaid).toEqual([])
+  })
+
+  it('counts only this phone’s own money the Host kept', () => {
+    const result = moneyBackForPhone(
+      [
+        seat('bobi', 'Боби', [], [], [{ toId: 'bobi', cents: 120 }]),
+        seat('maria', 'Мария', [], [], [{ toId: 'maria', cents: 90 }]),
+      ],
+      'bobi',
+    )
+    expect(result.keptCents).toBe(120)
+    expect(result.overpaidCents).toBe(0)
   })
 })
 

@@ -1,3 +1,4 @@
+import { tipForFoodCents } from './bill-calculations'
 import type {
   BillBreakdownInput,
   BillTotals,
@@ -37,6 +38,8 @@ export interface SeatMoney {
   overpaidCents: number
   /** Overpay the Host already gave back („Върнах ги“), by recipient. */
   returned: MoneyBack[]
+  /** Overpay left with the Host („Задръж ги“), by whose money it was. */
+  kept: MoneyBack[]
   /**
    * Every payment the seat got, before refunds. Only the Host and the seat's
    * own phone know it; another Guest phone never sees what someone paid.
@@ -86,7 +89,7 @@ export function buildSeatLedger(input: {
   for (const [id, totals] of Object.entries(input.totals.byParticipant)) {
     const money =
       id === input.hostParticipantId
-        ? { open: [], returned: [], paidCents: totals.paidCents }
+        ? { open: [], returned: [], kept: [], paidCents: totals.paidCents }
         : seatOverpay({
             seatId: id,
             owedCents: totals.owedCents,
@@ -95,11 +98,15 @@ export function buildSeatLedger(input: {
     const overpaid = money.open.filter(visible)
     ledger[id] = {
       owedCents: totals.owedCents,
+      // Every seat's remaining, also on a Guest phone: paying for others and
+      // the seat picker need it. It is what is left, not who paid what; the
+      // payments themselves (`paidCents`, overpay) stay with the seat's phone.
       remainingCents: Math.max(0, totals.balanceCents),
       sent: sentBySeat.get(id) ?? null,
       overpaid,
       overpaidCents: overpaid.reduce((sum, back) => sum + back.cents, 0),
       returned: money.returned.filter(visible),
+      kept: money.kept.filter(visible),
       ...(knows(id) ? { paidCents: money.paidCents } : {}),
     }
   }
@@ -138,6 +145,7 @@ export interface LiveReceiptSeat {
   overpaid: MoneyBack[]
   overpaidCents: number
   returned: MoneyBack[]
+  kept: MoneyBack[]
   /** Known to the Host and the seat's own phone only (see `SeatMoney`). */
   paidCents?: number
 }
@@ -186,12 +194,18 @@ export interface LiveReceipt {
   totalUnits: number
   freeUnits: number
   freeCents: number
+  /** Free Units' price plus the tip they carry. */
+  freeWithTipCents: number
   /** Seats in table order, for Unit splits and seat pickers. */
   seatOrder: ParticipantInput[]
   /** The people around the table, in table order. */
   seats: LiveReceiptSeat[]
   seat: (id: string) => LiveReceiptSeat | undefined
-  /** What Guests still owe; the Host never is Outstanding. */
+  /**
+   * Outstanding: what is still to collect, Guests' balances plus the free
+   * Units with their tip (somebody still has to pay those). The Host's own
+   * seat never is Outstanding.
+   */
   outstandingCents: number
   /** Input for one seat's Share lines. */
   breakdownInput: BillBreakdownInput
@@ -243,6 +257,12 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
     { tipCents, hostParticipantId: input.hostParticipantId },
   )
   const seatOrder = breakdownInput.participants
+  const subtotalCents = input.items.reduce(
+    (sum, item) => sum + item.unitPriceCents * item.quantity,
+    0,
+  )
+  const freeWithTipCents =
+    freeCents + tipForFoodCents(freeCents, subtotalCents, tipCents)
 
   const unitCounts = new Map<string, number>()
   for (const assignment of assignments) {
@@ -271,6 +291,7 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         overpaid: money?.overpaid ?? [],
         overpaidCents: money?.overpaidCents ?? 0,
         returned: money?.returned ?? [],
+        kept: money?.kept ?? [],
         paidCents: money?.paidCents,
       }
     })
@@ -286,10 +307,7 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         seatId,
         participants: seatOrder,
       }),
-    subtotalCents: input.items.reduce(
-      (sum, item) => sum + item.unitPriceCents * item.quantity,
-      0,
-    ),
+    subtotalCents,
     tipCents,
     totalUnits,
     freeUnits,
@@ -297,10 +315,14 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
     seatOrder,
     seats,
     seat: (id) => seatsById.get(id),
-    outstandingCents: seats.reduce(
-      (sum, seat) => (seat.status === 'host' ? sum : sum + seat.remainingCents),
-      0,
-    ),
+    freeWithTipCents,
+    outstandingCents:
+      freeWithTipCents +
+      seats.reduce(
+        (sum, seat) =>
+          seat.status === 'host' ? sum : sum + seat.remainingCents,
+        0,
+      ),
     breakdownInput,
   }
 }

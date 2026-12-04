@@ -12,6 +12,7 @@ import {
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
   OverpaidNote,
+  KeptNote,
   ReturnedNote,
   TransferRejectedNotice,
 } from '#/components/guest/guest-money-notes.tsx'
@@ -101,11 +102,9 @@ export function GuestPayView({
     0,
   )
   // The server shows this phone only the overpay that goes back to it.
-  const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
-    receipt.seats,
-    payerId,
-  )
-  const moneyMoved = overpaidCents > 0 || returnedCents > 0
+  const { overpaidCents, returnedCents, keptCents, overpaid } =
+    moneyBackForPhone(receipt.seats, payerId)
+  const moneyMoved = overpaidCents > 0 || returnedCents > 0 || keptCents > 0
   const nothingClaimed = owed === 0 && !moneyMoved
   const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
@@ -343,6 +342,13 @@ export function GuestPayView({
                       <ReturnedNote
                         cents={returnedCents}
                         sentCents={data.sentByMeCents}
+                        settled={overpaidCents === 0 && keptCents === 0}
+                        hostName={hostName}
+                      />
+                    ) : null}
+                    {keptCents > 0 ? (
+                      <KeptNote
+                        cents={keptCents}
                         settled={overpaidCents === 0}
                         hostName={hostName}
                       />

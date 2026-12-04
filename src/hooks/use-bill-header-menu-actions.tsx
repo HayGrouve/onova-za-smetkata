@@ -215,6 +215,8 @@ export function useBillHeaderMenuActions({
         setRotateOpen(true)
         break
       case 'finalizeBill':
+        // Nothing may sit on top of either dialog.
+        toast.dismiss()
         if (giveBack) {
           void confirm(getCloseBlockedCopy({ giveBack })).then((understood) => {
             if (understood) scrollToFirstGiveBack()
