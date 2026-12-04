@@ -341,6 +341,58 @@ describe('the Host merges two seats of one person', () => {
     expect(session?.coveredParticipantIds).toEqual([])
   })
 
+  it('a phone the Host freed from the kept seat lets go on a merge, and may not take it back', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    const { Ани: ani, Боби: bobi } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [bobi])
+    await bill.host.mutation(api.guestSessions.freeSeat, {
+      participantId: bobi,
+    })
+    await bill.host.mutation(api.participants.merge, {
+      fromId: ani,
+      intoId: bobi,
+    })
+    const sessions = await t.run((ctx) =>
+      ctx.db
+        .query('guestSessions')
+        .withIndex('by_billId', (q) => q.eq('billId', bill.billId))
+        .filter((q) => q.eq(q.field('sessionToken'), phone.sessionToken))
+        .collect(),
+    )
+    expect(sessions).toEqual([])
+    // Coming back to the link, it follows the merge and is refused.
+    await expect(
+      t.mutation(api.guestSessions.claim, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        participantId: bobi,
+        sessionToken: phone.sessionToken,
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.seatFreedByHost)
+  })
+
+  it('a seat freed from a phone stays freed from it once merged into another', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Дани'] })
+    const { Ани: ani, Боби: bobi, Дани: dani } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [bobi])
+    await bill.host.mutation(api.guestSessions.freeSeat, {
+      participantId: bobi,
+    })
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bobi,
+      intoId: dani,
+    })
+    await expect(
+      t.mutation(api.guestSessions.updateCoveredSeats, {
+        billId: bill.billId,
+        sessionToken: phone.sessionToken,
+        coveredParticipantIds: [dani],
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.coverFreedByHost)
+  })
+
   it('a phone that slept on the kept seat never ends up covering its own seat', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()

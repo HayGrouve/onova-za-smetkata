@@ -86,7 +86,7 @@ export default defineSchema({
     guestsMayAdd: v.optional(v.boolean()),
     /**
      * Recent Host merges, newest last: a phone whose seat was merged away is
-     * told which seat it became. Capped (see `lib/seats.ts`).
+     * told which seat it became. Capped (see `lib/seatHandoff.ts`).
      */
     seatMerges: v.optional(
       v.array(

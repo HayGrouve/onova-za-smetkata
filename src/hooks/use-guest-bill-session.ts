@@ -122,10 +122,9 @@ export function useGuestBillSession(
           )
         : null
     follow(
-      flow.leaveClaimPage(
-        leaveReason,
-        shareToken,
-        merged
+      flow.leaveClaimPage(leaveReason, shareToken, {
+        removedSeatId: storedSession?.participantId,
+        merged: merged
           ? {
               ...merged,
               intoName: labels[merged.intoId] ?? '',
@@ -135,7 +134,7 @@ export function useGuestBillSession(
                 data?.mySeatIds.some((id) => id === merged.intoId) ?? false,
             }
           : undefined,
-      ),
+      }),
     )
     // Once per reason: the bill updating meanwhile must not toast again.
   }, [flow, follow, leaveReason, shareToken])

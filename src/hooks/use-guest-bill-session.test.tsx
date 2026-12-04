@@ -5,11 +5,14 @@ import { useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Id } from '../../convex/_generated/dataModel'
+import { createGuestFlowSession } from '#/lib/guest-flow-session/guest-flow-session.ts'
+import type { SeatServer } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestBillSession } from './use-guest-bill-session.ts'
 
 vi.mock('convex/react', () => ({ useQuery: vi.fn() }))
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
+const navigate = vi.hoisted(() => vi.fn())
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 vi.mock('#/hooks/use-guest-session-heartbeat.ts', () => ({
   useGuestSessionHeartbeat: vi.fn(),
@@ -73,6 +76,8 @@ beforeEach(() => {
 
 afterEach(() => {
   flow.rememberCoveredSeats.mockClear()
+  flow.leaveClaimPage.mockClear()
+  navigate.mockClear()
 })
 
 function renderSession() {
@@ -101,5 +106,45 @@ describe('the claim page’s bill subscription', () => {
     expect(new Set(billQueries.map((args) => String(args.seatIds)))).toEqual(
       new Set(['ani']),
     )
+  })
+})
+
+describe('a claim page whose seat leaves the bill', () => {
+  it('stays, on the seat the phone took meanwhile, instead of clearing it', () => {
+    const real = createGuestFlowSession({
+      billId: BILL,
+      store: localSeatStore,
+      server: {} as SeatServer,
+      newSessionToken: () => 'token',
+      deviceId: () => 'device',
+    })
+    flow.leaveClaimPage.mockImplementation(((
+      ...args: Parameters<typeof real.leaveClaimPage>
+    ) => real.leaveClaimPage(...args)) as never)
+    const view = renderSession()
+    expect(view.result.current.participantId).toBe('ani')
+
+    // Another seat is saved under the open page, then Ани leaves the bill.
+    localSeatStore.write({
+      billId: BILL,
+      participantId: 'bobi',
+      sessionToken: 'bobi-token',
+      shareToken: 'link',
+    })
+    bill = {
+      ...billFromServer([]),
+      participants: bill.participants.filter((p) => p._id !== 'ani'),
+      mySeatIds: ['bobi'],
+    }
+    view.rerender()
+
+    expect(flow.leaveClaimPage).toHaveBeenCalledWith(
+      'seat-removed',
+      'link',
+      expect.objectContaining({ removedSeatId: 'ani' }),
+    )
+    expect(navigate).not.toHaveBeenCalled()
+    expect(localSeatStore.read(BILL)?.participantId).toBe('bobi')
+    expect(view.result.current.participantId).toBe('bobi')
   })
 })

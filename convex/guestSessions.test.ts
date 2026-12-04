@@ -853,6 +853,18 @@ describe('adding yourself', () => {
     expect(seats.filter((p) => p.addedByGuest)).toHaveLength(1)
   })
 
+  it('retries of one token are limited, like a heartbeat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const first = await addSelf(t, bill, 'Иван')
+    for (let i = 0; i < 30; i++) {
+      await addSelf(t, bill, 'Иван', first.sessionToken)
+    }
+    await expect(addSelf(t, bill, 'Иван', first.sessionToken)).rejects.toThrow(
+      'Твърде много заявки',
+    )
+  })
+
   it('a retry after the answer was lost and the session lapsed takes the seat again, rights kept', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()

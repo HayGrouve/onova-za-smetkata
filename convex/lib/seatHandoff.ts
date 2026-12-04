@@ -96,56 +96,67 @@ export async function rememberFreedSessions(
   await ctx.db.patch(bill._id, { freedSessions })
 }
 
-function recentlyFreed(bill: Doc<'bills'>, tokenHash: string, now: number) {
-  return (bill.freedSessions ?? []).filter(
+/**
+ * What the Host freed from this token in the last 10 minutes: whether its
+ * own seat (then it takes nothing back on its own), and every seat it let go
+ * of, own or covered (none of those may it take or cover again yet).
+ */
+export async function freedFromToken(
+  bill: Pick<Doc<'bills'>, 'freedSessions'>,
+  sessionToken: string,
+  now: number,
+): Promise<{ ownSeat: boolean; seats: Set<string> }> {
+  const entries = bill.freedSessions ?? []
+  if (entries.length === 0) return { ownSeat: false, seats: new Set() }
+  const tokenHash = await hashSessionToken(sessionToken)
+  const recent = entries.filter(
     (entry) =>
       entry.tokenHash === tokenHash && now - entry.freedAt < FREED_SESSION_MS,
   )
+  return {
+    ownSeat: recent.some((entry) => !entry.covered),
+    seats: new Set(
+      recent.flatMap((entry) => (entry.seatId ? [entry.seatId] : [])),
+    ),
+  }
 }
 
-/** The Host freed this token's own seat for another phone („Освободи мястото“). */
+/**
+ * The Host freed this token's own seat for another phone („Освободи
+ * мястото“), or freed `seatId` from it: refused for now.
+ */
 export async function assertNotFreedByHost(
-  bill: Doc<'bills'>,
+  bill: Pick<Doc<'bills'>, 'freedSessions'>,
   sessionToken: string,
   now: number,
+  seatId?: Id<'participants'>,
 ): Promise<void> {
-  if ((bill.freedSessions ?? []).length === 0) return
-  const tokenHash = await hashSessionToken(sessionToken)
-  if (recentlyFreed(bill, tokenHash, now).some((entry) => !entry.covered)) {
+  const freed = await freedFromToken(bill, sessionToken, now)
+  if (freed.ownSeat || (seatId !== undefined && freed.seats.has(seatId))) {
     throw new ConvexError(GUEST_FLOW_MESSAGES.seatFreedByHost)
   }
 }
 
-/** Seats the Host freed from this token's covers: it may not cover them yet. */
-export async function coversFreedByHost(
-  bill: Doc<'bills'>,
-  sessionToken: string,
-  now: number,
-): Promise<Set<string>> {
-  if ((bill.freedSessions ?? []).length === 0) return new Set()
-  const tokenHash = await hashSessionToken(sessionToken)
-  return new Set(
-    recentlyFreed(bill, tokenHash, now)
-      .filter((entry) => entry.covered && entry.seatId !== undefined)
-      .map((entry) => entry.seatId as string),
+/**
+ * The Host merged `fromId` into `intoId`: a seat freed from a phone stays
+ * freed from it under its new name. Returns the bill as it is now.
+ */
+export async function moveFreedSeat<
+  TBill extends Pick<Doc<'bills'>, '_id' | 'freedSessions'>,
+>(
+  ctx: MutationCtx,
+  bill: TBill,
+  fromId: Id<'participants'>,
+  intoId: Id<'participants'>,
+): Promise<TBill> {
+  if (!bill.freedSessions?.some((entry) => entry.seatId === fromId)) {
+    return bill
+  }
+  const freedSessions = bill.freedSessions.map((entry) =>
+    entry.seatId === fromId ? { ...entry, seatId: intoId } : entry,
   )
-}
-
-/** The Host freed `seatId` from this token (as its own seat or a cover) lately. */
-export async function freedFromSeat(
-  bill: Pick<Doc<'bills'>, 'freedSessions'>,
-  sessionToken: string,
-  seatId: Id<'participants'>,
-  now: number,
-): Promise<boolean> {
-  if ((bill.freedSessions ?? []).length === 0) return false
-  const tokenHash = await hashSessionToken(sessionToken)
-  return (bill.freedSessions ?? []).some(
-    (entry) =>
-      entry.tokenHash === tokenHash &&
-      entry.seatId === seatId &&
-      now - entry.freedAt < FREED_SESSION_MS,
-  )
+  await ctx.db.patch(bill._id, { freedSessions })
+  return { ...bill, freedSessions }
 }
 
 /** How many recent merges a bill remembers for phones that come back. */

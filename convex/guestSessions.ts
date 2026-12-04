@@ -43,7 +43,7 @@ import { hashSessionToken } from './lib/sessionTokenHash'
 import { touchBill } from './lib/touchBill'
 import {
   assertNotFreedByHost,
-  coversFreedByHost,
+  freedFromToken,
   findReleasedSeat,
   forgetReleasedSeat,
   rememberFreedSessions,
@@ -99,7 +99,8 @@ async function resolveCoveredSeats(
     freedByHost: 'refuse' | 'drop'
   },
 ): Promise<Id<'participants'>[]> {
-  const freed = await coversFreedByHost(args.bill, args.sessionToken, args.now)
+  const freed = (await freedFromToken(args.bill, args.sessionToken, args.now))
+    .seats
   const asked = args.coveredParticipantIds.filter((id) => !freed.has(id))
   if (
     args.freedByHost === 'refuse' &&
@@ -355,7 +356,7 @@ export const claim = mutation({
     )
 
     const now = Date.now()
-    await assertNotFreedByHost(bill, args.sessionToken, now)
+    await assertNotFreedByHost(bill, args.sessionToken, now, args.participantId)
     await assertParticipantOnBill(ctx, args.billId, args.participantId)
     if (args.participantId === bill.hostParticipantId) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.hostSeatNotJoinable)
@@ -441,9 +442,11 @@ export const joinAsNew = mutation({
     const now = Date.now()
     await assertNotFreedByHost(bill, args.sessionToken, now)
 
-    // A retry after a lost answer: this phone already made the seat.
+    // A retry after a lost answer: this phone already made the seat. Cheap,
+    // so it skips the claim limits; a token of its own keeps it bounded.
     const retried = await findGuest(ctx, args)
     if (retried) {
+      await assertRateLimit(ctx, `joinRetry:${args.sessionToken}`, 30, 60_000)
       const seat = await ctx.db.get(retried.session.participantId)
       if (
         seat &&
@@ -739,7 +742,7 @@ export const restoreSelf = mutation({
     const others = await liveSessionsForBill(ctx, args.billId, now)
     const heldByOthers = new Set(others.flatMap((s) => sessionSeatIds(s)))
     const onBill = new Set<string>(participants.map((p) => p._id))
-    const freed = await coversFreedByHost(bill, args.sessionToken, now)
+    const freed = (await freedFromToken(bill, args.sessionToken, now)).seats
     const coveredParticipantIds = released.coveredParticipantIds.filter(
       (id) =>
         onBill.has(id) &&

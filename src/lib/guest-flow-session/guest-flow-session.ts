@@ -47,6 +47,12 @@ export interface SeatStore {
   read: (billId: string) => StoredGuestSession | null
   write: (session: StoredGuestSession) => void
   clear: (billId: string) => void
+  /**
+   * Counts the picks and adds started on this bill, at tap time, so a late
+   * „Върни“ can tell that the Guest chose another seat meanwhile.
+   */
+  choices: (billId: string) => number
+  startChoice: (billId: string) => void
 }
 
 /** The server calls the Guest journey makes (Convex in the app). */
@@ -363,21 +369,6 @@ export function createGuestFlowSession(deps: {
   const pending = deps.pending ?? memoryPendingAddStore()
 
   /**
-   * A seat this phone just took becomes the one it remembers. A different
-   * seat saved meanwhile („Върни“ answering while the pick was on its way)
-   * is let go, so it does not stay on the bill held by nobody's screen.
-   */
-  function takeSeat(seat: StoredGuestSession) {
-    const before = store.read(billId)
-    if (before && before.sessionToken !== seat.sessionToken) {
-      server
-        .release({ billId, sessionToken: before.sessionToken })
-        .catch(() => {})
-    }
-    store.write(seat)
-  }
-
-  /**
    * „Върни“ after „Не съм …“: the server brings back the same seat for the
    * same session token (rights and the Covered seats nobody took meanwhile),
    * within a short window. Too late, or the name taken: back to the picker.
@@ -387,6 +378,7 @@ export function createGuestFlowSession(deps: {
   ): Promise<FlowOutcome | null> {
     // The Guest picked or added a seat meanwhile: that choice stands.
     if (store.read(billId) !== null) return null
+    const choicesAtTap = store.choices(billId)
     try {
       const restored = await server.restoreSelf({
         billId,
@@ -394,9 +386,10 @@ export function createGuestFlowSession(deps: {
         sessionToken: session.sessionToken,
         deviceId: deps.deviceId(),
       })
-      if (store.read(billId) !== null) {
-        // A seat was picked while „Върни“ was on its way: that choice stands,
-        // and the seat that came back goes again.
+      if (store.choices(billId) !== choicesAtTap) {
+        // A pick or add started after „Върни“ was tapped, whichever answers
+        // first: that choice stands, and the seat that came back goes again.
+        // Nothing saved, nowhere to go.
         server
           .release({ billId, sessionToken: session.sessionToken })
           .catch(() => {})
@@ -536,6 +529,7 @@ export function createGuestFlowSession(deps: {
       shareToken: string,
       participantId: string,
     ): Promise<FlowOutcome> {
+      store.startChoice(billId)
       const stored = store.read(billId)
       const ownSeatAgain =
         stored !== null &&
@@ -557,13 +551,14 @@ export function createGuestFlowSession(deps: {
         return { to: 'picker', message: getConvexErrorMessage(error) }
       }
       if (!ownSeatAgain) {
-        takeSeat({ billId, participantId, sessionToken, shareToken })
+        store.write({ billId, participantId, sessionToken, shareToken })
       }
       return { to: 'claim' }
     },
 
     /** The Guest is not on the list: add their seat by name and go claim. */
     async addSelf(shareToken: string, name: string): Promise<AddSelfOutcome> {
+      store.startChoice(billId)
       const nameKey = participantNameKey(name)
       const pendingAdd = pending.read(billId)
       const sessionToken =
@@ -589,7 +584,7 @@ export function createGuestFlowSession(deps: {
         return { to: 'picker', message: getConvexErrorMessage(error) }
       }
       pending.clear(billId)
-      takeSeat({ billId, participantId, sessionToken, shareToken })
+      store.write({ billId, participantId, sessionToken, shareToken })
       return { to: 'claim' }
     },
 
@@ -615,15 +610,28 @@ export function createGuestFlowSession(deps: {
     leaveClaimPage(
       reason: 'missing-link' | 'missing-session' | 'seat-removed',
       shareToken: string,
-      /**
-       * The seat was merged away; `heldHere` when the server already moved
-       * this phone's session onto the kept seat (no other phone had it).
-       */
-      merged?: MergedSeat & { heldHere: boolean },
+      seen: {
+        /** The seat the page saw leave the bill. */
+        removedSeatId?: string
+        /**
+         * The seat was merged away; `heldHere` when the server already moved
+         * this phone's session onto the kept seat (no other phone had it).
+         */
+        merged?: MergedSeat & { heldHere: boolean }
+      } = {},
     ): FlowOutcome {
+      const { merged } = seen
       if (reason === 'missing-link') return { to: 'join', shareToken: '' }
       if (reason === 'seat-removed') {
         const stored = store.read(billId)
+        if (
+          stored &&
+          seen.removedSeatId !== undefined &&
+          stored.participantId !== seen.removedSeatId
+        ) {
+          // The phone took another seat meanwhile: stay, on that one.
+          return { to: 'claim' }
+        }
         if (merged?.heldHere && !merged.intoHost && stored) {
           store.write({
             ...stored,
