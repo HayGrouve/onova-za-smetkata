@@ -354,7 +354,12 @@ describe('summary', () => {
             (sum, seat) => sum + seat.shareCents,
             0,
           )
-          expect(shares + summary.unassignedCents).toBe(summary.totalCents)
+          expect(shares + summary.unassignedWithTipCents).toBe(
+            summary.totalCents,
+          )
+          expect(summary.unassignedWithTipCents).toBeGreaterThanOrEqual(
+            summary.unassignedCents,
+          )
 
           const evened = summarizeQuickBill(splitQuickBillLeftovers(bill))
           expect(evened.unassignedCents).toBe(0)

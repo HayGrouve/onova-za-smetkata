@@ -10,6 +10,9 @@ import {
   lineTotalCents,
 } from './bill-calculations'
 
+/** How the tip is shared, in one phrase for texts and hints. */
+export const TIP_SHARE_RULE_TEXT = 'според консумацията'
+
 const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   unpaid: 'неплатено',
   partial: 'частично',
@@ -22,11 +25,9 @@ export function paymentStatusLabel(status: PaymentStatus): string {
 
 export function formatBreakdownLineLabel(
   line: ParticipantBreakdownLine,
-  participantCount: number,
 ): string {
-  if (line.kind === 'tip') {
-    return participantCount > 1 ? `Бакшиш (1/${participantCount})` : 'Бакшиш'
-  }
+  // A seat's tip follows its food, so it needs no „1/N“.
+  if (line.kind === 'tip') return 'Бакшиш'
   return line.label
 }
 
@@ -123,8 +124,6 @@ export function buildParticipantShareLines(
 ): ParticipantShareLineView[] {
   const { breakdownInput, participantId, participantLabels } = input
   const breakdown = calculateParticipantBreakdown(breakdownInput, participantId)
-  const participantCount = breakdownInput.participants.length
-
   return breakdown.lines.map((line, index) => {
     const key =
       line.kind === 'item' ? `item-${line.itemId}-${index}` : `tip-${index}`
@@ -132,7 +131,7 @@ export function buildParticipantShareLines(
     return {
       key,
       kind: line.kind,
-      label: formatBreakdownLineLabel(line, participantCount),
+      label: formatBreakdownLineLabel(line),
       unitsText:
         line.kind === 'item' ? formatBreakdownLineUnitsText(line) : undefined,
       sharedText:
@@ -234,10 +233,7 @@ export function formatBillItemsSectionText(
 
   const tipCents = breakdown.tipCents ?? 0
   if (tipCents > 0) {
-    const participantCount = breakdown.participants.length
-    const shareLabel =
-      participantCount > 1 ? `поравно между ${participantCount}` : 'цялата сума'
-    lines.push(`• Бакшиш: ${formatAmount(tipCents)} (${shareLabel})`)
+    lines.push(`• Бакшиш: ${formatAmount(tipCents)} (${TIP_SHARE_RULE_TEXT})`)
   }
 
   return lines

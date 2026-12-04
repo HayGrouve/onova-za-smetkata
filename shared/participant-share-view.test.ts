@@ -184,8 +184,9 @@ describe('buildParticipantShareView', () => {
     })
     expect(view.lines[2]).toMatchObject({
       kind: 'tip',
-      label: 'Бакшиш (1/2)',
-      amountCents: 300,
+      label: 'Бакшиш',
+      // 3000 of 3600 € food: five sixths of the 6,00 € tip.
+      amountCents: 500,
     })
   })
 

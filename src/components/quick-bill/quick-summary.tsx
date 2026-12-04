@@ -33,6 +33,7 @@ import {
   summarizeQuickBill,
 } from '../../../shared/quick-bill.ts'
 import type { QuickBill } from '../../../shared/quick-bill.ts'
+import { TIP_SHARE_RULE_TEXT } from '../../../shared/participant-share-view.ts'
 import { TIP_PRESETS } from '../../../shared/tip-calculations.ts'
 
 /**
@@ -163,7 +164,7 @@ export function QuickSummary({
         <div className="space-y-3">
           <div>
             <p id="quick-tip" className="mb-1.5 text-[12px] font-semibold">
-              Бакшиш, разделен поравно
+              Бакшиш, {TIP_SHARE_RULE_TEXT}
             </p>
             <div
               className="grid grid-cols-4 gap-1.5"

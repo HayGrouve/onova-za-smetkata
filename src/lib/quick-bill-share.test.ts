@@ -8,6 +8,7 @@ import {
   takeQuickBillUnit,
 } from '../../shared/quick-bill.ts'
 import type { QuickBill } from '../../shared/quick-bill.ts'
+import { TIP_SHARE_RULE_TEXT } from '../../shared/participant-share-view.ts'
 import { formatQuickBillShareText } from './quick-bill-share.ts'
 
 const NOW = Date.UTC(2026, 9, 5, 19, 30)
@@ -63,6 +64,36 @@ describe('the quick bill message', () => {
     expect(formatQuickBillShareText(bill, summarizeQuickBill(bill))).toContain(
       formatEur(150),
     )
+  })
+
+  it('says nothing about rounding while rounding is off', () => {
+    const bill = tableOfThree()
+    const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
+    expect(text).not.toMatch(/закръгл/i)
+  })
+
+  it('keeps what nobody took out of the rounded line', () => {
+    const bill = { ...tableOfThree(), roundForCash: true }
+    const summary = summarizeQuickBill(bill)
+    const lines = formatQuickBillShareText(bill, summary).split('\n')
+    const unassigned = lines.find((line) => line.endsWith(formatEur(150)))
+    expect(unassigned).toBeDefined()
+    // The rounded line adds up what people hand over (4,00 + 9,00) and only that.
+    const rounded = lines.find((line) => line.endsWith(formatEur(1300)))
+    expect(rounded).toBeDefined()
+    expect(rounded).not.toBe(unassigned)
+    expect(lines.filter((line) => line.includes(formatEur(150)))).toEqual([
+      unassigned,
+    ])
+  })
+
+  it('says the tip follows what each person had', () => {
+    const bill = { ...tableOfThree(), tipPercent: 10 as const }
+    const summary = summarizeQuickBill(bill)
+    const text = formatQuickBillShareText(bill, summary)
+    expect(text).toContain(TIP_SHARE_RULE_TEXT)
+    // 1,50 € bread nobody took carries its 0,15 € tip with it.
+    expect(text).toContain(formatEur(165))
   })
 
   it('shows the rounded amounts when rounding for cash', () => {

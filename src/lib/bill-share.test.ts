@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatEur } from './format-currency'
 import { formatBillShareText } from './bill-share'
+import { TIP_SHARE_RULE_TEXT } from '../../shared/participant-share-view'
 
 describe('formatBillShareText', () => {
   const breakdown = {
@@ -69,7 +70,7 @@ describe('formatBillShareText', () => {
     expect(text).toContain('Салата')
     expect(text).toContain(`Иван (${formatEur(600)})`)
     expect(text).toContain(`Мария (${formatEur(600)})`)
-    expect(text).toContain(`Бакшиш: ${formatEur(600)} (поравно между 2)`)
+    expect(text).toContain(`Бакшиш: ${formatEur(600)} (${TIP_SHARE_RULE_TEXT})`)
     expect(text).toContain('▸ Иван')
     expect(text).toContain('▸ Мария')
     expect(text).toContain(`Салата · споделено с Мария: ${formatEur(600)}`)

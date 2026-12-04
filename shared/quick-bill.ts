@@ -450,7 +450,10 @@ export interface QuickBillSummary {
   /** Sum of the amounts people hand over (differs from total when rounded). */
   amountsTotalCents: number
   unassignedUnits: number
+  /** Food nobody took, as printed on the lines. */
   unassignedCents: number
+  /** What nobody pays yet: that food plus the tip it carries. */
+  unassignedWithTipCents: number
   receiptMismatch: { linesCents: number; receiptCents: number } | null
 }
 
@@ -480,6 +483,7 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
 
   const { freeUnits, freeCents } = quickBillReceipt(bill)
   const receiptCents = bill.receiptTotalCents
+  const sharesCents = seats.reduce((sum, s) => sum + s.shareCents, 0)
   return {
     seats,
     linesCents,
@@ -488,6 +492,8 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
     amountsTotalCents: seats.reduce((sum, s) => sum + s.amountCents, 0),
     unassignedUnits: freeUnits,
     unassignedCents: freeCents,
+    unassignedWithTipCents:
+      freeUnits > 0 ? linesCents + tipCents - sharesCents : 0,
     receiptMismatch:
       receiptCents !== null && Math.abs(linesCents - receiptCents) > 1
         ? { linesCents, receiptCents }

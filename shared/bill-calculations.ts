@@ -4,10 +4,7 @@ import {
   hasItemsWithPositiveLineTotal,
   isRestaurantReady,
 } from './bill-readiness'
-import {
-  splitLineTotal,
-  splitUnitShareAmongAssignees,
-} from './unit-share-allocation'
+import { splitUnitShareAmongAssignees } from './unit-share-allocation'
 
 export type PaymentStatus = 'unpaid' | 'partial' | 'paid'
 
@@ -100,27 +97,76 @@ function applyAlwaysPaidHostCollection(
   }
 }
 
-function addUnitShareToOwed(
-  owedByParticipant: Record<string, number>,
+function unitTipKey(itemId: string, unitIndex: number): string {
+  return `${itemId}:${unitIndex}`
+}
+
+/**
+ * Tip share: every Unit carries part of the tip in proportion to its price,
+ * so a seat's tip is its food ÷ bill food × tip and a seat with no food owes
+ * none. Cumulative rounding over the bill's Units (in item id order, the same
+ * on every phone) makes the Units' tips add up to the tip exactly; a Unit's
+ * tip is then split among its seats like its price. A seat's tip depends only
+ * on the bill and its own Units, so it never moves when others join or claim.
+ */
+function allocateTipToUnits(
+  items: ItemInput[],
+  tipCents: number,
+): Map<string, number> {
+  const byUnit = new Map<string, number>()
+  const foodCents = items.reduce((sum, item) => sum + lineTotalCents(item), 0)
+  if (tipCents <= 0 || foodCents <= 0) return byUnit
+
+  const food = BigInt(foodCents)
+  const tip = BigInt(tipCents)
+  // Round half up: floor((2·running·tip + food) / (2·food)).
+  const roundedShare = (running: bigint) =>
+    Number((2n * running * tip + food) / (2n * food))
+
+  const ordered = [...items].sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  )
+  let running = 0n
+  let allocated = 0
+  for (const item of ordered) {
+    for (let unitIndex = 0; unitIndex < item.quantity; unitIndex++) {
+      running += BigInt(item.unitPriceCents)
+      const upToHere = roundedShare(running)
+      byUnit.set(unitTipKey(item.id, unitIndex), upToHere - allocated)
+      allocated = upToHere
+    }
+  }
+  return byUnit
+}
+
+/** Each seat's part of one Unit: its price and the tip it carries. */
+function unitPortions(
   item: ItemInput,
   unitIndex: number,
   itemAssignments: AssignmentInput[],
   participants: ParticipantInput[],
-): void {
-  const onUnit = itemAssignments.filter(
-    (assignment) => assignment.unitIndex === unitIndex,
-  )
-  if (onUnit.length === 0) return
+  tipByUnit: Map<string, number>,
+): Array<{ id: string; foodCents: number; tipCents: number }> {
+  const assigneeIds = itemAssignments
+    .filter((assignment) => assignment.unitIndex === unitIndex)
+    .map((assignment) => assignment.participantId)
+  if (assigneeIds.length === 0) return []
 
-  const assigneeIds = onUnit.map((assignment) => assignment.participantId)
-  for (const portion of splitUnitShareAmongAssignees(
+  const food = splitUnitShareAmongAssignees(
     item.unitPriceCents,
     assigneeIds,
     participants,
-  )) {
-    owedByParticipant[portion.id] =
-      (owedByParticipant[portion.id] ?? 0) + portion.cents
-  }
+  )
+  const tip = splitUnitShareAmongAssignees(
+    tipByUnit.get(unitTipKey(item.id, unitIndex)) ?? 0,
+    assigneeIds,
+    participants,
+  )
+  return food.map((portion, index) => ({
+    id: portion.id,
+    foodCents: portion.cents,
+    tipCents: tip[index]?.cents ?? 0,
+  }))
 }
 
 export function calculateBillTotals(input: BillCalculationInput): BillTotals {
@@ -129,36 +175,30 @@ export function calculateBillTotals(input: BillCalculationInput): BillTotals {
     owedByParticipant[p.id] = 0
   }
 
-  let billTotalCents = 0
+  const tipCents = input.tipCents ?? 0
+  const tipByUnit = allocateTipToUnits(input.items, tipCents)
+  let billTotalCents = Math.max(0, tipCents)
 
   for (const item of input.items) {
-    const total = lineTotalCents(item)
-    billTotalCents += total
+    billTotalCents += lineTotalCents(item)
 
     const itemAssignments = input.assignments.filter(
       (a) => a.itemId === item.id,
     )
 
     for (let unitIndex = 0; unitIndex < item.quantity; unitIndex++) {
-      addUnitShareToOwed(
-        owedByParticipant,
+      for (const portion of unitPortions(
         item,
         unitIndex,
         itemAssignments,
         input.participants,
-      )
-    }
-  }
-
-  const tipCents = input.tipCents ?? 0
-  if (tipCents > 0) {
-    billTotalCents += tipCents
-    const sortedParticipantIds = [...input.participants]
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((p) => p.id)
-    for (const portion of splitLineTotal(tipCents, sortedParticipantIds)) {
-      owedByParticipant[portion.id] =
-        (owedByParticipant[portion.id] ?? 0) + portion.cents
+        tipByUnit,
+      )) {
+        owedByParticipant[portion.id] =
+          (owedByParticipant[portion.id] ?? 0) +
+          portion.foodCents +
+          portion.tipCents
+      }
     }
   }
 
@@ -230,6 +270,8 @@ export function calculateParticipantBreakdown(
 ): ParticipantBreakdown {
   const lines: ParticipantBreakdownLine[] = []
   let itemsSubtotalCents = 0
+  let tipCents = 0
+  const tipByUnit = allocateTipToUnits(input.items, input.tipCents ?? 0)
 
   for (const item of input.items) {
     const itemAssignments = input.assignments.filter(
@@ -244,18 +286,17 @@ export function calculateParticipantBreakdown(
     const sharedParticipantIdSet = new Set<string>()
 
     for (const unitIndex of myUnitIndexes) {
-      const onUnit = itemAssignments.filter(
-        (assignment) => assignment.unitIndex === unitIndex,
-      )
-      const assigneeIds = onUnit.map((assignment) => assignment.participantId)
-      const portions = splitUnitShareAmongAssignees(
-        item.unitPriceCents,
-        assigneeIds,
+      const portions = unitPortions(
+        item,
+        unitIndex,
+        itemAssignments,
         input.participants,
+        tipByUnit,
       )
       const portion = portions.find((p) => p.id === participantId)
       if (!portion) continue
-      amountCents += portion.cents
+      amountCents += portion.foodCents
+      tipCents += portion.tipCents
 
       if (portions.length > 1) {
         for (const { id } of portions) {
@@ -286,19 +327,8 @@ export function calculateParticipantBreakdown(
     })
   }
 
-  let tipCents = 0
-  const tipTotal = input.tipCents ?? 0
-  if (tipTotal > 0) {
-    const sortedParticipantIds = [...input.participants]
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((p) => p.id)
-    const tipPortion = splitLineTotal(tipTotal, sortedParticipantIds).find(
-      (p) => p.id === participantId,
-    )
-    if (tipPortion) {
-      tipCents = tipPortion.cents
-      lines.push({ kind: 'tip', amountCents: tipCents })
-    }
+  if (tipCents > 0) {
+    lines.push({ kind: 'tip', amountCents: tipCents })
   }
 
   const owedCents = itemsSubtotalCents + tipCents
