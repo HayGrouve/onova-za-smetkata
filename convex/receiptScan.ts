@@ -23,15 +23,21 @@ import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
-import { receiptScanProblem } from '../shared/receipt-image'
+import {
+  RECEIPT_IMAGE_MESSAGES,
+  receiptScanProblem,
+} from '../shared/receipt-image'
 import {
   checkFirstCopy,
   lineChangedSinceImport,
   readHeldBy,
 } from '../shared/receipt-scan-status'
 
-/** A scan still pending/processing after this long is treated as dead. */
-const SCAN_IN_FLIGHT_MS = 3 * 60 * 1000
+/**
+ * A scan still pending/processing after this long is dead: `expireScan`
+ * marks it failed then, so it never holds the bill's other reads for good.
+ */
+export const SCAN_IN_FLIGHT_MS = 3 * 60 * 1000
 
 const editedItemValidator = v.object({
   name: v.string(),
@@ -125,6 +131,11 @@ export const startScan = mutation({
     await ctx.scheduler.runAfter(0, internal.receiptScanAction.runScan, {
       scanId,
     })
+    await ctx.scheduler.runAfter(
+      SCAN_IN_FLIGHT_MS,
+      internal.receiptScan.expireScan,
+      { scanId },
+    )
 
     await recordOcrStart(ctx, bill.ownerId, now)
 
@@ -423,12 +434,39 @@ export const getScanInternal = internalQuery({
   },
 })
 
+/**
+ * Still going: the read has not landed or been given up on. The Host may
+ * dismiss the scan (or remove the receipt) mid-flight, and a read past
+ * `SCAN_IN_FLIGHT_MS` is failed for good: a late result changes nothing.
+ */
+async function unfinishedScan(ctx: MutationCtx, scanId: Id<'receiptScans'>) {
+  const scan = await ctx.db.get(scanId)
+  return scan?.status === 'pending' || scan?.status === 'processing'
+    ? scan
+    : null
+}
+
 export const markProcessing = internalMutation({
   args: { scanId: v.id('receiptScans') },
   handler: async (ctx, args) => {
-    // The Host may dismiss the scan (or remove the receipt) mid-flight.
-    if (!(await ctx.db.get(args.scanId))) return
+    if (!(await unfinishedScan(ctx, args.scanId))) return
     await ctx.db.patch(args.scanId, { status: 'processing' })
+  },
+})
+
+/**
+ * A read whose action died (or hangs) fails after `SCAN_IN_FLIGHT_MS`,
+ * with the usual failure copy: every phone then offers the failed state's
+ * ways forward, and the photos it held may be read.
+ */
+export const expireScan = internalMutation({
+  args: { scanId: v.id('receiptScans') },
+  handler: async (ctx, args) => {
+    if (!(await unfinishedScan(ctx, args.scanId))) return
+    await ctx.db.patch(args.scanId, {
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+    })
   },
 })
 
@@ -443,7 +481,7 @@ export const markDone = internalMutation({
   },
   handler: async (ctx, args) => {
     const { scanId, ...rest } = args
-    if (!(await ctx.db.get(scanId))) return
+    if (!(await unfinishedScan(ctx, scanId))) return
     await ctx.db.patch(scanId, { status: 'done', ...rest })
   },
 })
@@ -454,7 +492,7 @@ export const markFailed = internalMutation({
     errorMessage: v.string(),
   },
   handler: async (ctx, args) => {
-    if (!(await ctx.db.get(args.scanId))) return
+    if (!(await unfinishedScan(ctx, args.scanId))) return
     await ctx.db.patch(args.scanId, {
       status: 'failed',
       errorMessage: args.errorMessage,

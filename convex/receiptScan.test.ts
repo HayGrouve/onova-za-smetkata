@@ -1,6 +1,6 @@
 // @vitest-environment edge-runtime
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from './_generated/api'
+import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import {
   HOST_IDENTITY,
@@ -17,6 +17,7 @@ import {
   RECEIPT_SCAN_MIN_BYTES,
 } from '../shared/receipt-image'
 import type { TestConvex } from './test.setup'
+import { SCAN_IN_FLIGHT_MS } from './receiptScan'
 
 beforeEach(() => {
   // The scheduled OCR action must never reach Gemini from a test: without a
@@ -29,6 +30,15 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.useRealTimers()
 })
+
+/**
+ * The OCR actions due now run to the end, as they do in seconds for real;
+ * each read's stale timeout (`SCAN_IN_FLIGHT_MS` later) stays scheduled.
+ */
+async function finishReads(t: TestConvex) {
+  vi.advanceTimersByTime(0)
+  await t.finishInProgressScheduledFunctions()
+}
 
 /** A stored photo big enough to be worth reading. */
 function receiptPhoto() {
@@ -132,7 +142,7 @@ describe('receipt scans', () => {
         try {
           await host.mutation(api.receiptScan.startScan, { billId, receiptId })
           started++
-          await t.finishAllScheduledFunctions(vi.runAllTimers)
+          await finishReads(t)
         } catch {
           refused++
         }
@@ -157,6 +167,79 @@ describe('receipt scans', () => {
     await expect(scan()).rejects.toThrow('Бележката вече се разпознава.')
   })
 
+  describe('a read whose action died', () => {
+    /** Photo 1's read started, then its action never ran (or hangs). */
+    async function stuckRead() {
+      const t = setupConvex()
+      const bill = await seedBill(t)
+      const first = await addReceipt(t, bill)
+      const second = await addReceipt(t, bill)
+      const scanId = await bill.host.mutation(api.receiptScan.startScan, {
+        billId: bill.billId,
+        receiptId: first.receiptId,
+      })
+      const jobs = await t.run((ctx) =>
+        ctx.db.system.query('_scheduled_functions').collect(),
+      )
+      const runScan = jobs.find((job) => job.name.includes('runScan'))
+      await t.run((ctx) => ctx.scheduler.cancel(runScan!._id))
+      await t.run((ctx) => ctx.db.patch(scanId, { status: 'processing' }))
+      const read = (receiptId: Id<'billReceipts'>) =>
+        bill.host.mutation(api.receiptScan.startScan, {
+          billId: bill.billId,
+          receiptId,
+        })
+      const pastTheWindow = async () => {
+        vi.advanceTimersByTime(SCAN_IN_FLIGHT_MS)
+        await t.finishInProgressScheduledFunctions()
+      }
+      return { t, scanId, second, read, pastTheWindow }
+    }
+
+    it('fails after the window with the usual copy, and the hold lifts', async () => {
+      const { t, scanId, second, read, pastTheWindow } = await stuckRead()
+      await expect(read(second.receiptId)).rejects.toThrow(
+        'Бележката вече се разпознава.',
+      )
+      await pastTheWindow()
+      expect(await t.run((ctx) => ctx.db.get(scanId))).toMatchObject({
+        status: 'failed',
+        errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+      })
+      await expect(read(second.receiptId)).resolves.toBeDefined()
+    })
+
+    it('leaves a read that finished in time alone', async () => {
+      const { t, scanId, pastTheWindow } = await stuckRead()
+      await t.run((ctx) => ctx.db.patch(scanId, { status: 'done' }))
+      await pastTheWindow()
+      expect(await t.run((ctx) => ctx.db.get(scanId))).toMatchObject({
+        status: 'done',
+      })
+    })
+
+    it('stays failed when its result lands after the window', async () => {
+      const { t, scanId, pastTheWindow } = await stuckRead()
+      await pastTheWindow()
+      await t.mutation(internal.receiptScan.markDone, {
+        scanId,
+        extractedItems: [
+          {
+            name: 'Шопска',
+            unitPriceCents: 700,
+            quantity: 1,
+            confidence: 'high',
+          },
+        ],
+        itemsTotalCents: 700,
+        totalsMismatch: false,
+      })
+      expect(await t.run((ctx) => ctx.db.get(scanId))).toMatchObject({
+        status: 'failed',
+      })
+    })
+  })
+
   describe('a read still unfinished past the stale window', () => {
     async function slowRead() {
       const t = setupConvex()
@@ -172,7 +255,7 @@ describe('receipt scans', () => {
           createdAt: Date.now(),
         }),
       )
-      vi.advanceTimersByTime(4 * 60 * 1000)
+      vi.advanceTimersByTime(SCAN_IN_FLIGHT_MS + 60_000)
       const read = (receiptId: Id<'billReceipts'>) =>
         bill.host.mutation(api.receiptScan.startScan, {
           billId: bill.billId,
@@ -266,7 +349,7 @@ describe('a photo with no lines on it', () => {
       billId: bill.billId,
       receiptId,
     })
-    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    await finishReads(t)
 
     expect(
       await bill.host.query(api.receiptScan.getLatestScan, {
@@ -302,7 +385,7 @@ describe('a photo too small to read', () => {
         receiptId,
       })
     }
-    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    await finishReads(t)
 
     expect(
       await bill.host.query(api.receiptScan.getLatestScan, {
@@ -959,7 +1042,7 @@ describe('reading a receipt photo', () => {
       storageId,
     })
     await host.mutation(api.receiptScan.startScan, { billId, receiptId })
-    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    await finishReads(t)
     return await host.query(api.receiptScan.getLatestScan, { billId })
   }
 
