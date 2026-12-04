@@ -27,6 +27,8 @@ export interface ParticipantBreakdownContentProps {
   showPayActions?: boolean
   /** Hide status badge (e.g. when shown in a parent header). */
   showStatusBadge?: boolean
+  /** Say „Няма разпределени артикули.“ for a seat with nothing (default). */
+  emptyNote?: boolean
   /** Claim footer: skip duplicate totals grid; use `summaryFooter` instead. */
   summaryVariant?: 'default' | 'claim-footer'
   /** When `claim-footer` and `null`, render lines only (no separator/totals). */
@@ -47,6 +49,7 @@ export function ParticipantBreakdownContent({
   paymentActionsReadOnly = false,
   showPayActions = true,
   showStatusBadge = true,
+  emptyNote = true,
   summaryVariant = 'default',
   summaryFooter,
   participantLabels,
@@ -68,9 +71,11 @@ export function ParticipantBreakdownContent({
       ) : null}
 
       {shareView.isEmpty ? (
-        <p className="text-sm text-muted-foreground">
-          Няма разпределени артикули.
-        </p>
+        emptyNote ? (
+          <p className="text-sm text-muted-foreground">
+            Няма разпределени артикули.
+          </p>
+        ) : null
       ) : (
         shareView.lines.map((line) => (
           <div

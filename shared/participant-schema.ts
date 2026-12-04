@@ -95,3 +95,15 @@ export function validateParticipantRename(
   }
   return { ok: true, name: parsed.data }
 }
+
+/**
+ * A name a Guest typed, saved with a capital at the start of each word (after
+ * a space or a hyphen); the rest stays as typed: „дани к“ → „Дани К“.
+ */
+export function capitalizeNameWords(name: string): string {
+  return name.replace(
+    /(^|[\s-])(\p{Ll})/gu,
+    (_match, before: string, letter: string) =>
+      before + letter.toLocaleUpperCase('bg'),
+  )
+}

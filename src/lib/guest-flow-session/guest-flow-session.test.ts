@@ -202,9 +202,11 @@ describe('opening the join link again', () => {
     })
     const { server, claims } = fakeServer()
 
-    expect(await flowWith(store, server).resume(LINK, anniMerge)).toEqual({
+    expect(
+      await flowWith(store, server).resume(LINK, { merged: anniMerge }),
+    ).toEqual({
       to: 'claim',
-      message: 'Домакинът те обедини с „Анна“.',
+      message: 'Домакинът те записа като „Анна“.',
       notice: true,
     })
     expect(claims).toEqual([
@@ -221,16 +223,94 @@ describe('opening the join link again', () => {
     })
   })
 
+  it('a seat merged into the Host’s: no claim, the phone picks again', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const { server, claims } = fakeServer()
+
+    expect(
+      await flowWith(store, server).resume(LINK, {
+        merged: { ...anniMerge, intoId: 'host', intoHost: true },
+      }),
+    ).toEqual({
+      to: 'picker',
+      message:
+        'Домакинът те записа при себе си. Избери името си или добави ново.',
+      notice: true,
+    })
+    expect(claims).toEqual([])
+    expect(store.current()).toBeNull()
+  })
+
+  it('a Covered seat the Host merged away is asked for as the seat it became', async () => {
+    const store = memoryStore({
+      ...aniOnThisPhone,
+      coveredParticipantIds: ['vanka', 'gone'],
+    })
+    const { server, claims } = fakeServer()
+    const bill = {
+      seatMerges: [{ fromId: 'vanka', fromName: 'Ванката', intoId: 'ivan' }],
+      participants: [{ _id: 'ani' }, { _id: 'ivan' }],
+      hostParticipantId: 'host',
+    }
+
+    expect(await flowWith(store, server).resume(LINK, { bill })).toEqual({
+      to: 'claim',
+    })
+    expect(claims).toEqual([
+      expect.objectContaining({
+        participantId: 'ani',
+        coveredParticipantIds: ['ivan'],
+      }),
+    ])
+    expect(store.current()?.coveredParticipantIds).toEqual(['ivan'])
+  })
+
+  it('Covered seats all gone from the bill: the own seat alone, asked for as such', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const { server, claims } = fakeServer()
+
+    await flowWith(store, server).resume(LINK, {
+      bill: { seatMerges: [], participants: [{ _id: 'ani' }] },
+    })
+    expect(claims).toEqual([
+      expect.objectContaining({
+        participantId: 'ani',
+        coveredParticipantIds: [],
+      }),
+    ])
+    expect(store.current()).toEqual({
+      billId: BILL,
+      participantId: 'ani',
+      sessionToken: 'ani-token',
+      shareToken: LINK,
+    })
+  })
+
+  it('a seat the Host freed for another phone says so and picks again', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const freed = refusal(GUEST_FLOW_MESSAGES.seatFreedByHost)
+    const { server } = fakeServer(freed, freed)
+
+    expect(await flowWith(store, server).resume(LINK)).toEqual({
+      to: 'picker',
+      message: GUEST_FLOW_MESSAGES.seatFreedByHost,
+      notice: true,
+    })
+    expect(store.current()).toBeNull()
+  })
+
   it('a merged seat whose kept seat is on another phone lets go, saying whom to ask', async () => {
     const store = memoryStore(aniOnThisPhone)
     const taken = refusal(GUEST_FLOW_MESSAGES.nameTaken)
     // Refused with the Covered seats, and again without them.
     const { server } = fakeServer(taken, taken)
 
-    expect(await flowWith(store, server).resume(LINK, anniMerge)).toEqual({
+    expect(
+      await flowWith(store, server).resume(LINK, { merged: anniMerge }),
+    ).toEqual({
       to: 'picker',
       message:
-        'Домакинът обедини „Ани“ с „Анна“, но „Анна“ е на друг телефон. Ако си ти, помоли домакина.',
+        'Домакинът записа „Ани“ като „Анна“, но „Анна“ е на друг телефон. Ако си ти, домакинът може да освободи мястото.',
       notice: true,
     })
     expect(store.current()).toBeNull()
@@ -536,6 +616,19 @@ describe('on the claim and pay pages', () => {
     })
   })
 
+  it('„Върни“ after picking another seat leaves that choice alone', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    fake.removeSeatOnRelease('Иван')
+
+    const putBack = await takenOff(store, fake.server)
+    await flowWith(store, fake.server).pickSeat(LINK, 'bobi')
+
+    expect(await putBack()).toBeNull()
+    expect(fake.restored).toEqual([])
+    expect(store.current()?.participantId).toBe('bobi')
+  })
+
   it('„Върни“ too late, or with the name taken meanwhile, says why and stays on the picker', async () => {
     const store = memoryStore(aniOnThisPhone)
     const fake = fakeServer(refusal(GUEST_FLOW_MESSAGES.seatNotRestorable))
@@ -689,7 +782,7 @@ describe('a seat the Host merged away', () => {
       }),
     ).toEqual({
       to: 'claim',
-      message: 'Домакинът те обедини с „Мария“.',
+      message: 'Домакинът те записа като „Мария“.',
       notice: true,
     })
     expect(store.current()).toEqual({
@@ -697,6 +790,26 @@ describe('a seat the Host merged away', () => {
       participantId: 'maria',
       coveredParticipantIds: ['bobi'],
     })
+  })
+
+  it('merged into the Host’s seat: leave, and pick again', () => {
+    const store = memoryStore(aniOnThisPhone)
+    const flow = flowWith(store, fakeServer().server)
+    expect(
+      flow.leaveClaimPage('seat-removed', LINK, {
+        ...intoMaria,
+        intoId: 'host',
+        intoHost: true,
+        heldHere: false,
+      }),
+    ).toEqual({
+      to: 'join',
+      shareToken: LINK,
+      message:
+        'Домакинът те записа при себе си. Избери името си или добави ново.',
+      notice: true,
+    })
+    expect(store.current()).toBeNull()
   })
 
   it('the kept seat on another phone: leave, saying whom to ask', () => {
@@ -711,7 +824,7 @@ describe('a seat the Host merged away', () => {
       to: 'join',
       shareToken: LINK,
       message:
-        'Домакинът обедини „Ани“ с „Мария“, но „Мария“ е на друг телефон. Ако си ти, помоли домакина.',
+        'Домакинът записа „Ани“ като „Мария“, но „Мария“ е на друг телефон. Ако си ти, домакинът може да освободи мястото.',
       notice: true,
     })
     expect(store.current()).toBeNull()

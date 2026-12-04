@@ -15,6 +15,9 @@ import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 
+/** „Махнахме те от масата.“ with „Върни“: the join page dismisses it on a pick. */
+export const SEAT_REMOVED_TOAST_ID = 'seat-removed-undo'
+
 /**
  * Guest flow session for the claim and pay pages: loads the bill for the stored
  * guest session, keeps it alive, and sends the guest back to join when it is lost.
@@ -41,6 +44,13 @@ export function useGuestBillSession(
           billId,
           shareToken,
           sessionToken: storedSession?.sessionToken,
+          // What became of these seats (Host merges); nothing else.
+          seatIds: storedSession
+            ? [
+                storedSession.participantId,
+                ...(storedSession.coveredParticipantIds ?? []),
+              ]
+            : undefined,
         }
       : 'skip',
   )
@@ -113,6 +123,7 @@ export function useGuestBillSession(
           ? {
               ...merged,
               intoName: labels[merged.intoId] ?? '',
+              intoHost: merged.intoId === data?.hostParticipantId,
               // The server moved this phone's session onto the kept seat.
               heldHere:
                 data?.mySeatIds.some((id) => id === merged.intoId) ?? false,
@@ -125,6 +136,23 @@ export function useGuestBillSession(
 
   const participantId =
     gate.status === 'ready' ? (gate.participantId as Id<'participants'>) : null
+
+  // The server moves Covered seats (a Host merge, a freed seat): the phone
+  // remembers what it really covers, so the next resume asks for those.
+  const serverCovers = useMemo(() => {
+    if (!data || !participantId || data.mySeatIds[0] !== participantId) {
+      return null
+    }
+    return data.mySeatIds.slice(1)
+  }, [data, participantId])
+  useEffect(() => {
+    if (!serverCovers || !storedSession) return
+    const stored = storedSession.coveredParticipantIds ?? []
+    const same =
+      stored.length === serverCovers.length &&
+      stored.every((id, index) => id === serverCovers[index])
+    if (!same) flow.rememberCoveredSeats(serverCovers)
+  }, [flow, serverCovers, storedSession])
 
   const mySeatIds = useMemo(
     () =>
@@ -141,10 +169,14 @@ export function useGuestBillSession(
         // „Не съм Иван“ took the phone's own seat off the bill: a mistap is
         // one tap from undone (the server keeps it for a short while).
         toast('Махнахме те от масата.', {
+          id: SEAT_REMOVED_TOAST_ID,
           duration: 8_000,
           action: {
             label: 'Върни',
-            onClick: () => void putBack().then(goBackToSeat),
+            onClick: () =>
+              void putBack().then((outcome) => {
+                if (outcome) goBackToSeat(outcome)
+              }),
           },
         })
       }),

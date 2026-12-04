@@ -127,7 +127,7 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   const other = await openJoinPage(browser, joinUrl)
   await typeOwnName(other.page, mimi)
   await expect(nameHint(other.page)).toHaveText(
-    `${mimi} вече влезе от друг телефон. Същото име, друг човек? Добави буква, напр. „${mimi}\u00a0К.“ Ако си ти, помоли домакина.`,
+    `${mimi} вече е тук от друг телефон. Друг човек си? Добави буква: „${mimi}\u00a0К.“ Ако си ти, домакинът може да освободи мястото.`,
   )
   const otherField = other.page.getByRole('textbox', { name: 'Твоето име' })
   // The name stays, with room for the letter; „Влез“ waits for it.
@@ -203,15 +203,15 @@ test('two phones typing on an empty join page: the first seat in, or adding swit
 
   // The Host switches adding off mid-name: the name stays, the reason shows.
   await setGuestsMayAdd(hostPage, false)
-  await expect(slow.page.getByRole('alert')).toHaveText(
-    'Домакинът спря добавянето. Помоли го да те добави.',
+  await expect(nameHint(slow.page)).toHaveText(
+    'Домакинът спря добавянето. Помоли домакина да те добави.',
     { timeout: 15_000 },
   )
   await expect(slowField).toHaveValue('Пе')
   await expect(slow.page.getByRole('button', { name: 'Влез' })).toBeDisabled()
 
   await setGuestsMayAdd(hostPage, true)
-  await expect(slow.page.getByRole('alert')).toHaveCount(0, {
+  await expect(nameHint(slow.page)).toHaveCount(0, {
     timeout: 15_000,
   })
   await slowField.fill(pepi)
@@ -244,7 +244,7 @@ test('„Ти ли си…?“ turns into „добави буква“ when ano
   await expectOnClaimPage(tapping.page)
 
   await expect(nameHint(typing.page)).toHaveText(
-    `${lili} току-що влезе от друг телефон. Същото име, друг човек? Добави буква, напр. „${lili}\u00a0К.“ Ако си ти, помоли домакина.`,
+    `${lili} току-що влезе от друг телефон. Друг човек си? Добави буква: „${lili}\u00a0К.“ Ако си ти, домакинът може да освободи мястото.`,
     { timeout: 15_000 },
   )
   await expect(
@@ -253,5 +253,63 @@ test('„Ти ли си…?“ turns into „добави буква“ when ano
 
   await typing.context.close()
   await tapping.context.close()
+  await hostContext.close()
+})
+
+test('a seat stuck on another phone: the Host frees it and the person takes it on a new phone', async ({
+  browser,
+}) => {
+  const stamp = Date.now()
+  const dani = `Дани ${stamp}`
+
+  const { context: hostContext, page: hostPage } =
+    await openHostContext(browser)
+  await newBillWithLines(hostPage, stamp)
+  await addBillParticipants(hostPage, [dani])
+  const joinUrl = await shareFromTable(hostPage)
+
+  const oldPhone = await openJoinPage(browser, joinUrl)
+  await oldPhone.page.getByRole('button', { name: dani, exact: true }).click()
+  await expectOnClaimPage(oldPhone.page)
+
+  // On a new phone the name is taken; the page says who can help.
+  const newPhone = await openJoinPage(browser, joinUrl)
+  await newPhone.page
+    .getByRole('button', { name: new RegExp(`^${dani},`) })
+    .click()
+  await expect(newPhone.page.getByRole('status')).toContainText(
+    'Ако си ти, домакинът може да освободи мястото.',
+  )
+
+  // The Host holds the seat and frees it.
+  const seat = hostSeat(hostPage, dani).first()
+  await expect(seat).toBeVisible({ timeout: 15_000 })
+  const box = await seat.boundingBox()
+  await hostPage.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  await hostPage.mouse.down()
+  await hostPage.waitForTimeout(900)
+  await hostPage.mouse.up()
+  await hostPage.getByRole('button', { name: 'Освободи мястото' }).click()
+  await hostPage
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Освободи' })
+    .click()
+  await expect(
+    hostPage.getByRole('button', { name: 'Освободи мястото' }),
+  ).toBeHidden({ timeout: 15_000 })
+
+  // The new phone takes it; the old one hears why it left.
+  await newPhone.page
+    .getByRole('button', { name: dani, exact: true })
+    .click({ timeout: 15_000 })
+  await expectOnClaimPage(newPhone.page)
+  await expect(
+    oldPhone.page.getByText('Домакинът освободи мястото ти за друг телефон.', {
+      exact: false,
+    }),
+  ).toBeVisible({ timeout: 60_000 })
+
+  await oldPhone.context.close()
+  await newPhone.context.close()
   await hostContext.close()
 })

@@ -623,6 +623,7 @@ function HostBillTable({
               ? participants.find((p) => p._id === detailId)?.name
               : undefined
           }
+          heldByPhone={activeIds.includes(detailId)}
         />
       ) : null}
     </>

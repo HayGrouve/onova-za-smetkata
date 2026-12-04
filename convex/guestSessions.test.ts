@@ -1207,6 +1207,65 @@ describe('„Върни“ after „Не съм …“', () => {
     )
   })
 
+  it('a second „Върни“ finds nothing to put back', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await restore(t, bill, ivan.sessionToken)
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.seatNotRestorable,
+    )
+  })
+
+  it('adding switched off since „Не съм“: the Host’s switch wins', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await bill.host.mutation(api.bills.setGuestsMayAdd, {
+      billId: bill.billId,
+      allowed: false,
+    })
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.restoreAddingOff,
+    )
+  })
+
+  it('counts as an add: „Не съм“ and „Върни“ cannot loop past the limit', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const release = () =>
+      t.mutation(api.guestSessions.release, {
+        billId: bill.billId,
+        sessionToken: ivan.sessionToken,
+      })
+    // The add used one try; each „Върни“ uses another.
+    for (let index = 1; index < GUEST_ADD_RATE_MAX; index++) {
+      await release()
+      await restore(t, bill, ivan.sessionToken)
+    }
+    await release()
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.selfAddRateLimit,
+    )
+  })
+
+  it('a table full of Self-added seats takes none back', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await t.run(async (ctx) => {
+      for (let index = 0; index < GUEST_ADDED_SEATS_MAX; index++) {
+        await ctx.db.insert('participants', {
+          billId: bill.billId,
+          name: `Гост ${index}`,
+          sortOrder: 100 + index,
+          addedByGuest: true,
+        })
+      }
+    })
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.selfAddFull,
+    )
+  })
+
   it('with adding off, „Не съм Иван“ only lets go of the seat', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { guests: [] })
@@ -1509,5 +1568,112 @@ describe('fixing a seat you added', () => {
       sessionToken: ivan.sessionToken,
     })
     expect(await seat(t, ivan.participantId)).not.toBeNull()
+  })
+})
+
+describe('a name a Guest types', () => {
+  it('is saved with a capital at the start of each word', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const dani = await addSelf(t, bill, 'дани к')
+    expect((await seat(t, dani.participantId))?.name).toBe('Дани К')
+    await t.mutation(api.guestSessions.renameSelf, {
+      billId: bill.billId,
+      sessionToken: dani.sessionToken,
+      name: 'данаил петров',
+    })
+    expect((await seat(t, dani.participantId))?.name).toBe('Данаил Петров')
+  })
+})
+
+describe('the Host frees a seat („Освободи мястото“)', () => {
+  function free(bill: SeededBill, participantId: Id<'participants'>) {
+    return bill.host.mutation(api.guestSessions.freeSeat, { participantId })
+  }
+
+  it('the phone leaves the seat and cannot take it back alone; another phone can', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const ani = bill.seats['Ани']
+    const oldPhone = await joinAsGuest(t, bill, ani, [bill.seats['Боби']])
+
+    expect(await free(bill, ani)).toEqual({ freed: true })
+
+    expect(await activeSeats(t, bill)).toEqual([])
+    await expect(
+      t.mutation(api.guestSessions.claim, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        participantId: ani,
+        sessionToken: oldPhone.sessionToken,
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.seatFreedByHost)
+    await joinAsGuest(t, bill, ani)
+    expect(await activeSeats(t, bill)).toEqual([{ participantId: ani }])
+  })
+
+  it('a Covered seat only leaves the covering phone, which keeps its own seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { Ани: ani, Боби: bobi } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [bobi])
+
+    await free(bill, bobi)
+
+    expect(await activeSeats(t, bill)).toEqual([{ participantId: ani }])
+    await t.mutation(api.guestSessions.heartbeat, {
+      billId: bill.billId,
+      participantId: ani,
+      sessionToken: phone.sessionToken,
+    })
+  })
+
+  it('a seat no phone holds: nothing to free', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    expect(await free(bill, bill.seats['Ани'])).toEqual({ freed: false })
+  })
+
+  it('only the Host, only on a draft; the Host never sees the freed tokens', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const ani = bill.seats['Ани']
+    await joinAsGuest(t, bill, ani)
+    await expect(
+      t
+        .withIdentity({ subject: 'user_stranger' })
+        .mutation(api.guestSessions.freeSeat, { participantId: ani }),
+    ).rejects.toThrow()
+    await free(bill, ani)
+    const { bill: hostBill } = await bill.host.query(api.bills.get, {
+      billId: bill.billId,
+    })
+    expect(hostBill).not.toHaveProperty('freedSessions')
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(free(bill, ani)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.billFinalNoEdit,
+    )
+  })
+})
+
+describe('what the Host’s browser gets', () => {
+  it('never the „Върни“ records', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    const stored = await t.run((ctx) => ctx.db.get(bill.billId))
+    expect(stored?.releasedSeats).toHaveLength(1)
+    const { bill: hostBill } = await bill.host.query(api.bills.get, {
+      billId: bill.billId,
+    })
+    expect(hostBill).not.toHaveProperty('releasedSeats')
+    const listed = await bill.host.query(api.bills.listWithSummary, {
+      paginationOpts: { numItems: 10, cursor: null },
+    })
+    expect(JSON.stringify(listed)).not.toContain('releasedSeats')
   })
 })

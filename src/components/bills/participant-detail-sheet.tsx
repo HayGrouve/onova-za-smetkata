@@ -28,6 +28,8 @@ export interface ParticipantDetailSheetProps {
   showPayActions?: boolean
   /** Host on a draft: rename, merge or remove this seat (its stored name). */
   manageName?: string
+  /** A Guest's phone holds this seat: the Host may free it. */
+  heldByPhone?: boolean
 }
 
 export function ParticipantDetailSheet({
@@ -44,6 +46,7 @@ export function ParticipantDetailSheet({
   paymentActionsReadOnly = false,
   showPayActions = true,
   manageName,
+  heldByPhone = false,
 }: ParticipantDetailSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -62,6 +65,7 @@ export function ParticipantDetailSheet({
             <SeatManageSection
               participantId={participantId}
               name={manageName}
+              heldByPhone={heldByPhone}
               onGone={() => onOpenChange(false)}
             />
           ) : null}
@@ -76,6 +80,8 @@ export function ParticipantDetailSheet({
             showPaymentActions={showPaymentActions}
             paymentActionsReadOnly={paymentActionsReadOnly}
             showPayActions={showPayActions}
+            // The seat tools above say enough for a seat with nothing yet.
+            emptyNote={manageName === undefined}
           />
         </div>
       </SheetContent>

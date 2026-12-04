@@ -153,7 +153,7 @@ describe('a seat on another phone', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Ани,/ }))
 
     expect(screen.getByRole('status').textContent).toContain(
-      'Мястото на Ани е заето от друг телефон. Ако си ти, помоли домакина.',
+      'Мястото на Ани е заето от друг телефон. Ако си ти, домакинът може да освободи мястото.',
     )
     expect(flow.join).not.toHaveBeenCalled()
   })
@@ -166,7 +166,7 @@ describe('a seat on another phone', () => {
     typeAndGo('Ани')
 
     expect(formMessage()?.textContent).toBe(
-      'Ани вече влезе от друг телефон. Същото име, друг човек? Добави буква, напр. „Ани\u00a0К.“ Ако си ти, помоли домакина.',
+      'Ани вече е тук от друг телефон. Друг човек си? Добави буква: „Ани\u00a0К.“ Ако си ти, домакинът може да освободи мястото.',
     )
     expect(screen.queryByText(/Мястото на Ани е заето/)).toBeNull()
     expect(nameField().value).toBe('Ани ')

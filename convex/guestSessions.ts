@@ -21,6 +21,7 @@ import {
   findGuest,
   liveSessionsForBill,
   requireGuest,
+  sessionsForBill,
   touchGuestPresence,
 } from './lib/guestSession'
 import {
@@ -28,6 +29,7 @@ import {
   onCoveredSeatsChanging,
   onSeatClaimed,
 } from './lib/payRequest'
+import { requireBillOwner } from './lib/auth'
 import { assertRateLimit } from './lib/rateLimit'
 import { assertShareToken, billIdFromLink } from './lib/guestAccess'
 import {
@@ -39,6 +41,7 @@ import {
 } from './lib/seats'
 import { touchBill } from './lib/touchBill'
 import {
+  capitalizeNameWords,
   findSeatNamed,
   participantNameKey,
   validateParticipantAdd,
@@ -122,9 +125,54 @@ async function assertClaimRateLimits(
 }
 
 /**
- * This phone now holds `participantId` (plus Covered seats): a session token
- * names one session, so whatever it held before ends first.
+ * New seats from phones: per phone, then per bill (fresh tokens dodge the
+ * first, never the second).
  */
+async function assertSelfAddRateLimits(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  sessionToken: string,
+  deviceId: string | undefined,
+) {
+  await assertRateLimit(
+    ctx,
+    `selfAdd:actor:${buildClaimActorKey(sessionToken, deviceId)}:bill:${billId}`,
+    GUEST_ADD_RATE_MAX,
+    GUEST_ADD_RATE_WINDOW_MS,
+    GUEST_FLOW_MESSAGES.selfAddRateLimit,
+  )
+  await assertRateLimit(
+    ctx,
+    `selfAdd:bill:${billId}`,
+    GUEST_ADD_BILL_RATE_MAX,
+    GUEST_ADD_BILL_RATE_WINDOW_MS,
+    GUEST_FLOW_MESSAGES.selfAddBillRateLimit,
+  )
+}
+
+/** How long a phone whose seat the Host freed may not take it back alone. */
+const FREED_SESSION_MS = 10 * 60_000
+const FREED_SESSIONS_KEPT = 20
+
+/** The Host freed this token's seat for another phone („Освободи мястото“). */
+async function assertNotFreedByHost(
+  bill: Doc<'bills'>,
+  sessionToken: string,
+  now: number,
+): Promise<void> {
+  const freed = bill.freedSessions ?? []
+  if (freed.length === 0) return
+  const tokenHash = await hashSessionToken(sessionToken)
+  if (
+    freed.some(
+      (entry) =>
+        entry.tokenHash === tokenHash && now - entry.freedAt < FREED_SESSION_MS,
+    )
+  ) {
+    throw new ConvexError(GUEST_FLOW_MESSAGES.seatFreedByHost)
+  }
+}
+
 /**
  * Another live phone holds or covers `seatId`. A lapsed session the sweep has
  * not ended yet may still name the seat; it must not act over the new holder.
@@ -142,6 +190,10 @@ async function seatHeldByAnotherPhone(
   )
 }
 
+/**
+ * This phone now holds `participantId` (plus Covered seats): a session token
+ * names one session, so whatever it held before ends first.
+ */
 async function openGuestSession(
   ctx: MutationCtx,
   args: {
@@ -254,6 +306,7 @@ export const claim = mutation({
     )
 
     const now = Date.now()
+    await assertNotFreedByHost(bill, args.sessionToken, now)
     await assertParticipantOnBill(ctx, args.billId, args.participantId)
     if (args.participantId === bill.hostParticipantId) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.hostSeatNotJoinable)
@@ -334,6 +387,7 @@ export const joinAsNew = mutation({
       throw new ConvexError(parsedDevice.message)
     }
     const now = Date.now()
+    await assertNotFreedByHost(bill, args.sessionToken, now)
 
     // A retry after a lost answer: this phone already made the seat.
     const retried = await findGuest(ctx, args)
@@ -421,26 +475,17 @@ export const joinAsNew = mutation({
     if (guestAdded >= GUEST_ADDED_SEATS_MAX) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
     }
-    // Last, so a refused name does not use up a try: per phone, then per
-    // bill (fresh tokens dodge the first, never the second).
-    await assertRateLimit(
+    // Last, so a refused name does not use up a try.
+    await assertSelfAddRateLimits(
       ctx,
-      `selfAdd:actor:${buildClaimActorKey(args.sessionToken, parsedDevice.deviceId)}:bill:${args.billId}`,
-      GUEST_ADD_RATE_MAX,
-      GUEST_ADD_RATE_WINDOW_MS,
-      GUEST_FLOW_MESSAGES.selfAddRateLimit,
-    )
-    await assertRateLimit(
-      ctx,
-      `selfAdd:bill:${args.billId}`,
-      GUEST_ADD_BILL_RATE_MAX,
-      GUEST_ADD_BILL_RATE_WINDOW_MS,
-      GUEST_FLOW_MESSAGES.selfAddBillRateLimit,
+      args.billId,
+      args.sessionToken,
+      parsedDevice.deviceId,
     )
 
     const participantId = await ctx.db.insert('participants', {
       billId: args.billId,
-      name: validated.name,
+      name: capitalizeNameWords(validated.name),
       sortOrder: nextSortOrder(participants),
       addedByGuest: true,
       creatorTokenHash: await hashSessionToken(args.sessionToken),
@@ -480,7 +525,7 @@ export const renameSelf = mutation({
     if (!(await isUntouchedSeat(ctx, seat))) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.renameSelfTouched)
     }
-    await renameSeat(ctx, seat, args.name)
+    await renameSeat(ctx, seat, capitalizeNameWords(args.name))
   },
 })
 
@@ -616,8 +661,9 @@ const RELEASED_SEATS_KEPT = 10
 /**
  * „Върни“: the phone that just said „Не съм Иван“ gets „Иван“ back — the same
  * name, the right to fix it, and the Covered seats no other phone took since.
- * Only within SEAT_RESTORE_WINDOW_MS, only once, and only while the name is
- * still free. No adding limits: it undoes a tap.
+ * Only within SEAT_RESTORE_WINDOW_MS, only once, only while the name is still
+ * free and the Host still allows adding (the Host's switch wins). It counts
+ * as an add for the limits, so „Не съм“ and „Върни“ cannot loop.
  */
 export const restoreSelf = mutation({
   args: {
@@ -634,6 +680,9 @@ export const restoreSelf = mutation({
     assertBillDraft(bill)
     if (!isValidSessionToken(args.sessionToken)) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.sessionRequired)
+    }
+    if (bill.guestsMayAdd === false) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.restoreAddingOff)
     }
     const now = Date.now()
     const tokenHash = await hashSessionToken(args.sessionToken)
@@ -664,6 +713,17 @@ export const restoreSelf = mutation({
     if (!validated.ok) {
       throw new ConvexError(validated.message)
     }
+    if (
+      participants.filter((p) => p.addedByGuest).length >= GUEST_ADDED_SEATS_MAX
+    ) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
+    }
+    await assertSelfAddRateLimits(
+      ctx,
+      args.billId,
+      args.sessionToken,
+      undefined,
+    )
 
     const participantId = await ctx.db.insert('participants', {
       billId: args.billId,
@@ -697,5 +757,52 @@ export const restoreSelf = mutation({
     })
     await touchBill(ctx, args.billId)
     return { participantId, coveredParticipantIds }
+  },
+})
+
+/**
+ * „Освободи мястото“: the Host frees a seat a phone holds, so its person can
+ * pick it on another phone. The phone holding it as its own seat leaves;
+ * one covering it stops covering it. Units and payments stay with the seat,
+ * and the freed phone may not take the seat back on its own for a while.
+ */
+export const freeSeat = mutation({
+  args: { participantId: v.id('participants') },
+  returns: v.object({ freed: v.boolean() }),
+  handler: async (ctx, args) => {
+    const seat = await ctx.db.get(args.participantId)
+    if (!seat) throw new ConvexError(GUEST_FLOW_MESSAGES.participantNotOnBill)
+    const bill = await requireBillOwner(ctx, seat.billId)
+    assertBillDraft(bill)
+    const now = Date.now()
+    let freedAny = false
+    const freedHashes: string[] = []
+    for (const session of await sessionsForBill(ctx, bill._id)) {
+      const covered = session.coveredParticipantIds ?? []
+      if (session.participantId === seat._id) {
+        freedAny = true
+        freedHashes.push(await hashSessionToken(session.sessionToken))
+        await endGuestSession(ctx, session)
+      } else if (covered.includes(seat._id)) {
+        if (await hasSentPayRequest(ctx, session)) {
+          throw new ConvexError(GUEST_FLOW_MESSAGES.seatFreeLocked)
+        }
+        freedAny = true
+        await onCoveredSeatsChanging(ctx, session)
+        await ctx.db.patch(session._id, {
+          coveredParticipantIds: covered.filter((id) => id !== seat._id),
+        })
+      }
+    }
+    if (!freedAny) return { freed: false }
+    const freedSessions = [
+      ...(bill.freedSessions ?? []).filter(
+        (entry) => now - entry.freedAt < FREED_SESSION_MS,
+      ),
+      ...freedHashes.map((tokenHash) => ({ tokenHash, freedAt: now })),
+    ].slice(-FREED_SESSIONS_KEPT)
+    await ctx.db.patch(bill._id, { freedSessions })
+    await touchBill(ctx, bill._id)
+    return { freed: true }
   },
 })

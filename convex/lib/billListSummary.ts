@@ -16,11 +16,12 @@ export function toPublicParticipant({
 }
 
 /**
- * A bill as the Host's browser sees it: „Върни“ records (with the hashes of
- * Guest session tokens) stay on the server.
+ * A bill as the Host’s browser sees it: „Върни“ records and freed sessions
+ * (hashes of Guest session tokens) stay on the server.
  */
 export function toHostBill({
   releasedSeats: _released,
+  freedSessions: _freed,
   ...bill
 }: Doc<'bills'>): Doc<'bills'> {
   return bill

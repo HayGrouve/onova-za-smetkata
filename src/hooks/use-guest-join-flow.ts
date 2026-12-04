@@ -15,12 +15,25 @@ import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
+import { SEAT_REMOVED_TOAST_ID } from '#/hooks/use-guest-bill-session.ts'
 
 /** The join page: resume this phone's seat, or let the Guest pick one. */
 export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   const navigate = useNavigate()
   const flow = useGuestFlowSession(billId)
-  const data = useQuery(api.bills.getForGuest, { billId, shareToken })
+  // The seats this phone remembers: the server tells what became of them
+  // (Host merges), and nothing about the rest of the table.
+  const rememberedSeatIds = useMemo(() => {
+    const stored = localSeatStore.read(billId)
+    return stored && canResume(stored, shareToken)
+      ? [stored.participantId, ...(stored.coveredParticipantIds ?? [])]
+      : undefined
+  }, [billId, shareToken])
+  const data = useQuery(api.bills.getForGuest, {
+    billId,
+    shareToken,
+    seatIds: rememberedSeatIds,
+  })
   const activeSeats = useActiveSeats(billId, shareToken)
   const [joining, setJoining] = useState(false)
   const [resuming, setResuming] = useState(() =>
@@ -87,17 +100,18 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       ? seatMergedInto(data.seatMerges, stored.participantId, data.participants)
       : null
     void flow
-      .resume(
-        shareToken,
-        merged
+      .resume(shareToken, {
+        merged: merged
           ? {
               ...merged,
               intoName: buildParticipantLabels(data.participants)[
                 merged.intoId
               ],
+              intoHost: merged.intoId === data.hostParticipantId,
             }
           : undefined,
-      )
+        bill: data,
+      })
       .then((outcome) => {
         if (unmountedRef.current) return
         if (outcome) follow(outcome)
@@ -114,6 +128,8 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       toast.error(GUEST_FLOW_MESSAGES.nameTaken)
       return
     }
+    // A seat chosen: „Върни“ for the one given up no longer applies.
+    toast.dismiss(SEAT_REMOVED_TOAST_ID)
     setJoining(true)
     let leaving = false
     try {
@@ -131,6 +147,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   async function addSelf(
     name: string,
   ): Promise<{ sameName: Id<'participants'> | null } | null> {
+    toast.dismiss(SEAT_REMOVED_TOAST_ID)
     setJoining(true)
     let leaving = false
     try {

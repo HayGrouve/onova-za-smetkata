@@ -1,7 +1,7 @@
 import { useMutation } from 'convex/react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { LinkIcon, Trash2Icon } from 'lucide-react'
+import { LinkIcon, SmartphoneIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import {
@@ -14,6 +14,7 @@ import { Input } from '#/components/ui/input.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import {
   getParticipantRemoveCopy,
+  getSeatFreeCopy,
   getSeatMergeCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { findSeatNamed } from '../../../shared/participant-schema.ts'
@@ -28,10 +29,13 @@ import type { Id } from '../../../convex/_generated/dataModel'
 export function SeatManageSection({
   participantId,
   name,
+  heldByPhone,
   onGone,
 }: {
   participantId: Id<'participants'>
   name: string
+  /** A Guest's phone holds or covers this seat right now. */
+  heldByPhone: boolean
   onGone: () => void
 }) {
   const seatOf = useSeatLookup()
@@ -39,6 +43,7 @@ export function SeatManageSection({
   const seat = seatOf(participantId)
   const merge = useMutation(api.participants.merge)
   const remove = useMutation(api.participants.remove)
+  const freeSeat = useMutation(api.guestSessions.freeSeat)
   const { confirm } = useConfirmAction()
   const [busy, setBusy] = useState(false)
   const [merging, setMerging] = useState(false)
@@ -70,6 +75,15 @@ export function SeatManageSection({
     if (merged) {
       toast.success(`${label} и ${into.label} вече са едно.`)
       onGone()
+    }
+  }
+
+  // „Ако си ти, домакинът може да освободи мястото“ leads here: the person is
+  // on another phone (a new browser, a dead battery) and wants the seat back.
+  async function freeFromPhone() {
+    if (!(await confirm(getSeatFreeCopy(label)))) return
+    if (await run(() => freeSeat({ participantId }))) {
+      toast(`Мястото на ${label} е свободно.`)
     }
   }
 
@@ -131,6 +145,22 @@ export function SeatManageSection({
               Слей с друг човек
             </Button>
           )}
+        </div>
+      ) : null}
+      {heldByPhone ? (
+        <div className="flex flex-col items-start gap-1">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void freeFromPhone()}
+          >
+            <SmartphoneIcon className="size-4" aria-hidden />
+            Освободи мястото
+          </Button>
+          <p className="text-[11px] text-muted-foreground">
+            {label} е на друг телефон. Освободи го, за да влезе от нов.
+          </p>
         </div>
       ) : null}
       <Button

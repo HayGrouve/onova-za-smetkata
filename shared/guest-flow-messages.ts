@@ -18,7 +18,7 @@ export const GUEST_FLOW_MESSAGES = {
   coveredSeatTaken: 'Някое от избраните имена вече е заето от друг телефон.',
   coveredSeatIsOwn: 'Твоето име вече е избрано.',
   coveredSeatIsHost: 'Домакинът не може да бъде избран.',
-  guestsMayNotAdd: 'Домакинът спря добавянето. Помоли го да те добави.',
+  guestsMayNotAdd: 'Домакинът спря добавянето. Помоли домакина да те добави.',
   nameOnBill: 'Това име вече е на масата.',
   selfAddRateLimit:
     'Твърде много нови имена от този телефон. Опитай след малко.',
@@ -27,6 +27,14 @@ export const GUEST_FLOW_MESSAGES = {
   selfAddFull: 'Масата е пълна. Помоли домакина да те добави.',
   notSelfAdded: 'Можеш да поправиш само име, въведено от този телефон.',
   seatNotRestorable: 'Мястото вече не може да се върне. Добави се отново.',
+  /** „Върни“ after the Host switched adding off: the Host's switch wins. */
+  restoreAddingOff: 'Домакинът спря добавянето. Избери името си от списъка.',
+  /** The Host freed the seat for another phone; this one picks again. */
+  seatFreedByHost:
+    'Домакинът освободи мястото ти за друг телефон. Избери името си отново.',
+  /** The Host cannot free a seat whose phone already sent its transfer. */
+  seatFreeLocked:
+    'Този телефон вече изпрати плащане. Потвърди или откажи го първо.',
   renameSelfTouched:
     'Името вече има бройки или плащане. Помоли домакина да го поправи.',
   coveredSeatsLocked:

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  capitalizeNameWords,
   findSeatNamed,
   participantNameKey,
   parseParticipantName,
@@ -133,5 +134,14 @@ describe('validateParticipantRename', () => {
 
   it('refuses an invalid name', () => {
     expect(validateParticipantRename('  ', { otherNames: [] }).ok).toBe(false)
+  })
+})
+
+describe('a name a Guest typed', () => {
+  it('starts each word with a capital and keeps the rest as typed', () => {
+    expect(capitalizeNameWords('дани к')).toBe('Дани К')
+    expect(capitalizeNameWords('анна-мария петрова')).toBe('Анна-Мария Петрова')
+    expect(capitalizeNameWords('ДАНИ мcДоналд')).toBe('ДАНИ МcДоналд')
+    expect(capitalizeNameWords('ivan  i.')).toBe('Ivan  I.')
   })
 })

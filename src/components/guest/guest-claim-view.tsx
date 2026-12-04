@@ -1,9 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
-import type { FormEvent, ReactNode } from 'react'
+import type { FormEvent, ReactNode, Ref } from 'react'
 import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
@@ -132,6 +132,10 @@ function GuestClaimTable({
   // Only a seat this phone made, before it holds anything and before the
   // Host renamed or merged it; the server decides.
   const canRename = !readOnly && data.mayRenameSelf
+  // The Host renamed or merged the seat meanwhile: the form has nothing to do.
+  useEffect(() => {
+    if (!canRename) setRenaming(false)
+  }, [canRename])
   const ownRename = useHostRenameToast(meName)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
@@ -314,7 +318,7 @@ function GuestClaimTable({
               date={data.bill.date}
               title={<RestaurantTitle name={data.bill.restaurantName} />}
             >
-              {renaming ? (
+              {renaming && canRename ? (
                 <RenameSelfForm
                   billId={billId}
                   sessionToken={sessionToken}
@@ -323,36 +327,12 @@ function GuestClaimTable({
                   onDone={() => setRenaming(false)}
                 />
               ) : (
-                // Every part carries a „·“ before it; the one starting a line
-                // sits in the clipped margin, so a wrap never leaves a „·“
-                // dangling at either end.
-                <div className="mt-2 overflow-hidden text-[12px] text-ink-muted">
-                  <p className="-ml-4 flex flex-wrap items-center">
-                    <HeaderPart>
-                      Ти си <b className="text-ink">{meLabel}</b>
-                    </HeaderPart>
-                    {canRename ? (
-                      <HeaderPart>
-                        <button
-                          type="button"
-                          className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
-                          onClick={() => setRenaming(true)}
-                        >
-                          Поправи името
-                        </button>
-                      </HeaderPart>
-                    ) : null}
-                    <HeaderPart>
-                      <button
-                        type="button"
-                        className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
-                        onClick={onSwitchIdentity}
-                      >
-                        Не съм {meLabel}
-                      </button>
-                    </HeaderPart>
-                  </p>
-                </div>
+                <WhoAmILine
+                  meLabel={meLabel}
+                  canRename={canRename}
+                  onRename={() => setRenaming(true)}
+                  onSwitchIdentity={onSwitchIdentity}
+                />
               )}
               <p className="text-[12px] leading-relaxed">
                 {readOnly
@@ -740,10 +720,91 @@ function RenameSelfForm({
   )
 }
 
-/** One part of the „Ти си …“ line, with the „·“ that separates it. */
-function HeaderPart({ children }: { children: ReactNode }) {
+/**
+ * „Ти си Ани · Поправи името · Не съм Ани“. Every part carries a „·“ before
+ * it; the one starting a line sits in the clipped margin, so a wrap never
+ * leaves a „·“ dangling. When „Не съм …“ would start a line of its own (a long
+ * name), it says „Това не съм аз“ instead.
+ */
+function WhoAmILine({
+  meLabel,
+  canRename,
+  onRename,
+  onSwitchIdentity,
+}: {
+  meLabel: string
+  canRename: boolean
+  onRename: () => void
+  onSwitchIdentity: () => void
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const firstRef = useRef<HTMLSpanElement>(null)
+  const lastRef = useRef<HTMLSpanElement>(null)
+  const [short, setShort] = useState(false)
+  const [width, setWidth] = useState(0)
+
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(Math.round(entry.contentRect.width))
+    })
+    observer.observe(wrap)
+    return () => observer.disconnect()
+  }, [])
+  // A new name or width: measure the long wording again.
+  useLayoutEffect(() => {
+    setShort(false)
+  }, [meLabel, canRename, width])
+  useLayoutEffect(() => {
+    if (short || !firstRef.current || !lastRef.current) return
+    if (lastRef.current.offsetTop > firstRef.current.offsetTop) setShort(true)
+  })
+
   return (
-    <span className="relative flex min-h-11 items-center pl-4">
+    <div
+      ref={wrapRef}
+      className="mt-2 overflow-hidden text-[12px] text-ink-muted"
+    >
+      <p className="-ml-4 flex flex-wrap items-center">
+        <HeaderPart ref={firstRef}>
+          Ти си <b className="text-ink">{meLabel}</b>
+        </HeaderPart>
+        {canRename ? (
+          <HeaderPart>
+            <button
+              type="button"
+              className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+              onClick={onRename}
+            >
+              Поправи името
+            </button>
+          </HeaderPart>
+        ) : null}
+        <HeaderPart ref={lastRef}>
+          <button
+            type="button"
+            className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+            onClick={onSwitchIdentity}
+          >
+            {short ? 'Това не съм аз' : `Не съм ${meLabel}`}
+          </button>
+        </HeaderPart>
+      </p>
+    </div>
+  )
+}
+
+/** One part of the „Ти си …“ line, with the „·“ that separates it. */
+function HeaderPart({
+  children,
+  ref,
+}: {
+  children: ReactNode
+  ref?: Ref<HTMLSpanElement>
+}) {
+  return (
+    <span ref={ref} className="relative flex min-h-11 items-center pl-4">
       <span aria-hidden className="absolute left-[5px]">
         ·
       </span>

@@ -220,7 +220,7 @@ export async function endGuestSession(
   await ctx.db.delete(session._id)
 }
 
-async function sessionsForBill(ctx: MutationCtx, billId: Id<'bills'>) {
+export async function sessionsForBill(ctx: MutationCtx, billId: Id<'bills'>) {
   return await ctx.db
     .query('guestSessions')
     .withIndex('by_billId', (q) => q.eq('billId', billId))

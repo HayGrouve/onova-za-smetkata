@@ -135,6 +135,11 @@ export const getForGuest = query({
     billId: v.string(),
     shareToken: v.string(),
     sessionToken: v.optional(v.string()),
+    /**
+     * The seats this phone remembers (own seat, then Covered seats): only
+     * Host merges of these come back, never the rest of the table's.
+     */
+    seatIds: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const billId = billIdFromLink(ctx, args.billId)
@@ -191,8 +196,8 @@ export const getForGuest = query({
       bill: toGuestVisibleBill(bill),
       hostParticipantId: bill.hostParticipantId,
       participants,
-      /** Recent Host merges, for a phone whose seat was merged away. */
-      seatMerges: bill.seatMerges ?? [],
+      /** Host merges of this phone's remembered seats (`seatIds`). */
+      seatMerges: mergesOfSeats(bill.seatMerges ?? [], args.seatIds ?? []),
       mayRenameSelf,
       items,
       assignments,
@@ -328,3 +333,31 @@ export const remove = mutation({
     await deleteBillWithRelations(ctx, bill)
   },
 })
+
+/** Seats a phone may remember at most: its own plus every Covered seat. */
+const REMEMBERED_SEATS_MAX = 12
+
+/**
+ * The merges that took `seatIds` somewhere, following each chain (Мими →
+ * Мари → Мария), in the order they happened.
+ */
+export function mergesOfSeats<T extends { fromId: string; intoId: string }>(
+  merges: readonly T[],
+  seatIds: readonly string[],
+): T[] {
+  const followed = new Set(seatIds.slice(0, REMEMBERED_SEATS_MAX))
+  const kept = new Set<T>()
+  // Each pass follows one more hop; a chain never loops past the merge count.
+  for (const _pass of merges) {
+    let grew = false
+    for (const merge of merges) {
+      if (followed.has(merge.fromId) && !kept.has(merge)) {
+        kept.add(merge)
+        followed.add(merge.intoId)
+        grew = true
+      }
+    }
+    if (!grew) break
+  }
+  return merges.filter((merge) => kept.has(merge))
+}

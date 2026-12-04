@@ -102,6 +102,13 @@ export default defineSchema({
      * phone that made one may put it back for a short while („Върни“).
      * Pruned on every release (see `guestSessions.ts`).
      */
+    /**
+     * Session tokens (hashed) whose seat the Host freed for another phone:
+     * that token may not take the seat back on its own. Short-lived.
+     */
+    freedSessions: v.optional(
+      v.array(v.object({ tokenHash: v.string(), freedAt: v.number() })),
+    ),
     releasedSeats: v.optional(
       v.array(
         v.object({

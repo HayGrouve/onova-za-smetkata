@@ -184,7 +184,7 @@ export function GuestJoinView({
                 className="mt-2 border-l-[3px] border-ink bg-paper-2 p-3 text-[12px] leading-relaxed"
               >
                 Мястото на {labels[takenTapped] ?? ''} е заето от друг телефон.
-                Ако си ти, помоли домакина.
+                Ако си ти, домакинът може да освободи мястото.
               </p>
             ) : null}
             {formOpen ? (
@@ -432,7 +432,7 @@ function AddSelfForm({
     event.preventDefault()
     onTyping()
     if (addingOff) {
-      setMessage({ text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'error' })
+      setMessage({ text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' })
       return
     }
     const parsed = parseParticipantName(name)
@@ -492,8 +492,9 @@ function AddSelfForm({
     )
   }
 
+  // Adding switched off is news from the Host, not a mistake: a hint.
   const shown = addingOff
-    ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'error' as const }
+    ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' as const }
     : message
   const isError = shown?.tone === 'error'
   const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey

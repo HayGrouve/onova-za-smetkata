@@ -249,16 +249,44 @@ describe('the Host merges two seats of one person', () => {
       fromId: bill.seats['Ванката'],
       intoId: bill.seats['Иван'],
     })
-    const forGuest = await t.query(api.bills.getForGuest, {
-      billId: bill.billId,
-      shareToken: bill.shareToken,
-    })
-    expect(forGuest.seatMerges).toEqual([
+    const forPhone = (seatIds?: string[]) =>
+      t.query(api.bills.getForGuest, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        seatIds,
+      })
+    expect((await forPhone([bill.seats['Ванката']])).seatMerges).toEqual([
       {
         fromId: bill.seats['Ванката'],
         fromName: 'Ванката',
         intoId: bill.seats['Иван'],
       },
+    ])
+    // Every other link holder learns nothing about the table's merges.
+    expect((await forPhone()).seatMerges).toEqual([])
+    expect((await forPhone([bill.seats['Иван']])).seatMerges).toEqual([])
+  })
+
+  it('a chain of merges comes back whole for the first seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Мими', 'Мари', 'Мария'] })
+    const { Мими: mimi, Мари: mari, Мария: maria } = bill.seats
+    await bill.host.mutation(api.participants.merge, {
+      fromId: mimi,
+      intoId: mari,
+    })
+    await bill.host.mutation(api.participants.merge, {
+      fromId: mari,
+      intoId: maria,
+    })
+    const forGuest = await t.query(api.bills.getForGuest, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      seatIds: [mimi],
+    })
+    expect(forGuest.seatMerges.map((merge) => merge.intoId)).toEqual([
+      mari,
+      maria,
     ])
   })
 
