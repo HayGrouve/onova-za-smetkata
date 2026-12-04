@@ -18,8 +18,6 @@ import {
 
 export interface TipFieldProps {
   itemsSubtotalCents: number
-  /** The bill's saved tip; undefined until a tip was ever set on it. */
-  storedTipCents: number | undefined
   value: string
   onValueChange: (value: string) => void
   onValidCents: (cents: number) => void
@@ -27,24 +25,26 @@ export interface TipFieldProps {
   onClearError?: () => void
 }
 
+/**
+ * The bill's tip is cents. Editing lines never changes it: a percent chip
+ * lights only after the Host tapped it here (and while the tip still equals
+ * it), and it applies the percent only when tapped.
+ */
 export function TipField({
   itemsSubtotalCents,
-  storedTipCents,
   value,
   onValueChange,
   onValidCents,
   error,
   onClearError,
 }: TipFieldProps) {
-  const [selectedPercent, setSelectedPercent] = useState<TipPercent | null>(
-    null,
-  )
+  const [pickedPercent, setPickedPercent] = useState<TipPercent | null>(null)
   const [suggestedPercent, setSuggestedPercent] = useState<TipPercent | null>(
     null,
   )
-  const checkedSavedTipRef = useRef(false)
+  const readPreferenceRef = useRef(false)
 
-  const showTipPresets = itemsSubtotalCents > 0
+  const hasPricedLines = itemsSubtotalCents > 0
 
   const chipAmounts = useMemo(
     () =>
@@ -56,47 +56,22 @@ export function TipField({
   )
 
   useEffect(() => {
-    if (checkedSavedTipRef.current) return
-    if (itemsSubtotalCents <= 0) return
-    checkedSavedTipRef.current = true
-
-    // The remembered percent is only a suggestion the Host may tap: a new
-    // bill starts at 0 % and nothing is applied behind their back.
+    if (readPreferenceRef.current || !hasPricedLines) return
+    readPreferenceRef.current = true
+    // The remembered percent is only a suggestion the Host may tap.
     const pref = readTipPreference()
     if (pref?.mode === 'percent' && pref.percent > 0) {
       setSuggestedPercent(pref.percent)
     }
-    // A reopened bill keeps its saved tip; a percent chip lights up (and
-    // keeps tracking the lines) when the saved tip is exactly that percent.
-    if (storedTipCents !== undefined && storedTipCents > 0) {
-      const match = TIP_PRESETS.find(
-        (percent) =>
-          percent > 0 &&
-          tipCentsFromPercent(itemsSubtotalCents, percent) === storedTipCents,
-      )
-      if (match !== undefined) setSelectedPercent(match)
-    }
-  }, [itemsSubtotalCents])
-
-  useEffect(() => {
-    if (selectedPercent === null || itemsSubtotalCents <= 0) return
-    const cents = tipCentsFromPercent(itemsSubtotalCents, selectedPercent)
-    const shown = parseTipInputToCents(value)
-    // Already showing it (e.g. a reopened bill): nothing to save again.
-    if (shown.ok && shown.cents === cents) return
-    onValueChange(formatEurInputValue(cents))
-    onValidCents(cents)
-  }, [itemsSubtotalCents, selectedPercent])
+  }, [hasPricedLines])
 
   const currentCents = parseTipInputToCents(value)
-  const noTip = currentCents.ok && currentCents.cents === 0
-  const isLit = (percent: TipPercent) =>
-    selectedPercent === null
-      ? percent === 0 && noTip
-      : selectedPercent === percent
+  const tipCents = currentCents.ok ? currentCents.cents : null
+  const isLit = (percent: TipPercent, cents: number) =>
+    pickedPercent === percent && tipCents === cents
 
   function handlePercentSelect(percent: TipPercent) {
-    setSelectedPercent(percent)
+    setPickedPercent(percent)
     writeTipPreference({ mode: 'percent', percent })
     const cents = tipCentsFromPercent(itemsSubtotalCents, percent)
     onValueChange(formatEurInputValue(cents))
@@ -105,7 +80,7 @@ export function TipField({
   }
 
   function handleCustomChange(next: string) {
-    setSelectedPercent(null)
+    setPickedPercent(null)
     // onValueChange validates and sets or clears the error itself.
     onValueChange(next)
     const parsed = parseTipInputToCents(next)
@@ -115,13 +90,26 @@ export function TipField({
     }
   }
 
+  // No priced lines: nothing a tip could follow yet. A tip set earlier stays
+  // in reach so the Host can clear it (with no food it is the Host's).
+  if (!hasPricedLines && !(tipCents !== null && tipCents > 0)) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <p className="text-sm font-medium">Бакшиш</p>
+        <p className="text-xs text-muted-foreground" data-testid="tip-disabled">
+          Бакшишът идва след първия ред с цена.
+        </p>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor="tip">Бакшиш</Label>
-      {showTipPresets ? (
+      {hasPricedLines ? (
         <div className="grid grid-cols-2 gap-2">
           {chipAmounts.map(({ percent, cents }) => {
-            const lit = isLit(percent)
+            const lit = isLit(percent, cents)
             const suggested = !lit && suggestedPercent === percent
             return (
               <Button
@@ -155,9 +143,6 @@ export function TipField({
         onChange={(e) => handleCustomChange(e.target.value)}
         placeholder="0,00"
         className="h-11"
-        // No priced lines: nobody ate anything a tip could follow. A tip set
-        // earlier stays editable so it can be cleared (it is the Host's).
-        disabled={!showTipPresets && noTip}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'tip-error' : undefined}
       />
@@ -165,23 +150,14 @@ export function TipField({
         <p id="tip-error" className="text-xs text-destructive">
           {error}
         </p>
-      ) : !showTipPresets ? (
+      ) : !hasPricedLines ? (
         <p className="text-xs text-muted-foreground" data-testid="tip-disabled">
-          {noTip
-            ? 'Бакшишът идва след първия ред с цена.'
-            : 'Няма редове с цена, затова бакшишът е за теб.'}
+          Няма редове с цена, затова бакшишът е за теб.
         </p>
       ) : (
-        <>
-          {noTip ? (
-            <p className="text-xs" data-testid="tip-none">
-              Без бакшиш. Докосни процент, ако искаш.
-            </p>
-          ) : null}
-          <p className="text-xs text-muted-foreground">
-            Всеки дава бакшиш според това, което е поръчал.
-          </p>
-        </>
+        <p className="text-xs text-muted-foreground">
+          Всеки дава бакшиш според това, което е поръчал.
+        </p>
       )}
     </div>
   )

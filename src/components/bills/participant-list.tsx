@@ -278,7 +278,8 @@ export function ParticipantList({
                     <span className="min-w-0 wrap-anywhere">
                       {labels[participant._id] ?? participant.name}
                     </span>
-                    {!readOnly ? (
+                    {!readOnly &&
+                    !isHostParticipant(participant._id, hostParticipantId) ? (
                       <button
                         type="button"
                         aria-label={`Премахни ${participant.name}`}

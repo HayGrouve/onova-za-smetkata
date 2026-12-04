@@ -52,7 +52,8 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
       title: options.title,
       description: options.description ?? '',
       confirmLabel: options.confirmLabel ?? 'Потвърди',
-      cancelLabel: options.cancelLabel ?? 'Отказ',
+      cancelLabel:
+        options.cancelLabel === null ? null : (options.cancelLabel ?? 'Отказ'),
       variant: options.variant ?? 'destructive',
       typedConfirmation: options.typedConfirmation ?? null,
     } as const
@@ -106,9 +107,11 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
             </div>
           ) : null}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isConfirming}>
-              {request?.cancelLabel ?? 'Отказ'}
-            </AlertDialogCancel>
+            {request?.cancelLabel === null ? null : (
+              <AlertDialogCancel disabled={isConfirming}>
+                {request?.cancelLabel ?? 'Отказ'}
+              </AlertDialogCancel>
+            )}
             <AlertDialogAction
               disabled={isConfirming || typedMismatch}
               aria-busy={isConfirming}

@@ -37,6 +37,8 @@ export interface HostSlipModel {
   }
   /** The seat's newest payment row is a refund („Върнах ги“). */
   lastIsRefund: boolean
+  /** Money this seat sent that sits on another seat, to come back to it. */
+  waitingForMe: Array<{ onSeatId: string; onSeatLabel: string; cents: number }>
   /** Awaiting the Host: the request and what it covers. */
   pending: {
     requestId: Id<'combinedPaymentRequests'>
@@ -132,6 +134,7 @@ export function HostSlip({
   const participantId = seat.id as Id<'participants'>
   const hasMoneyBack =
     slip.moneyBack.open.length > 0 || slip.moneyBack.returned.length > 0
+  const showMoneyLines = hasMoneyBack || slip.waitingForMe.length > 0
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -158,17 +161,44 @@ export function HostSlip({
     await run(() => undoLast({ billId, participantId }), 'Плащането е отменено')
   }
 
-  function giveBack(line: MoneyBackLine) {
+  /** „Върнах ги“: `cents` is what the Host sees; refused if it moved. */
+  function giveBack(
+    onSeatId: string,
+    toId: string,
+    toLabel: string,
+    cents: number,
+  ) {
     void run(
       () =>
         refund({
           billId,
-          participantId,
-          toParticipantId: line.toId as Id<'participants'>,
+          participantId: onSeatId as Id<'participants'>,
+          toParticipantId: toId as Id<'participants'>,
+          amountCents: cents,
         }),
-      `Върна ${formatEur(line.cents)} на ${line.toLabel}`,
+      `Върнати ${formatEur(cents)} на ${toLabel}`,
     )
   }
+
+  const gaveBackButton = (
+    onSeatId: string,
+    toId: string,
+    toLabel: string,
+    cents: number,
+  ) =>
+    readOnly ? null : (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="-my-1 shrink-0"
+        disabled={busy}
+        aria-label={`Върнах ${formatEur(cents)} на ${toLabel}`}
+        onClick={() => giveBack(onSeatId, toId, toLabel, cents)}
+      >
+        Върнах ги
+      </Button>
+    )
 
   async function remind() {
     const where = restaurantName.trim()
@@ -307,7 +337,7 @@ export function HostSlip({
           </AnimatePresence>
         </div>
       </div>
-      {status !== 'pending' && hasMoneyBack ? (
+      {status !== 'pending' && showMoneyLines ? (
         <ul className="mt-1.5 space-y-1.5">
           {slip.moneyBack.open.map((line) => (
             <li
@@ -320,27 +350,29 @@ export function HostSlip({
                 strokeWidth={2}
                 aria-hidden
               />
-              <span className="min-w-0 flex-1">
-                <b className="text-stamp">
-                  {line.toId === seat.id
-                    ? `Надплати ${formatEur(line.cents)}.`
-                    : `${line.toLabel} плати ${formatEur(line.cents)} отгоре за ${seat.label}.`}
-                </b>{' '}
-                Върни ги на {line.toLabel}.
-              </span>
-              {readOnly ? null : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="-my-1 shrink-0"
-                  disabled={busy}
-                  aria-label={`Върнах ${formatEur(line.cents)} на ${line.toLabel}`}
-                  onClick={() => giveBack(line)}
-                >
-                  Върнах ги
-                </Button>
-              )}
+              <b className="min-w-0 flex-1 text-stamp">
+                {line.toId === seat.id
+                  ? `${seat.label} даде ${formatEur(line.cents)} повече.`
+                  : `${line.toLabel} даде ${formatEur(line.cents)} повече за ${seat.label}.`}
+              </b>
+              {gaveBackButton(seat.id, line.toId, line.toLabel, line.cents)}
+            </li>
+          ))}
+          {slip.waitingForMe.map((line) => (
+            <li
+              key={`waiting-${line.onSeatId}`}
+              className="flex items-start gap-1.5 text-[12px] leading-snug"
+              data-testid="slip-waiting-back"
+            >
+              <Undo2Icon
+                className="mt-px size-3.5 shrink-0 text-stamp"
+                strokeWidth={2}
+                aria-hidden
+              />
+              <b className="min-w-0 flex-1 text-stamp">
+                Чака {formatEur(line.cents)} от теб (за {line.onSeatLabel}).
+              </b>
+              {gaveBackButton(line.onSeatId, seat.id, seat.label, line.cents)}
             </li>
           ))}
           {slip.moneyBack.returned.map((line) => (

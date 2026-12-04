@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TipField } from './tip-field.tsx'
 import { writeTipPreference } from '#/lib/tip-preferences-storage.ts'
@@ -9,74 +9,84 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function renderTip(storedTipCents: number | undefined, value = '') {
+function renderTip(value = '', itemsSubtotalCents = 2000) {
   const onValidCents = vi.fn()
   const onValueChange = vi.fn()
-  render(
+  const view = render(
     <TipField
-      itemsSubtotalCents={2000}
-      storedTipCents={storedTipCents}
+      itemsSubtotalCents={itemsSubtotalCents}
       value={value}
       onValueChange={onValueChange}
       onValidCents={onValidCents}
     />,
   )
-  return { onValidCents, onValueChange }
+  const rerender = (nextValue: string, nextSubtotal: number) =>
+    view.rerender(
+      <TipField
+        itemsSubtotalCents={nextSubtotal}
+        value={nextValue}
+        onValueChange={onValueChange}
+        onValidCents={onValidCents}
+      />,
+    )
+  return { onValidCents, onValueChange, rerender }
 }
 
 const chip = (percent: number) =>
   screen.getByRole('button', { name: new RegExp(`^${percent}%`) })
+const lit = (percent: number) => chip(percent).getAttribute('aria-pressed')
 
-describe('TipField and the remembered tip', () => {
-  it('starts a new bill at 0 % and never applies the remembered tip', () => {
+describe('TipField', () => {
+  it('never applies the remembered tip and lights no chip on its own', () => {
     writeTipPreference({ mode: 'percent', percent: 10 })
-    const { onValidCents, onValueChange } = renderTip(undefined)
+    const { onValidCents, onValueChange } = renderTip()
 
     expect(onValidCents).not.toHaveBeenCalled()
     expect(onValueChange).not.toHaveBeenCalled()
-    expect(chip(0).getAttribute('aria-pressed')).toBe('true')
-    expect(chip(10).getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('offers the remembered percent as a suggestion to tap', () => {
-    writeTipPreference({ mode: 'percent', percent: 10 })
-    renderTip(undefined)
+    for (const percent of [0, 10, 15, 20]) expect(lit(percent)).toBe('false')
     expect(chip(10).textContent).toContain('обичайно за теб')
     expect(chip(15).textContent).not.toContain('обичайно')
-    expect(screen.getByTestId('tip-none').textContent).toBe(
-      'Без бакшиш. Докосни процент, ако искаш.',
-    )
+    expect(screen.queryByText(/Без бакшиш/)).toBeNull()
   })
 
-  it('never overwrites the tip a bill already has when it is reopened', () => {
-    writeTipPreference({ mode: 'percent', percent: 10 })
-    expect(renderTip(300, '3,00').onValidCents).not.toHaveBeenCalled()
-    cleanup()
-
-    writeTipPreference({ mode: 'custom', customCents: 500 })
-    expect(renderTip(300, '3,00').onValidCents).not.toHaveBeenCalled()
+  it('keeps a reopened bill’s tip as it is, even when it matches a percent', () => {
+    // 3,00 € is 15 % of 20,00 €, but the Host did not pick 15 % here.
+    const { onValidCents } = renderTip('3,00')
+    expect(onValidCents).not.toHaveBeenCalled()
+    expect(lit(15)).toBe('false')
   })
 
-  it('lights the chip that matches the saved tip', () => {
-    renderTip(300, '3,00')
-    expect(chip(15).getAttribute('aria-pressed')).toBe('true')
-    expect(chip(0).getAttribute('aria-pressed')).toBe('false')
-    expect(screen.queryByTestId('tip-none')).toBeNull()
+  it('does not follow line edits after a percent was tapped', () => {
+    const { onValidCents, rerender } = renderTip('0,00')
+    fireEvent.click(chip(10))
+    expect(onValidCents).toHaveBeenLastCalledWith(200)
+    rerender('2,00', 2000)
+    expect(lit(10)).toBe('true')
+
+    // A 10,00 € line is added: the saved 2,00 € stays, the chip goes dark.
+    rerender('2,00', 3000)
+    expect(onValidCents).toHaveBeenCalledTimes(1)
+    expect(lit(10)).toBe('false')
+
+    // Only a tap applies the percent again.
+    fireEvent.click(chip(10))
+    expect(onValidCents).toHaveBeenLastCalledWith(300)
   })
 
-  it('is off until the bill has a priced line, and says why', () => {
-    render(
-      <TipField
-        itemsSubtotalCents={0}
-        storedTipCents={undefined}
-        value=""
-        onValueChange={vi.fn()}
-        onValidCents={vi.fn()}
-      />,
-    )
-    expect(screen.getByLabelText('Бакшиш')).toHaveProperty('disabled', true)
+  it('shows only the rule until the bill has a priced line', () => {
+    renderTip('', 0)
+    expect(screen.queryByLabelText('Бакшиш')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
     expect(screen.getByTestId('tip-disabled').textContent).toBe(
       'Бакшишът идва след първия ред с цена.',
+    )
+  })
+
+  it('keeps a tip set before the lines went away in reach', () => {
+    renderTip('2,00', 0)
+    expect(screen.getByLabelText('Бакшиш')).toHaveProperty('value', '2,00')
+    expect(screen.getByTestId('tip-disabled').textContent).toBe(
+      'Няма редове с цена, затова бакшишът е за теб.',
     )
   })
 })

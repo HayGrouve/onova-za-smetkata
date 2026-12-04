@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { getEvenSplitCopy } from './destructive-action-copy.ts'
+import {
+  getCloseBlockedCopy,
+  getEvenSplitCopy,
+} from './destructive-action-copy.ts'
 
 describe('getEvenSplitCopy', () => {
   it('matches the bar, adds the tip and names who is left out', () => {
@@ -13,7 +16,7 @@ describe('getEvenSplitCopy', () => {
         paidNames: ['Ани', 'Боби', 'Мария'],
       }).description,
     ).toBe(
-      '3 свободни бройки за 13,00 € (14,30 € с бакшиша) се делят между теб и Вики, по около 7,15 €. Ани, Боби и Мария вече платиха и не влизат.',
+      '3 свободни бройки за 13,00 € (14,30 € с бакшиша) се делят между теб и Вики, около 7,15 € на човек. Ани, Боби и Мария вече платиха и не участват.',
     )
   })
 
@@ -28,7 +31,7 @@ describe('getEvenSplitCopy', () => {
         sentNames: ['Мария'],
       }).description,
     ).toBe(
-      '1 свободна бройка за 3,00 € отива при Вики. Мария прати превод и не влиза.',
+      '1 свободна бройка за 3,00 € отива при Вики. Мария прати превод и не участва.',
     )
   })
 
@@ -42,21 +45,24 @@ describe('getEvenSplitCopy', () => {
       paidNames: ['Ани', 'Боби'],
       onlyHostLeft: true,
     })
+    expect(copy.title).toBe('Свободните бройки остават за теб?')
+    expect(copy.confirmLabel).toBe('Вземи ги')
     expect(copy.description).toBe(
       'Всички гости платиха. Свободните бройки остават за теб: 2 бр. за 6,00 € (6,60 € с бакшиша).',
     )
   })
+})
 
-  it('says so when everyone already paid and will owe more', () => {
+describe('getCloseBlockedCopy', () => {
+  it('names who gets money back and has one button', () => {
     expect(
-      getEvenSplitCopy({
-        freeUnits: 2,
-        foodAmount: '6,00 €',
-        withTipAmount: '6,60 €',
-        eachAmount: '3,30 €',
-        includedNames: ['Ани', 'Боби'],
-        everyonePaid: true,
-      }).description,
-    ).toContain('Всички вече платиха, така че ще дължат още.')
+      getCloseBlockedCopy('Първо върни 8,80 € на Ани и 3,30 € на Боби.'),
+    ).toMatchObject({
+      title: 'Още не можеш да приключиш',
+      description:
+        'Първо върни 8,80 € на Ани и 3,30 € на Боби. Натисни „Върнах ги“ на листчето им.',
+      confirmLabel: 'Разбрах',
+      cancelLabel: null,
+    })
   })
 })

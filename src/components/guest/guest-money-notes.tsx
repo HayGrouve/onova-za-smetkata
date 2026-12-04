@@ -8,7 +8,7 @@ import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * On the Guest's slip: money this phone paid above a Share, to get back. A
- * seat it covered says whose Share it was („Надплати 3,30 € за Мария.“).
+ * seat it covered says whose Share it was („Даде 3,30 € повече за Мария.“).
  */
 export function OverpaidNote({
   items,
@@ -32,7 +32,7 @@ export function OverpaidNote({
           />
           <span>
             <b>
-              Надплати {formatEur(item.cents)}
+              Даде {formatEur(item.cents)} повече
               {item.forName ? ` за ${item.forName}` : ''}.
             </b>{' '}
             Кажи на {hostName} да ти ги върне.
@@ -47,11 +47,14 @@ export function OverpaidNote({
 export function ReturnedNote({
   cents,
   sentCents,
+  settled = false,
   hostName,
 }: {
   cents: number
   /** On the Pay step: what the phone sent, before the money came back. */
   sentCents?: number
+  /** Nothing more goes back to this phone. */
+  settled?: boolean
   hostName: string
 }) {
   return (
@@ -65,8 +68,10 @@ export function ReturnedNote({
         aria-hidden
       />
       <span>
-        {sentCents !== undefined ? `Прати ${formatEur(sentCents)}. ` : ''}
-        {hostName} ти върна {formatEur(cents)}.
+        {sentCents !== undefined
+          ? `Ти прати ${formatEur(sentCents)}, ${hostName} ти върна ${formatEur(cents)}.`
+          : `${hostName} ти върна ${formatEur(cents)}.`}
+        {settled ? ' Сметката ти е чиста.' : ''}
       </span>
     </p>
   )

@@ -221,9 +221,12 @@ export default defineSchema({
     resolvedAt: v.optional(v.number()),
     /** The phone dismissed „<Host> не вижда превода ти“ for this rejected request. */
     rejectionSeenAt: v.optional(v.number()),
+    /** SHA-256 of the session token that sent it; only that phone sees a rejection. */
+    senderTokenHash: v.optional(v.string()),
   })
     .index('by_billId_status', ['billId', 'status'])
-    .index('by_guestSessionId', ['guestSessionId']),
+    .index('by_guestSessionId', ['guestSessionId'])
+    .index('by_billId_senderTokenHash', ['billId', 'senderTokenHash']),
 
   paymentSettings: defineTable({
     userId: v.id('users'),

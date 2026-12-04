@@ -12,7 +12,7 @@ import {
   reservePayRequest,
   sendPayRequest,
   sentPayRequestsForBill,
-  unseenRejectionOf,
+  rejectionForPhone,
 } from './lib/payRequest'
 import { getCoveredAmountsFromRequest } from '../shared/combined-payment'
 
@@ -49,7 +49,7 @@ export const getRejectedForGuest = query({
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
     if (!guest) return null
-    const rejected = await unseenRejectionOf(ctx, guest.session)
+    const rejected = await rejectionForPhone(ctx, guest)
     return rejected
       ? { requestId: rejected._id, totalCents: rejected.totalCents }
       : null

@@ -583,7 +583,7 @@ describe('a rejected transfer', () => {
   })
 
   async function endSession(t: TestConvex, sessionToken: string) {
-    // The phone sat in Revolut past its session; it comes back anew.
+    // The phone sat in Revolut past its session.
     await t.run(async (ctx) => {
       const session = await ctx.db
         .query('guestSessions')
@@ -592,6 +592,48 @@ describe('a rejected transfer', () => {
       if (session) await ctx.db.delete(session._id)
     })
   }
+
+  it('goes away once part of it is paid in cash after the rejection', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await sentAndRejected(t)
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 100,
+    })
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+  })
+
+  it('shows when the transfer only paid for someone else', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    // Ани paid her own beer in cash, then sends 3,00 € for Вики.
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 300,
+    })
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const forViki = {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [bill.seats['Вики']],
+    }
+    await reserve(t, forViki)
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      forViki,
+    )
+    await bill.host.mutation(api.combinedPayments.reject, {
+      billId: bill.billId,
+      requestId,
+    })
+
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toEqual({
+      requestId,
+      totalCents: 300,
+    })
+  })
 
   it('is not brought back after a resent transfer was confirmed', async () => {
     const t = setupConvex()
@@ -606,10 +648,7 @@ describe('a rejected transfer', () => {
       billId: bill.billId,
       requestId: resent.requestId,
     })
-    await endSession(t, ani.sessionToken)
-    const back = await joinAsGuest(t, bill, bill.seats['Ани'])
-
-    expect(await rejectedFor(t, bill, back.sessionToken)).toBeNull()
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
   })
 
   it('is not hidden by a Reservation the phone dropped', async () => {
@@ -625,36 +664,34 @@ describe('a rejected transfer', () => {
       sessionToken: ani.sessionToken,
       otherParticipantIds: [],
     })
-    const expected = { requestId, totalCents: 300 }
-    expect(await rejectedFor(t, bill, ani.sessionToken)).toEqual(expected)
-
-    // Still there on the phone's next session.
-    await reserve(t, {
-      billId: bill.billId,
-      sessionToken: ani.sessionToken,
-      otherParticipantIds: [bill.seats['Боби']],
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toEqual({
+      requestId,
+      totalCents: 300,
     })
-    await endSession(t, ani.sessionToken)
-    const back = await joinAsGuest(t, bill, bill.seats['Ани'])
-    expect(await rejectedFor(t, bill, back.sessionToken)).toEqual(expected)
   })
 
-  it("follows the seat to the phone's next session", async () => {
+  it('never reaches another phone that takes the seat', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await sentAndRejected(t)
+    await endSession(t, ani.sessionToken)
+    const otherPhone = await joinAsGuest(t, bill, bill.seats['Ани'])
+
+    expect(await rejectedFor(t, bill, otherPhone.sessionToken)).toBeNull()
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+  })
+
+  it('is still there when the same phone comes back with its token', async () => {
     const t = setupConvex()
     const { bill, ani, requestId } = await sentAndRejected(t)
-    // The phone sat in Revolut past its session; it comes back anew.
-    await t.run(async (ctx) => {
-      const session = await ctx.db
-        .query('guestSessions')
-        .withIndex('by_sessionToken', (q) =>
-          q.eq('sessionToken', ani.sessionToken),
-        )
-        .unique()
-      if (session) await ctx.db.delete(session._id)
+    await endSession(t, ani.sessionToken)
+    await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: bill.seats['Ани'],
+      sessionToken: ani.sessionToken,
     })
-    const back = await joinAsGuest(t, bill, bill.seats['Ани'])
 
-    expect(await rejectedFor(t, bill, back.sessionToken)).toEqual({
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toEqual({
       requestId,
       totalCents: 300,
     })
@@ -811,6 +848,7 @@ describe('giving overpay back', () => {
       billId: bill.billId,
       participantId: bill.seats['Вики'],
       toParticipantId: bill.seats['Ани'],
+      amountCents: 200,
     })
     expect(back.amountCents).toBe(200)
     expect((await vikiAs(t, bill, ani.sessionToken)).viki).toMatchObject({
@@ -822,8 +860,53 @@ describe('giving overpay back', () => {
         billId: bill.billId,
         participantId: bill.seats['Вики'],
         toParticipantId: bill.seats['Ани'],
+        amountCents: 200,
       }),
     ).rejects.toThrow(PAYMENT_MESSAGES.nothingToReturn)
+  })
+
+  it('„Върнах ги“ is refused when the amount moved since the Host looked', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const solo = {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [],
+    }
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      solo,
+    )
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    // Вики shares Ани's beer: the Host sees „Ани даде 1,50 € повече.“
+    await bill.host.mutation(api.assignments.joinUnit, {
+      itemId: bill.itemIds[0],
+      unitIndex: 0,
+      participantId: bill.seats['Вики'],
+    })
+    // Before the Host taps, Боби joins the beer too: 2,00 € now.
+    await bill.host.mutation(api.assignments.joinUnit, {
+      itemId: bill.itemIds[0],
+      unitIndex: 0,
+      participantId: bill.seats['Боби'],
+    })
+    const giveBack = (amountCents: number) =>
+      bill.host.mutation(api.payments.refund, {
+        billId: bill.billId,
+        participantId: bill.seats['Ани'],
+        toParticipantId: bill.seats['Ани'],
+        amountCents,
+      })
+
+    await expect(giveBack(150)).rejects.toThrow(
+      PAYMENT_MESSAGES.refundAmountChanged,
+    )
+    expect(await paymentsFor(t, bill.seats['Ани'])).toHaveLength(1)
+    expect((await giveBack(200)).amountCents).toBe(200)
   })
 
   it('finalize waits until the overpay went back', async () => {
@@ -838,11 +921,15 @@ describe('giving overpay back', () => {
       bill.host.mutation(api.bills.finalize, { billId: bill.billId }),
     ).rejects.toThrow('Първо върни 2,00 € на Ани и 1,00 € на Вики.')
 
-    for (const to of [bill.seats['Ани'], bill.seats['Вики']]) {
+    for (const [to, amountCents] of [
+      [bill.seats['Ани'], 200],
+      [bill.seats['Вики'], 100],
+    ] as const) {
       await bill.host.mutation(api.payments.refund, {
         billId: bill.billId,
         participantId: bill.seats['Вики'],
         toParticipantId: to,
+        amountCents,
       })
     }
     await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
@@ -859,6 +946,17 @@ describe('giving overpay back', () => {
         participantId: bill.seats['Вики'],
       }),
     ).rejects.toThrow(PAYMENT_MESSAGES.seatHasPayments('Вики'))
+    expect(await paymentsFor(t, bill.seats['Вики'])).toHaveLength(2)
+  })
+
+  it('„Премахни всички гости“ is refused while a guest payment counts', async () => {
+    const t = setupConvex()
+    const { bill } = await overpaidByTwo(t)
+    await expect(
+      bill.host.mutation(api.participants.removeAllGuests, {
+        billId: bill.billId,
+      }),
+    ).rejects.toThrow(PAYMENT_MESSAGES.seatHasPayments('Ани'))
     expect(await paymentsFor(t, bill.seats['Вики'])).toHaveLength(2)
   })
 
@@ -889,6 +987,7 @@ describe('giving overpay back', () => {
       billId: bill.billId,
       participantId: bill.seats['Вики'],
       toParticipantId: bill.seats['Ани'],
+      amountCents: 200,
     })
 
     await bill.host.mutation(api.participants.remove, {

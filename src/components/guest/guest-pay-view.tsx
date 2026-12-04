@@ -341,6 +341,7 @@ export function GuestPayView({
                       <ReturnedNote
                         cents={returnedCents}
                         sentCents={data.sentByMeCents}
+                        settled={overpaidCents === 0}
                         hostName={hostName}
                       />
                     ) : null}

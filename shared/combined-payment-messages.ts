@@ -7,10 +7,10 @@ export const COMBINED_PAYMENT_MESSAGES = {
   requestNotPending: 'Заявката вече е обработена.',
   /** Shown once on the Guest phone whose Sent transfer the Host rejected. */
   transferRejected:
-    '{host} не вижда превода ти от {amount}. Ако парите са излезли от банката ти, покажи превода на {host}. Ако не са, плати пак.',
+    '{host} не вижда превода ти от {amount}. Провери банката си. Минал е? Покажи го на {host}. Не е? Плати пак.',
   /** The Host's „Не виждам превода“ confirm. */
   hostRejectHint:
-    '{payer} ще види съобщение да провери превода си, преди да прати пак.',
+    'Ако {payer} още е на страницата, ще види съобщение да провери превода си.',
   statusPending: 'Чака потвърждение от домакина',
   payForLabel: 'Плати и за',
   combinedTotalLabel: 'Общо за плащане',

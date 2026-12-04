@@ -193,6 +193,51 @@ describe('calculateBillTotals', () => {
     expect(tipOf(4, 4)).toEqual({ a: 88, b: 88 })
   })
 
+  it('leaves the tip of unclaimed food with that food, not the Host', () => {
+    // Ани has a 3,00 € beer, a 7,00 € salad is unclaimed, tip 1,00 €.
+    const totals = calculateBillTotals({
+      participants: [
+        { id: 'h', sortOrder: 0 },
+        { id: 'a', sortOrder: 1 },
+      ],
+      items: [
+        { id: 'beer', unitPriceCents: 300, quantity: 1 },
+        { id: 'salad', unitPriceCents: 700, quantity: 1 },
+      ],
+      assignments: [{ itemId: 'beer', participantId: 'a', unitIndex: 0 }],
+      payments: [],
+      tipCents: 100,
+      hostParticipantId: 'h',
+    })
+    expect(totals.byParticipant.a.owedCents).toBe(330)
+    // The salad's 0,70 € tip is in Outstanding; the Host owes none of it.
+    expect(totals.byParticipant.h.owedCents).toBe(0)
+  })
+
+  it('keeps the tip of unclaimed food out of the Quick bill seats too', () => {
+    // No Host seat: 3,33 € and 1,67 € claimed, 5,00 € unclaimed, tip 1,00 €.
+    const totals = calculateBillTotals({
+      participants: [
+        { id: 'a', sortOrder: 0 },
+        { id: 'b', sortOrder: 1 },
+      ],
+      items: [
+        { id: 'x', unitPriceCents: 333, quantity: 1 },
+        { id: 'y', unitPriceCents: 167, quantity: 1 },
+        { id: 'z', unitPriceCents: 500, quantity: 1 },
+      ],
+      assignments: [
+        { itemId: 'x', participantId: 'a', unitIndex: 0 },
+        { itemId: 'y', participantId: 'b', unitIndex: 0 },
+      ],
+      payments: [],
+      tipCents: 100,
+    })
+    // 0,50 € rides on the free 5,00 €; the seats split the other 0,50 €.
+    expect(totals.byParticipant.a.owedCents - 333).toBe(33)
+    expect(totals.byParticipant.b.owedCents - 167).toBe(17)
+  })
+
   it('puts a tip on a bill with no priced food on the Host seat', () => {
     const input: BillCalculationInput = {
       participants: [

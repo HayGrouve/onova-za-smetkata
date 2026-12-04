@@ -10,7 +10,8 @@ export type ConfirmOptions = {
   title: string
   description?: string
   confirmLabel?: string
-  cancelLabel?: string
+  /** null: one button only, the dialog just tells something. */
+  cancelLabel?: string | null
   variant?: 'destructive' | 'default'
   typedConfirmation?: TypedConfirmation | null
 }
@@ -25,7 +26,10 @@ function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
   return {
     description: options.description ?? '',
     confirmLabel: options.confirmLabel ?? DEFAULTS.confirmLabel,
-    cancelLabel: options.cancelLabel ?? DEFAULTS.cancelLabel,
+    cancelLabel:
+      options.cancelLabel === null
+        ? null
+        : (options.cancelLabel ?? DEFAULTS.cancelLabel),
     variant: options.variant ?? DEFAULTS.variant,
     typedConfirmation: options.typedConfirmation ?? null,
     title: options.title,
@@ -189,10 +193,6 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
 }
 
 /**
- * „Раздели поравно“: who shares the free Units, and who is left out because
- * they already paid or sent a transfer („Мария вече плати и не влиза“).
- */
-/**
  * „Раздели поравно“ confirm. The food amount matches the bar behind it; the
  * tip the free Units carry is added in brackets. Names are as the Host reads
  * them, so the Host's own seat is „теб“.
@@ -205,7 +205,6 @@ export function getEvenSplitCopy({
   includedNames = [],
   paidNames = [],
   sentNames = [],
-  everyonePaid = false,
   onlyHostLeft = false,
 }: {
   freeUnits?: number
@@ -218,8 +217,6 @@ export function getEvenSplitCopy({
   includedNames?: string[]
   paidNames?: string[]
   sentNames?: string[]
-  /** No Host seat and everyone paid: everyone shares and owes more. */
-  everyonePaid?: boolean
   /** Every Guest paid: the free Units stay with the Host. */
   onlyHostLeft?: boolean
 }): ConfirmOptions {
@@ -231,36 +228,51 @@ export function getEvenSplitCopy({
     freeUnits === 1
       ? `1 свободна бройка ${money}`
       : `${freeUnits} свободни бройки ${money}`
-  let description: string
   if (onlyHostLeft) {
-    description = `Всички гости платиха. Свободните бройки остават за теб: ${freeUnits} бр. ${money}.`
-  } else {
-    const who =
-      includedNames.length === 1
-        ? `${units} ${freeUnits === 1 ? 'отива' : 'отиват'} при ${includedNames[0]}.`
-        : `${units} ${freeUnits === 1 ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, по около ${eachAmount}.`
-    const left: string[] = []
-    if (everyonePaid) left.push('Всички вече платиха, така че ще дължат още.')
-    if (paidNames.length > 0) {
-      left.push(
-        paidNames.length === 1
-          ? `${paidNames[0]} вече плати и не влиза.`
-          : `${joinLabels(paidNames)} вече платиха и не влизат.`,
-      )
-    }
-    if (sentNames.length > 0) {
-      left.push(
-        sentNames.length === 1
-          ? `${sentNames[0]} прати превод и не влиза.`
-          : `${joinLabels(sentNames)} пратиха превод и не влизат.`,
-      )
-    }
-    description = [who, ...left].join(' ')
+    return withDefaults({
+      title: 'Свободните бройки остават за теб?',
+      description: `Всички гости платиха. Свободните бройки остават за теб: ${freeUnits} бр. ${money}.`,
+      confirmLabel: 'Вземи ги',
+      variant: 'default',
+    })
+  }
+  const who =
+    includedNames.length === 1
+      ? `${units} ${freeUnits === 1 ? 'отива' : 'отиват'} при ${includedNames[0]}.`
+      : `${units} ${freeUnits === 1 ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, около ${eachAmount} на човек.`
+  const left: string[] = []
+  if (paidNames.length > 0) {
+    left.push(
+      paidNames.length === 1
+        ? `${paidNames[0]} вече плати и не участва.`
+        : `${joinLabels(paidNames)} вече платиха и не участват.`,
+    )
+  }
+  if (sentNames.length > 0) {
+    left.push(
+      sentNames.length === 1
+        ? `${sentNames[0]} прати превод и не участва.`
+        : `${joinLabels(sentNames)} пратиха превод и не участват.`,
+    )
   }
   return withDefaults({
     title: 'Раздели неразпределеното поравно?',
-    description,
-    confirmLabel: onlyHostLeft ? 'Вземи ги' : 'Раздели поравно',
+    description: [who, ...left].join(' '),
+    confirmLabel: 'Раздели поравно',
+    variant: 'default',
+  })
+}
+
+/**
+ * Приключи while overpay is still to give back: the Host's footer and the
+ * header menu both say who gets what and wait.
+ */
+export function getCloseBlockedCopy(giveBackText: string): ConfirmOptions {
+  return withDefaults({
+    title: 'Още не можеш да приключиш',
+    description: `${giveBackText} Натисни „Върнах ги“ на листчето им.`,
+    confirmLabel: 'Разбрах',
+    cancelLabel: null,
     variant: 'default',
   })
 }

@@ -134,6 +134,8 @@ export const refund = mutation({
     billId: v.id('bills'),
     participantId: v.id('participants'),
     toParticipantId: v.id('participants'),
+    /** What the Host saw on the slip; refused if it changed since. */
+    amountCents: v.number(),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
@@ -156,6 +158,9 @@ export const refund = mutation({
     }).open.find((back) => back.toId === args.toParticipantId)
     if (!open || args.participantId === bill.hostParticipantId) {
       throw new ConvexError(PAYMENT_MESSAGES.nothingToReturn)
+    }
+    if (open.cents !== args.amountCents) {
+      throw new ConvexError(PAYMENT_MESSAGES.refundAmountChanged)
     }
 
     const id = await ctx.db.insert('payments', {

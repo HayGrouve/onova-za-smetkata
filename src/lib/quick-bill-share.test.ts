@@ -76,7 +76,7 @@ describe('the quick bill message', () => {
     const bill = { ...tableOfThree(), roundForCash: true }
     const summary = summarizeQuickBill(bill)
     const lines = formatQuickBillShareText(bill, summary).split('\n')
-    const unassigned = lines.find((line) => line.endsWith(formatEur(150)))
+    const unassigned = lines.find((line) => line.startsWith('Ничии бройки'))
     expect(unassigned).toBeDefined()
     // The rounded line adds up what people hand over (4,00 + 9,00) and only that.
     const rounded = lines.find((line) => line.includes(formatEur(1300)))
@@ -116,16 +116,22 @@ describe('the quick bill message', () => {
     const tail = formatQuickBillShareText(bill, summary).split('\n').slice(-3)
     expect(tail).toEqual([
       `Общо: ${formatEur(summary.totalCents)}`,
-      `Ничии бройки: ${formatEur(165)} (с бакшиша)`,
-      `Събирате общо: ${formatEur(summary.amountsTotalCents)} (закръглено)`,
+      `Ничии бройки: ${formatEur(165)} с бакшиша. Някой трябва да ги поеме.`,
+      `Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено)`,
     ])
   })
 
-  it('leaves out „Събирате общо“ when it is the same as the total', () => {
-    let bill = tableOfThree()
-    bill = take(bill, 'l3', 's3')
+  it('leaves out „Събирате“ without rounding, and „Ничии бройки“ when none', () => {
+    const open = tableOfThree()
+    const openText = formatQuickBillShareText(open, summarizeQuickBill(open))
+    expect(openText).toContain(
+      `Ничии бройки: ${formatEur(150)}. Някой трябва да ги поеме.`,
+    )
+    expect(openText).not.toContain('Събирате')
+
+    const bill = take(tableOfThree(), 'l3', 's3')
     const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
-    expect(text).not.toContain('Събирате общо')
+    expect(text).not.toContain('Събирате')
     expect(text).not.toContain('Ничии бройки')
   })
 })

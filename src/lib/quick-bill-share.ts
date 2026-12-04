@@ -33,17 +33,14 @@ export function formatQuickBillShareText(
   }
   lines.push(`Общо: ${formatEur(summary.totalCents)}`)
   if (summary.unassignedWithTipCents > 0) {
-    const withTip = summary.tipCents > 0 ? ' (с бакшиша)' : ''
+    const withTip = summary.tipCents > 0 ? ' с бакшиша' : ''
     lines.push(
-      `Ничии бройки: ${formatEur(summary.unassignedWithTipCents)}${withTip}`,
+      `Ничии бройки: ${formatEur(summary.unassignedWithTipCents)}${withTip}. Някой трябва да ги поеме.`,
     )
   }
-  // What people hand over; money nobody took never counts here.
-  if (summary.amountsTotalCents !== summary.totalCents) {
-    const rounded = bill.roundForCash ? ' (закръглено)' : ''
-    lines.push(
-      `Събирате общо: ${formatEur(summary.amountsTotalCents)}${rounded}`,
-    )
+  // What people hand over once rounded; money nobody took never counts here.
+  if (bill.roundForCash && summary.amountsTotalCents !== summary.totalCents) {
+    lines.push(`Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено)`)
   }
   return lines.join('\n')
 }

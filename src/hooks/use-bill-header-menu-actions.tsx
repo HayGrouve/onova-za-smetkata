@@ -17,7 +17,10 @@ import { calculateBillTotals } from '../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot.ts'
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
-import { getBillDeleteCopy } from '#/lib/destructive-action-copy.ts'
+import {
+  getBillDeleteCopy,
+  getCloseBlockedCopy,
+} from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
@@ -65,7 +68,7 @@ export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
   unpaidCount: number
-  /** „Първо върни …“ while overpay is open; finalize waits for it. */
+  /** „Първо върни …“ while overpay is open: Приключи says so and waits. */
   giveBackText?: string | null
 }
 
@@ -210,7 +213,8 @@ export function useBillHeaderMenuActions({
         setRotateOpen(true)
         break
       case 'finalizeBill':
-        setFinalizeOpen(true)
+        if (giveBackText) void confirm(getCloseBlockedCopy(giveBackText))
+        else setFinalizeOpen(true)
         break
       case 'deleteBill':
         void handleDeleteWithConfirm()
@@ -282,11 +286,6 @@ export function useBillHeaderMenuActions({
                   ) : (
                     <p>Всички участници са платили.</p>
                   )}
-                  {giveBackText ? (
-                    <p className="font-medium text-foreground">
-                      {giveBackText}
-                    </p>
-                  ) : null}
                   <p>
                     След приключване бележката се заключва: гостите не могат да
                     променят артикулите, а плащанията не могат да се отменят или
@@ -306,12 +305,7 @@ export function useBillHeaderMenuActions({
               </Button>
               <Button
                 onClick={() => void handleFinalize()}
-                disabled={
-                  isFinalizing ||
-                  unpaidCount > 0 ||
-                  giveBackText !== null ||
-                  isDeleting
-                }
+                disabled={isFinalizing || unpaidCount > 0 || isDeleting}
               >
                 <CheckCircleIcon className={ICON.button} aria-hidden />
                 {isFinalizing ? 'Приключване...' : 'Приключи'}

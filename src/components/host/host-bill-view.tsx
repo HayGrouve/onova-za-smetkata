@@ -61,7 +61,10 @@ import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
-import { getEvenSplitCopy } from '#/lib/destructive-action-copy.ts'
+import {
+  getCloseBlockedCopy,
+  getEvenSplitCopy,
+} from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   calculateBillTotals,
@@ -237,6 +240,7 @@ function HostBillTable({
       })),
     },
     lastIsRefund: lastRowIsRefund(payments, seat.id),
+    waitingForMe: [],
     pending: seat.sent
       ? {
           requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
@@ -247,6 +251,21 @@ function HostBillTable({
       : null,
   }))
 
+  // Money on another seat that goes back to this one: Боби's slip shows
+  // „Чака 3,30 € от теб (за Мария).“ with its own „Върнах ги“.
+  for (const slip of slips) {
+    slip.waitingForMe = slips.flatMap((other) =>
+      other.seat.id === slip.seat.id
+        ? []
+        : other.moneyBack.open
+            .filter((line) => line.toId === slip.seat.id)
+            .map((line) => ({
+              onSeatId: other.seat.id,
+              onSeatLabel: other.seat.label,
+              cents: line.cents,
+            })),
+    )
+  }
   const moneyBackToGive = sumMoneyBack(slips)
 
   const events = useBillActivity({
@@ -435,6 +454,7 @@ function HostBillTable({
       moneyBack={moneyBackToGive}
       split={evenSplitSeats({
         participants: receipt.seatOrder,
+        hostParticipantId: bill.hostParticipantId,
         payments,
         sentRequests: pendingRequests ?? [],
       })}
@@ -796,6 +816,9 @@ function PhaseActions({
           })),
         )
       : null
+  const moneyBackCents = moneyBack.reduce((sum, back) => sum + back.cents, 0)
+  // Nothing left to collect but money to give back: say that instead of 0.
+  const owedBack = outstandingCents === 0 && moneyBackCents > 0
   const assignAll = useMutation(api.assignments.assignAll)
   const finalizeBill = useMutation(api.bills.finalize)
   const { confirm } = useConfirmAction()
@@ -880,7 +903,6 @@ function PhaseActions({
         includedNames: split.includedIds.map(name),
         paidNames: left('paid'),
         sentNames: left('sent'),
-        everyonePaid: split.everyonePaid,
         onlyHostLeft:
           split.excluded.length > 0 &&
           split.includedIds.length === 1 &&
@@ -903,6 +925,10 @@ function PhaseActions({
   }
 
   async function finalize() {
+    if (giveBack) {
+      await confirm(getCloseBlockedCopy(giveBack))
+      return
+    }
     const confirmed = await confirm({
       title: 'Приключване на сметката?',
       description:
@@ -984,20 +1010,18 @@ function PhaseActions({
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1 leading-tight">
               <span className="block text-[11px] text-on-table-muted">
-                Остават
+                {owedBack ? 'Да върнеш' : 'Остават'}
               </span>
-              <span className="font-display text-[18px] font-bold">
-                {formatEur(outstandingCents)}
+              <span
+                className="font-display text-[18px] font-bold"
+                data-testid="settle-amount"
+              >
+                {formatEur(owedBack ? moneyBackCents : outstandingCents)}
               </span>
             </div>
             <Button
               type="button"
-              disabled={
-                busy ||
-                finalizeErrors.length > 0 ||
-                unpaid.length > 0 ||
-                giveBack !== null
-              }
+              disabled={busy || finalizeErrors.length > 0 || unpaid.length > 0}
               onClick={() => void finalize()}
             >
               Приключи

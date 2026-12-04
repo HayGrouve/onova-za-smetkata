@@ -25,7 +25,6 @@ describe('who „Раздели поравно“ splits free Units among', () =
         { id: 'maria', reason: 'paid' },
         { id: 'bobi', reason: 'sent' },
       ],
-      everyonePaid: false,
     })
   })
 
@@ -35,20 +34,33 @@ describe('who „Раздели поравно“ splits free Units among', () =
     ).toEqual({
       includedIds: ['host', 'ani', 'maria', 'bobi'],
       excluded: [],
-      everyonePaid: false,
     })
   })
 
-  it('falls back to everyone when that would leave nobody', () => {
+  it('always keeps the Host seat in, even if it shows a payment', () => {
+    const result = evenSplitSeats({
+      participants: seats,
+      hostParticipantId: 'host',
+      payments: [
+        { participantId: 'host', amountCents: 200 },
+        { participantId: 'ani', amountCents: 300 },
+        { participantId: 'maria', amountCents: 300 },
+        { participantId: 'bobi', amountCents: 300 },
+      ],
+      sentRequests: [],
+    })
+    expect(result.includedIds).toEqual(['host'])
+  })
+
+  it('leaves nobody to split among when every seat paid and none is the Host', () => {
     const result = evenSplitSeats({
       participants: [{ id: 'maria', sortOrder: 0 }],
       payments: [{ participantId: 'maria', amountCents: 500 }],
       sentRequests: [],
     })
     expect(result).toEqual({
-      includedIds: ['maria'],
-      excluded: [],
-      everyonePaid: true,
+      includedIds: [],
+      excluded: [{ id: 'maria', reason: 'paid' }],
     })
   })
 

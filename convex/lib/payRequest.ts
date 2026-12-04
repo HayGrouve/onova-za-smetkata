@@ -32,6 +32,7 @@ import { validateReceivedTransfer } from '../../shared/payment-amount-schema'
 import { assertBillDraft } from './assertBillDraft'
 import { loadBillRelations } from './billListSummary'
 import { isGuestSessionLive } from './guestSession'
+import { hashSessionToken } from './sessionTokenHash'
 import type { GuestActor } from './guestSession'
 import { assertRateLimit } from './rateLimit'
 import { touchBill } from './touchBill'
@@ -136,80 +137,69 @@ export async function payRequestCovering(
   )
 }
 
-/**
- * The Host rejected this phone's latest Sent transfer („Не виждам превода“)
- * and the phone has not dismissed the notice yet. Only this phone sees it. A
- * Reservation the phone dropped since (never sent) does not hide it.
- */
-export async function unseenRejectionOf(
-  ctx: QueryCtx | MutationCtx,
-  session: Doc<'guestSessions'>,
-): Promise<PayRequest | null> {
-  const requests = await ctx.db
-    .query('combinedPaymentRequests')
-    .withIndex('by_guestSessionId', (q) => q.eq('guestSessionId', session._id))
-    .collect()
-  const latestSent = requests
-    .filter(
-      (request) =>
-        request.billId === session.billId &&
-        request.transferInitiatedAt != null,
-    )
-    .reduce<PayRequest | null>(
-      (newest, request) =>
-        !newest || request.createdAt >= newest.createdAt ? request : newest,
-      null,
-    )
-  if (
-    !latestSent ||
-    latestSent.status !== 'rejected' ||
-    latestSent.rejectionSeenAt != null
-  ) {
-    return null
-  }
-  // „…плати пак“ is wrong once the seat paid another way: nothing left to
-  // pay, or a payment landed on it after the rejection (cash, a cover).
-  const payer = latestSent.payerParticipantId
-  const paidSince = await ctx.db
-    .query('payments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', payer))
-    .collect()
-  const rejectedAt = latestSent.resolvedAt ?? latestSent.createdAt
-  if (
-    paidSince.some(
-      (payment) => payment.amountCents > 0 && payment.paidAt > rejectedAt,
-    )
-  ) {
-    return null
-  }
-  const bill = await ctx.db.get(latestSent.billId)
-  if (!bill) return null
-  const totals = await loadBillTotals(ctx, bill)
-  if (participantRemainingCents(totals, payer) <= 0) return null
-  return latestSent
+/** The seats a request pays money to, with what it sends each. */
+function paidSeatsOf(request: PayRequest) {
+  const seats = [
+    { id: request.payerParticipantId, cents: request.payerAmountCents },
+    ...(isSoloPaymentRequest(request)
+      ? []
+      : Object.entries(getCoveredAmountsFromRequest(request)).map(
+          ([id, cents]) => ({ id: id as Id<'participants'>, cents }),
+        )),
+  ]
+  return seats.filter((seat) => seat.cents > 0)
 }
 
-/** The seat sent a new transfer: its earlier rejections are old news. */
-async function markRejectionsSeen(
-  ctx: MutationCtx,
-  billId: Id<'bills'>,
-  payerParticipantId: Id<'participants'>,
-): Promise<void> {
-  const rejected = await ctx.db
+/**
+ * „<Host> не вижда превода ти“: the Host rejected the latest transfer this
+ * phone sent. Only the phone whose session token sent it sees it — never a
+ * new phone on the same seat. It goes away when the phone sends again, closes
+ * it, or once every seat it paid for owes nothing or got money after the
+ * rejection (cash, a cover, a resend from elsewhere).
+ */
+export async function rejectionForPhone(
+  ctx: QueryCtx | MutationCtx,
+  guest: GuestActor,
+): Promise<PayRequest | null> {
+  const senderTokenHash = await hashSessionToken(guest.session.sessionToken)
+  const sent = await ctx.db
     .query('combinedPaymentRequests')
-    .withIndex('by_billId_status', (q) =>
-      q.eq('billId', billId).eq('status', 'rejected'),
+    .withIndex('by_billId_senderTokenHash', (q) =>
+      q.eq('billId', guest.bill._id).eq('senderTokenHash', senderTokenHash),
     )
     .collect()
-  const now = Date.now()
-  for (const request of rejected) {
-    if (
-      request.payerParticipantId === payerParticipantId &&
-      request.rejectionSeenAt == null
-    ) {
-      await ctx.db.patch(request._id, { rejectionSeenAt: now })
-    }
+  const latest = sent.reduce<PayRequest | null>(
+    (newest, request) =>
+      !newest ||
+      (request.transferInitiatedAt ?? 0) >= (newest.transferInitiatedAt ?? 0)
+        ? request
+        : newest,
+    null,
+  )
+  if (
+    !latest ||
+    latest.status !== 'rejected' ||
+    latest.rejectionSeenAt != null
+  ) {
+    return null
   }
+
+  const rejectedAt = latest.resolvedAt ?? latest.createdAt
+  const relations = await loadBillRelations(ctx, guest.bill._id)
+  const { calculationInput } = toBillCalculationSnapshot(relations, {
+    tipCents: guest.bill.tipCents ?? 0,
+    hostParticipantId: guest.bill.hostParticipantId,
+  })
+  const totals = calculateBillTotals(calculationInput)
+  const settled = (seatId: Id<'participants'>) =>
+    participantRemainingCents(totals, seatId) <= 0 ||
+    relations.payments.some(
+      (payment) =>
+        payment.participantId === seatId &&
+        payment.amountCents > 0 &&
+        payment.paidAt > rejectedAt,
+    )
+  return paidSeatsOf(latest).every((seat) => settled(seat.id)) ? null : latest
 }
 
 /** The phone read „<Host> не вижда превода ти“: do not show it again. */
@@ -222,7 +212,8 @@ export async function dismissPayRequestRejection(
   if (
     !request ||
     request.billId !== guest.bill._id ||
-    request.guestSessionId !== guest.session._id ||
+    request.senderTokenHash !==
+      (await hashSessionToken(guest.session.sessionToken)) ||
     request.status !== 'rejected'
   ) {
     throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotFound)
@@ -331,7 +322,12 @@ async function writePending(
     coveredAmountCents: priced.coveredAmountCents,
     payerAmountCents: priced.payerAmountCents,
     totalCents: priced.totalCents,
-    ...(sent ? { transferInitiatedAt: Date.now() } : {}),
+    ...(sent
+      ? {
+          transferInitiatedAt: Date.now(),
+          senderTokenHash: await hashSessionToken(guest.session.sessionToken),
+        }
+      : {}),
   }
   const requestId = existing
     ? existing._id
@@ -344,9 +340,6 @@ async function writePending(
         createdAt: Date.now(),
       })
   if (existing) await ctx.db.patch(requestId, fields)
-  if (sent) {
-    await markRejectionsSeen(ctx, guest.bill._id, guest.session.participantId)
-  }
   const request = await ctx.db.get(requestId)
   if (!request) throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotFound)
   return request
@@ -545,8 +538,7 @@ export async function onCoveredSeatsChanging(
  * A phone took a seat: it inherits the seat's pending requests whose phone is
  * gone. A phone that sat in the Revolut app past the session TTL comes back
  * with a new session, and its Sent transfer must still read „Чака“ there
- * instead of inviting a second payment — or, if the Host rejected it in the
- * meantime, the phone must still be told.
+ * instead of inviting a second payment.
  */
 export async function onSeatClaimed(
   ctx: MutationCtx,
@@ -556,18 +548,8 @@ export async function onSeatClaimed(
     sessionId: Id<'guestSessions'>
   },
 ): Promise<void> {
-  const onBill = await ctx.db
-    .query('combinedPaymentRequests')
-    .withIndex('by_billId_status', (q) => q.eq('billId', args.billId))
-    .collect()
-  for (const request of onBill) {
+  for (const request of await pendingForBill(ctx, args.billId)) {
     if (request.payerParticipantId !== args.participantId) continue
-    // Sending again marks older rejections seen, so an unseen one is the
-    // seat's latest transfer.
-    const carries =
-      request.status === 'pending' ||
-      (request.status === 'rejected' && request.rejectionSeenAt == null)
-    if (!carries) continue
     if (request.guestSessionId === args.sessionId) continue
     if ((await ctx.db.get(request.guestSessionId)) !== null) continue
     await ctx.db.patch(request._id, { guestSessionId: args.sessionId })

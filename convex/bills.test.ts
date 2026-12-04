@@ -5,6 +5,7 @@ import { api } from './_generated/api'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
 import { SUBSCRIPTION_MESSAGES } from '../shared/subscription-messages'
 import { COMBINED_PAYMENT_MESSAGES } from '../shared/combined-payment-messages'
+import { PARTICIPANT_MESSAGES } from '../shared/participant-messages'
 import {
   HOST_IDENTITY,
   hostTakesUnits,
@@ -609,5 +610,25 @@ describe('touching the bill after an edit', () => {
     expect(afterAdd?.listGuestBalances).not.toEqual(
       afterTake?.listGuestBalances,
     )
+  })
+})
+
+describe('the Host seat', () => {
+  it('cannot be removed, so every bill keeps one', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+
+    await expect(
+      bill.host.mutation(api.participants.remove, {
+        participantId: bill.hostSeat,
+      }),
+    ).rejects.toThrow(PARTICIPANT_MESSAGES.hostSeatStays)
+    await bill.host.mutation(api.participants.removeAllGuests, {
+      billId: bill.billId,
+    })
+
+    const after = await t.run((ctx) => ctx.db.get(bill.billId))
+    expect(after?.hostParticipantId).toBe(bill.hostSeat)
+    expect(await t.run((ctx) => ctx.db.get(bill.hostSeat))).not.toBeNull()
   })
 })

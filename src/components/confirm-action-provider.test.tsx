@@ -63,7 +63,9 @@ describe('typed confirmation', () => {
   it('starts empty again on the next open', async () => {
     const first = renderAndOpen()
     fireEvent.change(first.field, { target: { value: typed.expected } })
-    fireEvent.click(screen.getByRole('button', { name: copy.cancelLabel }))
+    fireEvent.click(
+      screen.getByRole('button', { name: copy.cancelLabel ?? '' }),
+    )
     await screen.findByText('false')
 
     fireEvent.click(screen.getByRole('button', { name: 'open' }))

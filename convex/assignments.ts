@@ -32,8 +32,9 @@ const unitRefValidator = v.object({
  */
 async function evenSplitParticipantIds(
   ctx: MutationCtx,
-  billId: Id<'bills'>,
+  bill: Doc<'bills'>,
 ): Promise<Id<'participants'>[]> {
+  const billId = bill._id
   const participants = await ctx.db
     .query('participants')
     .withIndex('by_billId', (q) => q.eq('billId', billId))
@@ -47,6 +48,7 @@ async function evenSplitParticipantIds(
       id: p._id,
       sortOrder: p.sortOrder,
     })),
+    hostParticipantId: bill.hostParticipantId,
     payments,
     sentRequests: await sentPayRequestsForBill(ctx, billId),
   })
@@ -448,7 +450,7 @@ export const assignAll = mutation({
     if (!args.participantIds) {
       throw new ConvexError(CLAIM_MESSAGES.splitNeedsReload)
     }
-    const participantIds = await evenSplitParticipantIds(ctx, args.billId)
+    const participantIds = await evenSplitParticipantIds(ctx, bill)
     if (!isSameSeatSet(args.participantIds, participantIds)) {
       throw new ConvexError(CLAIM_MESSAGES.splitSeatsChanged)
     }

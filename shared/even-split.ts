@@ -7,18 +7,18 @@ export interface EvenSplitSeats {
   includedIds: string[]
   /** Seats left out so nobody who paid gets a new debt, in table order. */
   excluded: Array<{ id: string; reason: EvenSplitExclusion }>
-  /** Everyone paid or sent already, so everyone shares and owes more. */
-  everyonePaid: boolean
 }
 
 /**
  * Who „Раздели поравно“ splits the free Units among: every seat that has not
  * paid anything and has no Sent transfer, so the split never adds debt to
- * someone who already paid. If that leaves nobody, everyone shares. The Host's
- * dialog names both groups and the server checks the same set.
+ * someone who already paid. The Host seat is always in (the Host never pays
+ * the Host), so when every Guest paid the free Units stay with the Host. The
+ * Host's dialog names both groups and the server checks the same set.
  */
 export function evenSplitSeats(input: {
   participants: ReadonlyArray<{ id: string; sortOrder: number }>
+  hostParticipantId?: string
   payments: ReadonlyArray<{ participantId: string; amountCents: number }>
   sentRequests: ReadonlyArray<{
     payerParticipantId: string
@@ -49,18 +49,12 @@ export function evenSplitSeats(input: {
   const includedIds: string[] = []
   const excluded: EvenSplitSeats['excluded'] = []
   for (const { id } of ordered) {
-    if (sent.has(id)) excluded.push({ id, reason: 'sent' })
+    if (id === input.hostParticipantId) includedIds.push(id)
+    else if (sent.has(id)) excluded.push({ id, reason: 'sent' })
     else if (paid.has(id)) excluded.push({ id, reason: 'paid' })
     else includedIds.push(id)
   }
-  if (includedIds.length === 0) {
-    return {
-      includedIds: ordered.map((seat) => seat.id),
-      excluded: [],
-      everyonePaid: ordered.length > 0,
-    }
-  }
-  return { includedIds, excluded, everyonePaid: false }
+  return { includedIds, excluded }
 }
 
 /** The Host's split matches the server's set (order does not matter). */
