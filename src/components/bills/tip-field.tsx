@@ -139,7 +139,7 @@ export function TipField({
                 {percent}% · {formatEur(cents)}
                 {suggested ? (
                   <span className="absolute -top-2.5 right-3 rounded-full bg-paper px-1.5 text-[10px] leading-4 font-normal text-ink-muted">
-                    обичайно
+                    обичайно за теб
                   </span>
                 ) : null}
               </Button>
@@ -167,9 +167,16 @@ export function TipField({
           Добави артикули за да изчислиш бакшиш.
         </p>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          Всеки дава бакшиш според това, което е ял.
-        </p>
+        <>
+          {noTip ? (
+            <p className="text-xs" data-testid="tip-none">
+              Без бакшиш. Избери, ако искаш.
+            </p>
+          ) : null}
+          <p className="text-xs text-muted-foreground">
+            Всеки дава бакшиш според това, което е поръчал.
+          </p>
+        </>
       )}
     </div>
   )

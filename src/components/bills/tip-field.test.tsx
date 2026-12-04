@@ -41,8 +41,11 @@ describe('TipField and the remembered tip', () => {
   it('offers the remembered percent as a suggestion to tap', () => {
     writeTipPreference({ mode: 'percent', percent: 10 })
     renderTip(undefined)
-    expect(chip(10).textContent).toContain('обичайно')
+    expect(chip(10).textContent).toContain('обичайно за теб')
     expect(chip(15).textContent).not.toContain('обичайно')
+    expect(screen.getByTestId('tip-none').textContent).toBe(
+      'Без бакшиш. Избери, ако искаш.',
+    )
   })
 
   it('never overwrites the tip a bill already has when it is reopened', () => {
@@ -58,5 +61,6 @@ describe('TipField and the remembered tip', () => {
     renderTip(300, '3,00')
     expect(chip(15).getAttribute('aria-pressed')).toBe('true')
     expect(chip(0).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByTestId('tip-none')).toBeNull()
   })
 })

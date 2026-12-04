@@ -105,4 +105,19 @@ describe('the quick bill message', () => {
     expect(text).toContain(formatEur(1300))
     expect(text).toContain(formatEur(1470))
   })
+
+  it('ends with the total, what nobody took and what people hand over', () => {
+    const bill = {
+      ...tableOfThree(),
+      tipPercent: 10 as const,
+      roundForCash: true,
+    }
+    const summary = summarizeQuickBill(bill)
+    const tail = formatQuickBillShareText(bill, summary).split('\n').slice(-3)
+    expect(tail).toEqual([
+      `Общо: ${formatEur(summary.totalCents)}`,
+      `Никой не е взел: ${formatEur(165)} (с бакшиша)`,
+      `Дават общо, закръглено: ${formatEur(summary.amountsTotalCents)}`,
+    ])
+  })
 })
