@@ -388,9 +388,6 @@ function BillEditorContent({
           billId={billId}
           importMode={receiptScan.importMode}
           receiptPosition={receiptScan.reviewReceiptPosition}
-          updateRestaurantNameByDefault={
-            receiptScan.reviewUpdatesRestaurantByDefault
-          }
           scanId={receiptScan.activeScanId}
           scanReviewGuidance={onboardingActive ? guidanceFocus : undefined}
         />

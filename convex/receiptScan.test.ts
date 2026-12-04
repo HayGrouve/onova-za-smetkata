@@ -13,6 +13,7 @@ import { BILL_RECEIPT_MESSAGES } from '../shared/bill-receipts'
 import {
   RECEIPT_IMAGE_MAX_BYTES,
   RECEIPT_IMAGE_MESSAGES,
+  RECEIPT_SCAN_MIN_BYTES,
 } from '../shared/receipt-image'
 import type { TestConvex } from './test.setup'
 
@@ -28,10 +29,15 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/** A stored photo big enough to be worth reading. */
+function receiptPhoto() {
+  return new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
+    type: 'image/jpeg',
+  })
+}
+
 async function storeReceipt(t: TestConvex) {
-  return await t.run((ctx) =>
-    ctx.storage.store(new Blob(['receipt'], { type: 'image/jpeg' })),
-  )
+  return await t.run((ctx) => ctx.storage.store(receiptPhoto()))
 }
 
 /** A finished scan with two read lines, as the OCR action would leave it. */
@@ -189,6 +195,100 @@ describe('receipt scans', () => {
       billId: bill.billId,
     })
     expect(items).toHaveLength(1)
+  })
+})
+
+describe('a photo too small to read', () => {
+  it('fails at once without spending an OCR call, the quota or the rate limit', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'test-key')
+    const gemini = vi.fn()
+    vi.stubGlobal('fetch', gemini)
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const storageId = await t.run((ctx) =>
+      ctx.storage.store(new Blob(['tiny'], { type: 'image/png' })),
+    )
+    const receiptId = await bill.host.mutation(api.billReceipts.addReceipt, {
+      billId: bill.billId,
+      storageId,
+    })
+
+    // Far more tries than the hourly limits allow: none of them count.
+    for (let i = 0; i < 25; i++) {
+      await bill.host.mutation(api.receiptScan.startScan, {
+        billId: bill.billId,
+        receiptId,
+      })
+    }
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+    expect(
+      await bill.host.query(api.receiptScan.getLatestScan, {
+        billId: bill.billId,
+      }),
+    ).toMatchObject({
+      receiptId,
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.tooSmall,
+    })
+    expect(gemini).not.toHaveBeenCalled()
+    const buckets = await t.run((ctx) =>
+      ctx.db.query('rateLimitBuckets').collect(),
+    )
+    expect(buckets.filter((b) => b.key.includes('ocr'))).toEqual([])
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('undoing an import', () => {
+  it('takes the added lines off and leaves the receipt unread', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const before = await linesOf(bill)
+    const receipt = await addReceipt(t, bill)
+    const scanId = await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+      receiptTotalCents: 1600,
+    })
+    const { itemIds } = await bill.host.mutation(
+      api.receiptScan.importScannedItems,
+      {
+        scanId,
+        mode: 'add',
+        selectedIndexes: [0, 1],
+        updateRestaurantName: false,
+      },
+    )
+    expect(itemIds).toHaveLength(2)
+
+    await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+      itemIds,
+    })
+
+    expect((await linesOf(bill)).map((l) => l._id)).toEqual(
+      before.map((l) => l._id),
+    )
+    const [listed] = await bill.host.query(api.billReceipts.listReceipts, {
+      billId: bill.billId,
+    })
+    expect(listed.importedAt).toBeUndefined()
+    expect(listed.receiptTotalCents).toBeUndefined()
+  })
+
+  it("leaves another bill's lines alone", async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const other = await seedBill(t)
+    const [othersLine] = await linesOf(other)
+
+    await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      itemIds: [othersLine._id],
+    })
+
+    expect(await linesOf(other)).toHaveLength(1)
   })
 })
 
@@ -375,7 +475,9 @@ describe('reading a receipt photo', () => {
     )
     const drawing = await scanStoredPhoto(
       t,
-      new Blob(['<svg/>'], { type: 'image/svg+xml' }),
+      new Blob(['<svg/>'.padEnd(RECEIPT_SCAN_MIN_BYTES)], {
+        type: 'image/svg+xml',
+      }),
     )
 
     expect(huge).toMatchObject({
@@ -400,10 +502,7 @@ describe('reading a receipt photo', () => {
     )
     const t = setupConvex()
 
-    const scan = await scanStoredPhoto(
-      t,
-      new Blob(['jpeg'], { type: 'image/jpeg' }),
-    )
+    const scan = await scanStoredPhoto(t, receiptPhoto())
 
     expect(scan).toMatchObject({
       status: 'failed',

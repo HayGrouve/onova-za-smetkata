@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import { RECEIPT_SCAN_MIN_BYTES } from '../shared/receipt-image'
 import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
@@ -25,7 +26,12 @@ afterEach(() => {
 
 async function storePhoto(t: TestConvex) {
   return await t.run((ctx) =>
-    ctx.storage.store(new Blob(['receipt'], { type: 'image/jpeg' })),
+    // Big enough that a scan of it is really started.
+    ctx.storage.store(
+      new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
+        type: 'image/jpeg',
+      }),
+    ),
   )
 }
 

@@ -3,11 +3,13 @@ import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
+import { RECEIPT_IMAGE_MESSAGES } from '../shared/receipt-image'
 import { addBillItem, expectBillItemVisible } from './helpers/bill-editor'
 import { expect, openHostContext, test } from './helpers/host-auth'
 
-// No OCR here: photos go up and come off, nothing is read, so the run is free
-// and deterministic. Scanning is covered in convex/receiptScan.test.ts.
+// No OCR here: every upload is read by itself, but these 1×1 photos are too
+// small to be worth an OCR call, so nothing is sent and the run stays free and
+// deterministic. Scanning is covered in convex/receiptScan.test.ts.
 
 /** A 1×1 PNG: the app uploads it as is; nothing decodes it but the browser. */
 const PNG = Buffer.from(
@@ -73,9 +75,11 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
   }
   // One toast for the whole batch.
   await expect(page.getByText('Качени са 3 снимки')).toHaveCount(1)
-  await expect(
-    page.getByRole('button', { name: 'Разпознай редовете' }),
-  ).toBeVisible()
+  // Nothing to tap to start reading: the photo was tried by itself, and its
+  // failure offers another try or typing the lines in. No empty receipt box.
+  await expect(page.getByText(RECEIPT_IMAGE_MESSAGES.tooSmall)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Опитай пак' })).toBeVisible()
+  await expect(page.getByText('Празна бележка')).toHaveCount(0)
   await addBillItem(page, { name: 'Бира', price: '4.00', quantity: 2 })
 
   // Отказ keeps the photo and the viewer open.

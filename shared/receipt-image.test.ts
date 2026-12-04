@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   RECEIPT_IMAGE_MAX_BYTES,
   RECEIPT_IMAGE_MESSAGES,
+  RECEIPT_SCAN_MIN_BYTES,
   receiptImageProblem,
+  receiptScanProblem,
 } from './receipt-image'
 
 describe('receiptImageProblem', () => {
@@ -38,5 +40,29 @@ describe('receiptImageProblem', () => {
         type: 'image/jpeg',
       }),
     ).toBe(RECEIPT_IMAGE_MESSAGES.tooLarge)
+  })
+})
+
+describe('receiptScanProblem', () => {
+  it('reads a photo the scanner takes', () => {
+    expect(receiptScanProblem({ size: 800_000, type: 'image/jpeg' })).toBeNull()
+  })
+
+  it('refuses a file too small to hold a legible receipt', () => {
+    expect(
+      receiptScanProblem({
+        size: RECEIPT_SCAN_MIN_BYTES - 1,
+        type: 'image/png',
+      }),
+    ).toBe(RECEIPT_IMAGE_MESSAGES.tooSmall)
+    expect(
+      receiptScanProblem({ size: RECEIPT_SCAN_MIN_BYTES, type: 'image/png' }),
+    ).toBeNull()
+  })
+
+  it('refuses what the upload refuses', () => {
+    expect(receiptScanProblem({ size: 800_000, type: 'image/gif' })).toBe(
+      RECEIPT_IMAGE_MESSAGES.unsupported,
+    )
   })
 })

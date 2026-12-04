@@ -7,7 +7,7 @@ import {
   ImageIcon,
   Loader2Icon,
   PlusIcon,
-  ScanLineIcon,
+  RotateCcwIcon,
 } from 'lucide-react'
 import { ItemEditSheet } from '#/components/bills/item-edit-sheet.tsx'
 import { ReceiptStrip } from '#/components/host/receipt-strip.tsx'
@@ -44,25 +44,8 @@ export function AssembleLines({
   const sorted = [...items].sort((a, b) => a.sortOrder - b.sortOrder)
   const hasItems = sorted.length > 0
   const receipts = receiptScan.receipts
-  const nextScan = receiptScan.nextScan
   const checkTotal = receiptsCheckTotal(receipts, items)
-  const unreadCount = receipts.filter((r) => r.importedAt === undefined).length
-  const showScanButton =
-    receiptScan.isScanning || nextScan !== null || receipts.length === 0
-
-  const receiptStatus = receiptScan.isScanning
-    ? 'Четем бележката. Редовете ще се отпечатат тук.'
-    : receipts.length > 0 && nextScan === null
-      ? receipts.length === 1
-        ? 'Редовете от бележката са добавени. Докосни снимката, за да я провериш.'
-        : 'Редовете от бележките са добавени. Докосни снимка, за да я провериш.'
-      : nextScan?.othersImported
-        ? unreadCount === 1
-          ? 'Още една бележка чака да я разпознаеш.'
-          : `Още ${unreadCount} бележки чакат да ги разпознаеш.`
-        : receipts.length > 1
-          ? 'Снимките са качени. Разпознай ги една по една.'
-          : 'Снимката е качена. Разпознай редовете.'
+  const reading = receiptScan.isUploading || receiptScan.isScanning
 
   const fileInputs = (
     <>
@@ -125,50 +108,18 @@ export function AssembleLines({
               receiptScan.galleryInputRef.current?.click()
             }
           />
-          <div className="mt-2 text-[12px] leading-relaxed">
-            <p className="text-ink-muted">{receiptStatus}</p>
-            {showScanButton ? (
-              <GuidanceTarget stepId="scan-run-ocr" focus={guidanceFocus}>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={
-                    hasItems && !nextScan?.othersImported
-                      ? 'outline'
-                      : 'default'
-                  }
-                  className="mt-2"
-                  disabled={receiptScan.isOcrBusy || nextScan === null}
-                  aria-busy={receiptScan.isOcrBusy}
-                  onClick={receiptScan.handleScanButtonClick}
-                >
-                  {receiptScan.isScanning ? (
-                    <Loader2Icon
-                      className="size-4 animate-spin motion-reduce:animate-none"
-                      aria-hidden
-                    />
-                  ) : (
-                    <ScanLineIcon
-                      className="size-4"
-                      strokeWidth={1.75}
-                      aria-hidden
-                    />
-                  )}
-                  {receiptScan.isScanning
-                    ? 'Разпознаване...'
-                    : nextScan?.othersImported
-                      ? 'Разпознай следващата бележка'
-                      : 'Разпознай редовете'}
-                </Button>
-              </GuidanceTarget>
-            ) : null}
-          </div>
+          <ReceiptReadStatus
+            receiptScan={receiptScan}
+            hasItems={hasItems}
+            guidanceFocus={guidanceFocus}
+            onAddByHand={() => setAdding(true)}
+          />
         </div>
       ) : null}
 
-      {receiptScan.isScanning && !hasItems ? (
+      {reading && !hasItems ? (
         <PrintingSkeleton />
-      ) : !hasItems ? (
+      ) : !hasItems && receiptUploaded ? null : !hasItems ? (
         <GuidanceTarget stepId="scan-upload" focus={guidanceFocus}>
           <div className="my-2 border-2 border-dashed border-rule px-4 py-8 text-center">
             <p className="font-display text-[15px] font-bold">Празна бележка</p>
@@ -177,9 +128,7 @@ export function AssembleLines({
               въведи на ръка.
             </p>
             <div className="mt-5 flex flex-col items-center gap-2">
-              {receiptUploaded || receiptScan.receiptsLoading
-                ? null
-                : uploadButtons}
+              {receiptScan.receiptsLoading ? null : uploadButtons}
               <GuidanceTarget stepId="items" focus={guidanceFocus}>
                 <Button
                   type="button"
@@ -285,6 +234,143 @@ export function AssembleLines({
         item={editing ?? undefined}
       />
     </section>
+  )
+}
+
+/**
+ * Under the receipt photos: the photo being read, why one could not be read
+ * (with „Опитай пак“ and the way to type the lines in), or that all are in.
+ * Every photo is read by itself once uploaded, so there is no read button in
+ * the normal case.
+ */
+function ReceiptReadStatus({
+  receiptScan,
+  hasItems,
+  guidanceFocus,
+  onAddByHand,
+}: {
+  receiptScan: ReturnType<typeof useReceiptScan>
+  hasItems: boolean
+  guidanceFocus: GuidanceFocusHandle
+  onAddByHand: () => void
+}) {
+  const { receipts, nextScan, failedRead, unreviewedScan } = receiptScan
+  const position = (receiptId: string | null | undefined) => {
+    const index = receipts.findIndex((r) => r._id === receiptId)
+    return receipts.length > 1 && index !== -1
+      ? ` ${index + 1} от ${receipts.length}`
+      : ''
+  }
+
+  if (receiptScan.isUploading || receiptScan.isScanning) {
+    return (
+      <div role="status" className="mt-3">
+        <p className="flex items-center gap-2 text-[13px] font-semibold">
+          <Loader2Icon
+            className="size-4 animate-spin motion-reduce:animate-none"
+            aria-hidden
+          />
+          {receiptScan.isUploading
+            ? 'Качваме снимката…'
+            : `Четем бележка${position(receiptScan.scanningReceiptId)}…`}
+        </p>
+        <p className="mt-1 text-[12px] text-ink-muted">
+          {hasItems
+            ? 'Редовете ѝ ще се добавят под другите.'
+            : 'Редовете ще се отпечатат тук.'}
+        </p>
+      </div>
+    )
+  }
+
+  const handEntry = hasItems ? null : (
+    <GuidanceTarget stepId="items" focus={guidanceFocus}>
+      <Button type="button" variant="link" onClick={onAddByHand}>
+        Добави ред на ръка
+      </Button>
+    </GuidanceTarget>
+  )
+
+  if (unreviewedScan) {
+    return (
+      <div className="mt-3 text-[12px] leading-relaxed">
+        <p className="text-ink-muted">
+          Прочетохме бележката, но редовете още не са добавени.
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => receiptScan.reopenReview()}
+          >
+            Провери редовете
+          </Button>
+          {handEntry}
+        </div>
+      </div>
+    )
+  }
+
+  if (failedRead || nextScan) {
+    const unread = receipts.filter((r) => r.importedAt === undefined).length
+    const message = failedRead
+      ? failedRead.message
+      : nextScan?.othersImported
+        ? unread === 1
+          ? 'Още една бележка не е прочетена.'
+          : `Още ${unread} бележки не са прочетени.`
+        : 'Бележката още не е прочетена.'
+    return (
+      <div className="mt-3 text-[12px] leading-relaxed">
+        <p
+          className={cn(
+            'flex items-start gap-2',
+            failedRead ? 'font-semibold text-ink' : 'text-ink-muted',
+          )}
+          role={failedRead ? 'alert' : undefined}
+        >
+          {failedRead ? (
+            <AlertTriangleIcon
+              className="mt-0.5 size-3.5 shrink-0 text-stamp"
+              strokeWidth={2}
+              aria-hidden
+            />
+          ) : null}
+          {message}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <GuidanceTarget stepId="scan-run-ocr" focus={guidanceFocus}>
+            <Button
+              type="button"
+              size="sm"
+              variant={hasItems ? 'outline' : 'default'}
+              onClick={receiptScan.retryRead}
+            >
+              <RotateCcwIcon
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              {failedRead
+                ? 'Опитай пак'
+                : nextScan?.othersImported
+                  ? 'Прочети следващата'
+                  : 'Прочети бележката'}
+            </Button>
+          </GuidanceTarget>
+          {handEntry}
+        </div>
+      </div>
+    )
+  }
+
+  if (receipts.length === 0) return null
+  return (
+    <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
+      {receipts.length === 1
+        ? 'Редовете от бележката са добавени. Докосни снимката, за да я провериш.'
+        : 'Редовете от бележките са добавени. Докосни снимка, за да я провериш.'}
+    </p>
   )
 }
 

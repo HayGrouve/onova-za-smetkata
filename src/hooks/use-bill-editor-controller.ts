@@ -90,7 +90,6 @@ export function useBillEditorController({
   } = useHostOnboarding()
 
   const relations = useMemo(() => mapBillRelations(data), [data])
-  const queueStepFocusRef = useRef<(stepId: string) => void>(() => {})
   // Bridges an upload until the receipt list shows it.
   const [receiptUploadedForGuidance, setReceiptUploadedForGuidance] =
     useState(false)
@@ -99,10 +98,8 @@ export function useBillEditorController({
     billId,
     items,
     assignments,
-    onReceiptUploaded: () => {
-      setReceiptUploadedForGuidance(true)
-      queueStepFocusRef.current('scan-run-ocr')
-    },
+    // Reading starts by itself: no step to point at until it fails.
+    onReceiptUploaded: () => setReceiptUploadedForGuidance(true),
     onLastReceiptRemoved: () => setReceiptUploadedForGuidance(false),
   })
 
@@ -200,6 +197,7 @@ export function useBillEditorController({
         receiptScan.completedScan.extractedRestaurantName,
       appliedScanId: appliedRestaurantFromScanRef.current,
       currentRestaurantName: bill.restaurantName,
+      restaurantNameDraft: metadata.restaurantName,
     })
     if (!apply) return
 
@@ -339,7 +337,6 @@ export function useBillEditorController({
     blockAutoNavigation: addGuestFocused,
     canShowNextButtonPop: !receiptScan.reviewSheetOpen && !reviewSheetSettling,
   })
-  queueStepFocusRef.current = guidanceFocus.queueStepFocus
 
   useEffect(() => {
     if (step !== 2) {

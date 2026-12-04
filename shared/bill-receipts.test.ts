@@ -8,7 +8,6 @@ import {
   receiptPosition,
   receiptsCheckTotal,
   scanningReceiptId,
-  shouldUpdateRestaurantNameByDefault,
 } from './bill-receipts'
 
 const unread = (id: string) => ({ _id: id })
@@ -255,24 +254,6 @@ describe('receiptPosition', () => {
   it('is nothing for a receipt not on the bill', () => {
     expect(receiptPosition([unread('a')], 'z')).toBeNull()
     expect(receiptPosition([unread('a')], undefined)).toBeNull()
-  })
-})
-
-describe('shouldUpdateRestaurantNameByDefault', () => {
-  it('updates the name from the first receipt imported', () => {
-    expect(
-      shouldUpdateRestaurantNameByDefault([unread('a'), unread('b')], 'a'),
-    ).toBe(true)
-  })
-
-  it('updates the name when the same receipt is scanned again', () => {
-    expect(shouldUpdateRestaurantNameByDefault([imported('a')], 'a')).toBe(true)
-  })
-
-  it('keeps the name once another receipt is imported', () => {
-    expect(
-      shouldUpdateRestaurantNameByDefault([imported('a'), unread('b')], 'b'),
-    ).toBe(false)
   })
 })
 

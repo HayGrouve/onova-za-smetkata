@@ -142,17 +142,6 @@ export function receiptPosition(
 }
 
 /**
- * Whether the scan review offers to rename the bill by default: only while no
- * other receipt is imported. Several shops should not overwrite the name.
- */
-export function shouldUpdateRestaurantNameByDefault(
-  receipts: readonly ReceiptState[],
-  receiptId: string | undefined,
-): boolean {
-  return !receipts.some((r) => r._id !== receiptId && isImported(r))
-}
-
-/**
  * The import mode for a finished scan this phone did not start (a reload, or
  * another tab): its receipt's lines are swapped when already imported.
  */

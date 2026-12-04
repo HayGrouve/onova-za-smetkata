@@ -91,7 +91,11 @@ One Guest phone's request to pay its own Share plus its Covered seats and any ot
 _Avoid_: combined payment (also covers paying alone), transfer (the money itself), billing (Host Pro)
 
 **Receipt photo**:
-A photo of a paper receipt attached to a bill (product UI „бележка“). One bill holds up to 10, e.g. three shops for one party. Each is scanned on its own and its lines are added to the same bill; a line remembers the receipt it came from, so scanning that receipt again swaps only its lines. Removing a photo keeps its lines. Table: `billReceipts`.
+A photo of a paper receipt attached to a bill (product UI „бележка“). One bill holds up to 10, e.g. three shops for one party. Each is read (scanned) on its own as soon as it is uploaded, and its lines are added to the same bill; a line remembers the receipt it came from, so scanning that receipt again swaps only its lines. Removing a photo keeps its lines. Table: `billReceipts`.
+
+**Trusted scan**:
+A finished read the phone adds to the bill without asking: at least one line, every line read with certainty and addable as it stands, and the lines add up to the printed total to the cent. It goes straight in with an undo toast („11 реда добавени · Отмени“); any other read opens the review („Провери редовете“), which starts at the problem. Only adding is trusted: a read that replaces lines is always checked. The restaurant name fills in from a read only while the bill has none and the Host has typed none. Rule: `shared/receipt-scan-trust.ts`.
+_Avoid_: „Разпознай редовете“, „Импортирай“ (old manual steps)
 _Avoid_: Live receipt (the shared bill view, not a photo); one receipt per bill
 
 **Live receipt**:
