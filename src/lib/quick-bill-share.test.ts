@@ -117,8 +117,18 @@ describe('the quick bill message', () => {
     expect(tail).toEqual([
       `Общо: ${formatEur(summary.totalCents)}`,
       `Ничии бройки: ${formatEur(165)} с бакшиша. Някой трябва да ги поеме.`,
-      `Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено)`,
+      `Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено, без ничиите)`,
     ])
+  })
+
+  it('says only „закръглено“ once every Unit has someone', () => {
+    const bill = { ...take(tableOfThree(), 'l3', 's3'), roundForCash: true }
+    const summary = summarizeQuickBill(bill)
+    const text = formatQuickBillShareText(bill, summary)
+    expect(text).toContain(
+      `Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено)`,
+    )
+    expect(text).not.toContain('без ничиите')
   })
 
   it('leaves out „Събирате“ without rounding, and „Ничии бройки“ when none', () => {

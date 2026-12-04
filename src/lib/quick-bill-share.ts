@@ -40,7 +40,11 @@ export function formatQuickBillShareText(
   }
   // What people hand over once rounded; money nobody took never counts here.
   if (bill.roundForCash && summary.amountsTotalCents !== summary.totalCents) {
-    lines.push(`Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено)`)
+    const note =
+      summary.unassignedWithTipCents > 0
+        ? 'закръглено, без ничиите'
+        : 'закръглено'
+    lines.push(`Събирате: ${formatEur(summary.amountsTotalCents)} (${note})`)
   }
   return lines.join('\n')
 }

@@ -203,7 +203,7 @@ export function AppHeader() {
       return {
         finalizeValidationPasses: false,
         unpaidCount: 0,
-        giveBackText: null,
+        giveBack: null,
       }
     }
     const snapshot = toBillCalculationSnapshot(
@@ -245,7 +245,7 @@ export function AppHeader() {
     billId,
     billData: bill,
     unpaidCount: billMenuEligibility.unpaidCount,
-    giveBackText: billMenuEligibility.giveBackText,
+    giveBack: billMenuEligibility.giveBack,
   })
 
   const billMenuEnabled =

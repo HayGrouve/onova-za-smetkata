@@ -101,17 +101,21 @@ export function seatOverpay(input: {
   return { open, returned, paidCents }
 }
 
-/** What some seats sent, before refunds: their own payments and the ones they covered. */
-export function sentBySeats(
+/**
+ * What one person sent, before refunds: their own seat's payments and the
+ * ones their Pay requests made for other seats. A Covered seat's own cash is
+ * that seat's money, not the covering phone's.
+ */
+export function sentBySeat(
   payments: readonly PaymentRecord[],
-  seatIds: readonly string[],
+  seatId: string,
 ): number {
   return payments
     .filter(
       (payment) =>
         !isRefund(payment) &&
         payment.amountCents > 0 &&
-        seatIds.includes(senderOf(payment)),
+        senderOf(payment) === seatId,
     )
     .reduce((sum, payment) => sum + payment.amountCents, 0)
 }
@@ -136,6 +140,24 @@ export function moneyStillToGiveBack(input: {
     for (const back of open) addTo(byPerson, back.toId, back.cents)
   }
   return byPerson
+}
+
+/** Overpay still to give back, as the Host is told it. */
+export interface GiveBack {
+  /** „Първо върни 1,50 € на Ани и 3,30 € на Боби.“ */
+  text: string
+  /** Who gets money back: each has „Върнах ги“ on their own slip. */
+  names: string[]
+}
+
+export function giveBackOf(
+  lines: ReadonlyArray<{ name: string; amount: string }>,
+): GiveBack | null {
+  if (lines.length === 0) return null
+  return {
+    text: giveBackFirstText(lines),
+    names: lines.map((line) => line.name),
+  }
 }
 
 /** „Първо върни 1,50 € на Ани и 3,30 € на Боби.“ */

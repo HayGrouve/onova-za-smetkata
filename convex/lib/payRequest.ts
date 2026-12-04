@@ -413,6 +413,9 @@ export async function rejectPayRequest(
 ): Promise<void> {
   const request = await requirePendingOnBill(ctx, bill, requestId)
   await resolve(ctx, request, 'rejected')
+  // Settled already (cash came in while it waited): stamp it now, or a seat
+  // owing again later would bring the notice back.
+  await touchBill(ctx, bill._id)
 }
 
 /**

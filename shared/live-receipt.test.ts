@@ -269,7 +269,7 @@ describe('overpaid seats', () => {
       totals: totalsWith(payments),
       sentRequests: [],
       payments,
-      overpayVisibleTo: ['bobi'],
+      phoneSeatIds: ['bobi'],
     })
     expect(asBobi.ani.overpaidCents).toBe(0)
     expect(asBobi.bobi.overpaidCents).toBe(0)
@@ -277,9 +277,30 @@ describe('overpaid seats', () => {
       totals: totalsWith(payments),
       sentRequests: [],
       payments,
-      overpayVisibleTo: ['ani'],
+      phoneSeatIds: ['ani'],
     })
     expect(asAni.ani.overpaidCents + asAni.bobi.overpaidCents).toBe(400)
+  })
+
+  it('never shows a Guest phone what another seat paid', () => {
+    const payments = [
+      { participantId: 'ani', amountCents: 900, paidAt: 1 },
+      { participantId: 'bobi', amountCents: 300, paidAt: 2 },
+    ]
+    const asBobi = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      phoneSeatIds: ['bobi'],
+    })
+    expect(asBobi.bobi.paidCents).toBe(300)
+    expect(asBobi.ani).not.toHaveProperty('paidCents')
+    const asHost = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+    })
+    expect(asHost.ani.paidCents).toBe(900)
   })
 
   it('never makes the Host overpaid', () => {

@@ -328,29 +328,18 @@ export interface ParticipantBreakdown {
 }
 
 /**
- * Share lines ask for one seat at a time on the same input; the tips of all
- * seats are worked out once per input object, not once per seat.
+ * One seat's Share as lines. `tips` is `tipBySeat(input)`: a caller asking
+ * for several seats works it out once and passes it in.
  */
-const tipsByInput = new WeakMap<BillBreakdownInput, Map<string, number>>()
-function tipBySeatOnce(input: BillBreakdownInput): Map<string, number> {
-  let tips = tipsByInput.get(input)
-  if (!tips) {
-    tips = tipBySeat(input)
-    tipsByInput.set(input, tips)
-  }
-  return tips
-}
-
 export function calculateParticipantBreakdown(
   input: BillBreakdownInput,
   participantId: string,
+  tips: ReadonlyMap<string, number> = tipBySeat(input),
 ): ParticipantBreakdown {
   const lines: ParticipantBreakdownLine[] = []
   let itemsSubtotalCents = 0
   const tipCents =
-    (input.tipCents ?? 0) > 0
-      ? (tipBySeatOnce(input).get(participantId) ?? 0)
-      : 0
+    (input.tipCents ?? 0) > 0 ? (tips.get(participantId) ?? 0) : 0
 
   for (const item of input.items) {
     const itemAssignments = input.assignments.filter(
@@ -404,7 +393,9 @@ export function calculateParticipantBreakdown(
     })
   }
 
-  if (tipCents > 0) {
+  // The Host seat's tip can be below 0 (it evens out the Guests' rounding),
+  // so any tip that is not 0 gets a line and the lines add up to the Share.
+  if (tipCents !== 0) {
     lines.push({ kind: 'tip', amountCents: tipCents })
   }
 

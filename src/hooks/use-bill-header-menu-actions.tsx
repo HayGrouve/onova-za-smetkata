@@ -29,6 +29,7 @@ import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { shareLink } from '#/lib/share-link.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
+import type { GiveBack } from '../../shared/overpay.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
 
@@ -70,14 +71,14 @@ export interface UseBillHeaderMenuActionsOptions {
   billData: BillData | undefined
   unpaidCount: number
   /** „Първо върни …“ while overpay is open: Приключи says so and waits. */
-  giveBackText?: string | null
+  giveBack?: GiveBack | null
 }
 
 export function useBillHeaderMenuActions({
   billId,
   billData,
   unpaidCount,
-  giveBackText = null,
+  giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
   const { confirm } = useConfirmAction()
@@ -214,12 +215,10 @@ export function useBillHeaderMenuActions({
         setRotateOpen(true)
         break
       case 'finalizeBill':
-        if (giveBackText) {
-          void confirm(getCloseBlockedCopy({ giveBack: giveBackText })).then(
-            (understood) => {
-              if (understood) scrollToFirstGiveBack()
-            },
-          )
+        if (giveBack) {
+          void confirm(getCloseBlockedCopy({ giveBack })).then((understood) => {
+            if (understood) scrollToFirstGiveBack()
+          })
         } else setFinalizeOpen(true)
         break
       case 'deleteBill':

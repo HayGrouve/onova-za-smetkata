@@ -100,8 +100,9 @@ describe('getBillFinalizeEligibility', () => {
     })
 
     // Ани owes 5,00 and got 9,80: Боби's 3,30 is newest, then 1,50 of hers.
-    expect(result.giveBackText).toBe(
-      'Първо върни 3,30 € на Боби и 1,50 € на Ани.',
-    )
+    expect(result.giveBack).toEqual({
+      text: 'Първо върни 3,30 € на Боби и 1,50 € на Ани.',
+      names: ['Боби', 'Ани'],
+    })
   })
 })

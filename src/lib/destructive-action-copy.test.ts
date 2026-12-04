@@ -51,31 +51,57 @@ describe('getEvenSplitCopy', () => {
       'Всички гости платиха. 2 бр. за 6,00 € (6,60 € с бакшиша).',
     )
   })
+
+  it('does not call a Sent transfer paid', () => {
+    const base = {
+      freeUnits: 1,
+      foodAmount: '3,00 €',
+      onlyHostLeft: true,
+      includedNames: ['теб'],
+    }
+    expect(
+      getEvenSplitCopy({ ...base, paidNames: ['Ани'], sentNames: ['Вики'] })
+        .description,
+    ).toBe('Всички гости платиха или пратиха превод. 1 бр. за 3,00 €.')
+    expect(getEvenSplitCopy({ ...base, sentNames: ['Вики'] }).description).toBe(
+      'Всички гости пратиха превод. 1 бр. за 3,00 €.',
+    )
+  })
 })
 
 describe('getCloseBlockedCopy', () => {
   it('names who gets money back and has one button', () => {
     expect(
       getCloseBlockedCopy({
-        giveBack: 'Първо върни 8,80 € на Ани и 3,30 € на Боби.',
+        giveBack: {
+          text: 'Първо върни 8,80 € на Ани и 3,30 € на Боби.',
+          names: ['Ани', 'Боби'],
+        },
       }),
     ).toMatchObject({
       title: 'Още не можеш да приключиш',
       description:
-        'Първо върни 8,80 € на Ани и 3,30 € на Боби. Натисни „Върнах ги“ на листчето им.',
+        'Първо върни 8,80 € на Ани и 3,30 € на Боби. Натисни „Върнах ги“ на листчетата им.',
       confirmLabel: 'Разбрах',
       cancelLabel: null,
     })
   })
 
-  it('says who still owes before the money to give back', () => {
+  it('gives one reason per line, naming the one slip', () => {
     expect(
       getCloseBlockedCopy({
-        open: ['Мария дължи 3,30 €.'],
-        giveBack: 'Първо върни 3,30 € на Боби.',
+        open: [
+          '4 бройки са ничии. Раздели ги в „На масата“.',
+          'Мария дължи 3,30 €.',
+        ],
+        giveBack: { text: 'Първо върни 3,30 € на Боби.', names: ['Боби'] },
       }).description,
     ).toBe(
-      'Мария дължи 3,30 €. Първо върни 3,30 € на Боби. Натисни „Върнах ги“ на листчето им.',
+      [
+        '4 бройки са ничии. Раздели ги в „На масата“.',
+        'Мария дължи 3,30 €.',
+        'Първо върни 3,30 € на Боби. Натисни „Върнах ги“ на листчето на Боби.',
+      ].join('\n'),
     )
   })
 })

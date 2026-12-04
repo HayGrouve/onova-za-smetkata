@@ -5,8 +5,8 @@ import {
 import type { ValidationError } from './bill-calculations'
 import { isHostParticipant } from './host-bill-participant'
 import type { BillCalculationSnapshot } from './bill-calculation-snapshot'
-import { giveBackFirstText, moneyStillToGiveBack } from './overpay'
-import type { PaymentRecord } from './overpay'
+import { giveBackOf, moneyStillToGiveBack } from './overpay'
+import type { GiveBack, PaymentRecord } from './overpay'
 
 export interface BillFinalizeEligibilityInput {
   restaurantName: string
@@ -23,7 +23,7 @@ export interface BillFinalizeEligibility {
   finalizeValidationPasses: boolean
   unpaidCount: number
   /** „Първо върни 1,50 € на Ани.“ while overpay is open; finalize waits. */
-  giveBackText: string | null
+  giveBack: GiveBack | null
 }
 
 export function getBillFinalizeEligibility(
@@ -48,20 +48,17 @@ export function getBillFinalizeEligibility(
   })
   const names = new Map(input.participants.map((p) => [p._id, p.name]))
   const format = input.formatAmount ?? ((cents: number) => `${cents}`)
-  const giveBackText =
-    toGiveBack.length > 0
-      ? giveBackFirstText(
-          toGiveBack.map((back) => ({
-            name: names.get(back.toId) ?? 'участника',
-            amount: format(back.cents),
-          })),
-        )
-      : null
+  const giveBack = giveBackOf(
+    toGiveBack.map((back) => ({
+      name: names.get(back.toId) ?? 'участника',
+      amount: format(back.cents),
+    })),
+  )
 
   return {
     validationErrors,
     finalizeValidationPasses: validationErrors.length === 0,
     unpaidCount,
-    giveBackText,
+    giveBack,
   }
 }

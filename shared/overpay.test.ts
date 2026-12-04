@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { giveBackFirstText, seatOverpay, sentBySeats } from './overpay'
+import { giveBackFirstText, seatOverpay, sentBySeat } from './overpay'
 import type { PaymentRecord } from './overpay'
 
 const cash = (cents: number, paidAt: number): PaymentRecord => ({
@@ -78,7 +78,7 @@ describe('seatOverpay', () => {
   })
 })
 
-describe('sentBySeats', () => {
+describe('sentBySeat', () => {
   it('counts what the seats paid and covered, not refunds', () => {
     const payments: PaymentRecord[] = [
       { participantId: 'me', amountCents: 300, paidAt: 1 },
@@ -96,7 +96,21 @@ describe('sentBySeats', () => {
         refundToParticipantId: 'me',
       },
     ]
-    expect(sentBySeats(payments, ['me'])).toBe(700)
+    expect(sentBySeat(payments, 'me')).toBe(700)
+  })
+
+  it("does not count a Covered seat's own cash as sent by the covering phone", () => {
+    // Мария pays 2,00 € in cash; Боби transfers 8,00 € for her.
+    const payments: PaymentRecord[] = [
+      { participantId: 'maria', amountCents: 200, paidAt: 1 },
+      {
+        participantId: 'maria',
+        amountCents: 800,
+        paidAt: 2,
+        paidByParticipantId: 'bobi',
+      },
+    ]
+    expect(sentBySeat(payments, 'bobi')).toBe(800)
   })
 })
 

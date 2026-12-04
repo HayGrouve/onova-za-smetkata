@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
+import { buildParticipantShareLines } from './participant-share-view'
 import {
   calculateBillTotals,
   calculateParticipantBreakdown,
@@ -308,6 +309,46 @@ describe('calculateBillTotals', () => {
     // The Host's tip is 6 − 10 = −4 cents, taken off the Host's food.
     expect(roundingUp.byParticipant.g0.owedCents).toBe(101)
     expect(roundingUp.byParticipant.h.owedCents).toBe(96)
+  })
+
+  it("shows the Host's negative tip as a rounding line, so its lines add up", () => {
+    // The Host has 0,10 € water; 3 Guests a 1,50 € beer each; tip 0,05 €.
+    const input: BillBreakdownInput = {
+      participants: ['h', 'a', 'b', 'c'].map((id, sortOrder) => ({
+        id,
+        sortOrder,
+      })),
+      items: [
+        { id: 'water', name: 'Вода', unitPriceCents: 10, quantity: 1 },
+        { id: 'beer', name: 'Бира', unitPriceCents: 150, quantity: 3 },
+      ],
+      assignments: [
+        { itemId: 'water', participantId: 'h', unitIndex: 0 },
+        { itemId: 'beer', participantId: 'a', unitIndex: 0 },
+        { itemId: 'beer', participantId: 'b', unitIndex: 1 },
+        { itemId: 'beer', participantId: 'c', unitIndex: 2 },
+      ],
+      tipCents: 5,
+      hostParticipantId: 'h',
+    }
+    const totals = calculateBillTotals({ ...input, payments: [] })
+    // Each Guest: round(150 × 5 ÷ 460) = round(1,63) = 2 cents.
+    expect(totals.byParticipant.a.owedCents).toBe(152)
+    expect(totals.byParticipant.h.owedCents).toBe(9)
+
+    const host = calculateParticipantBreakdown(input, 'h')
+    expect(host.tipCents).toBe(-1)
+    expect(host.lines).toEqual([
+      expect.objectContaining({ kind: 'item', amountCents: 10 }),
+      { kind: 'tip', amountCents: -1 },
+    ])
+    expect(host.lines.reduce((sum, line) => sum + line.amountCents, 0)).toBe(9)
+    expect(
+      buildParticipantShareLines({
+        breakdownInput: input,
+        participantId: 'h',
+      }).map((line) => line.label),
+    ).toEqual(['Вода', 'Закръгляне на бакшиша'])
   })
 
   it('with no Host seat gives the leftover cents to the largest remainders', () => {

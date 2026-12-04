@@ -1,4 +1,5 @@
 import { joinLabels } from '#/lib/participant-labels.ts'
+import type { GiveBack } from '../../shared/overpay.ts'
 
 /** The confirm button stays disabled until the field reads exactly `expected`. */
 export type TypedConfirmation = {
@@ -229,9 +230,16 @@ export function getEvenSplitCopy({
       ? `1 свободна бройка ${money}`
       : `${freeUnits} свободни бройки ${money}`
   if (onlyHostLeft) {
+    // A Sent transfer is not paid until the Host confirms it.
+    const guests =
+      sentNames.length === 0
+        ? 'Всички гости платиха.'
+        : paidNames.length === 0
+          ? 'Всички гости пратиха превод.'
+          : 'Всички гости платиха или пратиха превод.'
     return withDefaults({
       title: 'Свободните бройки остават за теб?',
-      description: `Всички гости платиха. ${freeUnits} бр. ${money}.`,
+      description: `${guests} ${freeUnits} бр. ${money}.`,
       confirmLabel: 'Вземи ги',
       variant: 'default',
     })
@@ -270,16 +278,22 @@ export function getEvenSplitCopy({
 export function getCloseBlockedCopy(blocked: {
   /** What still stops it, one sentence each („Мария дължи 3,30 €.“). */
   open?: readonly string[]
-  /** „Първо върни 3,30 € на Боби.“ when overpay is still to go back. */
-  giveBack?: string | null
+  /** Overpay still to go back: „Първо върни 3,30 € на Боби.“ */
+  giveBack?: GiveBack | null
 }): ConfirmOptions {
-  const sentences = [...(blocked.open ?? [])]
-  if (blocked.giveBack) {
-    sentences.push(`${blocked.giveBack} Натисни „Върнах ги“ на листчето им.`)
+  const lines = [...(blocked.open ?? [])]
+  const giveBack = blocked.giveBack
+  if (giveBack) {
+    const where =
+      giveBack.names.length === 1
+        ? `на листчето на ${giveBack.names[0]}`
+        : 'на листчетата им'
+    lines.push(`${giveBack.text} Натисни „Върнах ги“ ${where}.`)
   }
   return withDefaults({
     title: 'Още не можеш да приключиш',
-    description: sentences.join(' '),
+    // One reason per line.
+    description: lines.join('\n'),
     confirmLabel: 'Разбрах',
     cancelLabel: null,
     variant: 'default',

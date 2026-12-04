@@ -307,6 +307,88 @@ describe('a transfer the Share shrank under', () => {
   })
 })
 
+describe('money that went back counts as not paid', () => {
+  /** Ани sends 6,00 € for six 1,00 € beers, then three go back: 3,00 € over. */
+  async function aniOverpaidThree(t: TestConvex) {
+    const bill = await seedBill(t, {
+      guests: ['Ани', 'Боби'],
+      items: [{ name: 'Бира', unitPriceCents: 100, quantity: 6 }],
+    })
+    const ani = bill.seats['Ани']
+    await hostTakesUnits(bill, bill.itemIds[0], Array(6).fill(ani))
+    const phone = await joinAsGuest(t, bill, ani)
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: phone.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    for (const unitIndex of [3, 4, 5]) {
+      await bill.host.mutation(api.assignments.leaveUnit, {
+        itemId: bill.itemIds[0],
+        unitIndex,
+        participantId: ani,
+      })
+    }
+    await bill.host.mutation(api.payments.refund, {
+      billId: bill.billId,
+      participantId: ani,
+      toParticipantId: ani,
+      amountCents: 300,
+    })
+    return { bill, ani }
+  }
+
+  it('caps cash at the Share minus what was paid net of refunds', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await aniOverpaidThree(t)
+    // A beer comes back: Share 4,00 €, paid 6,00 € with 3,00 € returned.
+    await bill.host.mutation(api.assignments.joinUnit, {
+      itemId: bill.itemIds[0],
+      unitIndex: 3,
+      participantId: ani,
+    })
+    await expect(
+      bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: ani,
+        amountCents: 101,
+      }),
+    ).rejects.toThrow('Сумата надвишава дължимото.')
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: ani,
+      amountCents: 100,
+    })
+  })
+
+  it('lets a seat go once all its money went back', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await aniOverpaidThree(t)
+    for (const unitIndex of [0, 1, 2]) {
+      await bill.host.mutation(api.assignments.leaveUnit, {
+        itemId: bill.itemIds[0],
+        unitIndex,
+        participantId: ani,
+      })
+    }
+    await bill.host.mutation(api.payments.refund, {
+      billId: bill.billId,
+      participantId: ani,
+      toParticipantId: ani,
+      amountCents: 300,
+    })
+    await bill.host.mutation(api.participants.remove, { participantId: ani })
+    expect(await paymentsFor(t, ani)).toEqual([])
+  })
+})
+
 describe('one request per phone, priced when it is sent', () => {
   it('sending prices afresh: a Guest who paid meanwhile drops out', async () => {
     const t = setupConvex()
@@ -598,6 +680,39 @@ describe('a rejected transfer', () => {
     expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
   })
 
+  it('stays gone when it was settled before the Host rejected it', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: ani.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    // Ани pays her 3,00 € in cash while the transfer waits; then the Host
+    // rejects the transfer: nothing to tell her.
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 300,
+    })
+    await bill.host.mutation(api.combinedPayments.reject, {
+      billId: bill.billId,
+      requestId,
+    })
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+
+    // A 0,60 € tip: Ани owes 0,20 € more, but no old „Плати пак“.
+    await bill.host.mutation(api.bills.update, {
+      billId: bill.billId,
+      tipCents: 60,
+    })
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+  })
+
   async function endSession(t: TestConvex, sessionToken: string) {
     // The phone sat in Revolut past its session.
     await t.run(async (ctx) => {
@@ -854,6 +969,51 @@ describe('giving overpay back', () => {
       overpaid: [{ toId: bill.seats['Вики'], cents: 100 }],
       overpaidCents: 100,
     })
+  })
+
+  it("counts only this phone's money as sent, and hides others' payments", async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    // Вики pays 1,00 € in cash herself; Боби's phone covers her and sends
+    // the rest with his own 3,00 €.
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Вики'],
+      amountCents: 100,
+    })
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 300,
+    })
+    const bobi = await joinAsGuest(t, bill, bill.seats['Боби'], [
+      bill.seats['Вики'],
+    ])
+    const { requestId, totalCents } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: bobi.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    expect(totalCents).toBe(500)
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    const view = await t.query(api.bills.getForGuest, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      sessionToken: bobi.sessionToken,
+    })
+    expect(view.sentByMeCents).toBe(500)
+    const row = (name: string) =>
+      view.participantBalances.find(
+        (balance) => balance.participantId === bill.seats[name],
+      )
+    expect(row('Вики')).toMatchObject({ paidCents: 300 })
+    expect(row('Ани')).not.toHaveProperty('paidCents')
   })
 
   it('records „Върнах ги“ as a refund the guest sees, once', async () => {

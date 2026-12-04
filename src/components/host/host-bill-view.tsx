@@ -73,7 +73,7 @@ import {
 } from '../../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
-import { giveBackFirstText } from '../../../shared/overpay.ts'
+import { giveBackOf } from '../../../shared/overpay.ts'
 import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
 import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
@@ -227,7 +227,8 @@ function HostBillTable({
     status: seat.status,
     totals: totals.byParticipant[seat.id],
     units: seat.unitCount,
-    paidCents: seat.paidCents,
+    // The Host's ledger knows every seat's payments.
+    paidCents: seat.paidCents ?? 0,
     moneyBack: {
       open: seat.overpaid.map((back) => ({
         toId: back.toId,
@@ -470,8 +471,13 @@ function HostBillTable({
         (slip) => slip.status === 'owes' || slip.status === 'pending',
       )}
       finalizeErrors={finalizeErrors
-        // Unpaid people are listed one by one below instead.
-        .filter((error) => error.code !== 'unpaid_participants')
+        // Unpaid people are listed one by one, and free Units counted as
+        // the receipt counts them, in the footer instead.
+        .filter(
+          (error) =>
+            error.code !== 'unpaid_participants' &&
+            error.code !== 'empty_units',
+        )
         .map((error) => error.message)}
     />
   )
@@ -813,15 +819,12 @@ function PhaseActions({
   finalizeErrors: string[]
 }) {
   const navigate = useNavigate()
-  const giveBack =
-    moneyBack.length > 0
-      ? giveBackFirstText(
-          moneyBack.map((back) => ({
-            name: back.toLabel,
-            amount: formatEur(back.cents),
-          })),
-        )
-      : null
+  const giveBack = giveBackOf(
+    moneyBack.map((back) => ({
+      name: back.toLabel,
+      amount: formatEur(back.cents),
+    })),
+  )
   const moneyBackCents = moneyBack.reduce((sum, back) => sum + back.cents, 0)
   // Nothing left to collect but money to give back: say that instead of 0.
   const owedBack = outstandingCents === 0 && moneyBackCents > 0
@@ -930,8 +933,16 @@ function PhaseActions({
     }
   }
 
-  // Why „Приключи“ cannot close yet, one sentence each.
+  // Why „Приключи“ cannot close yet, one sentence each: free Units first,
+  // counted the way the receipt counts them.
+  const freeUnitsLine =
+    freeUnits === 0
+      ? null
+      : freeUnits === 1
+        ? '1 бройка е ничия. Дай я на някого в „На масата“.'
+        : `${freeUnits} бройки са ничии. Раздели ги в „На масата“.`
   const blockedBy = [
+    ...(freeUnitsLine ? [freeUnitsLine] : []),
     ...finalizeErrors,
     ...unpaid.map((slip) =>
       slip.status === 'pending'
@@ -946,7 +957,9 @@ function PhaseActions({
       const understood = await confirm(
         getCloseBlockedCopy({ open: blockedBy, giveBack }),
       )
-      if (understood && giveBack) scrollToFirstGiveBack()
+      if (!understood) return
+      if (giveBack) scrollToFirstGiveBack()
+      else if (freeUnitsLine && blockedBy.length === 1) onPhase?.('table')
       return
     }
     const confirmed = await confirm({
@@ -1059,7 +1072,7 @@ function PhaseActions({
                   className="font-semibold text-on-table"
                   data-testid="settle-money-back"
                 >
-                  {giveBack}
+                  {giveBack?.text}
                 </li>
               ) : null}
               {blockedBy.map((reason) => (

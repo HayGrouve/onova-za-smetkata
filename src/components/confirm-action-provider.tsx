@@ -83,7 +83,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
           <AlertDialogHeader>
             <AlertDialogTitle>{request?.title}</AlertDialogTitle>
             {request?.description ? (
-              <AlertDialogDescription>
+              <AlertDialogDescription className="whitespace-pre-line">
                 {request.description}
               </AlertDialogDescription>
             ) : null}

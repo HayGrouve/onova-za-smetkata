@@ -197,7 +197,8 @@ export function HostSlip({
         type="button"
         variant="outline"
         size="sm"
-        className="-my-1 shrink-0"
+        // Outlined for a moment when the close-blocked dialog leads here.
+        className="-my-1 shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp data-[flash]:ring-offset-2 data-[flash]:ring-offset-paper motion-safe:transition-shadow"
         disabled={busy}
         aria-label={`Върнах ${formatEur(cents)} на ${toLabel}`}
         {...{ [GIVE_BACK_ATTR]: true }}

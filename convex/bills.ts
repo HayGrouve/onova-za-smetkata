@@ -37,7 +37,7 @@ import { isAwaitingHostConfirmation } from '../shared/combined-payment'
 import {
   giveBackFirstText,
   moneyStillToGiveBack,
-  sentBySeats,
+  sentBySeat,
 } from '../shared/overpay'
 import { formatEurInput } from '../shared/validation/eur'
 import { buildSeatLedger } from '../shared/live-receipt'
@@ -176,9 +176,10 @@ export const getForGuest = query({
         ownRequest && isAwaitingHostConfirmation(ownRequest)
           ? [ownRequest]
           : [],
-      // Overpay only shows on the phone it goes back to.
+      // Overpay shows only on the phone it goes back to, and a seat's
+      // payments only on its own phone.
       payments,
-      overpayVisibleTo: mySeatIds,
+      phoneSeatIds: mySeatIds,
       hostParticipantId: bill.hostParticipantId,
     })
     const participantBalances = participants.map((p) => ({
@@ -196,8 +197,10 @@ export const getForGuest = query({
       myPayments,
       mySeatIds,
       participantBalances,
-      /** What this phone's seats sent, for itself and for others. */
-      sentByMeCents: sentBySeats(payments, mySeatIds),
+      /** What this phone sent, for itself and for others. */
+      sentByMeCents: guest
+        ? sentBySeat(payments, guest.session.participantId)
+        : 0,
     }
   },
 })

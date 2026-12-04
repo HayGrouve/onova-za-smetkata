@@ -8,6 +8,7 @@ import type {
 import {
   calculateParticipantBreakdown,
   lineTotalCents,
+  tipBySeat,
 } from './bill-calculations'
 
 /** How the tip is shared, in one phrase for texts and hints. */
@@ -26,8 +27,11 @@ export function paymentStatusLabel(status: PaymentStatus): string {
 export function formatBreakdownLineLabel(
   line: ParticipantBreakdownLine,
 ): string {
-  // A seat's tip follows its food, so it needs no „1/N“.
-  if (line.kind === 'tip') return 'Бакшиш'
+  // A seat's tip follows its food, so it needs no „1/N“. Below 0 it is the
+  // Host seat evening out the Guests' rounded tips.
+  if (line.kind === 'tip') {
+    return line.amountCents < 0 ? 'Закръгляне на бакшиша' : 'Бакшиш'
+  }
   return line.label
 }
 
@@ -113,6 +117,8 @@ export interface ParticipantShareView {
 
 export interface ParticipantShareViewInput {
   breakdownInput: BillBreakdownInput
+  /** `tipBySeat(breakdownInput)`, when the caller builds several seats. */
+  tips?: ReadonlyMap<string, number>
   totals: ParticipantTotals
   participantId: string
   participantLabels?: Record<string, string>
@@ -122,8 +128,12 @@ export interface ParticipantShareViewInput {
 export function buildParticipantShareLines(
   input: Omit<ParticipantShareViewInput, 'totals'>,
 ): ParticipantShareLineView[] {
-  const { breakdownInput, participantId, participantLabels } = input
-  const breakdown = calculateParticipantBreakdown(breakdownInput, participantId)
+  const { breakdownInput, participantId, participantLabels, tips } = input
+  const breakdown = calculateParticipantBreakdown(
+    breakdownInput,
+    participantId,
+    tips ?? tipBySeat(breakdownInput),
+  )
   return breakdown.lines.map((line, index) => {
     const key =
       line.kind === 'item' ? `item-${line.itemId}-${index}` : `tip-${index}`
@@ -165,6 +175,8 @@ export function buildParticipantShareView(
   }
 }
 
+const NO_TIPS: ReadonlyMap<string, number> = new Map()
+
 function labelForParticipant(
   participantId: string,
   labels: Record<string, string>,
@@ -201,7 +213,12 @@ function formatItemAssigneesText(
 
   return sorted
     .map(([assigneeId, unitsJoined]) => {
-      const amountCents = calculateParticipantBreakdown(breakdown, assigneeId)
+      // Only the item lines are read here, so no tips are needed.
+      const amountCents = calculateParticipantBreakdown(
+        breakdown,
+        assigneeId,
+        NO_TIPS,
+      )
         .lines.filter((line) => line.kind === 'item' && line.itemId === item.id)
         .reduce((sum, line) => sum + line.amountCents, 0)
       const name = labelForParticipant(assigneeId, labels)

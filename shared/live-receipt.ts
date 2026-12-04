@@ -37,15 +37,19 @@ export interface SeatMoney {
   overpaidCents: number
   /** Overpay the Host already gave back („Върнах ги“), by recipient. */
   returned: MoneyBack[]
-  /** Every payment the seat got, before refunds. */
-  paidCents: number
+  /**
+   * Every payment the seat got, before refunds. Only the Host and the seat's
+   * own phone know it; another Guest phone never sees what someone paid.
+   */
+  paidCents?: number
 }
 
 /**
  * Per-seat money from the bill's totals and the Sent Pay requests a phone may
- * see: the Host sees every one, a Guest phone only its own. Overpay works the
- * same way: a Guest phone (`overpayVisibleTo` its seats) sees only the money
- * that goes back to one of its seats. The Host is never overpaid.
+ * see: the Host sees every one, a Guest phone only its own. Payment details
+ * work the same way: a Guest phone (`phoneSeatIds`) sees only the overpay
+ * that goes back to one of its seats, and only its own seats' payments. The
+ * Host is never overpaid.
  */
 export function buildSeatLedger(input: {
   totals: BillTotals
@@ -57,7 +61,8 @@ export function buildSeatLedger(input: {
     coveredParticipantId?: string
   }>
   payments?: readonly PaymentRecord[]
-  overpayVisibleTo?: readonly string[]
+  /** A Guest phone's seats; the Host's phone leaves it out and sees all. */
+  phoneSeatIds?: readonly string[]
   hostParticipantId?: string
 }): Record<string, SeatMoney> {
   const sentBySeat = new Map<string, SentTransfer>()
@@ -73,9 +78,9 @@ export function buildSeatLedger(input: {
     }
   }
 
-  const visible = (back: MoneyBack) =>
-    input.overpayVisibleTo === undefined ||
-    input.overpayVisibleTo.includes(back.toId)
+  const knows = (seatId: string) =>
+    input.phoneSeatIds === undefined || input.phoneSeatIds.includes(seatId)
+  const visible = (back: MoneyBack) => knows(back.toId)
 
   const ledger: Record<string, SeatMoney> = {}
   for (const [id, totals] of Object.entries(input.totals.byParticipant)) {
@@ -95,7 +100,7 @@ export function buildSeatLedger(input: {
       overpaid,
       overpaidCents: overpaid.reduce((sum, back) => sum + back.cents, 0),
       returned: money.returned.filter(visible),
-      paidCents: money.paidCents,
+      ...(knows(id) ? { paidCents: money.paidCents } : {}),
     }
   }
   return ledger
@@ -133,7 +138,8 @@ export interface LiveReceiptSeat {
   overpaid: MoneyBack[]
   overpaidCents: number
   returned: MoneyBack[]
-  paidCents: number
+  /** Known to the Host and the seat's own phone only (see `SeatMoney`). */
+  paidCents?: number
 }
 
 /** One short line under a seat on the rail: „на масата, 3 бр.“. */
@@ -265,7 +271,7 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         overpaid: money?.overpaid ?? [],
         overpaidCents: money?.overpaidCents ?? 0,
         returned: money?.returned ?? [],
-        paidCents: money?.paidCents ?? 0,
+        paidCents: money?.paidCents,
       }
     })
   const seatsById = new Map(seats.map((seat) => [seat.id, seat]))
