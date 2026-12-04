@@ -12,6 +12,8 @@ import {
   onSeatsMerging,
   seatHasPendingPayRequest,
 } from './payRequest'
+import { rememberMerge } from './seatHandoff'
+import { hashSessionToken } from './sessionTokenHash'
 import { touchBill } from './touchBill'
 
 /** A seat leaves the bill with its Units and payments; phones holding it let go. */
@@ -131,28 +133,12 @@ export async function mergeSeats(
   await moveSeatInGuestSessions(ctx, bill, from._id, into._id, Date.now())
   await endCreatorRights(ctx, into)
   await ctx.db.delete(from._id)
-  const seatMerges = [
-    ...(bill.seatMerges ?? []),
-    { fromId: from._id, fromName: from.name, intoId: into._id },
-  ].slice(-SEAT_MERGES_KEPT)
-  await ctx.db.patch(bill._id, { seatMerges })
+  await rememberMerge(ctx, bill, {
+    fromId: from._id,
+    fromName: from.name,
+    intoId: into._id,
+  })
   await touchBill(ctx, bill._id)
-}
-
-/** How many recent merges a bill remembers for phones that come back. */
-const SEAT_MERGES_KEPT = 20
-
-/**
- * A Self-added seat remembers the phone that made it by a hash of its
- * session token, so the seat list can be shown to every phone without
- * handing out a token.
- */
-export async function hashSessionToken(sessionToken: string): Promise<string> {
-  const bytes = new TextEncoder().encode(sessionToken)
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
 }
 
 /** The seat holds nothing yet: no Units, payments or pay requests. */

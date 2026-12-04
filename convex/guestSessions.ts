@@ -34,20 +34,22 @@ import { assertRateLimit } from './lib/rateLimit'
 import { assertShareToken, billIdFromLink } from './lib/guestAccess'
 import {
   endCreatorRights,
-  hashSessionToken,
   isSeatCreator,
   isUntouchedSeat,
   removeSeat,
   renameSeat,
 } from './lib/seats'
+import { hashSessionToken } from './lib/sessionTokenHash'
 import { touchBill } from './lib/touchBill'
 import {
   assertNotFreedByHost,
+  coversFreedByHost,
   findReleasedSeat,
   forgetReleasedSeat,
   rememberFreedSessions,
   rememberReleasedSeat,
 } from './lib/seatHandoff'
+import type { FreedFromPhone } from './lib/seatHandoff'
 import {
   capitalizeNameWords,
   findSeatNamed,
@@ -79,7 +81,12 @@ async function assertParticipantOnBill(
   return participant
 }
 
-/** Validate Covered seats against the bill and other phones' active sessions. */
+/**
+ * Validate Covered seats against the bill and other phones' active sessions.
+ * A seat the Host just freed from this phone's covers is refused when the
+ * Guest ticks it again, and dropped silently when a tab re-joins with the
+ * covers it had stored.
+ */
 async function resolveCoveredSeats(
   ctx: MutationCtx,
   args: {
@@ -87,8 +94,19 @@ async function resolveCoveredSeats(
     ownParticipantId: Id<'participants'>
     coveredParticipantIds: Id<'participants'>[]
     otherSessions: Doc<'guestSessions'>[]
+    sessionToken: string
+    now: number
+    freedByHost: 'refuse' | 'drop'
   },
 ): Promise<Id<'participants'>[]> {
+  const freed = await coversFreedByHost(args.bill, args.sessionToken, args.now)
+  const asked = args.coveredParticipantIds.filter((id) => !freed.has(id))
+  if (
+    args.freedByHost === 'refuse' &&
+    asked.length < args.coveredParticipantIds.length
+  ) {
+    throw new ConvexError(GUEST_FLOW_MESSAGES.coverFreedByHost)
+  }
   const participants = await ctx.db
     .query('participants')
     .withIndex('by_billId', (q) => q.eq('billId', args.bill._id))
@@ -98,7 +116,7 @@ async function resolveCoveredSeats(
   )
   const validated = validateCoveredSeatSelection({
     ownParticipantId: args.ownParticipantId,
-    coveredParticipantIds: args.coveredParticipantIds,
+    coveredParticipantIds: asked,
     billParticipantIds: participants.map((participant) => participant._id),
     hostParticipantId: args.bill.hostParticipantId,
     takenByOtherSessions,
@@ -315,6 +333,9 @@ export const claim = mutation({
             otherSessions: sessions.filter(
               (session) => session.sessionToken !== args.sessionToken,
             ),
+            sessionToken: args.sessionToken,
+            now,
+            freedByHost: 'drop',
           })
 
     if (holder && holder.participantId === args.participantId) {
@@ -537,6 +558,9 @@ export const updateCoveredSeats = mutation({
       ownParticipantId: session.participantId,
       coveredParticipantIds: args.coveredParticipantIds,
       otherSessions: sessions.filter((other) => other._id !== session._id),
+      sessionToken: args.sessionToken,
+      now,
+      freedByHost: 'refuse',
     })
 
     // The session row changes only when the seats do.
@@ -646,6 +670,8 @@ export const restoreSelf = mutation({
     billId: v.id('bills'),
     shareToken: v.string(),
     sessionToken: v.string(),
+    /** Counts toward the per-phone add limit, as in `joinAsNew`. */
+    deviceId: v.optional(v.string()),
   },
   returns: v.object({
     participantId: v.id('participants'),
@@ -656,6 +682,10 @@ export const restoreSelf = mutation({
     assertBillDraft(bill)
     if (!isValidSessionToken(args.sessionToken)) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.sessionRequired)
+    }
+    const parsedDevice = parseGuestClaimInput({ deviceId: args.deviceId })
+    if (!parsedDevice.ok) {
+      throw new ConvexError(parsedDevice.message)
     }
     if (bill.guestsMayAdd === false) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.restoreAddingOff)
@@ -692,7 +722,7 @@ export const restoreSelf = mutation({
       ctx,
       args.billId,
       args.sessionToken,
-      undefined,
+      parsedDevice.deviceId,
     )
 
     const participantId = await ctx.db.insert('participants', {
@@ -707,11 +737,13 @@ export const restoreSelf = mutation({
     const others = await liveSessionsForBill(ctx, args.billId, now)
     const heldByOthers = new Set(others.flatMap((s) => sessionSeatIds(s)))
     const onBill = new Set<string>(participants.map((p) => p._id))
+    const freed = await coversFreedByHost(bill, args.sessionToken, now)
     const coveredParticipantIds = released.coveredParticipantIds.filter(
       (id) =>
         onBill.has(id) &&
         id !== bill.hostParticipantId &&
-        !heldByOthers.has(id),
+        !heldByOthers.has(id) &&
+        !freed.has(id),
     )
     await openGuestSession(ctx, {
       billId: args.billId,
@@ -741,30 +773,30 @@ export const freeSeat = mutation({
     const bill = await requireBillOwner(ctx, seat.billId)
     assertBillDraft(bill)
     const now = Date.now()
-    let freedAny = false
-    const freedHashes: string[] = []
+    const freedFrom: FreedFromPhone[] = []
     for (const session of await sessionsForBill(ctx, bill._id)) {
       const covered = session.coveredParticipantIds ?? []
+      const tokenHash = await hashSessionToken(session.sessionToken)
       if (session.participantId === seat._id) {
-        freedAny = true
-        freedHashes.push(await hashSessionToken(session.sessionToken))
+        freedFrom.push({ tokenHash, seatId: seat._id })
         await endGuestSession(ctx, session)
       } else if (covered.includes(seat._id)) {
         if (await hasSentPayRequest(ctx, session)) {
           throw new ConvexError(GUEST_FLOW_MESSAGES.seatFreeLocked)
         }
-        freedAny = true
+        // Only this seat: the phone keeps its own and its other covers.
+        freedFrom.push({ tokenHash, seatId: seat._id, covered: true })
         await onCoveredSeatsChanging(ctx, session)
         await ctx.db.patch(session._id, {
           coveredParticipantIds: covered.filter((id) => id !== seat._id),
         })
       }
     }
-    if (!freedAny) return { freed: false }
+    if (freedFrom.length === 0) return { freed: false }
     // Like a Host rename or merge: the Host took charge of the seat, so the
     // phone that made it no longer renames or drops it.
     await endCreatorRights(ctx, seat)
-    await rememberFreedSessions(ctx, bill, freedHashes, now)
+    await rememberFreedSessions(ctx, bill, freedFrom, now)
     await touchBill(ctx, bill._id)
     return { freed: true }
   },

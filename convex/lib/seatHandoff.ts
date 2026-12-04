@@ -1,8 +1,8 @@
 import { ConvexError } from 'convex/values'
-import type { Doc } from '../_generated/dataModel'
+import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages'
-import { hashSessionToken } from './seats'
+import { hashSessionToken } from './sessionTokenHash'
 
 /**
  * What the bill remembers when a seat changes hands outside a normal pick:
@@ -54,52 +54,98 @@ export function findReleasedSeat(
   )
 }
 
-/** „Върни“ used it: it works once. */
+/** „Върни“ used it: it works once (by token and moment, not by object). */
 export async function forgetReleasedSeat(
   ctx: MutationCtx,
   bill: Doc<'bills'>,
-  released: ReleasedSeat,
+  released: Pick<ReleasedSeat, 'creatorTokenHash' | 'releasedAt'>,
 ): Promise<void> {
   await ctx.db.patch(bill._id, {
     releasedSeats: (bill.releasedSeats ?? []).filter(
-      (entry) => entry !== released,
+      (entry) =>
+        entry.creatorTokenHash !== released.creatorTokenHash ||
+        entry.releasedAt !== released.releasedAt,
     ),
   })
 }
 
-/** The Host freed these phones' seat: their tokens wait before claiming. */
+/**
+ * One phone the Host freed a seat from: its own seat (`covered` unset — the
+ * token waits before claiming anything) or a seat it covered (only that seat
+ * stays out of its covers).
+ */
+export type FreedFromPhone = {
+  tokenHash: string
+  seatId: Id<'participants'>
+  covered?: true
+}
+
+/** The Host freed a seat: remember which phones let go of it, and how. */
 export async function rememberFreedSessions(
   ctx: MutationCtx,
   bill: Doc<'bills'>,
-  tokenHashes: string[],
+  freed: FreedFromPhone[],
   now: number,
 ): Promise<void> {
   const freedSessions = [
     ...(bill.freedSessions ?? []).filter(
       (entry) => now - entry.freedAt < FREED_SESSION_MS,
     ),
-    ...tokenHashes.map((tokenHash) => ({ tokenHash, freedAt: now })),
+    ...freed.map((entry) => ({ ...entry, freedAt: now })),
   ].slice(-FREED_SESSIONS_KEPT)
   await ctx.db.patch(bill._id, { freedSessions })
 }
 
-/** The Host freed this token's seat for another phone („Освободи мястото“). */
+function recentlyFreed(bill: Doc<'bills'>, tokenHash: string, now: number) {
+  return (bill.freedSessions ?? []).filter(
+    (entry) =>
+      entry.tokenHash === tokenHash && now - entry.freedAt < FREED_SESSION_MS,
+  )
+}
+
+/** The Host freed this token's own seat for another phone („Освободи мястото“). */
 export async function assertNotFreedByHost(
   bill: Doc<'bills'>,
   sessionToken: string,
   now: number,
 ): Promise<void> {
-  const freed = bill.freedSessions ?? []
-  if (freed.length === 0) return
+  if ((bill.freedSessions ?? []).length === 0) return
   const tokenHash = await hashSessionToken(sessionToken)
-  if (
-    freed.some(
-      (entry) =>
-        entry.tokenHash === tokenHash && now - entry.freedAt < FREED_SESSION_MS,
-    )
-  ) {
+  if (recentlyFreed(bill, tokenHash, now).some((entry) => !entry.covered)) {
     throw new ConvexError(GUEST_FLOW_MESSAGES.seatFreedByHost)
   }
+}
+
+/** Seats the Host freed from this token's covers: it may not cover them yet. */
+export async function coversFreedByHost(
+  bill: Doc<'bills'>,
+  sessionToken: string,
+  now: number,
+): Promise<Set<string>> {
+  if ((bill.freedSessions ?? []).length === 0) return new Set()
+  const tokenHash = await hashSessionToken(sessionToken)
+  return new Set(
+    recentlyFreed(bill, tokenHash, now)
+      .filter((entry) => entry.covered && entry.seatId !== undefined)
+      .map((entry) => entry.seatId as string),
+  )
+}
+
+/** How many recent merges a bill remembers for phones that come back. */
+const SEAT_MERGES_KEPT = 20
+
+type SeatMerge = NonNullable<Doc<'bills'>['seatMerges']>[number]
+
+/** The Host merged one seat into another: phones on it hear whom it became. */
+export async function rememberMerge(
+  ctx: MutationCtx,
+  bill: Doc<'bills'>,
+  merge: SeatMerge,
+): Promise<void> {
+  const seatMerges = [...(bill.seatMerges ?? []), merge].slice(
+    -SEAT_MERGES_KEPT,
+  )
+  await ctx.db.patch(bill._id, { seatMerges })
 }
 
 /** Seats a phone may remember at most: its own plus every Covered seat. */

@@ -108,7 +108,7 @@ export function seatPresenceLabel(
   if (seat.status === 'paid') return 'платено'
   if (seat.status === 'pending') return 'чака потвърждение'
   if (seat.joined) return `на масата, ${seat.unitCount} бр.`
-  return options.addedByGuest ? 'линкът е затворен' : 'линкът още не е отворен'
+  return options.addedByGuest ? 'излезе' : 'линкът още не е отворен'
 }
 
 export interface LiveReceiptInput {

@@ -50,6 +50,11 @@ function renderPage(participants: Seat[], taken: string[] = []) {
     <GuestJoinView billId={'bill' as Id<'bills'>} shareToken="link" />,
   )
   return {
+    rerender() {
+      view.rerender(
+        <GuestJoinView billId={'bill' as Id<'bills'>} shareToken="link" />,
+      )
+    },
     update(nextParticipants: Seat[], nextTaken: string[] = []) {
       flow = joinFlow(nextParticipants, nextTaken)
       view.rerender(
@@ -164,6 +169,36 @@ describe('news about this phone’s seat', () => {
   })
 })
 
+describe('a typed name whose seat is free now', () => {
+  it('after the Host frees it: says so instead of asking for a letter', () => {
+    const view = renderPage([host, ani, bobi], ['ani'])
+    fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
+    typeAndGo('Ани')
+    expect(formMessage()?.textContent).toContain('Ани вече е на друг телефон.')
+
+    view.update([host, ani, bobi], [])
+    expect(formMessage()?.textContent).toBe('Ани е свободно. Докосни го.')
+  })
+
+  it('with adding switched off: points at the name instead', () => {
+    const view = renderPage([host, ani, bobi])
+    fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
+    fireEvent.change(nameField(), { target: { value: 'ани' } })
+    flow = joinFlow([host, ani, bobi])
+    flow.data.bill.guestsMayAdd = false
+    view.rerender()
+    expect(formMessage()?.textContent).toBe('Ани е свободно. Докосни го.')
+  })
+
+  it('never for a name the Guest said „Не“ to', () => {
+    renderPage([host, ani, bobi])
+    fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
+    typeAndGo('Ани')
+    fireEvent.click(screen.getByRole('button', { name: 'Не' }))
+    expect(formMessage()?.textContent).toContain('Ани вече е на масата.')
+  })
+})
+
 describe('a seat on another phone', () => {
   it('answers a tap with whose it is, without joining', () => {
     renderPage([host, ani, bobi], ['ani'])
@@ -171,7 +206,7 @@ describe('a seat on another phone', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Ани,/ }))
 
     expect(screen.getByRole('status').textContent).toContain(
-      'Мястото на Ани е заето от друг телефон. Ако си ти, помоли домакина да задържи името ти и да го освободи.',
+      'Ани е на друг телефон; ако си ти, кажи на домакина да освободи мястото.',
     )
     expect(flow.join).not.toHaveBeenCalled()
   })
@@ -184,9 +219,9 @@ describe('a seat on another phone', () => {
     typeAndGo('Ани')
 
     expect(formMessage()?.textContent).toBe(
-      'Ани вече е на друг телефон. Друг човек си? Добави буква: „Ани\u00a0К.“',
+      'Ани вече е на друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: „Ани\u00a0К.“',
     )
-    expect(screen.queryByText(/Мястото на Ани е заето/)).toBeNull()
+    expect(screen.queryByText(/е на друг телефон; ако си ти/)).toBeNull()
     expect(nameField().value).toBe('Ани ')
     expect(goButton().disabled).toBe(true)
   })

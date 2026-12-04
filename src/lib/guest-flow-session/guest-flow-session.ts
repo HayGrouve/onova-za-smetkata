@@ -78,6 +78,7 @@ export interface SeatServer {
     billId: string
     shareToken: string
     sessionToken: string
+    deviceId: string
   }) => Promise<{ participantId: string; coveredParticipantIds: string[] }>
 }
 
@@ -271,7 +272,7 @@ function mergedAwayMessage(merged: MergedSeat): string {
   if (merged.intoHost) {
     return 'Домакинът те записа при себе си. Избери името си или добави ново.'
   }
-  return `Домакинът записа „${merged.fromName}“ като „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон. Ако си ти, помоли домакина да задържи името ти и да го освободи.`
+  return `Домакинът записа „${merged.fromName}“ като „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон; ако си ти, кажи на домакина да освободи мястото.`
 }
 
 /** The bill as the phone sees it now, to carry Covered seats through merges. */
@@ -376,7 +377,16 @@ export function createGuestFlowSession(deps: {
         billId,
         shareToken: session.shareToken,
         sessionToken: session.sessionToken,
+        deviceId: deps.deviceId(),
       })
+      if (store.read(billId) !== null) {
+        // A seat was picked while „Върни“ was on its way: that choice stands,
+        // and the seat that came back goes again.
+        server
+          .release({ billId, sessionToken: session.sessionToken })
+          .catch(() => {})
+        return null
+      }
       store.write({
         billId,
         participantId: restored.participantId,

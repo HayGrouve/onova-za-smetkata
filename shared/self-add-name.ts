@@ -74,7 +74,7 @@ export function letterPrefill(name: string): string {
  * space); the copy stays gender-neutral.
  */
 export function nameHint(
-  reason: 'on-bill' | 'other-phone' | 'just-taken' | 'removed',
+  reason: 'on-bill' | 'other-phone' | 'just-taken' | 'removed' | 'free-now',
   name: string,
 ): string {
   const shown = displayName(name)
@@ -83,10 +83,13 @@ export function nameHint(
     case 'on-bill':
       return `${shown} вече е на масата. Добави буква от фамилията, напр. ${example}`
     case 'other-phone':
-      return `${shown} вече е на друг телефон. Друг човек си? Добави буква: ${example}`
+      return `${shown} вече е на друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: ${example}`
     case 'just-taken':
-      return `${shown} току-що влезе от друг телефон. Друг човек си? Добави буква: ${example}`
+      return `${shown} току-що влезе от друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: ${example}`
     case 'removed':
       return `${shown} вече не е на масата. Натисни „Влез“, за да влезеш с това име.`
+    case 'free-now':
+      // The seat the name clashed with is free again (the Host freed it).
+      return `${shown} е свободно. Докосни го.`
   }
 }

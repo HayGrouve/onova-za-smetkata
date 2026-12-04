@@ -30,6 +30,7 @@ import {
 import { GUEST_FLOW_MESSAGES } from '../../../shared/guest-flow-messages.ts'
 import { joinableParticipants } from '../../../shared/joinable-participants.ts'
 import {
+  findSeatNamed,
   parseParticipantName,
   participantNameKey,
 } from '../../../shared/participant-schema.ts'
@@ -136,7 +137,11 @@ export function GuestJoinView({
               <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
                 Сметката е приключена. Избери името си, за да видиш разбивката.
               </p>
-            ) : null}
+            ) : (
+              <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
+                {hostName} плати. Отбележи своето.
+              </p>
+            )}
           </ReceiptHeader>
           <Rule />
           <section aria-labelledby="join-who">
@@ -199,8 +204,8 @@ export function GuestJoinView({
                 role="status"
                 className="mt-2 border-l-[3px] border-ink bg-paper-2 p-3 text-[12px] leading-relaxed"
               >
-                Мястото на {labels[takenTapped] ?? ''} е заето от друг телефон.
-                Ако си ти, помоли домакина да задържи името ти и да го освободи.
+                {labels[takenTapped] ?? ''} е на друг телефон; ако си ти, кажи
+                на домакина да освободи мястото.
               </p>
             ) : null}
             {formOpen ? (
@@ -387,6 +392,8 @@ function AddSelfForm({
   } | null>(null)
   /** „Влез“ waits until the name differs from the one that clashed. */
   const [clashKey, setClashKey] = useState<string | null>(null)
+  /** Why it clashed: a seat on another phone may come free meanwhile. */
+  const [clashOnPhone, setClashOnPhone] = useState(false)
   const [offer, setOffer] = useState<Id<'participants'> | null>(null)
   /** Names the Guest said „Не“ to: never „Ти ли си…?“ for them again. */
   const declined = useRef(new Set<string>())
@@ -416,6 +423,7 @@ function AddSelfForm({
       return
     }
     setClashKey(result.clashKey)
+    setClashOnPhone(result.reason === 'other-phone')
     backToField(nameHint(result.reason, typed), letterPrefill(typed))
   }
 
@@ -440,6 +448,7 @@ function AddSelfForm({
     } else if (offerTaken) {
       const label = labels[offer] ?? name
       setClashKey(participantNameKey(label))
+      setClashOnPhone(true)
       backToField(nameHint('just-taken', label), letterPrefill(label))
     }
   }, [offer, offerTaken, offerRemoved])
@@ -498,6 +507,7 @@ function AddSelfForm({
               const key = participantNameKey(name)
               declined.current.add(key)
               setClashKey(key)
+              setClashOnPhone(false)
               backToField(nameHint('on-bill', name), letterPrefill(name))
             }}
           >
@@ -508,12 +518,29 @@ function AddSelfForm({
     )
   }
 
-  // Adding switched off is news from the Host, not a mistake: a hint.
-  const shown = addingOff
-    ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' as const }
-    : message
-  const isError = shown?.tone === 'error'
   const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey
+  // The typed name is a free seat now — the Host freed the one on another
+  // phone, or adding is off and the name is on the list: tap it. Never for a
+  // name the Guest said „Не“ to.
+  const typedSeat = findSeatNamed(participants, name)
+  const freeTypedSeat =
+    typedSeat &&
+    typedSeat._id !== hostParticipantId &&
+    !takenSeats.has(typedSeat._id) &&
+    !declined.current.has(participantNameKey(name)) &&
+    (addingOff || (sameAsClash && clashOnPhone))
+      ? typedSeat
+      : null
+  // Adding switched off is news from the Host, not a mistake: a hint.
+  const shown = freeTypedSeat
+    ? {
+        text: nameHint('free-now', labels[freeTypedSeat._id] ?? name),
+        tone: 'hint' as const,
+      }
+    : addingOff
+      ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' as const }
+      : message
+  const isError = shown?.tone === 'error'
   return (
     <form className="flex flex-col gap-1.5" onSubmit={(e) => void submit(e)}>
       <div className="flex gap-2">

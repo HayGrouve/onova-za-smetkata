@@ -144,14 +144,14 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       toast.error(GUEST_FLOW_MESSAGES.nameTaken)
       return
     }
-    // A seat chosen: „Върни“ for the one given up, and news about it, no
-    // longer apply.
+    // A seat chosen: „Върни“ for the one given up no longer applies, nor —
+    // once the seat is taken — news about the old one.
     toast.dismiss(SEAT_REMOVED_TOAST_ID)
-    clearNotice()
     setJoining(true)
     let leaving = false
     try {
       leaving = follow(await flow.pickSeat(shareToken, participantId))
+      if (leaving) clearNotice()
     } finally {
       if (!leaving && !unmountedRef.current) setJoining(false)
     }
@@ -166,7 +166,6 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     name: string,
   ): Promise<{ sameName: Id<'participants'> | null } | null> {
     toast.dismiss(SEAT_REMOVED_TOAST_ID)
-    clearNotice()
     setJoining(true)
     let leaving = false
     try {
@@ -177,6 +176,8 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
         }
       }
       leaving = follow(outcome)
+      // Only a seat taken ends the news; a refused name keeps it in view.
+      if (outcome.to === 'claim') clearNotice()
       return null
     } finally {
       if (!leaving && !unmountedRef.current) setJoining(false)

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GUEST_FLOW_MESSAGES } from '../../../shared/guest-flow-messages.ts'
 import {
   claimPageGate,
+  coversNow,
   createGuestFlowSession,
   seatMergedInto,
   mySeatIds,
@@ -310,7 +311,7 @@ describe('opening the join link again', () => {
     ).toEqual({
       to: 'picker',
       message:
-        'Домакинът записа „Ани“ като „Анна“, но „Анна“ е на друг телефон. Ако си ти, помоли домакина да задържи името ти и да го освободи.',
+        'Домакинът записа „Ани“ като „Анна“, но „Анна“ е на друг телефон; ако си ти, кажи на домакина да освободи мястото.',
       notice: true,
     })
     expect(store.current()).toBeNull()
@@ -629,6 +630,52 @@ describe('on the claim and pay pages', () => {
     expect(store.current()?.participantId).toBe('bobi')
   })
 
+  it('a seat picked while „Върни“ is on its way stands; the seat that came back goes', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    fake.removeSeatOnRelease('Иван')
+    let answer: (seat: {
+      participantId: string
+      coveredParticipantIds: string[]
+    }) => void = () => {}
+    const server: SeatServer = {
+      ...fake.server,
+      restoreSelf: (args) => {
+        fake.restored.push(args.sessionToken)
+        return new Promise((resolve) => {
+          answer = resolve
+        })
+      },
+    }
+
+    const putBack = await takenOff(store, server)
+    const back = putBack()
+    await flowWith(store, server).pickSeat(LINK, 'bobi')
+    answer({ participantId: 'back-ani-token', coveredParticipantIds: [] })
+
+    expect(await back).toBeNull()
+    expect(store.current()?.participantId).toBe('bobi')
+    // „Не съм Иван“, then the late „Върни“ undone.
+    expect(fake.released).toEqual(['ani-token', 'ani-token'])
+  })
+
+  it('„Върни“ sends the device id, which counts toward the add limit', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    fake.removeSeatOnRelease('Иван')
+    const seen: Array<Parameters<SeatServer['restoreSelf']>[0]> = []
+    const server: SeatServer = {
+      ...fake.server,
+      restoreSelf: (args) => {
+        seen.push(args)
+        return fake.server.restoreSelf(args)
+      },
+    }
+    const putBack = await takenOff(store, server)
+    await putBack()
+    expect(seen[0]?.deviceId).toBe('device')
+  })
+
   it('„Върни“ too late, or with the name taken meanwhile, says why and stays on the picker', async () => {
     const store = memoryStore(aniOnThisPhone)
     const fake = fakeServer(refusal(GUEST_FLOW_MESSAGES.seatNotRestorable))
@@ -739,6 +786,28 @@ describe('seats this phone handles', () => {
   })
 })
 
+describe('the Covered seats to ask for again', () => {
+  const table = {
+    seatMerges: [],
+    participants: [{ _id: 'host' }, { _id: 'ani' }, { _id: 'bobi' }],
+    hostParticipantId: 'host',
+  }
+
+  it('never the Host’s seat, even when stored', () => {
+    expect(coversNow(['host', 'bobi'], 'ani', table)).toEqual(['bobi'])
+  })
+
+  it('a cover the Host merged into their own seat drops out', () => {
+    expect(
+      coversNow(['bobi'], 'ani', {
+        ...table,
+        participants: [{ _id: 'host' }, { _id: 'ani' }],
+        seatMerges: [{ fromId: 'bobi', fromName: 'Боби', intoId: 'host' }],
+      }),
+    ).toBeUndefined()
+  })
+})
+
 describe('a seat the Host merged away', () => {
   const participants = [
     { _id: 'maria', name: 'Мария' },
@@ -824,7 +893,7 @@ describe('a seat the Host merged away', () => {
       to: 'join',
       shareToken: LINK,
       message:
-        'Домакинът записа „Ани“ като „Мария“, но „Мария“ е на друг телефон. Ако си ти, помоли домакина да задържи името ти и да го освободи.',
+        'Домакинът записа „Ани“ като „Мария“, но „Мария“ е на друг телефон; ако си ти, кажи на домакина да освободи мястото.',
       notice: true,
     })
     expect(store.current()).toBeNull()

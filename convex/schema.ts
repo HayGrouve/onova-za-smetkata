@@ -98,12 +98,22 @@ export default defineSchema({
       ),
     ),
     /**
-     * Session tokens (hashed) whose seat the Host freed for another phone
-     * („Освободи мястото“): that token may not claim on its own for a while.
-     * Pruned on every free (see `lib/seatHandoff.ts`).
+     * Session tokens (hashed) the Host freed a seat from („Освободи
+     * мястото“), with the seat. From its own seat (`covered` unset) the token
+     * may not claim on its own for a while; from a Covered seat it only may
+     * not cover that seat again for that while. Pruned on every free (see
+     * `lib/seatHandoff.ts`).
      */
     freedSessions: v.optional(
-      v.array(v.object({ tokenHash: v.string(), freedAt: v.number() })),
+      v.array(
+        v.object({
+          tokenHash: v.string(),
+          freedAt: v.number(),
+          /** Absent on entries from before seats were recorded. */
+          seatId: v.optional(v.id('participants')),
+          covered: v.optional(v.literal(true)),
+        }),
+      ),
     ),
     /**
      * Self-added seats „Не съм …“ just took off the bill, newest last: the

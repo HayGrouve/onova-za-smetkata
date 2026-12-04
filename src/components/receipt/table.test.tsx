@@ -17,7 +17,7 @@ const dani: RailSeat = {
   },
   joined: false,
   status: 'empty',
-  presence: 'линкът е затворен',
+  presence: 'излезе',
 }
 
 beforeEach(() => {
@@ -94,7 +94,7 @@ describe('holding a seat on the rail', () => {
   it('names a seat added from the link once, without „never opened“', () => {
     const { seat } = renderRail(true)
     expect(seat.getAttribute('aria-label')).toBe(
-      'Избери Дани, влезе от линка. линкът е затворен',
+      'Избери Дани, влезе от линка. излезе',
     )
   })
 })

@@ -118,7 +118,7 @@ describe('seats around the table', () => {
         { status: 'empty', joined: false, unitCount: 0 },
         { addedByGuest: true },
       ),
-    ).toBe('линкът е затворен')
+    ).toBe('излезе')
     expect(
       seatPresenceLabel(
         { status: 'owes', joined: true, unitCount: 1 },

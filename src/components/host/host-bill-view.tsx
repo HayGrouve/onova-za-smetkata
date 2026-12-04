@@ -214,6 +214,10 @@ function HostBillTable({
   )
   /** Only the Host is seated: nobody has opened the link yet. */
   const waitingForGuests = guestSeats.length === 0
+  // Nobody typed in advance: people appear by adding themselves.
+  const feedEmptyText = guestSeats.every((p) => p.addedByGuest)
+    ? 'Тук ще виждаш кой какво взема, щом се добавят.'
+    : undefined
   // The link mark tells the two kinds apart; on a table of one kind it says
   // nothing.
   const markSelfAdded =
@@ -506,7 +510,9 @@ function HostBillTable({
             hint={brushable}
             holdHint={holdHint}
           />
-          {activePhase !== 'assemble' ? <ActivityFeed events={events} /> : null}
+          {activePhase !== 'assemble' ? (
+            <ActivityFeed events={events} emptyText={feedEmptyText} />
+          ) : null}
         </aside>
 
         <div className="min-w-0">{paper}</div>
@@ -596,7 +602,11 @@ function HostBillTable({
           ) : null}
           {activePhase !== 'assemble' ? (
             <div className="hidden md:block lg:hidden">
-              <ActivityFeed events={events} limit={5} />
+              <ActivityFeed
+                events={events}
+                limit={5}
+                emptyText={feedEmptyText}
+              />
             </div>
           ) : null}
         </aside>
@@ -767,7 +777,7 @@ function useSeatHoldHint(show: boolean): [boolean, () => void] {
 function SeatHoldHint() {
   return (
     <p className="px-1 pt-0.5 text-[11px] leading-snug text-on-table-muted">
-      Задръж име, за да го смениш, слееш или освободиш.
+      Задръж име, за да го смениш, слееш, освободиш или махнеш.
     </p>
   )
 }
@@ -1002,7 +1012,7 @@ function PhaseActions({
             <div className="flex items-center gap-2 md:flex-wrap">
               <span className="min-w-0 flex-1 text-[12px] leading-snug md:basis-36">
                 {guestsMayAdd
-                  ? 'Чакаме гостите. Ще се появят тук, щом отворят линка.'
+                  ? 'Чакаме гостите. Ще се появят тук, щом се добавят.'
                   : 'Гостите не могат да се добавят сами. Добави ги в Сглобяване или го позволи от ⋮.'}
               </span>
               {shareGuidance ? (

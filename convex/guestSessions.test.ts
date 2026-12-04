@@ -13,7 +13,7 @@ import {
   GUEST_ADD_RATE_WINDOW_MS,
 } from '../shared/validation/constants'
 import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
-import { SEAT_RESTORE_WINDOW_MS } from './lib/seatHandoff'
+import { FREED_SESSION_MS, SEAT_RESTORE_WINDOW_MS } from './lib/seatHandoff'
 import {
   hostTakesUnits,
   joinAsGuest,
@@ -1198,13 +1198,36 @@ describe('„Върни“ after „Не съм …“', () => {
     return { bill, ivan }
   }
 
-  function restore(t: TestConvex, bill: SeededBill, sessionToken: string) {
+  function restore(
+    t: TestConvex,
+    bill: SeededBill,
+    sessionToken: string,
+    deviceId = 'device-of-the-test',
+  ) {
     return t.mutation(api.guestSessions.restoreSelf, {
       billId: bill.billId,
       shareToken: bill.shareToken,
       sessionToken,
+      deviceId,
     })
   }
+
+  it('counts toward the phone’s limit by device, like adding a new name', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван', undefined, 'dev-a')
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    // The same phone with fresh tokens uses up the rest of its tries.
+    for (let index = 1; index < GUEST_ADD_RATE_MAX; index++) {
+      await addSelf(t, bill, `Гост ${index}`, undefined, 'dev-a')
+    }
+    await expect(restore(t, bill, ivan.sessionToken, 'dev-a')).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.selfAddRateLimit,
+    )
+  })
 
   it('puts the seat back with its name, covers and the right to fix the name', async () => {
     const t = setupConvex()
@@ -1287,7 +1310,7 @@ describe('„Върни“ after „Не съм …“', () => {
   it('counts as an add: „Не съм“ and „Върни“ cannot loop past the limit', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { guests: [] })
-    const ivan = await addSelf(t, bill, 'Иван')
+    const ivan = await addSelf(t, bill, 'Иван', undefined, 'device-of-the-test')
     const release = () =>
       t.mutation(api.guestSessions.release, {
         billId: bill.billId,
@@ -1688,6 +1711,57 @@ describe('the Host frees a seat („Освободи мястото“)', () => 
       billId: bill.billId,
       participantId: ani,
       sessionToken: phone.sessionToken,
+    })
+  })
+
+  describe('a Covered seat', () => {
+    async function aniCoversBobiThenFreed(t: TestConvex) {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const bill = await seedBill(t)
+      const { Ани: ani, Боби: bobi } = bill.seats
+      const phone = await joinAsGuest(t, bill, ani, [bobi])
+      await free(bill, bobi)
+      return { bill, ani, bobi, phone }
+    }
+
+    it('ticked again on that phone: refused for a while, then allowed', async () => {
+      const t = setupConvex()
+      const { bill, ani, bobi, phone } = await aniCoversBobiThenFreed(t)
+      const cover = () =>
+        t.mutation(api.guestSessions.updateCoveredSeats, {
+          billId: bill.billId,
+          sessionToken: phone.sessionToken,
+          coveredParticipantIds: [bobi],
+        })
+      await expect(cover()).rejects.toThrow(
+        GUEST_FLOW_MESSAGES.coverFreedByHost,
+      )
+      // The phone keeps its own seat.
+      expect(await activeSeats(t, bill)).toEqual([{ participantId: ani }])
+      // Later, back on the bill (the session lapsed meanwhile).
+      vi.setSystemTime(Date.now() + FREED_SESSION_MS)
+      await t.mutation(api.guestSessions.claim, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        participantId: ani,
+        sessionToken: phone.sessionToken,
+      })
+      await expect(cover()).resolves.toEqual({ coveredParticipantIds: [bobi] })
+    })
+
+    it('a tab coming back with the covers it stored keeps its seat, without that one', async () => {
+      const t = setupConvex()
+      const { bill, ani, bobi, phone } = await aniCoversBobiThenFreed(t)
+      await t.mutation(api.guestSessions.claim, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        participantId: ani,
+        sessionToken: phone.sessionToken,
+        coveredParticipantIds: [bobi],
+      })
+      expect(await activeSeats(t, bill)).toEqual([{ participantId: ani }])
+      // Боби is free for the phone the Host freed it for.
+      await joinAsGuest(t, bill, bobi)
     })
   })
 
