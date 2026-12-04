@@ -83,7 +83,13 @@ export interface AssembleSlots {
   /** Lines, tip and the people at the table. */
   body: ReactNode
   /** The phase's main action (step-aware: Към хората, Сложи я на масата). */
-  primary: { label: string; onClick: () => void; ready: boolean }
+  primary: {
+    label: string
+    onClick: () => void
+    ready: boolean
+    /** Outlined while something above needs the Host first; still works. */
+    quiet?: boolean
+  }
   blockers: string[]
   /** Increments to replay the onboarding "next" pop on the primary button. */
   popToken?: number
@@ -781,7 +787,11 @@ function PhaseActions({
         <div className="flex items-center gap-2">
           <Button
             type="button"
-            variant={assemble.primary.ready ? 'default' : 'outline'}
+            variant={
+              assemble.primary.ready && !assemble.primary.quiet
+                ? 'default'
+                : 'outline'
+            }
             className={cn(
               'w-full',
               (assemble.popToken ?? 0) > 0 && 'content-route-choice-pop',

@@ -248,8 +248,11 @@ export function useBillEditorController({
         guestCount: derived.guestCount,
         relations,
         receiptUploaded,
-        receiptScanning: receiptScan.isScanning,
-        scanReviewOpen: receiptScan.reviewSheetOpen,
+        // Uploading counts as reading; a read closed unchecked still waits.
+        receiptScanning: receiptScan.isOcrBusy,
+        scanReviewOpen:
+          receiptScan.reviewSheetOpen ||
+          receiptScan.unreviewedScan !== undefined,
       }),
     [
       billId,
@@ -260,8 +263,9 @@ export function useBillEditorController({
       derived.guestCount,
       relations,
       receiptUploaded,
-      receiptScan.isScanning,
+      receiptScan.isOcrBusy,
       receiptScan.reviewSheetOpen,
+      receiptScan.unreviewedScan,
     ],
   )
 

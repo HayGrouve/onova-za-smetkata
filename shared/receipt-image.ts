@@ -23,6 +23,8 @@ export const RECEIPT_IMAGE_MESSAGES = {
   unsupported: 'Поддържат се само изображения (JPEG, PNG, HEIC).',
   tooLarge: 'Снимката е по-голяма от 12 MB. Избери по-малка снимка.',
   tooSmall: 'Снимката е твърде малка, за да се прочете. Опитай с друга снимка.',
+  noLines:
+    'Не намерихме редове на снимката. Снимай бележката отблизо и изцяло.',
   scanFailed:
     'Неуспешно разпознаване на бележката. Опитай отново или с по-ясна снимка.',
 } as const
@@ -54,4 +56,22 @@ export function receiptScanProblem(image: {
   if (image.size < RECEIPT_SCAN_MIN_BYTES)
     return RECEIPT_IMAGE_MESSAGES.tooSmall
   return null
+}
+
+/**
+ * Whether a failed read is the photo's fault (another photo is needed) or a
+ * passing error (reading the same photo again may work).
+ */
+export function scanFailureKind(
+  errorMessage: string | undefined,
+): 'photo' | 'transient' {
+  const photoProblems: readonly string[] = [
+    RECEIPT_IMAGE_MESSAGES.unsupported,
+    RECEIPT_IMAGE_MESSAGES.tooLarge,
+    RECEIPT_IMAGE_MESSAGES.tooSmall,
+    RECEIPT_IMAGE_MESSAGES.noLines,
+  ]
+  return errorMessage !== undefined && photoProblems.includes(errorMessage)
+    ? 'photo'
+    : 'transient'
 }

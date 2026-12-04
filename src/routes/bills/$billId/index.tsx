@@ -339,6 +339,9 @@ function BillEditorContent({
                   label: 'Към хората',
                   onClick: () => goToStep(2, { resetScroll: false }),
                   ready: true,
+                  quiet:
+                    receiptScan.failedRead !== null ||
+                    receiptScan.unreviewedScan !== undefined,
                 }
               : {
                   label: 'Сложи я на масата',
@@ -385,9 +388,11 @@ function BillEditorContent({
         <ReceiptScanReviewSheet
           open={receiptScan.reviewSheetOpen}
           onOpenChange={receiptScan.setReviewSheetOpen}
-          billId={billId}
           importMode={receiptScan.importMode}
           receiptPosition={receiptScan.reviewReceiptPosition}
+          receiptUrl={receiptScan.reviewReceiptUrl}
+          duplicate={receiptScan.reviewIsDuplicate}
+          onImportSuccess={receiptScan.handleReviewImported}
           scanId={receiptScan.activeScanId}
           scanReviewGuidance={onboardingActive ? guidanceFocus : undefined}
         />

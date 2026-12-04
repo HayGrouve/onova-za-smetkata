@@ -6,7 +6,9 @@ import {
   nextReceiptToScan,
   planReceiptUploads,
   receiptPosition,
+  receiptLinesGapCents,
   receiptsCheckTotal,
+  sameReceiptAlreadyAdded,
   scanningReceiptId,
 } from './bill-receipts'
 
@@ -267,5 +269,76 @@ describe('importModeForUnrequestedScan', () => {
   it('adds the lines of a receipt not imported yet', () => {
     expect(importModeForUnrequestedScan([unread('a')], 'a')).toBe('add')
     expect(importModeForUnrequestedScan([], undefined)).toBe('add')
+  })
+})
+
+describe('receiptLinesGapCents', () => {
+  const lines = [
+    { receiptId: 'a', unitPriceCents: 700, quantity: 1 },
+    { receiptId: 'a', unitPriceCents: 300, quantity: 2 },
+    { receiptId: 'b', unitPriceCents: 999, quantity: 1 },
+    { unitPriceCents: 100, quantity: 1 },
+  ]
+
+  it("is how far a receipt's own lines miss its printed total", () => {
+    expect(receiptLinesGapCents(imported('a', 1800), lines)).toBe(-500)
+    expect(receiptLinesGapCents(imported('a', 1300), lines)).toBe(0)
+  })
+
+  it('is null for a receipt not imported or with no printed total', () => {
+    expect(receiptLinesGapCents(unread('a'), lines)).toBeNull()
+    expect(receiptLinesGapCents(imported('a'), lines)).toBeNull()
+  })
+})
+
+describe('sameReceiptAlreadyAdded', () => {
+  const lines = [
+    { receiptId: 'a', name: 'Бира', unitPriceCents: 300, quantity: 2 },
+    { receiptId: 'a', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+  ]
+  const read = [
+    { name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+    { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+  ]
+
+  it('finds an imported receipt with the same total and the same lines', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1300, items: read },
+        [imported('a', 1300), unread('b')],
+        lines,
+      ),
+    ).toBe('a')
+  })
+
+  it('is null when the total or any line differs', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1400, items: read },
+        [imported('a', 1300), unread('b')],
+        lines,
+      ),
+    ).toBeNull()
+    expect(
+      sameReceiptAlreadyAdded(
+        {
+          receiptId: 'b',
+          receiptTotalCents: 1300,
+          items: [read[0], { ...read[1], quantity: 3 }],
+        },
+        [imported('a', 1300), unread('b')],
+        lines,
+      ),
+    ).toBeNull()
+  })
+
+  it('never matches the receipt against itself', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'a', receiptTotalCents: 1300, items: read },
+        [imported('a', 1300)],
+        lines,
+      ),
+    ).toBeNull()
   })
 })

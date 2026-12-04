@@ -1,4 +1,5 @@
 import {
+  AlertTriangleIcon,
   CameraIcon,
   CheckIcon,
   ImageIcon,
@@ -17,6 +18,7 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
 import { cn } from '#/lib/utils.ts'
+import { receiptLinesGapCents } from '../../../shared/bill-receipts.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -25,6 +27,7 @@ import type { Id } from '../../../convex/_generated/dataModel'
  */
 export function ReceiptStrip({
   receipts,
+  lines,
   scanningReceiptId,
   busy,
   canAdd,
@@ -34,6 +37,12 @@ export function ReceiptStrip({
   onPickFromGallery,
 }: {
   receipts: BillReceipt[]
+  /** The bill's lines: an imported photo whose lines miss its total warns. */
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>
   scanningReceiptId: string | null
   /** Uploading or reading: no receipt may change meanwhile. */
   busy: boolean
@@ -72,8 +81,14 @@ export function ReceiptStrip({
       {receipts.map((receipt, index) => {
         const imported = receipt.importedAt !== undefined
         const scanning = scanningReceiptId === receipt._id
+        const gap = receiptLinesGapCents(receipt, lines)
+        const off = gap !== null && gap !== 0
         const position = `Бележка ${index + 1} от ${count}`
-        const label = imported ? `${position}, редовете са добавени` : position
+        const label = off
+          ? `${position}, сумата на редовете не съвпада`
+          : imported
+            ? `${position}, редовете са добавени`
+            : position
         return (
           <li key={receipt._id} className="relative shrink-0">
             <div
@@ -132,7 +147,14 @@ export function ReceiptStrip({
                 )}
               />
             </div>
-            {imported ? (
+            {off ? (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-stamp text-white"
+              >
+                <AlertTriangleIcon className="size-3" strokeWidth={2.5} />
+              </span>
+            ) : imported ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground"

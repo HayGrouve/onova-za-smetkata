@@ -73,12 +73,18 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
       receiptStrip(page).getByRole('button', { name: `Бележка ${n} от 3` }),
     ).toBeVisible()
   }
-  // One toast for the whole batch.
-  await expect(page.getByText('Качени са 3 снимки')).toHaveCount(1)
-  // Nothing to tap to start reading: the photo was tried by itself, and its
-  // failure offers another try or typing the lines in. No empty receipt box.
+  // No upload toast: reading starts by itself and says so under the photos.
+  await expect(page.getByText(/^Качени са|^Снимката е качена/)).toHaveCount(0)
+  // The photo could not be read: another photo, no photo, or typing the
+  // lines in. No empty receipt box.
   await expect(page.getByText(RECEIPT_IMAGE_MESSAGES.tooSmall)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Опитай пак' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Снимай пак' })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Махни снимката' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Добави ред на ръка' }),
+  ).toBeVisible()
   await expect(page.getByText('Празна бележка')).toHaveCount(0)
   await addBillItem(page, { name: 'Бира', price: '4.00', quantity: 2 })
 
@@ -100,6 +106,12 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
   await expect(viewer).toBeHidden()
   await expect(page.getByText('Снимката е премахната')).toBeVisible()
   await expect(thumbnails(page, 2)).toHaveCount(2)
+  await expectBillItemVisible(page, 'Бира')
+
+  // „Махни снимката“ under the failed photo takes it off, after a confirm.
+  await page.getByRole('button', { name: 'Махни снимката' }).click()
+  await confirm.getByRole('button', { name: 'Премахни снимката' }).click()
+  await expect(thumbnails(page, 1)).toHaveCount(1)
   await expectBillItemVisible(page, 'Бира')
 
   await context.close()
@@ -128,7 +140,6 @@ test('„Още бележка“ offers camera and gallery, and stops at the ca
     MAX_RECEIPTS_PER_BILL,
     { timeout: 60_000 },
   )
-  await expect(page.getByText(`Качени са ${room} снимки`)).toBeVisible()
   await expect(
     page.getByText(`2 снимки не се събраха. ${BILL_RECEIPT_MESSAGES.tooMany}`),
   ).toBeVisible()

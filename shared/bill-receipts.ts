@@ -152,3 +152,73 @@ export function importModeForUnrequestedScan(
   const receipt = receipts.find((r) => r._id === receiptId)
   return receipt && isImported(receipt) ? 'replaceReceipt' : 'add'
 }
+
+/**
+ * How far an imported receipt's own lines miss the total printed on it
+ * (negative: lines are missing). Null when it is not imported or no total
+ * was read.
+ */
+export function receiptLinesGapCents(
+  receipt: ReceiptState,
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+): number | null {
+  if (!isImported(receipt) || receipt.receiptTotalCents === undefined) {
+    return null
+  }
+  let cents = 0
+  for (const line of lines) {
+    if (line.receiptId === receipt._id)
+      cents += line.unitPriceCents * line.quantity
+  }
+  return cents - receipt.receiptTotalCents
+}
+
+function lineKey(line: {
+  name: string
+  unitPriceCents: number
+  quantity: number
+}): string {
+  return `${line.name.trim().toLowerCase()}|${line.unitPriceCents}|${line.quantity}`
+}
+
+/**
+ * Another imported receipt on the bill that this read repeats: the same
+ * printed total and the same lines (e.g. one photo added twice). Its id, or
+ * null.
+ */
+export function sameReceiptAlreadyAdded(
+  read: {
+    receiptId: string | undefined
+    receiptTotalCents: number | undefined
+    items: ReadonlyArray<{
+      name: string
+      unitPriceCents: number
+      quantity: number
+    }>
+  },
+  receipts: readonly ReceiptState[],
+  lines: ReadonlyArray<{
+    receiptId?: string
+    name: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+): string | null {
+  if (read.receiptTotalCents === undefined) return null
+  const readKeys = read.items.map(lineKey).sort().join('\n')
+  for (const other of receipts) {
+    if (other._id === read.receiptId || !isImported(other)) continue
+    if (other.receiptTotalCents !== read.receiptTotalCents) continue
+    const keys = lines
+      .filter((line) => line.receiptId === other._id)
+      .map(lineKey)
+      .sort()
+      .join('\n')
+    if (keys === readKeys) return other._id
+  }
+  return null
+}

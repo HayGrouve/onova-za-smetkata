@@ -8,6 +8,7 @@ import {
   Loader2Icon,
   PlusIcon,
   RotateCcwIcon,
+  Trash2Icon,
 } from 'lucide-react'
 import { ItemEditSheet } from '#/components/bills/item-edit-sheet.tsx'
 import { ReceiptStrip } from '#/components/host/receipt-strip.tsx'
@@ -98,6 +99,7 @@ export function AssembleLines({
         <div className="mb-3">
           <ReceiptStrip
             receipts={receipts}
+            lines={items}
             scanningReceiptId={receiptScan.scanningReceiptId}
             busy={receiptScan.isOcrBusy}
             canAdd={receiptScan.canAddReceipt}
@@ -111,15 +113,29 @@ export function AssembleLines({
           <ReceiptReadStatus
             receiptScan={receiptScan}
             hasItems={hasItems}
+            checkTotal={checkTotal}
+            linesCents={itemsSubtotalCents}
             guidanceFocus={guidanceFocus}
-            onAddByHand={() => setAdding(true)}
           />
         </div>
       ) : null}
 
       {reading && !hasItems ? (
         <PrintingSkeleton />
-      ) : !hasItems && receiptUploaded ? null : !hasItems ? (
+      ) : !hasItems && receiptUploaded ? (
+        // No lines and nothing being read: typing them in is always at hand.
+        <GuidanceTarget stepId="items" focus={guidanceFocus}>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-1"
+            onClick={() => setAdding(true)}
+          >
+            <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            Добави ред на ръка
+          </Button>
+        </GuidanceTarget>
+      ) : !hasItems ? (
         <GuidanceTarget stepId="scan-upload" focus={guidanceFocus}>
           <div className="my-2 border-2 border-dashed border-rule px-4 py-8 text-center">
             <p className="font-display text-[15px] font-bold">Празна бележка</p>
@@ -209,13 +225,6 @@ export function AssembleLines({
               </Button>
             ) : null}
           </div>
-          {checkTotal ? (
-            <ScanCheck
-              linesCents={itemsSubtotalCents}
-              receiptCents={checkTotal.totalCents}
-              receiptCount={checkTotal.receiptCount}
-            />
-          ) : null}
           <p className="mt-3 text-[11px] text-ink-muted">
             Данък или такса за обслужване? Добави ги като отделен ред.
           </p>
@@ -238,68 +247,52 @@ export function AssembleLines({
 }
 
 /**
- * Under the receipt photos: the photo being read, why one could not be read
- * (with „Опитай пак“ and the way to type the lines in), or that all are in.
- * Every photo is read by itself once uploaded, so there is no read button in
- * the normal case.
+ * Under the receipt photos: the photo being read, a read waiting for the
+ * Host's check, why one could not be read, or how the lines compare with the
+ * printed totals once all are in. Every photo is read by itself once
+ * uploaded, so there is no read button in the normal case. The live region
+ * stays mounted; only its text changes.
  */
 function ReceiptReadStatus({
   receiptScan,
   hasItems,
+  checkTotal,
+  linesCents,
   guidanceFocus,
-  onAddByHand,
 }: {
   receiptScan: ReturnType<typeof useReceiptScan>
   hasItems: boolean
+  checkTotal: { totalCents: number; receiptCount: number } | null
+  linesCents: number
   guidanceFocus: GuidanceFocusHandle
-  onAddByHand: () => void
 }) {
   const { receipts, nextScan, failedRead, unreviewedScan } = receiptScan
-  const position = (receiptId: string | null | undefined) => {
+  const numberOf = (receiptId: string | null | undefined) => {
     const index = receipts.findIndex((r) => r._id === receiptId)
-    return receipts.length > 1 && index !== -1
-      ? ` ${index + 1} от ${receipts.length}`
-      : ''
+    return receipts.length > 1 && index !== -1 ? index + 1 : null
   }
-
-  if (receiptScan.isUploading || receiptScan.isScanning) {
-    return (
-      <div role="status" className="mt-3">
-        <p className="flex items-center gap-2 text-[13px] font-semibold">
-          <Loader2Icon
-            className="size-4 animate-spin motion-reduce:animate-none"
-            aria-hidden
-          />
-          {receiptScan.isUploading
-            ? 'Качваме снимката…'
-            : position(receiptScan.scanningReceiptId)
-              ? `Четем бележка${position(receiptScan.scanningReceiptId)}…`
-              : 'Четем бележката…'}
-        </p>
-        <p className="mt-1 text-[12px] text-ink-muted">
-          {hasItems
-            ? 'Редовете ѝ ще се добавят под другите.'
-            : 'Редовете ще се отпечатат тук.'}
-        </p>
-      </div>
-    )
-  }
-
-  const handEntry = hasItems ? null : (
-    <GuidanceTarget stepId="items" focus={guidanceFocus}>
-      <Button type="button" variant="link" onClick={onAddByHand}>
-        Добави ред на ръка
-      </Button>
-    </GuidanceTarget>
+  const undoneReceipt = receipts.find(
+    (r) =>
+      r.importedAt === undefined && receiptScan.undoneReceiptIds.has(r._id),
   )
 
-  if (unreviewedScan) {
-    return (
-      <div className="mt-3 text-[12px] leading-relaxed">
-        <p className="text-ink-muted">
-          Прочетохме бележката, но редовете още не са добавени.
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+  let tone: 'muted' | 'busy' | 'warn' | 'ok' = 'muted'
+  let message: string | null = null
+  let actions: React.ReactNode = null
+
+  if (receiptScan.isUploading || receiptScan.isScanning) {
+    tone = 'busy'
+    const number = numberOf(receiptScan.scanningReceiptId)
+    message = receiptScan.isUploading
+      ? 'Качваме снимката…'
+      : number
+        ? `Четем бележка ${number} от ${receipts.length}…`
+        : 'Четем бележката…'
+  } else if (unreviewedScan) {
+    message = 'Прочетохме бележката. Провери редовете, преди да ги добавим.'
+    actions = (
+      <>
+        <GuidanceTarget stepId="scan-review" focus={guidanceFocus}>
           <Button
             type="button"
             size="sm"
@@ -307,111 +300,157 @@ function ReceiptReadStatus({
           >
             Провери редовете
           </Button>
-          {handEntry}
-        </div>
-      </div>
+        </GuidanceTarget>
+        {receiptScan.queuedReads > 0 ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={receiptScan.readNextQueued}
+          >
+            Прочети следващата
+          </Button>
+        ) : null}
+      </>
     )
-  }
-
-  if (failedRead || nextScan) {
-    const unread = receipts.filter((r) => r.importedAt === undefined).length
-    const message = failedRead
-      ? failedRead.message
-      : nextScan?.othersImported
-        ? unread === 1
-          ? 'Още една бележка не е прочетена.'
-          : `Още ${unread} бележки не са прочетени.`
-        : 'Бележката още не е прочетена.'
-    return (
-      <div className="mt-3 text-[12px] leading-relaxed">
-        <p
-          className={cn(
-            'flex items-start gap-2',
-            failedRead ? 'font-semibold text-ink' : 'text-ink-muted',
-          )}
-          role={failedRead ? 'alert' : undefined}
-        >
-          {failedRead ? (
-            <AlertTriangleIcon
-              className="mt-0.5 size-3.5 shrink-0 text-stamp"
-              strokeWidth={2}
-              aria-hidden
-            />
-          ) : null}
-          {message}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+  } else if (failedRead) {
+    tone = 'warn'
+    message = failedRead.message
+    actions =
+      failedRead.kind === 'photo' ? (
+        <>
           <GuidanceTarget stepId="scan-run-ocr" focus={guidanceFocus}>
             <Button
               type="button"
               size="sm"
               variant={hasItems ? 'outline' : 'default'}
-              onClick={receiptScan.retryRead}
+              onClick={() => receiptScan.retakePhoto(failedRead.receiptId)}
             >
-              <RotateCcwIcon
-                className="size-4"
-                strokeWidth={1.75}
-                aria-hidden
-              />
-              {failedRead
-                ? 'Опитай пак'
-                : nextScan?.othersImported
-                  ? 'Прочети следващата'
-                  : 'Прочети бележката'}
+              <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
+              Снимай пак
             </Button>
           </GuidanceTarget>
-          {handEntry}
-        </div>
-      </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void receiptScan.removeReceiptPhoto(failedRead.receiptId)
+            }
+          >
+            <Trash2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+            Махни снимката
+          </Button>
+        </>
+      ) : (
+        <GuidanceTarget stepId="scan-run-ocr" focus={guidanceFocus}>
+          <Button
+            type="button"
+            size="sm"
+            variant={hasItems ? 'outline' : 'default'}
+            onClick={receiptScan.retryRead}
+          >
+            <RotateCcwIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            Опитай пак
+          </Button>
+        </GuidanceTarget>
+      )
+  } else if (undoneReceipt) {
+    const number = numberOf(undoneReceipt._id)
+    message = number
+      ? `Редовете на бележка ${number} са махнати.`
+      : 'Редовете на бележката са махнати.'
+    actions = (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => void receiptScan.scanReceipt(undoneReceipt._id)}
+      >
+        <RotateCcwIcon className="size-4" strokeWidth={1.75} aria-hidden />
+        Прочети пак
+      </Button>
     )
+  } else if (nextScan) {
+    const unread = receipts.filter((r) => r.importedAt === undefined).length
+    message = nextScan.othersImported
+      ? unread === 1
+        ? 'Още една бележка не е прочетена.'
+        : `Още ${unread} бележки не са прочетени.`
+      : 'Бележката още не е прочетена.'
+    actions = (
+      <GuidanceTarget stepId="scan-run-ocr" focus={guidanceFocus}>
+        <Button
+          type="button"
+          size="sm"
+          variant={hasItems ? 'outline' : 'default'}
+          onClick={receiptScan.retryRead}
+        >
+          <RotateCcwIcon className="size-4" strokeWidth={1.75} aria-hidden />
+          {nextScan.othersImported ? 'Прочети следващата' : 'Прочети бележката'}
+        </Button>
+      </GuidanceTarget>
+    )
+  } else if (receipts.length > 0 && hasItems && checkTotal) {
+    const diff = linesCents - checkTotal.totalCents
+    const onPaper =
+      checkTotal.receiptCount === 1 ? 'на бележката' : 'на бележките'
+    tone = diff === 0 ? 'ok' : 'warn'
+    message =
+      diff === 0
+        ? `Редовете дават ${formatEur(linesCents)}, колкото е и ${onPaper}.`
+        : diff < 0
+          ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред?`
+          : `Редовете са с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред?`
+  } else if (receipts.length > 0 && hasItems) {
+    message =
+      receipts.length === 1
+        ? 'Редовете от бележката са добавени. Докосни снимката, за да я провериш.'
+        : 'Редовете от бележките са добавени. Докосни снимка, за да я провериш.'
   }
 
-  if (receipts.length === 0) return null
   return (
-    <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
-      {receipts.length === 1
-        ? 'Редовете от бележката са добавени. Докосни снимката, за да я провериш.'
-        : 'Редовете от бележките са добавени. Докосни снимка, за да я провериш.'}
-    </p>
-  )
-}
-
-/** Sum of the lines against the totals printed on the imported receipts. */
-function ScanCheck({
-  linesCents,
-  receiptCents,
-  receiptCount,
-}: {
-  linesCents: number
-  receiptCents: number
-  receiptCount: number
-}) {
-  const diff = linesCents - receiptCents
-  const onPaper = receiptCount === 1 ? 'на бележката' : 'на бележките'
-  return (
-    <p
-      className={cn(
-        'mt-3 flex items-start gap-2 text-[11px] leading-snug',
-        diff === 0 ? 'text-ink-muted' : 'font-semibold text-ink',
-      )}
-    >
-      {diff === 0 ? (
-        <CheckIcon
-          className="mt-px size-3.5 shrink-0"
-          strokeWidth={2.25}
-          aria-hidden
-        />
-      ) : (
-        <AlertTriangleIcon
-          className="mt-px size-3.5 shrink-0 text-stamp"
-          strokeWidth={2}
-          aria-hidden
-        />
-      )}
-      {diff === 0
-        ? `Редовете дават ${formatEur(receiptCents)}, колкото е и ${onPaper}.`
-        : `Редовете дават ${formatEur(linesCents)}, а ${onPaper} пише ${formatEur(receiptCents)}. Провери ${diff > 0 ? 'за излишен ред' : 'дали липсва ред'}.`}
-    </p>
+    <div className="mt-3 empty:hidden">
+      <p
+        role="status"
+        className={cn(
+          'flex items-start gap-2 text-[13px] leading-snug',
+          tone === 'muted' && 'text-ink-muted',
+          (tone === 'busy' || tone === 'warn') && 'font-semibold text-ink',
+          tone === 'ok' && 'text-ink-muted',
+        )}
+      >
+        {tone === 'busy' ? (
+          <Loader2Icon
+            className="mt-px size-4 shrink-0 animate-spin motion-reduce:animate-none"
+            aria-hidden
+          />
+        ) : tone === 'warn' ? (
+          <AlertTriangleIcon
+            className="mt-0.5 size-3.5 shrink-0 text-stamp"
+            strokeWidth={2}
+            aria-hidden
+          />
+        ) : tone === 'ok' ? (
+          <CheckIcon
+            className="mt-0.5 size-3.5 shrink-0"
+            strokeWidth={2.25}
+            aria-hidden
+          />
+        ) : null}
+        {message}
+      </p>
+      {tone === 'busy' ? (
+        <p className="mt-1 text-[12px] text-ink-muted">
+          {hasItems
+            ? 'Редовете ѝ ще се добавят под другите.'
+            : 'Редовете ще се отпечатат тук.'}
+        </p>
+      ) : null}
+      {actions ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">{actions}</div>
+      ) : null}
+    </div>
   )
 }
 

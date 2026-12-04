@@ -5,6 +5,7 @@ import {
   RECEIPT_SCAN_MIN_BYTES,
   receiptImageProblem,
   receiptScanProblem,
+  scanFailureKind,
 } from './receipt-image'
 
 describe('receiptImageProblem', () => {
@@ -64,5 +65,23 @@ describe('receiptScanProblem', () => {
     expect(receiptScanProblem({ size: 800_000, type: 'image/gif' })).toBe(
       RECEIPT_IMAGE_MESSAGES.unsupported,
     )
+  })
+})
+
+describe('scanFailureKind', () => {
+  it('blames the photo when another photo is needed', () => {
+    for (const message of [
+      RECEIPT_IMAGE_MESSAGES.tooSmall,
+      RECEIPT_IMAGE_MESSAGES.noLines,
+      RECEIPT_IMAGE_MESSAGES.unsupported,
+      RECEIPT_IMAGE_MESSAGES.tooLarge,
+    ]) {
+      expect(scanFailureKind(message)).toBe('photo')
+    }
+  })
+
+  it('calls a reading error passing, so the same photo can be tried again', () => {
+    expect(scanFailureKind(RECEIPT_IMAGE_MESSAGES.scanFailed)).toBe('transient')
+    expect(scanFailureKind(undefined)).toBe('transient')
   })
 })

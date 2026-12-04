@@ -111,10 +111,9 @@ export const startScan = mutation({
 })
 
 /**
- * Make `scan` the bill's only scan. Only the newest scan of a bill is ever
- * shown: an older one left behind (a review closed without import) would come
- * back once this one is imported and reopen the review, possibly replacing
- * lines.
+ * Make `scan` its receipt's only scan. Another receipt's scan stays: a read
+ * waiting for the Host's check is not lost when the next photo is read.
+ * Scans that name no receipt (from before several receipts) go too.
  */
 async function replaceScans(
   ctx: MutationCtx,
@@ -130,7 +129,11 @@ async function replaceScans(
     .query('receiptScans')
     .withIndex('by_billId', (q) => q.eq('billId', billId))
     .collect()
-  for (const old of earlier) await ctx.db.delete(old._id)
+  for (const old of earlier) {
+    if (old.receiptId === undefined || old.receiptId === scan.receiptId) {
+      await ctx.db.delete(old._id)
+    }
+  }
   return await ctx.db.insert('receiptScans', {
     billId,
     ...scan,
@@ -148,6 +151,24 @@ export const getLatestScan = query({
       .order('desc')
       .first()
   },
+})
+
+/** One scan of the bill, for its review (a later scan may be the latest). */
+export const getScan = query({
+  args: { scanId: v.id('receiptScans') },
+  handler: async (ctx, args) => {
+    const scan = await ctx.db.get(args.scanId)
+    if (!scan) return null
+    await requireBillOwner(ctx, scan.billId)
+    return scan
+  },
+})
+
+const importedLineValidator = v.object({
+  itemId: v.id('items'),
+  name: v.string(),
+  unitPriceCents: v.number(),
+  quantity: v.number(),
 })
 
 export const importScannedItems = mutation({
@@ -223,7 +244,12 @@ export const importScannedItems = mutation({
       existing.filter((item) => !replacedIds.has(item._id)),
     )
 
-    const itemIds: Id<'items'>[] = []
+    const lines: Array<{
+      itemId: Id<'items'>
+      name: string
+      unitPriceCents: number
+      quantity: number
+    }> = []
     for (const [index, item] of validated.data.entries()) {
       const itemId = await ctx.db.insert('items', {
         billId: scan.billId,
@@ -233,7 +259,12 @@ export const importScannedItems = mutation({
         sortOrder: sortOrderOffset + index,
         ...(receipt ? { receiptId: receipt._id } : {}),
       })
-      itemIds.push(itemId)
+      lines.push({
+        itemId,
+        name: item.name,
+        unitPriceCents: item.unitPriceCents,
+        quantity: item.quantity,
+      })
     }
 
     const now = Date.now()
@@ -275,34 +306,47 @@ export const importScannedItems = mutation({
 
     await ctx.db.delete(scan._id)
     await touchBill(ctx, scan.billId)
-    return { itemIds }
+    // What went in, so „Отмени“ can tell a line the Host changed since.
+    return { lines }
   },
 })
 
 /**
- * „Отмени“ on a scan the phone added by itself: take those lines (and any
- * Units on them) off again, and mark their receipt unread. Lines already gone
- * or on another bill are skipped, so a second tap does nothing.
+ * „Отмени“ on lines a scan added: take them off again and mark their receipt
+ * unread. A line someone has taken a Unit of, or the Host has changed since,
+ * stays (nobody's claim disappears behind their back); the result says how
+ * many stayed. Lines already gone or on another bill are skipped, so a second
+ * tap does nothing. The receipt stays read while any of its lines remain.
  */
 export const undoImport = mutation({
   args: {
     billId: v.id('bills'),
     receiptId: v.optional(v.id('billReceipts')),
-    itemIds: v.array(v.id('items')),
+    lines: v.array(importedLineValidator),
   },
-  returns: v.null(),
+  returns: v.object({ removed: v.number(), kept: v.number() }),
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     assertBillDraft(bill)
-    for (const itemId of args.itemIds) {
-      const item = await ctx.db.get(itemId)
+    let removed = 0
+    let kept = 0
+    for (const line of args.lines) {
+      const item = await ctx.db.get(line.itemId)
       if (item?.billId !== bill._id) continue
-      const assignments = await ctx.db
+      const claimed = await ctx.db
         .query('itemAssignments')
         .withIndex('by_itemId', (q) => q.eq('itemId', item._id))
-        .collect()
-      for (const a of assignments) await ctx.db.delete(a._id)
+        .first()
+      const changed =
+        item.name !== line.name ||
+        item.unitPriceCents !== line.unitPriceCents ||
+        item.quantity !== line.quantity
+      if (claimed || changed) {
+        kept++
+        continue
+      }
       await ctx.db.delete(item._id)
+      removed++
     }
     const receipt = args.receiptId ? await ctx.db.get(args.receiptId) : null
     if (receipt?.billId === bill._id) {
@@ -317,8 +361,8 @@ export const undoImport = mutation({
         })
       }
     }
-    await touchBill(ctx, bill._id)
-    return null
+    if (removed > 0) await touchBill(ctx, bill._id)
+    return { removed, kept }
   },
 })
 

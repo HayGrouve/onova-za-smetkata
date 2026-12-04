@@ -2,6 +2,7 @@ import { useMutation, useQuery } from 'convex/react'
 import {
   AlertTriangleIcon,
   Loader2Icon,
+  PlusIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
@@ -9,6 +10,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
+import { ReceiptTapToFullscreen } from '#/components/bills/receipt-tap-to-fullscreen.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import {
@@ -40,17 +42,22 @@ import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focu
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { focusContentInsteadOfField } from '#/lib/dialog-focus.ts'
-import type { ScanImportMode } from '#/hooks/use-receipt-scan.ts'
+import type { ImportedLine, ScanImportMode } from '#/hooks/use-receipt-scan.ts'
+import { linesCopy, showLinesAddedToast } from '#/lib/scan-lines-toast.ts'
 
 export interface ReceiptScanReviewSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  billId: Id<'bills'>
   importMode: ScanImportMode
   scanId: Id<'receiptScans'>
   /** The scanned receipt's place on the bill; shown when there are several. */
   receiptPosition?: { number: number; count: number } | null
-  onImportSuccess?: () => void
+  /** The photo read, shown small in the header (tap: full size). */
+  receiptUrl?: string | null
+  /** The read repeats a receipt already on the bill. */
+  duplicate?: boolean
+  /** The lines went in; the caller says so (with „Отмени“). */
+  onImportSuccess?: (lines: ImportedLine[]) => void
   scanReviewGuidance?: GuidanceFocusHandle
 }
 
@@ -61,72 +68,112 @@ interface ReviewRow {
   confidence: 'high' | 'low'
   /** Taken out by the Host: not imported, can be put back. */
   removed: boolean
-  /** Open for editing; a row that cannot be imported as read starts open. */
-  editing: boolean
 }
 
-function linesCopy(count: number): string {
-  return count === 1 ? '1 ред' : `${count} реда`
+const NEW_ROW: ReviewRow = {
+  name: '',
+  priceInput: '',
+  quantity: '1',
+  confidence: 'high',
+  removed: false,
+}
+
+/** One short sentence per thing to check, most likely cause first. */
+export function scanProblemLines({
+  duplicate,
+  nothingRead,
+  linesCents,
+  receiptTotalCents,
+  lowNames,
+}: {
+  duplicate: boolean
+  nothingRead: boolean
+  linesCents: number
+  receiptTotalCents: number | undefined
+  lowNames: string[]
+}): string[] {
+  const problems: string[] = []
+  if (duplicate) problems.push('Тази бележка вече е добавена.')
+  if (nothingRead) {
+    problems.push('Не намерихме редове. Добави ги на ръка.')
+    return problems
+  }
+  if (receiptTotalCents === undefined) {
+    problems.push('Няма обща сума на снимката. Сравни редовете с бележката.')
+  } else if (scanTotalsDiffer(linesCents, receiptTotalCents)) {
+    const diff = linesCents - receiptTotalCents
+    problems.push(
+      diff < 0
+        ? `Липсват ${formatEur(-diff)}: има ли пропуснат ред?`
+        : `${formatEur(diff)} в повече: има ли излишен ред?`,
+    )
+  }
+  if (lowNames.length > 2) {
+    problems.push(`${lowNames.length} реда са под въпрос (?).`)
+  } else {
+    for (const name of lowNames) problems.push(`„${name}“ е под въпрос.`)
+  }
+  return problems
 }
 
 /**
  * The check for a scan the phone did not trust to add by itself: the
- * problems first (totals that miss, uncertain lines), then one tap per line to
- * fix or take it out.
+ * problems first, one line each, then the list opened on the first line to
+ * check. One tap opens a line to fix or take out.
  */
 export function ReceiptScanReviewSheet({
   open,
   onOpenChange,
-  billId,
   importMode,
   scanId,
   receiptPosition,
+  receiptUrl = null,
+  duplicate = false,
   onImportSuccess,
   scanReviewGuidance,
 }: ReceiptScanReviewSheetProps) {
-  const scan = useQuery(api.receiptScan.getLatestScan, { billId })
+  const scan = useQuery(api.receiptScan.getScan, { scanId })
   const importScannedItems = useMutation(api.receiptScan.importScannedItems)
   const dismissScan = useMutation(api.receiptScan.dismissScan)
   const { confirm } = useConfirmAction()
 
   const [rows, setRows] = useState<ReviewRow[]>([])
+  /** The one line open for editing. */
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const initializedScanIdRef = useRef<Id<'receiptScans'> | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef(new Map<number, HTMLElement>())
   const [scrollTarget, setScrollTarget] = useState<number | null>(null)
 
-  const scanReady = scan && scan._id === scanId ? scan : undefined
+  const scanReady =
+    scan && scan._id === scanId && scan.status === 'done' ? scan : undefined
 
   useEffect(() => {
     if (!scanReady) return
     if (initializedScanIdRef.current === scanReady._id) return
     initializedScanIdRef.current = scanReady._id
-    const initial: ReviewRow[] = (scanReady.extractedItems ?? []).map(
-      (item) => {
-        const priceInput = formatEurInput(item.unitPriceCents)
-        const quantity = String(item.quantity)
-        const invalid = !validateReceiptImportRow({
-          name: item.name,
-          priceInput,
-          quantityInput: quantity,
-        }).ok
-        return {
-          name: item.name,
-          priceInput,
-          quantity,
-          confidence: item.confidence,
-          removed: false,
-          editing: invalid,
-        }
-      },
+    const initial = (scanReady.extractedItems ?? []).map((item) => ({
+      name: item.name,
+      priceInput: formatEurInput(item.unitPriceCents),
+      quantity: String(item.quantity),
+      confidence: item.confidence,
+      removed: false,
+    }))
+    const first = firstScanProblemIndex(
+      initial.map((row) => ({
+        ...row,
+        invalid: !validateReceiptImportRow({
+          name: row.name,
+          priceInput: row.priceInput,
+          quantityInput: row.quantity,
+        }).ok,
+      })),
     )
     setRows(initial)
-    setScrollTarget(
-      firstScanProblemIndex(
-        initial.map((row) => ({ ...row, invalid: row.editing })),
-      ),
-    )
+    // The first line to check opens ready to fix.
+    setEditingIndex(first)
+    setScrollTarget(first)
   }, [scanReady])
 
   // Open on the first line to check, not on a list of fine ones above it.
@@ -136,7 +183,7 @@ export function ReceiptScanReviewSheet({
       const list = listRef.current
       const row = rowRefs.current.get(scrollTarget)
       if (list && row) {
-        list.scrollTop = Math.max(0, row.offsetTop - 12)
+        list.scrollTop = row.offsetTop
       }
     })
     return () => {
@@ -157,6 +204,13 @@ export function ReceiptScanReviewSheet({
     )
   }
 
+  function addRow() {
+    const index = rows.length
+    setRows((prev) => [...prev, NEW_ROW])
+    setEditingIndex(index)
+    setScrollTarget(index)
+  }
+
   const selectionInput = rows.map((row) => ({
     checked: !row.removed,
     name: row.name,
@@ -166,9 +220,6 @@ export function ReceiptScanReviewSheet({
   const selection = validateReceiptImportSelection(selectionInput)
   const rowErrors = selection.ok === false ? selection.rowErrors : {}
   const keptCount = rows.filter((r) => !r.removed).length
-  const lowCount = rows.filter(
-    (r) => !r.removed && r.confidence === 'low',
-  ).length
 
   const keptLines = rows.flatMap((row) => {
     if (row.removed) return []
@@ -181,8 +232,20 @@ export function ReceiptScanReviewSheet({
   })
   const linesCents = scanLinesTotalCents(keptLines)
   const receiptTotalCents = scanReady?.receiptTotalCents
-  const mismatch = scanTotalsDiffer(linesCents, receiptTotalCents)
   const nothingRead = scanReady !== undefined && rows.length === 0
+  const problems = scanReady
+    ? scanProblemLines({
+        duplicate,
+        nothingRead,
+        linesCents,
+        receiptTotalCents,
+        lowNames: rows.flatMap((row, index) =>
+          !row.removed && row.confidence === 'low'
+            ? [row.name.trim() || `ред ${index + 1}`]
+            : [],
+        ),
+      })
+    : []
   const subtitle = [
     receiptPosition && receiptPosition.count > 1
       ? `Бележка ${receiptPosition.number} от ${receiptPosition.count}`
@@ -210,7 +273,7 @@ export function ReceiptScanReviewSheet({
     setIsSubmitting(true)
     try {
       // The import consumes the scan.
-      await importScannedItems({
+      const { lines } = await importScannedItems({
         scanId,
         mode: importMode,
         selectedIndexes: importSelection.checkedIndexes,
@@ -221,15 +284,8 @@ export function ReceiptScanReviewSheet({
           quantity: item.quantity,
         })),
       })
-      const count = importSelection.data.length
-      toast.success(
-        importMode === 'add'
-          ? count === 1
-            ? '1 ред добавен'
-            : `${count} реда добавени`
-          : `Редовете са заменени с ${linesCopy(count)}`,
-      )
-      onImportSuccess?.()
+      if (onImportSuccess) onImportSuccess(lines)
+      else showLinesAddedToast(lines.length)
       onOpenChange(false)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
@@ -273,70 +329,106 @@ export function ReceiptScanReviewSheet({
         showCloseButton={false}
         onOpenAutoFocus={focusContentInsteadOfField}
         {...(subtitle ? {} : { 'aria-describedby': undefined })}
-        className="mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-t-xl border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] shadow-lg"
+        className="mx-auto flex max-h-[80dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-t-xl border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] shadow-lg"
       >
         <SheetClose className="absolute top-2 right-2 z-10 grid size-11 place-items-center rounded-full opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" aria-hidden />
           <span className="sr-only">Затвори</span>
         </SheetClose>
 
-        <SheetHeader className="pb-2 text-center">
-          <SheetTitle className="px-8 text-center">Провери редовете</SheetTitle>
-          {subtitle ? (
-            <SheetDescription className="text-center text-sm text-muted-foreground">
-              {subtitle}
-            </SheetDescription>
-          ) : null}
+        <SheetHeader className="flex-row items-center gap-3 pr-14 pb-2 text-left">
+          <ReceiptTapToFullscreen
+            receiptUrl={receiptUrl}
+            label="Снимката на бележката"
+            showHint={false}
+            className="w-12 shrink-0"
+            thumbnailClassName="h-16 w-12 rounded-sm object-cover object-top"
+          />
+          <div className="min-w-0">
+            <SheetTitle>Провери редовете</SheetTitle>
+            {subtitle ? (
+              <SheetDescription className="text-sm text-muted-foreground">
+                {subtitle}
+              </SheetDescription>
+            ) : null}
+          </div>
         </SheetHeader>
 
-        {scanReady ? (
+        {problems.length > 0 ? (
           // Outside the list, so it stays in view while the list opens on
           // the first line to check.
-          <div className="px-4 pb-3 empty:hidden">
-            <ScanProblems
-              nothingRead={nothingRead}
-              linesCents={linesCents}
-              receiptTotalCents={receiptTotalCents}
-              mismatch={mismatch}
-              lowCount={lowCount}
-            />
+          <div className="px-4 pb-3">
+            <ul
+              aria-label="За проверка"
+              className="flex flex-col gap-1 border-2 border-dashed border-stamp/60 px-3 py-2 text-[13px] leading-snug font-semibold"
+            >
+              {problems.map((problem) => (
+                <li key={problem} className="flex list-none items-start gap-2">
+                  <AlertTriangleIcon
+                    className="mt-0.5 size-3.5 shrink-0 text-stamp"
+                    strokeWidth={2}
+                    aria-hidden
+                  />
+                  {problem}
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
 
         <div
           ref={listRef}
           className={cn(
-            'relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 pb-4',
+            'relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-4',
             scanReady === undefined && 'min-h-[40vh]',
           )}
         >
-          {scanReady === undefined && (
+          {scanReady === undefined ? (
             <div className="flex flex-1 items-center justify-center py-10">
               <p className="text-sm text-muted-foreground">Зареждане…</p>
             </div>
-          )}
-
-          {rows.length > 0 ? (
-            <ul aria-label="Прочетени редове" className="-mx-1 flex flex-col">
-              {rows.map((row, index) => (
-                <li
-                  key={index}
-                  ref={(element) => {
-                    if (element) rowRefs.current.set(index, element)
-                    else rowRefs.current.delete(index)
-                  }}
-                  className="list-none border-b border-dashed border-rule last:border-b-0"
+          ) : (
+            <>
+              {rows.length > 0 ? (
+                <ul
+                  aria-label="Прочетени редове"
+                  className="-mx-1 flex flex-col"
                 >
-                  <ReviewRowView
-                    row={row}
-                    index={index}
-                    errors={index in rowErrors ? rowErrors[index] : undefined}
-                    onChange={(patch) => updateRow(index, patch)}
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : null}
+                  {rows.map((row, index) => (
+                    <li
+                      key={index}
+                      ref={(element) => {
+                        if (element) rowRefs.current.set(index, element)
+                        else rowRefs.current.delete(index)
+                      }}
+                      className="list-none border-b border-dashed border-rule"
+                    >
+                      <ReviewRowView
+                        row={row}
+                        index={index}
+                        editing={editingIndex === index}
+                        errors={
+                          index in rowErrors ? rowErrors[index] : undefined
+                        }
+                        onEdit={() => setEditingIndex(index)}
+                        onDone={() => setEditingIndex(null)}
+                        onChange={(patch) => updateRow(index, patch)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-11 justify-start self-stretch px-1 text-ink-muted"
+                onClick={addRow}
+              >
+                <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+                Добави ред
+              </Button>
+            </>
+          )}
         </div>
 
         {scanReady && (
@@ -367,7 +459,7 @@ export function ReceiptScanReviewSheet({
               >
                 Отказ
               </Button>
-              {nothingRead ? null : scanReviewGuidance ? (
+              {scanReviewGuidance ? (
                 <GuidanceTarget
                   stepId="scan-review"
                   focus={scanReviewGuidance}
@@ -386,72 +478,29 @@ export function ReceiptScanReviewSheet({
   )
 }
 
-/** What made the phone ask: shown above the lines. */
-function ScanProblems({
-  nothingRead,
-  linesCents,
-  receiptTotalCents,
-  mismatch,
-  lowCount,
-}: {
-  nothingRead: boolean
-  linesCents: number
-  receiptTotalCents: number | undefined
-  mismatch: boolean
-  lowCount: number
-}) {
-  const problems: string[] = []
-  if (nothingRead) {
-    problems.push('Не намерихме редове на снимката. Въведи ги на ръка.')
-  } else if (receiptTotalCents === undefined) {
-    problems.push('Не намерихме общата сума. Сравни редовете с бележката.')
-  } else if (mismatch) {
-    const diff = linesCents - receiptTotalCents
-    problems.push(
-      `Редовете дават ${formatEur(linesCents)}, а на бележката пише ${formatEur(receiptTotalCents)}. Провери ${diff > 0 ? 'за излишен ред' : 'дали липсва ред'}.`,
-    )
-  }
-  if (lowCount > 0) {
-    problems.push(
-      lowCount === 1
-        ? '1 ред е разчетен несигурно (?). Провери го по снимката.'
-        : `${lowCount} реда са разчетени несигурно (?). Провери ги по снимката.`,
-    )
-  }
-  if (problems.length === 0) return null
-  return (
-    <div
-      role="status"
-      className="flex flex-col gap-1.5 border-2 border-dashed border-stamp/60 px-3 py-2.5 text-[13px] leading-snug font-semibold"
-    >
-      {problems.map((problem) => (
-        <p key={problem} className="flex items-start gap-2">
-          <AlertTriangleIcon
-            className="mt-0.5 size-3.5 shrink-0 text-stamp"
-            strokeWidth={2}
-            aria-hidden
-          />
-          {problem}
-        </p>
-      ))}
-    </div>
-  )
-}
-
 function ReviewRowView({
   row,
   index,
+  editing,
   errors,
+  onEdit,
+  onDone,
   onChange,
 }: {
   row: ReviewRow
   index: number
+  editing: boolean
   errors?: Partial<Record<'name' | 'price' | 'quantity' | 'note', string>>
+  onEdit: () => void
+  onDone: () => void
   onChange: (patch: Partial<ReviewRow>) => void
 }) {
   const label = row.name.trim() || `ред ${index + 1}`
   const errorId = (field: string) => `scan-row-${index}-${field}-error`
   const firstError = errors?.name ?? errors?.price ?? errors?.quantity
+  const doneOnEnter = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') onDone()
+  }
 
   if (row.removed) {
     return (
@@ -474,7 +523,7 @@ function ReviewRowView({
     )
   }
 
-  if (!row.editing) {
+  if (!editing) {
     const validated = validateReceiptImportRow({
       name: row.name,
       priceInput: row.priceInput,
@@ -483,7 +532,7 @@ function ReviewRowView({
     return (
       <button
         type="button"
-        onClick={() => onChange({ editing: true })}
+        onClick={onEdit}
         aria-label={`Промени ${label}`}
         className={cn(
           'min-h-[52px] w-full px-1 py-2 text-left hover:bg-paper-2',
@@ -492,10 +541,7 @@ function ReviewRowView({
       >
         <span className="flex items-baseline gap-1">
           {row.confidence === 'low' ? (
-            <span
-              className="shrink-0 font-bold text-stamp"
-              title="Несигурно разчетен"
-            >
+            <span className="shrink-0 font-bold text-stamp" title="Под въпрос">
               ?
             </span>
           ) : null}
@@ -531,6 +577,7 @@ function ReviewRowView({
       <Input
         value={row.name}
         onChange={(e) => onChange({ name: e.target.value })}
+        onKeyDown={doneOnEnter}
         name={`items.${index}.name`}
         autoComplete="off"
         placeholder="Наименование"
@@ -548,6 +595,7 @@ function ReviewRowView({
         <Input
           value={row.priceInput}
           onChange={(e) => onChange({ priceInput: e.target.value })}
+          onKeyDown={doneOnEnter}
           name={`items.${index}.price`}
           autoComplete="off"
           inputMode="decimal"
@@ -563,6 +611,7 @@ function ReviewRowView({
         <Input
           value={row.quantity}
           onChange={(e) => onChange({ quantity: e.target.value })}
+          onKeyDown={doneOnEnter}
           name={`items.${index}.quantity`}
           autoComplete="off"
           inputMode="numeric"
@@ -583,27 +632,19 @@ function ReviewRowView({
           {errors.quantity}
         </p>
       ) : null}
-      <div className="flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="min-h-11 text-destructive"
-          onClick={() => onChange({ removed: true, editing: false })}
-        >
-          <Trash2Icon className="size-4" strokeWidth={1.75} aria-hidden />
-          Махни реда
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="min-h-11"
-          onClick={() => onChange({ editing: false })}
-        >
-          Готово
-        </Button>
-      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="min-h-11 self-start text-destructive"
+        onClick={() => {
+          onChange({ removed: true })
+          onDone()
+        }}
+      >
+        <Trash2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+        Махни реда
+      </Button>
     </div>
   )
 }
