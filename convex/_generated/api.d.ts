@@ -49,6 +49,7 @@ import type * as lib_payRequest from "../lib/payRequest.js";
 import type * as lib_rateLimit from "../lib/rateLimit.js";
 import type * as lib_readReceiptPhoto from "../lib/readReceiptPhoto.js";
 import type * as lib_receiptStorage from "../lib/receiptStorage.js";
+import type * as lib_rejectionNotice from "../lib/rejectionNotice.js";
 import type * as lib_sessionTokenHash from "../lib/sessionTokenHash.js";
 import type * as lib_shareToken from "../lib/shareToken.js";
 import type * as lib_stripeSubscription from "../lib/stripeSubscription.js";
@@ -112,6 +113,7 @@ declare const fullApi: ApiFromModules<{
   "lib/rateLimit": typeof lib_rateLimit;
   "lib/readReceiptPhoto": typeof lib_readReceiptPhoto;
   "lib/receiptStorage": typeof lib_receiptStorage;
+  "lib/rejectionNotice": typeof lib_rejectionNotice;
   "lib/sessionTokenHash": typeof lib_sessionTokenHash;
   "lib/shareToken": typeof lib_shareToken;
   "lib/stripeSubscription": typeof lib_stripeSubscription;

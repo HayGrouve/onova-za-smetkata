@@ -582,6 +582,22 @@ describe('a rejected transfer', () => {
     expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
   })
 
+  it('stays gone when the seat owes again after it was settled', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await sentAndRejected(t)
+    const beer = {
+      itemId: bill.itemIds[0],
+      unitIndex: 0,
+      participantId: bill.seats['Ани'],
+    }
+    await bill.host.mutation(api.assignments.leaveUnit, beer)
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+
+    // The Host gives the beer back hours later: no old „Плати пак“.
+    await bill.host.mutation(api.assignments.joinUnit, beer)
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+  })
+
   async function endSession(t: TestConvex, sessionToken: string) {
     // The phone sat in Revolut past its session.
     await t.run(async (ctx) => {

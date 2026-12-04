@@ -48,7 +48,7 @@ describe('getEvenSplitCopy', () => {
     expect(copy.title).toBe('Свободните бройки остават за теб?')
     expect(copy.confirmLabel).toBe('Вземи ги')
     expect(copy.description).toBe(
-      'Всички гости платиха. Свободните бройки остават за теб: 2 бр. за 6,00 € (6,60 € с бакшиша).',
+      'Всички гости платиха. 2 бр. за 6,00 € (6,60 € с бакшиша).',
     )
   })
 })
@@ -56,7 +56,9 @@ describe('getEvenSplitCopy', () => {
 describe('getCloseBlockedCopy', () => {
   it('names who gets money back and has one button', () => {
     expect(
-      getCloseBlockedCopy('Първо върни 8,80 € на Ани и 3,30 € на Боби.'),
+      getCloseBlockedCopy({
+        giveBack: 'Първо върни 8,80 € на Ани и 3,30 € на Боби.',
+      }),
     ).toMatchObject({
       title: 'Още не можеш да приключиш',
       description:
@@ -64,5 +66,16 @@ describe('getCloseBlockedCopy', () => {
       confirmLabel: 'Разбрах',
       cancelLabel: null,
     })
+  })
+
+  it('says who still owes before the money to give back', () => {
+    expect(
+      getCloseBlockedCopy({
+        open: ['Мария дължи 3,30 €.'],
+        giveBack: 'Първо върни 3,30 € на Боби.',
+      }).description,
+    ).toBe(
+      'Мария дължи 3,30 €. Първо върни 3,30 € на Боби. Натисни „Върнах ги“ на листчето им.',
+    )
   })
 })

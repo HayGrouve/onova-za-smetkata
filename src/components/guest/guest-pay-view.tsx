@@ -14,8 +14,8 @@ import {
   OverpaidNote,
   ReturnedNote,
   TransferRejectedNotice,
-  moneyBackForPhone,
 } from '#/components/guest/guest-money-notes.tsx'
+import { moneyBackForPhone, settledPaidCents } from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { Perforation } from '#/components/receipt/paper.tsx'
 import { SeatsProvider } from '#/components/receipt/seats.tsx'
@@ -200,9 +200,11 @@ export function GuestPayView({
               >
                 {formatEur(
                   settled
-                    ? // What this phone paid, for itself and others, after
-                      // what the Host gave back.
-                      Math.max(data.sentByMeCents - returnedCents, owed)
+                    ? settledPaidCents({
+                        sentByMeCents: data.sentByMeCents,
+                        returnedCents,
+                        owedCents: owed,
+                      })
                     : readOnly
                       ? owed
                       : payment.amountCents,

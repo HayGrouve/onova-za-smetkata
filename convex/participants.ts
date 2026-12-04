@@ -21,13 +21,10 @@ const RECENT_NAMES_BILL_SCAN_LIMIT = 24
  * A seat with money still counted on the bill cannot be removed: its own
  * payments net of refunds, or money it sent for other seats net of what came
  * back to it. The Host undoes the payment or gives the money back first.
- * `othersToo`: the seats being removed together, whose money on each other
- * does not count (removing every Guest).
  */
 function assertSeatHoldsNoMoney(
   participant: Doc<'participants'>,
   billPayments: readonly Doc<'payments'>[],
-  othersToo: ReadonlySet<string> = new Set(),
 ) {
   let own = 0
   let sent = 0
@@ -36,7 +33,6 @@ function assertSeatHoldsNoMoney(
       own += p.amountCents
       continue
     }
-    if (othersToo.has(p.participantId)) continue
     if (p.paidByParticipantId === participant._id) sent += p.amountCents
     if (p.refundToParticipantId === participant._id) sent += p.amountCents
   }
@@ -205,7 +201,7 @@ export const removeAllGuests = mutation({
     const leaving = new Set<string>(guests.map((guest) => guest._id))
     const billPayments = await billPaymentsOf(ctx, bill._id)
     for (const guest of guests) {
-      assertSeatHoldsNoMoney(guest, billPayments, leaving)
+      assertSeatHoldsNoMoney(guest, billPayments)
     }
     await deletePaymentsNaming(ctx, billPayments, leaving)
     for (const guest of guests) {

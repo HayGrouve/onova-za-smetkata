@@ -74,6 +74,7 @@ import {
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
 import { giveBackFirstText } from '../../../shared/overpay.ts'
+import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
 import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
 import {
@@ -252,8 +253,13 @@ function HostBillTable({
   }))
 
   // Money on another seat that goes back to this one: Боби's slip shows
-  // „Чака 3,30 € от теб (за Мария).“ with its own „Върнах ги“.
+  // „Чака 3,30 € от теб (за Мария).“ with the one „Върнах ги“, and Мария's
+  // slip only notes it, so the same money never shows twice.
+  const slipIds = new Set(slips.map((slip) => slip.seat.id))
   for (const slip of slips) {
+    for (const line of slip.moneyBack.open) {
+      line.onSenderSlip = line.toId !== slip.seat.id && slipIds.has(line.toId)
+    }
     slip.waitingForMe = slips.flatMap((other) =>
       other.seat.id === slip.seat.id
         ? []
@@ -924,9 +930,23 @@ function PhaseActions({
     }
   }
 
+  // Why „Приключи“ cannot close yet, one sentence each.
+  const blockedBy = [
+    ...finalizeErrors,
+    ...unpaid.map((slip) =>
+      slip.status === 'pending'
+        ? `${slip.seat.label} чака твоето потвърждение.`
+        : `${slip.seat.label} дължи ${formatEur(Math.max(0, slip.totals.balanceCents))}.`,
+    ),
+  ]
+  const blocked = blockedBy.length > 0 || giveBack !== null
+
   async function finalize() {
-    if (giveBack) {
-      await confirm(getCloseBlockedCopy(giveBack))
+    if (blocked) {
+      const understood = await confirm(
+        getCloseBlockedCopy({ open: blockedBy, giveBack }),
+      )
+      if (understood && giveBack) scrollToFirstGiveBack()
       return
     }
     const confirmed = await confirm({
@@ -1019,19 +1039,22 @@ function PhaseActions({
                 {formatEur(owedBack ? moneyBackCents : outstandingCents)}
               </span>
             </div>
+            {/* Faded while blocked, still tappable: the tap says why. */}
             <Button
               type="button"
-              disabled={busy || finalizeErrors.length > 0 || unpaid.length > 0}
+              disabled={busy}
+              data-blocked={blocked || undefined}
+              className={cn(blocked && 'opacity-50')}
               onClick={() => void finalize()}
             >
               Приключи
             </Button>
           </div>
-          {finalizeErrors.length > 0 ||
-          unpaid.length > 0 ||
-          moneyBack.length > 0 ? (
+          {blockedBy.length > 0 || owedBack ? (
             <ul className="mt-1 space-y-0.5 pb-1 text-[11px] leading-snug text-on-table-muted">
-              {giveBack ? (
+              {/* Only once nothing is left to collect, so „Остават“ and
+                  the money to give back never show side by side. */}
+              {owedBack ? (
                 <li
                   className="font-semibold text-on-table"
                   data-testid="settle-money-back"
@@ -1039,17 +1062,8 @@ function PhaseActions({
                   {giveBack}
                 </li>
               ) : null}
-              {finalizeErrors.map((error) => (
-                <li key={error}>{error}</li>
-              ))}
-              {unpaid.map((slip) => (
-                <li key={slip.seat.id}>
-                  {slip.seat.label}{' '}
-                  {slip.status === 'pending'
-                    ? 'чака твоето потвърждение'
-                    : `дължи ${formatEur(Math.max(0, slip.totals.balanceCents))}`}
-                  .
-                </li>
+              {blockedBy.map((reason) => (
+                <li key={reason}>{reason}</li>
               ))}
             </ul>
           ) : null}

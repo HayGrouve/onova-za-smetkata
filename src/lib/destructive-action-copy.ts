@@ -231,7 +231,7 @@ export function getEvenSplitCopy({
   if (onlyHostLeft) {
     return withDefaults({
       title: 'Свободните бройки остават за теб?',
-      description: `Всички гости платиха. Свободните бройки остават за теб: ${freeUnits} бр. ${money}.`,
+      description: `Всички гости платиха. ${freeUnits} бр. ${money}.`,
       confirmLabel: 'Вземи ги',
       variant: 'default',
     })
@@ -267,10 +267,19 @@ export function getEvenSplitCopy({
  * Приключи while overpay is still to give back: the Host's footer and the
  * header menu both say who gets what and wait.
  */
-export function getCloseBlockedCopy(giveBackText: string): ConfirmOptions {
+export function getCloseBlockedCopy(blocked: {
+  /** What still stops it, one sentence each („Мария дължи 3,30 €.“). */
+  open?: readonly string[]
+  /** „Първо върни 3,30 € на Боби.“ when overpay is still to go back. */
+  giveBack?: string | null
+}): ConfirmOptions {
+  const sentences = [...(blocked.open ?? [])]
+  if (blocked.giveBack) {
+    sentences.push(`${blocked.giveBack} Натисни „Върнах ги“ на листчето им.`)
+  }
   return withDefaults({
     title: 'Още не можеш да приключиш',
-    description: `${giveBackText} Натисни „Върнах ги“ на листчето им.`,
+    description: sentences.join(' '),
     confirmLabel: 'Разбрах',
     cancelLabel: null,
     variant: 'default',

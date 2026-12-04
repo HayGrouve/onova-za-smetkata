@@ -10,7 +10,7 @@ export const COMBINED_PAYMENT_MESSAGES = {
     '{host} не вижда превода ти от {amount}. Провери банката си. Минал е? Покажи го на {host}. Не е? Плати пак.',
   /** The Host's „Не виждам превода“ confirm. */
   hostRejectHint:
-    'Ако {payer} още е на страницата, ще види съобщение да провери превода си.',
+    'На телефона си {payer} ще види, че преводът не е дошъл. Пак ще дължи {amount}.',
   statusPending: 'Чака потвърждение от домакина',
   payForLabel: 'Плати и за',
   combinedTotalLabel: 'Общо за плащане',

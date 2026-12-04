@@ -174,9 +174,10 @@ function seatFoodCents(input: SeatTipInput): Map<string, number> {
  * depends only on that seat's food and the bill, so it never moves when
  * other seats join, claim or pay, and equal food means equal tip. Unclaimed
  * food carries its own rounded tip the same way. The Host seat takes what is
- * left, so a fully claimed bill adds up to the tip exactly; it never goes
- * below 0, so when the Host ate (nearly) nothing the Guests' rounded tips can
- * come to a cent or two more than the tip and the Host keeps those cents.
+ * left, so a fully claimed bill adds up to the tip exactly: when the Guests'
+ * rounded tips come to a cent or two more than the tip, the Host's tip goes
+ * below 0 to make up for it, down to minus the Host's food (the Host's Share
+ * never goes below 0, so only a Host who ate nothing can leave the cents).
  * With no Host seat (Quick bill) seats get their floor and the leftover cents
  * go to the largest remainders, so the seats add up to the tip exactly.
  * A tip on a bill with no priced food goes to the Host seat.
@@ -220,7 +221,8 @@ export function tipBySeat(input: SeatTipInput): Map<string, number> {
       tips.set(p.id, tip)
       guestTips += tip
     }
-    tips.set(hostId, Math.max(0, tipCents - guestTips - unclaimedTip))
+    const hostFood = foodById.get(hostId) ?? 0
+    tips.set(hostId, Math.max(-hostFood, tipCents - guestTips - unclaimedTip))
     return tips
   }
 

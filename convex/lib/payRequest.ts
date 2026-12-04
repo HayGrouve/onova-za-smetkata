@@ -32,6 +32,7 @@ import { validateReceivedTransfer } from '../../shared/payment-amount-schema'
 import { assertBillDraft } from './assertBillDraft'
 import { loadBillRelations } from './billListSummary'
 import { isGuestSessionLive } from './guestSession'
+import { billTotalsOf, isRejectionSettled } from './rejectionNotice'
 import { hashSessionToken } from './sessionTokenHash'
 import type { GuestActor } from './guestSession'
 import { assertRateLimit } from './rateLimit'
@@ -137,19 +138,6 @@ export async function payRequestCovering(
   )
 }
 
-/** The seats a request pays money to, with what it sends each. */
-function paidSeatsOf(request: PayRequest) {
-  const seats = [
-    { id: request.payerParticipantId, cents: request.payerAmountCents },
-    ...(isSoloPaymentRequest(request)
-      ? []
-      : Object.entries(getCoveredAmountsFromRequest(request)).map(
-          ([id, cents]) => ({ id: id as Id<'participants'>, cents }),
-        )),
-  ]
-  return seats.filter((seat) => seat.cents > 0)
-}
-
 /**
  * „<Host> не вижда превода ти“: the Host rejected the latest transfer this
  * phone sent. Only the phone whose session token sent it sees it — never a
@@ -184,22 +172,9 @@ export async function rejectionForPhone(
     return null
   }
 
-  const rejectedAt = latest.resolvedAt ?? latest.createdAt
   const relations = await loadBillRelations(ctx, guest.bill._id)
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: guest.bill.tipCents ?? 0,
-    hostParticipantId: guest.bill.hostParticipantId,
-  })
-  const totals = calculateBillTotals(calculationInput)
-  const settled = (seatId: Id<'participants'>) =>
-    participantRemainingCents(totals, seatId) <= 0 ||
-    relations.payments.some(
-      (payment) =>
-        payment.participantId === seatId &&
-        payment.amountCents > 0 &&
-        payment.paidAt > rejectedAt,
-    )
-  return paidSeatsOf(latest).every((seat) => settled(seat.id)) ? null : latest
+  const totals = billTotalsOf(guest.bill, relations)
+  return isRejectionSettled(latest, totals, relations.payments) ? null : latest
 }
 
 /** The phone read „<Host> не вижда превода ти“: do not show it again. */
@@ -535,24 +510,27 @@ export async function onCoveredSeatsChanging(
 }
 
 /**
- * A phone took a seat: it inherits the seat's pending requests whose phone is
- * gone. A phone that sat in the Revolut app past the session TTL comes back
- * with a new session, and its Sent transfer must still read „Чака“ there
- * instead of inviting a second payment.
+ * A phone took a seat: it inherits the seat's Sent transfer if that very phone
+ * sent it (same session token) and its old session is gone. A phone that sat
+ * in the Revolut app past the session TTL comes back with a new session, and
+ * its transfer must still read „Чака“ there. Another phone taking the seat
+ * never inherits it.
  */
 export async function onSeatClaimed(
   ctx: MutationCtx,
   args: {
     billId: Id<'bills'>
     participantId: Id<'participants'>
-    sessionId: Id<'guestSessions'>
+    session: Doc<'guestSessions'>
   },
 ): Promise<void> {
+  const senderTokenHash = await hashSessionToken(args.session.sessionToken)
   for (const request of await pendingForBill(ctx, args.billId)) {
     if (request.payerParticipantId !== args.participantId) continue
-    if (request.guestSessionId === args.sessionId) continue
+    if (request.senderTokenHash !== senderTokenHash) continue
+    if (request.guestSessionId === args.session._id) continue
     if ((await ctx.db.get(request.guestSessionId)) !== null) continue
-    await ctx.db.patch(request._id, { guestSessionId: args.sessionId })
+    await ctx.db.patch(request._id, { guestSessionId: args.session._id })
   }
 }
 

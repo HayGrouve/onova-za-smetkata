@@ -11,6 +11,7 @@ import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { formatEur } from '#/lib/format-currency.ts'
+import { GIVE_BACK_ATTR } from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import {
   getPaymentUndoCopy,
@@ -53,6 +54,11 @@ export interface MoneyBackLine {
   toId: string
   toLabel: string
   cents: number
+  /**
+   * Someone else's money that the sender's own slip asks back („Чака … от
+   * теб“), so this slip only notes it, without a second „Върнах ги“.
+   */
+  onSenderSlip?: boolean
 }
 
 /** Whether a seat's newest payment row is a refund, so undo takes it back. */
@@ -194,6 +200,7 @@ export function HostSlip({
         className="-my-1 shrink-0"
         disabled={busy}
         aria-label={`Върнах ${formatEur(cents)} на ${toLabel}`}
+        {...{ [GIVE_BACK_ATTR]: true }}
         onClick={() => giveBack(onSeatId, toId, toLabel, cents)}
       >
         Върнах ги
@@ -339,25 +346,43 @@ export function HostSlip({
       </div>
       {status !== 'pending' && showMoneyLines ? (
         <ul className="mt-1.5 space-y-1.5">
-          {slip.moneyBack.open.map((line) => (
-            <li
-              key={`open-${line.toId}`}
-              className="flex items-start gap-1.5 text-[12px] leading-snug"
-              data-testid="slip-overpaid"
-            >
-              <Undo2Icon
-                className="mt-px size-3.5 shrink-0 text-stamp"
-                strokeWidth={2}
-                aria-hidden
-              />
-              <b className="min-w-0 flex-1 text-stamp">
-                {line.toId === seat.id
-                  ? `${seat.label} даде ${formatEur(line.cents)} повече.`
-                  : `${line.toLabel} даде ${formatEur(line.cents)} повече за ${seat.label}.`}
-              </b>
-              {gaveBackButton(seat.id, line.toId, line.toLabel, line.cents)}
-            </li>
-          ))}
+          {slip.moneyBack.open.map((line) =>
+            line.onSenderSlip ? (
+              <li
+                key={`open-${line.toId}`}
+                className="flex items-start gap-1.5 text-[12px] leading-snug text-ink-muted"
+                data-testid="slip-overpaid-note"
+              >
+                <Undo2Icon
+                  className="mt-px size-3.5 shrink-0"
+                  strokeWidth={2}
+                  aria-hidden
+                />
+                <span>
+                  {line.toLabel} даде {formatEur(line.cents)} повече за{' '}
+                  {seat.label}. Връщаш ги на {line.toLabel}.
+                </span>
+              </li>
+            ) : (
+              <li
+                key={`open-${line.toId}`}
+                className="flex items-start gap-1.5 text-[12px] leading-snug"
+                data-testid="slip-overpaid"
+              >
+                <Undo2Icon
+                  className="mt-px size-3.5 shrink-0 text-stamp"
+                  strokeWidth={2}
+                  aria-hidden
+                />
+                <b className="min-w-0 flex-1 text-stamp">
+                  {line.toId === seat.id
+                    ? `${seat.label} даде ${formatEur(line.cents)} повече.`
+                    : `${line.toLabel} даде ${formatEur(line.cents)} повече за ${seat.label}.`}
+                </b>
+                {gaveBackButton(seat.id, line.toId, line.toLabel, line.cents)}
+              </li>
+            ),
+          )}
           {slip.waitingForMe.map((line) => (
             <li
               key={`waiting-${line.onSeatId}`}

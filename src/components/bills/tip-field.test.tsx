@@ -37,13 +37,14 @@ const chip = (percent: number) =>
 const lit = (percent: number) => chip(percent).getAttribute('aria-pressed')
 
 describe('TipField', () => {
-  it('never applies the remembered tip and lights no chip on its own', () => {
+  it('never applies the remembered tip and lights only 0 % on a new bill', () => {
     writeTipPreference({ mode: 'percent', percent: 10 })
     const { onValidCents, onValueChange } = renderTip()
 
     expect(onValidCents).not.toHaveBeenCalled()
     expect(onValueChange).not.toHaveBeenCalled()
-    for (const percent of [0, 10, 15, 20]) expect(lit(percent)).toBe('false')
+    expect(lit(0)).toBe('true')
+    for (const percent of [10, 15, 20]) expect(lit(percent)).toBe('false')
     expect(chip(10).textContent).toContain('обичайно за теб')
     expect(chip(15).textContent).not.toContain('обичайно')
     expect(screen.queryByText(/Без бакшиш/)).toBeNull()
@@ -63,14 +64,40 @@ describe('TipField', () => {
     rerender('2,00', 2000)
     expect(lit(10)).toBe('true')
 
-    // A 10,00 € line is added: the saved 2,00 € stays, the chip goes dark.
+    expect(screen.queryByTestId('tip-drift')).toBeNull()
+
+    // A 10,00 € line is added: the saved 2,00 € stays, the chip goes dark,
+    // and one line says so.
     rerender('2,00', 3000)
     expect(onValidCents).toHaveBeenCalledTimes(1)
     expect(lit(10)).toBe('false')
+    expect(
+      screen.getByTestId('tip-drift').textContent.replace(/\s/g, ' '),
+    ).toBe('Бакшишът е 2,00 €, вече е 7%. Натисни 10% за 3,00 €.')
 
     // Only a tap applies the percent again.
     fireEvent.click(chip(10))
     expect(onValidCents).toHaveBeenLastCalledWith(300)
+    rerender('3,00', 3000)
+    expect(screen.queryByTestId('tip-drift')).toBeNull()
+  })
+
+  it('says nothing about drift when the Host never tapped a percent', () => {
+    // A reopened bill: 2,00 € was 10 % of 20,00 € once, now lines are 30,00 €.
+    renderTip('2,00', 3000)
+    expect(screen.queryByTestId('tip-drift')).toBeNull()
+  })
+
+  it('stops the drift line once the Host types a tip', () => {
+    const { rerender } = renderTip('0,00')
+    fireEvent.click(chip(10))
+    rerender('2,00', 3000)
+    expect(screen.getByTestId('tip-drift')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Бакшиш'), {
+      target: { value: '2,50' },
+    })
+    rerender('2,50', 3000)
+    expect(screen.queryByTestId('tip-drift')).toBeNull()
   })
 
   it('shows only the rule until the bill has a priced line', () => {

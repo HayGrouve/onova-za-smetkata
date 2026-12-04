@@ -74,7 +74,10 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     name: 'Приключи',
     exact: true,
   })
-  await expect(finalize.first()).toBeEnabled({ timeout: 15_000 })
+  // Faded but tappable while blocked: wait until nothing blocks it.
+  await expect(finalize.first()).not.toHaveAttribute('data-blocked', 'true', {
+    timeout: 15_000,
+  })
   await finalize.first().click()
   await hostPage
     .getByRole('alertdialog')

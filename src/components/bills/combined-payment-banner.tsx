@@ -94,13 +94,13 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
   async function handleReject(
     requestId: Id<'combinedPaymentRequests'>,
     payerName: string,
+    totalCents: number,
   ) {
     const confirmed = await confirmAction({
       title: 'Не виждаш превода?',
-      description: COMBINED_PAYMENT_MESSAGES.hostRejectHint.replace(
-        '{payer}',
-        payerName,
-      ),
+      description: COMBINED_PAYMENT_MESSAGES.hostRejectHint
+        .replace('{payer}', payerName)
+        .replace('{amount}', formatEur(totalCents)),
       confirmLabel: 'Отхвърли превода',
       cancelLabel: 'Назад',
     })
@@ -152,7 +152,9 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
               type="button"
               className="mt-1 ml-[42px] min-h-9 text-[11px] text-on-table-muted underline decoration-dotted decoration-2 underline-offset-4"
               disabled={isBusy}
-              onClick={() => void handleReject(request._id, payerName)}
+              onClick={() =>
+                void handleReject(request._id, payerName, request.totalCents)
+              }
             >
               Не виждам превода
             </button>

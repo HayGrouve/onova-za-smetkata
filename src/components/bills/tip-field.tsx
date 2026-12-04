@@ -28,7 +28,9 @@ export interface TipFieldProps {
 /**
  * The bill's tip is cents. Editing lines never changes it: a percent chip
  * lights only after the Host tapped it here (and while the tip still equals
- * it), and it applies the percent only when tapped.
+ * it), and it applies the percent only when tapped. A tip of 0 lights 0 %
+ * until something is tapped. When lines move a tapped percent away, one line
+ * says what the tip is now and what the tap would make it.
  */
 export function TipField({
   itemsSubtotalCents,
@@ -68,12 +70,21 @@ export function TipField({
   const currentCents = parseTipInputToCents(value)
   const tipCents = currentCents.ok ? currentCents.cents : null
   const isLit = (percent: TipPercent, cents: number) =>
-    pickedPercent === percent && tipCents === cents
+    pickedPercent === null
+      ? percent === 0 && tipCents === 0
+      : pickedPercent === percent && tipCents === cents
+  // The tapped percent no longer gives the saved tip because lines changed.
+  const driftedTo =
+    pickedPercent !== null && tipCents !== null && hasPricedLines
+      ? chipAmounts.find(
+          (chip) => chip.percent === pickedPercent && chip.cents !== tipCents,
+        )
+      : undefined
 
   function handlePercentSelect(percent: TipPercent) {
+    const cents = tipCentsFromPercent(itemsSubtotalCents, percent)
     setPickedPercent(percent)
     writeTipPreference({ mode: 'percent', percent })
-    const cents = tipCentsFromPercent(itemsSubtotalCents, percent)
     onValueChange(formatEurInputValue(cents))
     onClearError?.()
     onValidCents(cents)
@@ -142,13 +153,23 @@ export function TipField({
         value={value}
         onChange={(e) => handleCustomChange(e.target.value)}
         placeholder="0,00"
-        className="h-11"
+        className={cn(
+          'h-11',
+          // 0 % is lit: the empty field reads as the tip, 0,00 €.
+          tipCents === 0 && 'placeholder:text-foreground',
+        )}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'tip-error' : undefined}
       />
       {error ? (
         <p id="tip-error" className="text-xs text-destructive">
           {error}
+        </p>
+      ) : driftedTo && tipCents !== null ? (
+        <p className="text-xs text-foreground" data-testid="tip-drift">
+          Бакшишът е {formatEur(tipCents)}, вече е{' '}
+          {Math.round((tipCents / itemsSubtotalCents) * 100)}%. Натисни{' '}
+          {driftedTo.percent}% за {formatEur(driftedTo.cents)}.
         </p>
       ) : !hasPricedLines ? (
         <p className="text-xs text-muted-foreground" data-testid="tip-disabled">

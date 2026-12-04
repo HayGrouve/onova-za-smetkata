@@ -9,8 +9,9 @@ import {
   OverpaidNote,
   ReturnedNote,
   TransferRejectedNotice,
-  moneyBackForPhone,
 } from '#/components/guest/guest-money-notes.tsx'
+import { moneyBackForPhone } from '#/lib/guest-money-back.ts'
+import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import {
@@ -477,7 +478,7 @@ function MySlip({
   /** Paid above the Share; the Host owes it back to this phone. */
   overpaidCents: number
   /** The same, per seat it was paid on. */
-  overpaid: ReadonlyArray<{ cents: number; forName: string | null }>
+  overpaid: readonly PhoneOverpay[]
   /** Overpay the Host already gave back to this phone. */
   returnedCents: number
   hostName: string

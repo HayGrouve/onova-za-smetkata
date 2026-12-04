@@ -22,6 +22,7 @@ import {
   getCloseBlockedCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
+import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
@@ -213,8 +214,13 @@ export function useBillHeaderMenuActions({
         setRotateOpen(true)
         break
       case 'finalizeBill':
-        if (giveBackText) void confirm(getCloseBlockedCopy(giveBackText))
-        else setFinalizeOpen(true)
+        if (giveBackText) {
+          void confirm(getCloseBlockedCopy({ giveBack: giveBackText })).then(
+            (understood) => {
+              if (understood) scrollToFirstGiveBack()
+            },
+          )
+        } else setFinalizeOpen(true)
         break
       case 'deleteBill':
         void handleDeleteWithConfirm()

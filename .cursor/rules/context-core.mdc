@@ -15,7 +15,7 @@ Use these consistently in code, UI copy, tests, and issues. Full glossary: **`GL
 | **Guest** | Non-host participant; money may be collected from them | Using "guest" for the host's participant seat |
 | **Participant** | Named seat on a bill (claims, tip, payment); the Host seat can't be removed | "member" |
 | **Share** | Participant's food + tip total | "owed" for host collection status |
-| **Tip share** | Guest seat: round(its food × tip ÷ bill food); Host seat takes the leftover cents (never below 0); no food, no tip; a tip with no priced food is the Host's; stored as cents, line edits never change it | Splitting the tip per head |
+| **Tip share** | Guest seat: round(its food × tip ÷ bill food); Host seat takes the leftover cents (may go below 0, down to minus its food; its Share never below 0); no food, no tip; a tip with no priced food is the Host's; stored as cents, line edits never change it | Splitting the tip per head |
 | **Unit** | One countable piece of a line item (`quantity` stacks units) | Treating qty > 1 as one indivisible pool |
 | **Take a Unit** | Put a seat alone on a free Unit (`takeUnit`); the default claim action | Joining someone else's Unit as the default tap |
 | **Shared Unit** | Unit with 2+ members — only via explicit share (`shareUnit`) or join (`joinUnit`) | Creating splits implicitly |

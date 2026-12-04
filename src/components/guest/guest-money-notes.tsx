@@ -2,26 +2,28 @@ import { useMutation, useQuery } from 'convex/react'
 import { AlertTriangleIcon, CheckIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { formatEur } from '#/lib/format-currency.ts'
+import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
- * On the Guest's slip: money this phone paid above a Share, to get back. A
- * seat it covered says whose Share it was („Даде 3,30 € повече за Мария.“).
+ * On the Guest's slip: money paid above a Share, to get back. This phone's own
+ * money reads „Даде 3,30 € повече за Мария.“; a Covered seat's own money
+ * names who paid it.
  */
 export function OverpaidNote({
   items,
   hostName,
 }: {
-  items: ReadonlyArray<{ cents: number; forName: string | null }>
+  items: readonly PhoneOverpay[]
   hostName: string
 }) {
   return (
     <>
       {items.map((item) => (
         <p
-          key={item.forName ?? ''}
+          key={`${item.fromName ?? ''}-${item.forName ?? ''}`}
           className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug"
           data-testid="guest-overpaid"
         >
@@ -30,13 +32,23 @@ export function OverpaidNote({
             strokeWidth={2}
             aria-hidden
           />
-          <span>
-            <b>
-              Даде {formatEur(item.cents)} повече
-              {item.forName ? ` за ${item.forName}` : ''}.
-            </b>{' '}
-            Кажи на {hostName} да ти ги върне.
-          </span>
+          {item.fromName === null ? (
+            <span>
+              <b>
+                Даде {formatEur(item.cents)} повече
+                {item.forName ? ` за ${item.forName}` : ''}.
+              </b>{' '}
+              Кажи на {hostName} да ти ги върне.
+            </span>
+          ) : (
+            <span>
+              <b>
+                {item.fromName} даде {formatEur(item.cents)} повече
+                {item.forName ? ` за ${item.forName}` : ''}.
+              </b>{' '}
+              Кажи на {hostName} да ги върне на {item.fromName}.
+            </span>
+          )}
         </p>
       ))}
     </>
@@ -75,36 +87,6 @@ export function ReturnedNote({
       </span>
     </p>
   )
-}
-
-/** Overpay on this phone: the server sends only what goes back to it. */
-export function moneyBackForPhone(
-  seats: ReadonlyArray<{
-    id: string
-    name: string
-    overpaidCents: number
-    returned: ReadonlyArray<{ cents: number }>
-  }>,
-  ownSeatId: string,
-): {
-  overpaidCents: number
-  returnedCents: number
-  overpaid: Array<{ cents: number; forName: string | null }>
-} {
-  let overpaidCents = 0
-  let returnedCents = 0
-  const overpaid: Array<{ cents: number; forName: string | null }> = []
-  for (const seat of seats) {
-    overpaidCents += seat.overpaidCents
-    if (seat.overpaidCents > 0) {
-      overpaid.push({
-        cents: seat.overpaidCents,
-        forName: seat.id === ownSeatId ? null : seat.name,
-      })
-    }
-    for (const back of seat.returned) returnedCents += back.cents
-  }
-  return { overpaidCents, returnedCents, overpaid }
 }
 
 /**

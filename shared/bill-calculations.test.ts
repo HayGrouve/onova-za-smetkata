@@ -262,7 +262,7 @@ describe('calculateBillTotals', () => {
     ).toBe(300)
   })
 
-  it('never gives the Host a tip below 0', () => {
+  it('never gives a Host who ate nothing a Share below 0', () => {
     // Two Guests round up to 0,88 € each on a 1,75 € tip; the Host ate nothing.
     const totals = calculateBillTotals({
       participants: [
@@ -282,6 +282,32 @@ describe('calculateBillTotals', () => {
     })
     expect(totals.byParticipant.h.owedCents).toBe(0)
     expect(totals.byParticipant.a.owedCents).toBe(1280 + 88)
+  })
+
+  it("takes the Guests' rounding cents off the Host's tip, so the total is exact", () => {
+    // 10 Guests and the Host at 1,00 € each, tip 0,06 €.
+    const seats = ['h', ...Array.from({ length: 10 }, (_, i) => `g${i}`)]
+    const roundingUp = calculateBillTotals({
+      participants: seats.map((id, sortOrder) => ({ id, sortOrder })),
+      items: [{ id: 'x', unitPriceCents: 100, quantity: 11 }],
+      assignments: seats.map((participantId, unitIndex) => ({
+        itemId: 'x',
+        participantId,
+        unitIndex,
+      })),
+      payments: [],
+      // Each Guest: round(100 × 6 ÷ 1100) = round(0,545) = 1 cent, 10 in all.
+      tipCents: 6,
+      hostParticipantId: 'h',
+    })
+    const shares = Object.values(roundingUp.byParticipant).reduce(
+      (sum, seat) => sum + seat.owedCents,
+      0,
+    )
+    expect(shares).toBe(roundingUp.billTotalCents)
+    // The Host's tip is 6 − 10 = −4 cents, taken off the Host's food.
+    expect(roundingUp.byParticipant.g0.owedCents).toBe(101)
+    expect(roundingUp.byParticipant.h.owedCents).toBe(96)
   })
 
   it('with no Host seat gives the leftover cents to the largest remainders', () => {
@@ -765,7 +791,7 @@ describe('bill invariants', () => {
       .filter((id) => id !== input.hostParticipantId)
   }
 
-  /** Most the Guests' rounded tips can overshoot the tip by (Host keeps it). */
+  /** Most the Guests' rounded tips can overshoot the tip by (Host absorbs it). */
   function maxOvershoot(input: BillCalculationInput) {
     return input.hostParticipantId ? Math.floor(guestIds(input).length / 2) : 0
   }
@@ -826,9 +852,16 @@ describe('bill invariants', () => {
           calculateBillTotals(fullyClaimed).billTotalCents
         expect(over).toBeGreaterThanOrEqual(0)
         expect(over).toBeLessThanOrEqual(maxOvershoot(fullyClaimed))
-        // Only a Host left with no tip can be short of the overshoot.
-        if (over > 0 && fullyClaimed.hostParticipantId) {
-          expect(seatTip(fullyClaimed, fullyClaimed.hostParticipantId)).toBe(0)
+        // With a Host who has food to absorb the rounding, the total is exact;
+        // only a Host whose Share is already 0 can leave cents over.
+        const host = fullyClaimed.hostParticipantId
+        if (host) {
+          const hostShare =
+            calculateBillTotals(fullyClaimed).byParticipant[host].owedCents
+          if (seatFood(fullyClaimed, host) >= maxOvershoot(fullyClaimed)) {
+            expect(over).toBe(0)
+          }
+          if (over > 0) expect(hostShare).toBe(0)
         }
       }),
     )
@@ -848,9 +881,13 @@ describe('bill invariants', () => {
           expect(Math.abs(seatTip(input, id) - exact)).toBeLessThanOrEqual(1)
           if (food === 0) expect(seatTip(input, id)).toBe(0)
         }
-        if (input.hostParticipantId) {
+        const host = input.hostParticipantId
+        if (host) {
+          expect(seatTip(input, host)).toBeGreaterThanOrEqual(
+            -seatFood(input, host),
+          )
           expect(
-            seatTip(input, input.hostParticipantId),
+            calculateBillTotals(input).byParticipant[host].owedCents,
           ).toBeGreaterThanOrEqual(0)
         }
       }),
