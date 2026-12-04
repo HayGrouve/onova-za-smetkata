@@ -1,38 +1,62 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TipField } from './tip-field.tsx'
 import { writeTipPreference } from '#/lib/tip-preferences-storage.ts'
 
 afterEach(() => {
+  cleanup()
   localStorage.clear()
 })
 
-function renderTip(storedTipCents: number | undefined) {
+function renderTip(storedTipCents: number | undefined, value = '') {
   const onValidCents = vi.fn()
+  const onValueChange = vi.fn()
   render(
     <TipField
       itemsSubtotalCents={2000}
       storedTipCents={storedTipCents}
-      value="3,00"
-      onValueChange={vi.fn()}
+      value={value}
+      onValueChange={onValueChange}
       onValidCents={onValidCents}
     />,
   )
-  return onValidCents
+  return { onValidCents, onValueChange }
 }
 
+const chip = (percent: number) =>
+  screen.getByRole('button', { name: new RegExp(`^${percent}%`) })
+
 describe('TipField and the remembered tip', () => {
-  it('fills the remembered tip into a bill that has none yet', () => {
+  it('starts a new bill at 0 % and never applies the remembered tip', () => {
     writeTipPreference({ mode: 'percent', percent: 10 })
-    expect(renderTip(undefined)).toHaveBeenCalledWith(200)
+    const { onValidCents, onValueChange } = renderTip(undefined)
+
+    expect(onValidCents).not.toHaveBeenCalled()
+    expect(onValueChange).not.toHaveBeenCalled()
+    expect(chip(0).getAttribute('aria-pressed')).toBe('true')
+    expect(chip(10).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('offers the remembered percent as a suggestion to tap', () => {
+    writeTipPreference({ mode: 'percent', percent: 10 })
+    renderTip(undefined)
+    expect(chip(10).textContent).toContain('обичайно')
+    expect(chip(15).textContent).not.toContain('обичайно')
   })
 
   it('never overwrites the tip a bill already has when it is reopened', () => {
     writeTipPreference({ mode: 'percent', percent: 10 })
-    expect(renderTip(300)).not.toHaveBeenCalled()
+    expect(renderTip(300, '3,00').onValidCents).not.toHaveBeenCalled()
+    cleanup()
 
     writeTipPreference({ mode: 'custom', customCents: 500 })
-    expect(renderTip(300)).not.toHaveBeenCalled()
+    expect(renderTip(300, '3,00').onValidCents).not.toHaveBeenCalled()
+  })
+
+  it('lights the chip that matches the saved tip', () => {
+    renderTip(300, '3,00')
+    expect(chip(15).getAttribute('aria-pressed')).toBe('true')
+    expect(chip(0).getAttribute('aria-pressed')).toBe('false')
   })
 })

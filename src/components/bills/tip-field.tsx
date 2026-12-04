@@ -3,6 +3,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
+import { cn } from '#/lib/utils.ts'
 import { parseTipInputToCents } from '../../../shared/bill-metadata-schema.ts'
 import {
   readTipPreference,
@@ -38,7 +39,10 @@ export function TipField({
   const [selectedPercent, setSelectedPercent] = useState<TipPercent | null>(
     null,
   )
-  const appliedPreferenceRef = useRef(false)
+  const [suggestedPercent, setSuggestedPercent] = useState<TipPercent | null>(
+    null,
+  )
+  const checkedSavedTipRef = useRef(false)
 
   const showTipPresets = itemsSubtotalCents > 0
 
@@ -52,41 +56,44 @@ export function TipField({
   )
 
   useEffect(() => {
-    if (appliedPreferenceRef.current) return
+    if (checkedSavedTipRef.current) return
     if (itemsSubtotalCents <= 0) return
+    checkedSavedTipRef.current = true
 
-    appliedPreferenceRef.current = true
+    // The remembered percent is only a suggestion the Host may tap: a new
+    // bill starts at 0 % and nothing is applied behind their back.
     const pref = readTipPreference()
-    if (!pref) return
-    // The remembered tip only fills a bill that has none yet. A bill with a
-    // saved tip keeps it; its percent chip lights up when it still matches.
-    if (storedTipCents !== undefined) {
-      if (
-        pref.mode === 'percent' &&
-        tipCentsFromPercent(itemsSubtotalCents, pref.percent) === storedTipCents
-      ) {
-        setSelectedPercent(pref.percent)
-      }
-      return
+    if (pref?.mode === 'percent' && pref.percent > 0) {
+      setSuggestedPercent(pref.percent)
     }
-    if (pref.mode === 'percent') {
-      setSelectedPercent(pref.percent)
-      const cents = tipCentsFromPercent(itemsSubtotalCents, pref.percent)
-      onValueChange(formatEurInputValue(cents))
-      onValidCents(cents)
-      return
+    // A reopened bill keeps its saved tip; a percent chip lights up (and
+    // keeps tracking the lines) when the saved tip is exactly that percent.
+    if (storedTipCents !== undefined && storedTipCents > 0) {
+      const match = TIP_PRESETS.find(
+        (percent) =>
+          percent > 0 &&
+          tipCentsFromPercent(itemsSubtotalCents, percent) === storedTipCents,
+      )
+      if (match !== undefined) setSelectedPercent(match)
     }
-    setSelectedPercent(null)
-    onValueChange(formatEurInputValue(pref.customCents))
-    onValidCents(pref.customCents)
   }, [itemsSubtotalCents])
 
   useEffect(() => {
     if (selectedPercent === null || itemsSubtotalCents <= 0) return
     const cents = tipCentsFromPercent(itemsSubtotalCents, selectedPercent)
+    const shown = parseTipInputToCents(value)
+    // Already showing it (e.g. a reopened bill): nothing to save again.
+    if (shown.ok && shown.cents === cents) return
     onValueChange(formatEurInputValue(cents))
     onValidCents(cents)
   }, [itemsSubtotalCents, selectedPercent])
+
+  const currentCents = parseTipInputToCents(value)
+  const noTip = currentCents.ok && currentCents.cents === 0
+  const isLit = (percent: TipPercent) =>
+    selectedPercent === null
+      ? percent === 0 && noTip
+      : selectedPercent === percent
 
   function handlePercentSelect(percent: TipPercent) {
     setSelectedPercent(percent)
@@ -113,18 +120,31 @@ export function TipField({
       <Label htmlFor="tip">Бакшиш</Label>
       {showTipPresets ? (
         <div className="grid grid-cols-2 gap-2">
-          {chipAmounts.map(({ percent, cents }) => (
-            <Button
-              key={percent}
-              type="button"
-              variant={selectedPercent === percent ? 'default' : 'outline'}
-              aria-pressed={selectedPercent === percent}
-              className="w-full min-w-0 px-2 text-xs sm:text-sm"
-              onClick={() => handlePercentSelect(percent)}
-            >
-              {percent}% · {formatEur(cents)}
-            </Button>
-          ))}
+          {chipAmounts.map(({ percent, cents }) => {
+            const lit = isLit(percent)
+            const suggested = !lit && suggestedPercent === percent
+            return (
+              <Button
+                key={percent}
+                type="button"
+                variant={lit ? 'default' : 'outline'}
+                aria-pressed={lit}
+                className={cn(
+                  'w-full min-w-0 px-2 text-xs sm:text-sm',
+                  suggested &&
+                    'relative border-2 border-dashed border-foreground/50',
+                )}
+                onClick={() => handlePercentSelect(percent)}
+              >
+                {percent}% · {formatEur(cents)}
+                {suggested ? (
+                  <span className="absolute -top-2.5 right-3 rounded-full bg-paper px-1.5 text-[10px] leading-4 font-normal text-ink-muted">
+                    обичайно
+                  </span>
+                ) : null}
+              </Button>
+            )
+          })}
         </div>
       ) : null}
       <Input
@@ -148,7 +168,7 @@ export function TipField({
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          Разделя се поравно между всички участници.
+          Всеки дава бакшиш според това, което е ял.
         </p>
       )}
     </div>

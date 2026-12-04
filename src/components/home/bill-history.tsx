@@ -31,6 +31,8 @@ export function BillHistory() {
       void navigate({
         search: (prev) => ({ ...prev, q: next || undefined }),
         replace: true,
+        // Typing must not throw the page to the top, away from the results.
+        resetScroll: false,
       })
     }, HOME_BILL_SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(handle)
