@@ -56,6 +56,9 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   /** True when the page is about to change: the join page keeps „Влизаме…“. */
   function follow(outcome: FlowOutcome): boolean {
     if (outcome.to === 'claim') {
+      if (outcome.message && outcome.notice) {
+        toast(outcome.message, { duration: 10_000 })
+      }
       // Replace: Back from the claim page must not land on join, which would
       // resume and bounce forward again.
       void navigate({
@@ -77,8 +80,8 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     if (data === undefined || activeSeats === undefined) return
     if (resumeStartedRef.current) return
     resumeStartedRef.current = true
-    // A phone back on the link after the Host merged its seat away hears whom
-    // it became, as on the claim page.
+    // A phone back on the link after the Host merged its seat away takes the
+    // kept seat when it is free, as on the claim page.
     const stored = localSeatStore.read(billId)
     const merged = stored
       ? seatMergedInto(data.seatMerges, stored.participantId, data.participants)
@@ -88,7 +91,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
         shareToken,
         merged
           ? {
-              fromName: merged.fromName,
+              ...merged,
               intoName: buildParticipantLabels(data.participants)[
                 merged.intoId
               ],

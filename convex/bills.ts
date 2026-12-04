@@ -14,7 +14,9 @@ import {
 import {
   buildListSummaryFields,
   loadBillRelations,
+  toHostBill,
 } from './lib/billListSummary'
+import { maySeatCreatorRename } from './lib/seats'
 import {
   buildHomeOverview,
   HOME_OVERVIEW_DRAFT_LIMIT,
@@ -79,7 +81,7 @@ export const listWithSummary = query({
     return {
       ...result,
       page: result.page.map((bill) => ({
-        bill,
+        bill: toHostBill(bill),
         participantNames: bill.listParticipantNames ?? [],
         billTotalCents: bill.listBillTotalCents ?? 0,
         totalOutstandingCents:
@@ -123,7 +125,7 @@ export const get = query({
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     const relations = await loadBillRelations(ctx, args.billId)
-    return { bill, ...relations }
+    return { bill: toHostBill(bill), ...relations }
   },
 })
 
@@ -148,6 +150,14 @@ export const getForGuest = query({
         })
       : null
     const mySeatIds = guest?.seatIds ?? []
+    // „Поправи името“: the server decides, so a Host rename or merge takes it
+    // away on this phone at once.
+    const ownSeat = guest ? await ctx.db.get(guest.session.participantId) : null
+    const mayRenameSelf =
+      bill.status === 'draft' &&
+      ownSeat !== null &&
+      args.sessionToken !== undefined &&
+      (await maySeatCreatorRename(ctx, ownSeat, args.sessionToken))
     const myPayments = payments.filter((payment) =>
       mySeatIds.includes(payment.participantId),
     )
@@ -183,6 +193,7 @@ export const getForGuest = query({
       participants,
       /** Recent Host merges, for a phone whose seat was merged away. */
       seatMerges: bill.seatMerges ?? [],
+      mayRenameSelf,
       items,
       assignments,
       myPayments,

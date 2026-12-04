@@ -59,6 +59,10 @@ function renderPage(participants: Seat[], taken: string[] = []) {
 }
 
 const nameField = () => screen.getByRole<HTMLInputElement>('textbox')
+const goButton = () =>
+  screen.getByRole<HTMLButtonElement>('button', { name: 'Влез' })
+/** The one line under the field: a hint, or an error. */
+const formMessage = () => document.getElementById('add-self-message')
 
 function typeAndGo(name: string) {
   fireEvent.change(nameField(), { target: { value: name } })
@@ -77,9 +81,10 @@ describe('the name field on the join page', () => {
     expect(document.activeElement).toBe(nameField())
   })
 
-  it('opens straight away when every listed name is on another phone', () => {
+  it('opens straight away when every listed name is on another phone, with nothing to close', () => {
     renderPage([host, ani], ['ani'])
     expect(nameField()).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Затвори' })).toBeNull()
   })
 })
 
@@ -97,10 +102,11 @@ describe('a name already on the bill', () => {
 
     page.update([host, ani, bobi], ['ani'])
 
-    expect(screen.getByRole('alert').textContent).toContain(
+    expect(formMessage()?.textContent).toContain(
       'Ани току-що влезе от друг телефон',
     )
     expect(nameField().value).toBe('Ани ')
+    expect(goButton().disabled).toBe(true)
   })
 
   it('the offered seat taken off the bill says the name is free, keeping it', () => {
@@ -108,10 +114,11 @@ describe('a name already on the bill', () => {
 
     page.update([host, bobi])
 
-    expect(screen.getByRole('alert').textContent).toBe(
+    expect(formMessage()?.textContent).toBe(
       'Ани вече не е на масата. Натисни „Влез“, за да влезеш с това име.',
     )
     expect(nameField().value).toBe('ани')
+    expect(goButton().disabled).toBe(false)
   })
 
   it('after „Не“ asks for a letter and never offers that seat again', () => {
@@ -119,14 +126,23 @@ describe('a name already on the bill', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Не' }))
     expect(nameField().value).toBe('Ани ')
-    expect(screen.getByRole('alert').textContent).toBe(
+    const hint = formMessage()
+    expect(hint?.textContent).toBe(
       'Ани вече е на масата. Добави буква от фамилията, напр. „Ани\u00a0К.“',
     )
+    // A hint, not an error: normal text, the field not marked invalid.
+    expect(hint?.getAttribute('role')).toBe('status')
+    expect(nameField().getAttribute('aria-invalid')).toBe('false')
 
-    typeAndGo('Ани')
+    // „Влез“ waits until the name differs from the one on the bill.
+    expect(goButton().disabled).toBe(true)
+    fireEvent.change(nameField(), { target: { value: ' ани' } })
+    expect(goButton().disabled).toBe(true)
     expect(screen.queryByText('Ти ли си Ани?')).toBeNull()
-    expect(screen.getByRole('alert')).toBeTruthy()
     expect(flow.addSelf).not.toHaveBeenCalled()
+
+    typeAndGo('Ани К.')
+    expect(flow.addSelf).toHaveBeenCalledWith('Ани К.')
   })
 })
 
@@ -140,5 +156,20 @@ describe('a seat on another phone', () => {
       'Мястото на Ани е заето от друг телефон. Ако си ти, помоли домакина.',
     )
     expect(flow.join).not.toHaveBeenCalled()
+  })
+
+  it('typing that name says it once, in the form, and asks for a letter', () => {
+    renderPage([host, ani, bobi], ['ani'])
+    fireEvent.click(screen.getByRole('button', { name: /^Ани,/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
+
+    typeAndGo('Ани')
+
+    expect(formMessage()?.textContent).toBe(
+      'Ани вече влезе от друг телефон. Същото име, друг човек? Добави буква, напр. „Ани\u00a0К.“ Ако си ти, помоли домакина.',
+    )
+    expect(screen.queryByText(/Мястото на Ани е заето/)).toBeNull()
+    expect(nameField().value).toBe('Ани ')
+    expect(goButton().disabled).toBe(true)
   })
 })

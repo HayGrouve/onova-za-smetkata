@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -26,7 +26,12 @@ export function useGuestBillSession(
   const navigate = useNavigate()
   const flow = useGuestFlowSession(billId)
 
-  const storedSession = useMemo(() => localSeatStore.read(billId), [billId])
+  /** Bumped when the flow moves this phone to another seat (a merge). */
+  const [storeVersion, setStoreVersion] = useState(0)
+  const storedSession = useMemo(
+    () => (storeVersion >= 0 ? localSeatStore.read(billId) : null),
+    [billId, storeVersion],
+  )
   const shareToken = storedSession?.shareToken ?? shareTokenFromUrl
 
   const data = useQuery(
@@ -48,12 +53,17 @@ export function useGuestBillSession(
 
   const follow = useCallback(
     (outcome: FlowOutcome) => {
-      if (outcome.to !== 'join') return
+      if (outcome.to === 'picker') return
       if (outcome.notice) {
-        // News, not an error; long enough to read „Ако не си …“.
+        // News, not an error; long enough to read „Ако си ти, …“.
         toast(outcome.message, { duration: 10_000 })
       } else if (outcome.message) {
         toast.error(outcome.message)
+      }
+      if (outcome.to === 'claim') {
+        // The flow moved this phone onto another seat: stay, on that seat.
+        setStoreVersion((version) => version + 1)
+        return
       }
       void navigate({
         to: '/bills/$billId/join',
@@ -101,8 +111,11 @@ export function useGuestBillSession(
         shareToken,
         merged
           ? {
-              fromName: merged.fromName,
+              ...merged,
               intoName: labels[merged.intoId] ?? '',
+              // The server moved this phone's session onto the kept seat.
+              heldHere:
+                data?.mySeatIds.some((id) => id === merged.intoId) ?? false,
             }
           : undefined,
       ),
@@ -124,22 +137,21 @@ export function useGuestBillSession(
   function handleSwitchIdentity() {
     if (gate.status !== 'ready') return
     follow(
-      flow.switchIdentity(gate.session, (name) => {
+      flow.switchIdentity(gate.session, (_name, putBack) => {
         // „Не съм Иван“ took the phone's own seat off the bill: a mistap is
-        // one tap from undone.
+        // one tap from undone (the server keeps it for a short while).
         toast('Махнахме те от масата.', {
           duration: 8_000,
           action: {
             label: 'Върни',
-            onClick: () => void putSeatBack(name),
+            onClick: () => void putBack().then(goBackToSeat),
           },
         })
       }),
     )
   }
 
-  async function putSeatBack(name: string) {
-    const outcome = await flow.addSelf(shareToken, name)
+  function goBackToSeat(outcome: FlowOutcome) {
     if (outcome.to === 'claim') {
       void navigate({
         to: '/bills/$billId/claim',
@@ -147,8 +159,6 @@ export function useGuestBillSession(
         search: { t: shareToken },
         replace: true,
       })
-    } else if (outcome.to === 'same-name') {
-      toast.error(`${name} вече е на масата. Избери го от списъка.`)
     } else if (outcome.to === 'picker') {
       toast.error(outcome.message)
     }

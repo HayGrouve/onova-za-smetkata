@@ -1,5 +1,5 @@
 import { useMutation } from 'convex/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { LinkIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -42,6 +42,8 @@ export function SeatManageSection({
   const { confirm } = useConfirmAction()
   const [busy, setBusy] = useState(false)
   const [merging, setMerging] = useState(false)
+  /** The rename form offers „Слей ги“: one way to merge on screen, not two. */
+  const [sameAsOffered, setSameAsOffered] = useState(false)
   const label = seat?.label ?? name
   const others = seats.filter((other) => other.id !== participantId)
 
@@ -95,8 +97,9 @@ export function SeatManageSection({
         name={name}
         others={others}
         onSameAs={() => setMerging(true)}
+        onOfferChange={setSameAsOffered}
       />
-      {others.length > 0 ? (
+      {others.length > 0 && (merging || !sameAsOffered) ? (
         <div className="flex flex-col gap-2">
           {merging ? (
             <>
@@ -153,17 +156,25 @@ function SeatRenameForm({
   name,
   others,
   onSameAs,
+  onOfferChange,
 }: {
   participantId: Id<'participants'>
   name: string
   others: Array<{ id: string; label: string; name: string }>
   onSameAs: () => void
+  /** „Слей ги“ shown or gone, so the sheet can hide its own merge button. */
+  onOfferChange: (offered: boolean) => void
 }) {
   const rename = useMutation(api.participants.rename)
   const [draft, setDraft] = useState(name)
   const [error, setError] = useState<string | null>(null)
   const [sameAs, setSameAs] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const offered = sameAs !== null
+  useEffect(() => {
+    onOfferChange(offered)
+    return () => onOfferChange(false)
+  }, [offered, onOfferChange])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -202,7 +213,7 @@ function SeatRenameForm({
             setSameAs(null)
           }}
           autoComplete="off"
-          aria-invalid={Boolean(error ?? sameAs)}
+          aria-invalid={Boolean(error)}
           className="flex-1"
         />
         <Button

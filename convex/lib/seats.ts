@@ -1,13 +1,17 @@
 import { ConvexError } from 'convex/values'
 import type { Doc, Id } from '../_generated/dataModel'
-import type { MutationCtx } from '../_generated/server'
+import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { shouldClearHostParticipantId } from '../../shared/host-bill-participant'
 import { validateParticipantRename } from '../../shared/participant-schema'
 import {
   dropSeatFromGuestSessions,
   moveSeatInGuestSessions,
 } from './guestSession'
-import { onSeatRemoved, onSeatsMerging } from './payRequest'
+import {
+  onSeatRemoved,
+  onSeatsMerging,
+  seatHasPendingPayRequest,
+} from './payRequest'
 import { touchBill } from './touchBill'
 
 /** A seat leaves the bill with its Units and payments; phones holding it let go. */
@@ -121,7 +125,7 @@ export async function mergeSeats(
     await ctx.db.patch(payment._id, { participantId: into._id })
   }
 
-  await moveSeatInGuestSessions(ctx, bill._id, from._id, into._id, Date.now())
+  await moveSeatInGuestSessions(ctx, bill, from._id, into._id, Date.now())
   await endCreatorRights(ctx, into)
   await ctx.db.delete(from._id)
   const seatMerges = [
@@ -146,6 +150,39 @@ export async function hashSessionToken(sessionToken: string): Promise<string> {
   return [...new Uint8Array(digest)]
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('')
+}
+
+/** The seat holds nothing yet: no Units, payments or pay requests. */
+export async function isUntouchedSeat(
+  ctx: QueryCtx | MutationCtx,
+  seat: Doc<'participants'>,
+) {
+  const unit = await ctx.db
+    .query('itemAssignments')
+    .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
+    .first()
+  if (unit) return false
+  const payment = await ctx.db
+    .query('payments')
+    .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
+    .first()
+  if (payment) return false
+  return !(await seatHasPendingPayRequest(ctx, seat.billId, seat._id))
+}
+
+/**
+ * The phone behind `sessionToken` may fix this seat's name itself: it made
+ * the seat, the Host has not taken it over, and it holds nothing yet.
+ */
+export async function maySeatCreatorRename(
+  ctx: QueryCtx | MutationCtx,
+  seat: Doc<'participants'>,
+  sessionToken: string,
+): Promise<boolean> {
+  return (
+    (await isSeatCreator(seat, sessionToken)) &&
+    (await isUntouchedSeat(ctx, seat))
+  )
 }
 
 /** This session token made this Self-added seat. */

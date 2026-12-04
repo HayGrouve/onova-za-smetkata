@@ -3,7 +3,7 @@ import { useMutation } from 'convex/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useMemo, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
@@ -80,8 +80,6 @@ export interface GuestClaimViewProps {
   readOnly: boolean
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   activeSeats: ActiveSeats | undefined
-  /** This phone made its own seat (a Self-added seat). */
-  selfAdded: boolean
   onSwitchIdentity: () => void
 }
 
@@ -113,7 +111,6 @@ function GuestClaimTable({
   readOnly,
   pendingCover,
   activeSeats,
-  selfAdded,
   onSwitchIdentity,
 }: GuestClaimViewProps) {
   const navigate = useNavigate()
@@ -132,13 +129,9 @@ function GuestClaimTable({
   const [renaming, setRenaming] = useState(false)
   const ownSeat = data.participants.find((p) => p._id === participantId)
   const meName = ownSeat?.name ?? ''
-  // Only a seat this phone made, and only before it holds anything; after
-  // that (and for the Host's names) the Host renames it.
-  const ownSeatUntouched =
-    !data.assignments.some((row) => row.participantId === participantId) &&
-    !data.myPayments.some((row) => row.participantId === participantId)
-  const canRename =
-    !readOnly && selfAdded && ownSeat?.addedByGuest === true && ownSeatUntouched
+  // Only a seat this phone made, before it holds anything and before the
+  // Host renamed or merged it; the server decides.
+  const canRename = !readOnly && data.mayRenameSelf
   const ownRename = useHostRenameToast(meName)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
@@ -330,34 +323,36 @@ function GuestClaimTable({
                   onDone={() => setRenaming(false)}
                 />
               ) : (
-                <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
-                  <span>
-                    Ти си <b className="text-ink">{meLabel}</b>
-                  </span>
-                  {canRename ? (
-                    // A separator wraps with the action after it, never alone.
-                    <span className="inline-flex items-center gap-2">
-                      <span aria-hidden>·</span>
+                // Every part carries a „·“ before it; the one starting a line
+                // sits in the clipped margin, so a wrap never leaves a „·“
+                // dangling at either end.
+                <div className="mt-2 overflow-hidden text-[12px] text-ink-muted">
+                  <p className="-ml-4 flex flex-wrap items-center">
+                    <HeaderPart>
+                      Ти си <b className="text-ink">{meLabel}</b>
+                    </HeaderPart>
+                    {canRename ? (
+                      <HeaderPart>
+                        <button
+                          type="button"
+                          className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+                          onClick={() => setRenaming(true)}
+                        >
+                          Поправи името
+                        </button>
+                      </HeaderPart>
+                    ) : null}
+                    <HeaderPart>
                       <button
                         type="button"
                         className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
-                        onClick={() => setRenaming(true)}
+                        onClick={onSwitchIdentity}
                       >
-                        Поправи името
+                        Не съм {meLabel}
                       </button>
-                    </span>
-                  ) : null}
-                  <span className="inline-flex items-center gap-2">
-                    <span aria-hidden>·</span>
-                    <button
-                      type="button"
-                      className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
-                      onClick={onSwitchIdentity}
-                    >
-                      Не съм {meLabel}
-                    </button>
-                  </span>
-                </p>
+                    </HeaderPart>
+                  </p>
+                </div>
               )}
               <p className="text-[12px] leading-relaxed">
                 {readOnly
@@ -742,5 +737,17 @@ function RenameSelfForm({
         </p>
       ) : null}
     </form>
+  )
+}
+
+/** One part of the „Ти си …“ line, with the „·“ that separates it. */
+function HeaderPart({ children }: { children: ReactNode }) {
+  return (
+    <span className="relative flex min-h-11 items-center pl-4">
+      <span aria-hidden className="absolute left-[5px]">
+        ·
+      </span>
+      <span>{children}</span>
+    </span>
   )
 }

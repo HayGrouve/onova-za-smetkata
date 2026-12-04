@@ -30,10 +30,16 @@ import {
 import { GUEST_FLOW_MESSAGES } from '../../../shared/guest-flow-messages.ts'
 import { joinableParticipants } from '../../../shared/joinable-participants.ts'
 import {
-  findSeatNamed,
   parseParticipantName,
   participantNameKey,
 } from '../../../shared/participant-schema.ts'
+import {
+  answerSameName,
+  checkTypedName,
+  letterPrefill,
+  nameHint,
+} from '../../../shared/self-add-name.ts'
+import type { SameNameAnswer } from '../../../shared/self-add-name.ts'
 import { PERSON_NAME_MAX } from '../../../shared/validation/constants.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -201,9 +207,12 @@ export function GuestJoinView({
                       isOwnPendingName={isOwnPendingName}
                       onAdd={addSelf}
                       onPick={(participantId) => void join(participantId)}
+                      onTyping={() => setTakenTapped(null)}
                     />
                   </div>
-                  {joinable.length > 0 ? (
+                  {/* Every name on another phone: the field is the only way
+                      in, so there is nothing to close it back to. */}
+                  {joinable.length > 0 && !nameFirst ? (
                     <button
                       type="button"
                       aria-label="Затвори"
@@ -323,7 +332,8 @@ function NotListedButton({ onClick }: { onClick: () => void }) {
 /**
  * The Guest types their name and goes straight to claiming. A name already on
  * the bill asks „Ти ли си Иван?“ when that seat is free; otherwise it asks for
- * a letter to tell them apart. Every tap ends in a page change or a message.
+ * a letter to tell them apart (`shared/self-add-name.ts`). Every tap ends in a
+ * page change or a message.
  */
 function AddSelfForm({
   participants,
@@ -335,6 +345,7 @@ function AddSelfForm({
   isOwnPendingName,
   onAdd,
   onPick,
+  onTyping,
 }: {
   participants: Array<{ _id: Id<'participants'>; name: string }>
   hostParticipantId: Id<'participants'> | undefined
@@ -348,21 +359,29 @@ function AddSelfForm({
     name: string,
   ) => Promise<{ sameName: Id<'participants'> | null } | null>
   onPick: (participantId: Id<'participants'>) => void
+  /** The form speaks for itself now: the page drops its own note. */
+  onTyping: () => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  /** A hint (what to do next) or an error (the name cannot go in). */
+  const [message, setMessage] = useState<{
+    text: string
+    tone: 'hint' | 'error'
+  } | null>(null)
+  /** „Влез“ waits until the name differs from the one that clashed. */
+  const [clashKey, setClashKey] = useState<string | null>(null)
   const [offer, setOffer] = useState<Id<'participants'> | null>(null)
   /** Names the Guest said „Не“ to: never „Ти ли си…?“ for them again. */
   const declined = useRef(new Set<string>())
 
   /**
-   * Back to the field with a message. `prefill` replaces the name (with the
+   * Back to the field with a hint. `prefill` replaces the name (with the
    * caret after it, ready for a letter); without it the typed name stays.
    */
-  function backToField(message: string, prefill?: string) {
+  function backToField(text: string, prefill?: string) {
     setOffer(null)
-    setError(message)
+    setMessage({ text, tone: 'hint' })
     if (prefill !== undefined) setName(prefill)
     window.requestAnimationFrame(() => {
       const input = inputRef.current
@@ -372,8 +391,23 @@ function AddSelfForm({
     })
   }
 
-  function askForLetter(typed: string, message = addLetterHint(typed)) {
-    backToField(message, `${displayName(typed)} `)
+  function answer(result: SameNameAnswer, typed: string) {
+    onTyping()
+    if (result.kind === 'offer') {
+      setMessage(null)
+      setClashKey(null)
+      setOffer(result.seatId as Id<'participants'>)
+      return
+    }
+    setClashKey(result.clashKey)
+    backToField(nameHint(result.reason, typed), letterPrefill(typed))
+  }
+
+  const checkInput = {
+    participants,
+    hostParticipantId,
+    takenSeatIds: takenSeats,
+    declinedKeys: declined.current,
   }
 
   // The offered seat went to another phone, or off the bill, while the Guest
@@ -385,50 +419,46 @@ function AddSelfForm({
     if (!offer) return
     if (offerRemoved) {
       // The name is free now: the typed one goes in as it is.
-      backToField(
-        `${displayName(name)} вече не е на масата. Натисни „Влез“, за да влезеш с това име.`,
-      )
+      setClashKey(null)
+      backToField(nameHint('removed', name))
     } else if (offerTaken) {
-      const label = labels[offer] ?? displayName(name)
-      askForLetter(label, justTakenHint(label))
+      const label = labels[offer] ?? name
+      setClashKey(participantNameKey(label))
+      backToField(nameHint('just-taken', label), letterPrefill(label))
     }
   }, [offer, offerTaken, offerRemoved])
 
-  function sameName(seatId: Id<'participants'> | null, typed: string) {
-    const free =
-      seatId !== null &&
-      seatId !== hostParticipantId &&
-      !takenSeats.has(seatId) &&
-      !declined.current.has(participantNameKey(typed))
-    if (free) {
-      setError(null)
-      setOffer(seatId)
-      return
-    }
-    askForLetter(typed)
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    onTyping()
     if (addingOff) {
-      setError(GUEST_FLOW_MESSAGES.guestsMayNotAdd)
+      setMessage({ text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'error' })
       return
     }
     const parsed = parseParticipantName(name)
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Невалидно име')
+      setMessage({
+        text: parsed.error.issues[0]?.message ?? 'Невалидно име',
+        tone: 'error',
+      })
       inputRef.current?.focus()
       return
     }
-    // The list is live, so most clashes are caught before asking the server —
-    // except a seat this phone may have made already (its answer got lost).
-    const onBill = findSeatNamed(participants, parsed.data)
-    if (onBill && !isOwnPendingName(parsed.data)) {
-      sameName(onBill._id, parsed.data)
+    // The list is live, so most clashes are caught before asking the server.
+    const clash = checkTypedName(parsed.data, {
+      ...checkInput,
+      ownPending: isOwnPendingName(parsed.data),
+    })
+    if (clash) {
+      answer(clash, parsed.data)
       return
     }
     const result = await onAdd(parsed.data)
-    if (result) sameName(result.sameName, parsed.data)
+    if (result)
+      answer(
+        answerSameName(result.sameName, parsed.data, checkInput),
+        parsed.data,
+      )
   }
 
   if (offer && !offerTaken && !offerRemoved) {
@@ -449,8 +479,10 @@ function AddSelfForm({
             variant="outline"
             disabled={joining}
             onClick={() => {
-              declined.current.add(participantNameKey(name))
-              askForLetter(name)
+              const key = participantNameKey(name)
+              declined.current.add(key)
+              setClashKey(key)
+              backToField(nameHint('on-bill', name), letterPrefill(name))
             }}
           >
             Не
@@ -460,7 +492,11 @@ function AddSelfForm({
     )
   }
 
-  const shownError = addingOff ? GUEST_FLOW_MESSAGES.guestsMayNotAdd : error
+  const shown = addingOff
+    ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'error' as const }
+    : message
+  const isError = shown?.tone === 'error'
+  const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey
   return (
     <form className="flex flex-col gap-1.5" onSubmit={(e) => void submit(e)}>
       <div className="flex gap-2">
@@ -472,48 +508,40 @@ function AddSelfForm({
           value={name}
           onChange={(event) => {
             setName(event.target.value)
-            if (error) setError(null)
+            onTyping()
+            // A hint stays while the Guest adds the letter; an error goes.
+            if (message?.tone === 'error') setMessage(null)
           }}
           placeholder="Твоето име"
           aria-label="Твоето име"
           autoComplete="given-name"
           enterKeyHint="go"
           maxLength={PERSON_NAME_MAX}
-          aria-invalid={Boolean(shownError)}
-          aria-describedby={shownError ? 'add-self-error' : undefined}
+          aria-invalid={isError}
+          aria-describedby={shown ? 'add-self-message' : undefined}
           className="flex-1"
         />
-        <Button type="submit" disabled={joining || addingOff || !name.trim()}>
+        <Button
+          type="submit"
+          disabled={joining || addingOff || !name.trim() || sameAsClash}
+        >
           {joining ? 'Влизаме…' : 'Влез'}
         </Button>
       </div>
-      {shownError ? (
+      {shown ? (
         <p
-          id="add-self-error"
-          role="alert"
-          className="text-[12px] font-semibold text-destructive"
+          id="add-self-message"
+          role={isError ? 'alert' : 'status'}
+          className={cn(
+            'text-[12px] leading-relaxed',
+            isError ? 'font-semibold text-destructive' : 'text-ink',
+          )}
         >
-          {shownError}
+          {shown.text}
         </p>
       ) : null}
     </form>
   )
-}
-
-/** A typed name echoed back starts with a capital: „ива“ → „Ива“. */
-function displayName(name: string): string {
-  const trimmed = name.trim()
-  return trimmed.charAt(0).toLocaleUpperCase('bg') + trimmed.slice(1)
-}
-
-/** The example keeps „Иван К.“ on one line (a no-break space). */
-function addLetterHint(name: string): string {
-  const shown = displayName(name)
-  return `${shown} вече е на масата. Добави буква от фамилията, напр. „${shown}\u00a0К.“`
-}
-
-function justTakenHint(label: string): string {
-  return `${label} току-що влезе от друг телефон. Добави буква от фамилията, напр. „${label}\u00a0К.“`
 }
 
 /** Guests cannot add themselves; the list updates live once the host does. */

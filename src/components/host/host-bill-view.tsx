@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ArrowRightIcon,
@@ -736,31 +736,36 @@ function LineList({
 const SEAT_HOLD_HINT_KEY = 'onova-seat-hold-hint-seen'
 
 /**
- * Once on this phone, when the first Guest sits down: a long-press on a seat
- * is how the Host fixes its name, and nothing on screen says so. A line under
- * the seats (a toast would cover them) until the Host holds one; returns
- * whether to show it and how to end it.
+ * When the first Guest sits down, until the Host has held a seat once on this
+ * phone: a long-press on a seat is how the Host fixes or merges it, and
+ * nothing on screen says so. A line under the seats (a toast would cover
+ * them). Returns whether to show it, and what holding a seat calls to end it
+ * for good.
  */
 function useSeatHoldHint(show: boolean): [boolean, () => void] {
-  const [shown, setShown] = useState(false)
+  const [seen, setSeen] = useState(true)
   useEffect(() => {
-    if (!show) return
     try {
-      if (window.localStorage.getItem(SEAT_HOLD_HINT_KEY)) return
-      window.localStorage.setItem(SEAT_HOLD_HINT_KEY, '1')
+      setSeen(Boolean(window.localStorage.getItem(SEAT_HOLD_HINT_KEY)))
     } catch {
       // Storage blocked: the hint is a nicety, skip it rather than repeat it.
-      return
     }
-    setShown(true)
-  }, [show])
-  return [shown && show, () => setShown(false)]
+  }, [])
+  const endHint = useCallback(() => {
+    setSeen(true)
+    try {
+      window.localStorage.setItem(SEAT_HOLD_HINT_KEY, '1')
+    } catch {
+      // Storage blocked: it ends for this visit only.
+    }
+  }, [])
+  return [show && !seen, endHint]
 }
 
 function SeatHoldHint() {
   return (
     <p className="px-1 pt-0.5 text-[11px] leading-snug text-on-table-muted">
-      Задръж име, за да го смениш.
+      Задръж име, за да го смениш или слееш.
     </p>
   )
 }

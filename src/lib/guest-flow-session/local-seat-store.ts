@@ -55,7 +55,6 @@ function readSession(): StoredGuestSession | null {
         sessionToken: parsed.sessionToken,
         shareToken: parsed.shareToken,
         ...(covered.length > 0 ? { coveredParticipantIds: covered } : {}),
-        ...(parsed.selfAdded === true ? { selfAdded: true as const } : {}),
       }
     }
     return null

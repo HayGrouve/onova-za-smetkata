@@ -14,8 +14,6 @@ export type StoredGuestSession = {
   shareToken: string
   /** Covered seats — re-sent when the phone resumes its seat. */
   coveredParticipantIds?: string[]
-  /** This phone made the seat (a Self-added seat): it may fix the name. */
-  selfAdded?: true
 }
 
 /** A seat being added whose answer has not come back yet. */
@@ -75,6 +73,12 @@ export interface SeatServer {
     billId: string
     sessionToken: string
   }) => Promise<{ removedName: string | null }>
+  /** „Върни“: the seat „Не съм …“ just took off the bill, back on this phone. */
+  restoreSelf: (args: {
+    billId: string
+    shareToken: string
+    sessionToken: string
+  }) => Promise<{ participantId: string; coveredParticipantIds: string[] }>
 }
 
 /**
@@ -82,7 +86,7 @@ export interface SeatServer {
  * is not an error (the Host merged the seat), shown without the error look.
  */
 export type FlowOutcome =
-  | { to: 'claim' }
+  | { to: 'claim'; message?: string; notice?: true }
   | { to: 'picker'; message: string; notice?: true }
   | { to: 'join'; shareToken: string; message?: string; notice?: true }
 
@@ -242,8 +246,27 @@ export function seatMergedInto(
   return { fromName: first.fromName, intoId }
 }
 
-function seatMergedMessage(fromName: string, intoName: string): string {
-  return `Домакинът обедини „${fromName}“ с „${intoName}“. Ако не си ${intoName}, натисни „Няма ме“.`
+/** The Host merged this phone's seat into `intoId`, now named `intoName`. */
+export type MergedSeat = { fromName: string; intoId: string; intoName: string }
+
+/** The phone now holds the kept seat; „Не съм …“ is the way out. */
+function mergedHereMessage(intoName: string): string {
+  return `Домакинът те обедини с „${intoName}“.`
+}
+
+/** The kept seat is on another phone, so this one had to let go. */
+function mergedElsewhereMessage(merged: MergedSeat): string {
+  return `Домакинът обедини „${merged.fromName}“ с „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон. Ако си ти, помоли домакина.`
+}
+
+/** Covered seats to keep once the own seat became `intoId`. */
+function coversAfterMerge(
+  covers: string[] | undefined,
+  fromId: string,
+  intoId: string,
+): string[] | undefined {
+  const kept = (covers ?? []).filter((id) => id !== fromId && id !== intoId)
+  return kept.length > 0 ? kept : undefined
 }
 
 /** Seats this phone handles, own seat first, that are still on the bill. */
@@ -278,6 +301,35 @@ export function createGuestFlowSession(deps: {
   const { billId, store, server } = deps
   const pending = deps.pending ?? memoryPendingAddStore()
 
+  /**
+   * „Върни“ after „Не съм …“: the server brings back the same seat for the
+   * same session token (rights and the Covered seats nobody took meanwhile),
+   * within a short window. Too late, or the name taken: back to the picker.
+   */
+  async function putSeatBack(
+    session: StoredGuestSession,
+  ): Promise<FlowOutcome> {
+    try {
+      const restored = await server.restoreSelf({
+        billId,
+        shareToken: session.shareToken,
+        sessionToken: session.sessionToken,
+      })
+      store.write({
+        billId,
+        participantId: restored.participantId,
+        sessionToken: session.sessionToken,
+        shareToken: session.shareToken,
+        ...(restored.coveredParticipantIds.length > 0
+          ? { coveredParticipantIds: restored.coveredParticipantIds }
+          : {}),
+      })
+      return { to: 'claim' }
+    } catch (error) {
+      return { to: 'picker', message: getConvexErrorMessage(error) }
+    }
+  }
+
   return {
     /**
      * The join page opened with `shareToken`: take this phone's stored seat
@@ -285,45 +337,66 @@ export function createGuestFlowSession(deps: {
      */
     async resume(
       shareToken: string,
-      /** The bill says the Host merged this phone's seat away (`seatMergedInto`). */
-      merged?: { fromName: string; intoName: string },
+      /**
+       * The bill says the Host merged this phone's seat away
+       * (`seatMergedInto`): take the kept seat instead, if no phone has it.
+       */
+      merged?: MergedSeat,
     ): Promise<FlowOutcome | null> {
       const stored = store.read(billId)
       if (!stored || !canResume(stored, shareToken)) return null
-      if (merged) {
-        store.clear(billId)
-        return {
-          to: 'picker',
-          message: seatMergedMessage(merged.fromName, merged.intoName),
-          notice: true,
-        }
-      }
+      const seat = merged
+        ? {
+            ...stored,
+            participantId: merged.intoId,
+            coveredParticipantIds: coversAfterMerge(
+              stored.coveredParticipantIds,
+              stored.participantId,
+              merged.intoId,
+            ),
+          }
+        : stored
       const claim = (coveredParticipantIds: string[] | undefined) =>
         server.claim({
           billId,
           shareToken,
-          participantId: stored.participantId,
-          sessionToken: stored.sessionToken,
+          participantId: seat.participantId,
+          sessionToken: seat.sessionToken,
           deviceId: deps.deviceId(),
           coveredParticipantIds,
         })
 
       try {
         try {
-          await claim(stored.coveredParticipantIds)
+          await claim(seat.coveredParticipantIds ?? (merged ? [] : undefined))
+          if (merged) store.write(seat)
         } catch (error) {
           if (
-            !stored.coveredParticipantIds?.length ||
+            !seat.coveredParticipantIds?.length ||
             classifyClaimFailure(error) === 'rate-limited'
           ) {
             throw error
           }
           // A Covered seat may be gone or taken meanwhile; keep the own seat.
           await claim([])
-          store.write({ ...stored, coveredParticipantIds: undefined })
+          store.write({ ...seat, coveredParticipantIds: undefined })
         }
-        return { to: 'claim' }
+        return merged
+          ? {
+              to: 'claim',
+              message: mergedHereMessage(merged.intoName),
+              notice: true,
+            }
+          : { to: 'claim' }
       } catch (error) {
+        if (merged && classifyClaimFailure(error) !== 'rate-limited') {
+          store.clear(billId)
+          return {
+            to: 'picker',
+            message: mergedElsewhereMessage(merged),
+            notice: true,
+          }
+        }
         if (classifyClaimFailure(error) === 'seat-lost') {
           store.clear(billId)
           return {
@@ -399,13 +472,7 @@ export function createGuestFlowSession(deps: {
         return { to: 'picker', message: getConvexErrorMessage(error) }
       }
       pending.clear(billId)
-      store.write({
-        billId,
-        participantId,
-        sessionToken,
-        shareToken,
-        selfAdded: true,
-      })
+      store.write({ billId, participantId, sessionToken, shareToken })
       return { to: 'claim' }
     },
 
@@ -431,16 +498,37 @@ export function createGuestFlowSession(deps: {
     leaveClaimPage(
       reason: 'missing-link' | 'missing-session' | 'seat-removed',
       shareToken: string,
-      merged?: { fromName: string; intoName: string },
+      /**
+       * The seat was merged away; `heldHere` when the server already moved
+       * this phone's session onto the kept seat (no other phone had it).
+       */
+      merged?: MergedSeat & { heldHere: boolean },
     ): FlowOutcome {
       if (reason === 'missing-link') return { to: 'join', shareToken: '' }
       if (reason === 'seat-removed') {
+        const stored = store.read(billId)
+        if (merged?.heldHere && stored) {
+          store.write({
+            ...stored,
+            participantId: merged.intoId,
+            coveredParticipantIds: coversAfterMerge(
+              stored.coveredParticipantIds,
+              stored.participantId,
+              merged.intoId,
+            ),
+          })
+          return {
+            to: 'claim',
+            message: mergedHereMessage(merged.intoName),
+            notice: true,
+          }
+        }
         store.clear(billId)
         return merged
           ? {
               to: 'join',
               shareToken,
-              message: seatMergedMessage(merged.fromName, merged.intoName),
+              message: mergedElsewhereMessage(merged),
               notice: true,
             }
           : { to: 'join', shareToken, message: GUEST_FLOW_MESSAGES.seatRemoved }
@@ -464,13 +552,18 @@ export function createGuestFlowSession(deps: {
      */
     switchIdentity(
       session: StoredGuestSession,
-      onSeatRemoved?: (name: string) => void,
+      onSeatRemoved?: (
+        name: string,
+        putBack: () => Promise<FlowOutcome>,
+      ) => void,
     ): FlowOutcome {
       // Best effort: the phone may be offline; the TTL frees the seat anyway.
       server
         .release({ billId, sessionToken: session.sessionToken })
         .then(({ removedName }) => {
-          if (removedName !== null) onSeatRemoved?.(removedName)
+          if (removedName !== null) {
+            onSeatRemoved?.(removedName, () => putSeatBack(session))
+          }
         })
         .catch(() => undefined)
       store.clear(billId)

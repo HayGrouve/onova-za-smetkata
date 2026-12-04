@@ -13,6 +13,7 @@ import {
   GUEST_ADD_RATE_WINDOW_MS,
 } from '../shared/validation/constants'
 import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
+import { SEAT_RESTORE_WINDOW_MS } from './guestSessions'
 import {
   hostTakesUnits,
   joinAsGuest,
@@ -1083,6 +1084,184 @@ describe('adding yourself', () => {
 
     expect(await activeSeats(t, bill)).toEqual([])
     expect(await seat(t, ivan.participantId)).not.toBeNull()
+  })
+})
+
+describe('another phone in the minute after a lapse', () => {
+  async function lapsedThenTaken(t: TestConvex) {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    // Past the TTL, before the minute sweep ends the session.
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1)
+    const other = await joinAsGuest(t, bill, ivan.participantId)
+    return { bill, ivan, other }
+  }
+
+  it('a retry with the old token does not take the seat back', async () => {
+    const t = setupConvex()
+    const { bill, ivan, other } = await lapsedThenTaken(t)
+    await expect(addSelf(t, bill, 'Иван', ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.nameOnBill,
+    )
+    expect(await activeSeats(t, bill)).toEqual([
+      { participantId: other.participantId },
+    ])
+  })
+
+  it('„Не съм Иван“ from the old token does not remove the seat', async () => {
+    const t = setupConvex()
+    const { bill, ivan, other } = await lapsedThenTaken(t)
+    expect(
+      await t.mutation(api.guestSessions.release, {
+        billId: bill.billId,
+        sessionToken: ivan.sessionToken,
+      }),
+    ).toEqual({ removedName: null })
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+    expect(await activeSeats(t, bill)).toEqual([
+      { participantId: other.participantId },
+    ])
+  })
+})
+
+describe('„Върни“ after „Не съм …“', () => {
+  async function addedAndReleased(t: TestConvex) {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await t.mutation(api.guestSessions.updateCoveredSeats, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+      coveredParticipantIds: [bill.seats['Ани']],
+    })
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    return { bill, ivan }
+  }
+
+  function restore(t: TestConvex, bill: SeededBill, sessionToken: string) {
+    return t.mutation(api.guestSessions.restoreSelf, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      sessionToken,
+    })
+  }
+
+  it('puts the seat back with its name, covers and the right to fix the name', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+
+    const back = await restore(t, bill, ivan.sessionToken)
+
+    expect(back.coveredParticipantIds).toEqual([bill.seats['Ани']])
+    expect(await seat(t, back.participantId)).toMatchObject({
+      name: 'Иван',
+      addedByGuest: true,
+    })
+    expect(await activeSeats(t, bill)).toEqual(
+      expect.arrayContaining([
+        { participantId: back.participantId },
+        {
+          participantId: bill.seats['Ани'],
+          heldByParticipantId: back.participantId,
+        },
+      ]),
+    )
+    await t.mutation(api.guestSessions.renameSelf, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+      name: 'Иван К.',
+    })
+  })
+
+  it('a cover another phone took meanwhile stays with that phone', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await joinAsGuest(t, bill, bill.seats['Ани'])
+
+    const back = await restore(t, bill, ivan.sessionToken)
+    expect(back.coveredParticipantIds).toEqual([])
+  })
+
+  it('works once, only for the phone that made it, and only for a short while', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await expect(restore(t, bill, 'session-someone-else')).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.seatNotRestorable,
+    )
+    vi.setSystemTime(Date.now() + SEAT_RESTORE_WINDOW_MS + 1)
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.seatNotRestorable,
+    )
+  })
+
+  it('the name taken meanwhile is not put back twice', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await addSelf(t, bill, 'Иван')
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.nameOnBill,
+    )
+  })
+
+  it('with adding off, „Не съм Иван“ only lets go of the seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await bill.host.mutation(api.bills.setGuestsMayAdd, {
+      billId: bill.billId,
+      allowed: false,
+    })
+    expect(
+      await t.mutation(api.guestSessions.release, {
+        billId: bill.billId,
+        sessionToken: ivan.sessionToken,
+      }),
+    ).toEqual({ removedName: null })
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+  })
+})
+
+describe('the phone may fix its own name', () => {
+  function mayRename(t: TestConvex, bill: SeededBill, sessionToken?: string) {
+    return t
+      .query(api.bills.getForGuest, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        ...(sessionToken ? { sessionToken } : {}),
+      })
+      .then((data) => data.mayRenameSelf)
+  }
+
+  it('only the phone that made the seat, until the Host takes it over', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Ивн')
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    expect(await mayRename(t, bill, ivan.sessionToken)).toBe(true)
+    expect(await mayRename(t, bill, ani.sessionToken)).toBe(false)
+    expect(await mayRename(t, bill)).toBe(false)
+
+    await bill.host.mutation(api.participants.rename, {
+      participantId: ivan.participantId,
+      name: 'Иван',
+    })
+    expect(await mayRename(t, bill, ivan.sessionToken)).toBe(false)
+  })
+
+  it('not once the seat holds a Unit', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Ивн')
+    await t.mutation(api.assignments.takeUnit, {
+      itemIds: [bill.itemIds[0]],
+      participantId: ivan.participantId,
+      sessionToken: ivan.sessionToken,
+    })
+    expect(await mayRename(t, bill, ivan.sessionToken)).toBe(false)
   })
 })
 

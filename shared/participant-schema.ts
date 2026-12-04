@@ -14,11 +14,12 @@ const CAP_MESSAGE = `Максимум ${BILL_PARTICIPANTS_MAX} участник�
 
 /**
  * Duplicate check key: names that look the same on a phone — differing only
- * in spacing, invisible format marks or Unicode composition — are one name.
+ * in spacing, invisible format marks, Unicode composition or compatibility
+ * forms (full-width „Ｉｖａｎ“) — are one name.
  */
 export function participantNameKey(name: string): string {
   return name
-    .normalize('NFC')
+    .normalize('NFKC')
     .replace(/\p{Cf}/gu, '')
     .replace(/\s+/gu, ' ')
     .trim()

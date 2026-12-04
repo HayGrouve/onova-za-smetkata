@@ -4,4 +4,7 @@ yarn.lock
 convex/_generated/**
 src/routeTree.gen.ts
 .env.example
-.worktrees/**.claude/worktrees/**
+.worktrees/**
+.claude/worktrees/**
+# Local Convex backend (anonymous agent mode)
+.convex/

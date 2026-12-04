@@ -16,6 +16,17 @@ export function toPublicParticipant({
 }
 
 /**
+ * A bill as the Host's browser sees it: „Върни“ records (with the hashes of
+ * Guest session tokens) stay on the server.
+ */
+export function toHostBill({
+  releasedSeats: _released,
+  ...bill
+}: Doc<'bills'>): Doc<'bills'> {
+  return bill
+}
+
+/**
  * Everything on a bill, as the Host's and Guests' pages read it. Seats come
  * without `creatorTokenHash`; code checking who made a seat reads the seat
  * itself.

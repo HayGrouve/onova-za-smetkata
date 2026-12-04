@@ -168,7 +168,7 @@ describe('the Host merges two seats of one person', () => {
     ])
   })
 
-  it('the phone holding the merged-away seat lets go of it', async () => {
+  it('the phone holding the merged-away seat now holds the kept seat', async () => {
     const t = setupConvex()
     const bill = await seedTwoSeats(t)
     const vanka = await joinAsGuest(t, bill, bill.seats['Ванката'])
@@ -181,12 +181,63 @@ describe('the Host merges two seats of one person', () => {
         billId: bill.billId,
         shareToken: bill.shareToken,
       }),
-    ).toEqual([])
+    ).toEqual([{ participantId: bill.seats['Иван'] }])
+    await t.mutation(api.guestSessions.heartbeat, {
+      billId: bill.billId,
+      participantId: bill.seats['Иван'],
+      sessionToken: vanka.sessionToken,
+    })
+  })
+
+  it('the phone lets go instead when another phone holds the kept seat', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    const vanka = await joinAsGuest(t, bill, bill.seats['Ванката'])
+    await joinAsGuest(t, bill, bill.seats['Иван'])
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bill.seats['Ванката'],
+      intoId: bill.seats['Иван'],
+    })
+    expect(
+      await t.query(api.guestSessions.listActiveForBill, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+      }),
+    ).toEqual([{ participantId: bill.seats['Иван'] }])
     await expect(
       t.mutation(api.guestSessions.heartbeat, {
         billId: bill.billId,
-        participantId: vanka.participantId,
+        participantId: bill.seats['Иван'],
         sessionToken: vanka.sessionToken,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('merged into the Host seat, the phone lets go and no phone covers the Host', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Иван', 'Ванката', 'Ани'] })
+    const { Ванката: vanka, Ани: ani, Иван: ivan } = bill.seats
+    const ivanPhone = await joinAsGuest(t, bill, ivan)
+    await joinAsGuest(t, bill, ani, [vanka])
+    await bill.host.mutation(api.participants.merge, {
+      fromId: vanka,
+      intoId: bill.hostSeat,
+    })
+    await bill.host.mutation(api.participants.merge, {
+      fromId: ivan,
+      intoId: bill.hostSeat,
+    })
+    expect(
+      await t.query(api.guestSessions.listActiveForBill, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+      }),
+    ).toEqual([{ participantId: ani }])
+    await expect(
+      t.mutation(api.guestSessions.heartbeat, {
+        billId: bill.billId,
+        participantId: bill.hostSeat,
+        sessionToken: ivanPhone.sessionToken,
       }),
     ).rejects.toThrow()
   })

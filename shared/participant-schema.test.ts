@@ -24,6 +24,12 @@ describe('participantNameKey', () => {
     )
   })
 
+  it('treats full-width and other compatibility lookalikes as one', () => {
+    expect(participantNameKey('Ｉｖａｎ')).toBe(participantNameKey('Ivan'))
+    expect(participantNameKey('Ани　К.')).toBe(participantNameKey('Ани К.'))
+    expect(participantNameKey('Мила ①')).toBe(participantNameKey('Мила 1'))
+  })
+
   it('normalizes case and trim', () => {
     expect(participantNameKey('  Иван ')).toBe('иван')
   })

@@ -123,15 +123,16 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   await expectOnClaimPage(mimiPhone.page)
   await expect(mimiPhone.page.getByText(`Ти си ${mimi}`)).toBeVisible()
 
-  // Another Мими: the seat is taken, so she adds a letter.
+  // Another Мими: the seat is on another phone, so she adds a letter.
   const other = await openJoinPage(browser, joinUrl)
   await typeOwnName(other.page, mimi)
-  await expect(other.page.getByRole('alert')).toContainText(
-    'Добави буква от фамилията',
+  await expect(nameHint(other.page)).toHaveText(
+    `${mimi} вече влезе от друг телефон. Същото име, друг човек? Добави буква, напр. „${mimi}\u00a0К.“ Ако си ти, помоли домакина.`,
   )
   const otherField = other.page.getByRole('textbox', { name: 'Твоето име' })
-  // The name stays, with room for the letter.
+  // The name stays, with room for the letter; „Влез“ waits for it.
   await expect(otherField).toHaveValue(`${mimi} `)
+  await expect(other.page.getByRole('button', { name: 'Влез' })).toBeDisabled()
   await otherField.pressSequentially('К.')
   await other.page.getByRole('button', { name: 'Влез' }).click()
   await expectOnClaimPage(other.page)
@@ -155,6 +156,11 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   await other.context.close()
   await hostContext.close()
 })
+
+/** The line under the join page's name field: a hint or an error. */
+function nameHint(page: Page) {
+  return page.locator('#add-self-message')
+}
 
 /** The Host's ⋮ toggle „Гостите могат да се добавят сами“. */
 async function setGuestsMayAdd(hostPage: Page, allowed: boolean) {
@@ -237,8 +243,8 @@ test('„Ти ли си…?“ turns into „добави буква“ when ano
   await tapping.page.getByRole('button', { name: lili, exact: true }).click()
   await expectOnClaimPage(tapping.page)
 
-  await expect(typing.page.getByRole('alert')).toHaveText(
-    `${lili} току-що влезе от друг телефон. Добави буква от фамилията, напр. „${lili}\u00a0К.“`,
+  await expect(nameHint(typing.page)).toHaveText(
+    `${lili} току-що влезе от друг телефон. Същото име, друг човек? Добави буква, напр. „${lili}\u00a0К.“ Ако си ти, помоли домакина.`,
     { timeout: 15_000 },
   )
   await expect(

@@ -74,13 +74,30 @@ function fakeServer(...answers: Array<Error | 'ok'>) {
       released.push(args.sessionToken)
       return Promise.resolve({ removedName: removedOnRelease })
     },
+    restoreSelf: (args) => {
+      restored.push(args.sessionToken)
+      const answer = answers.shift() ?? 'ok'
+      return answer === 'ok'
+        ? Promise.resolve({
+            participantId: `back-${args.sessionToken}`,
+            coveredParticipantIds: coversOnRestore,
+          })
+        : Promise.reject(answer)
+    },
   }
   let removedOnRelease: string | null = null
+  let coversOnRestore: string[] = []
+  const restored: string[] = []
   return {
     server,
     claims,
     added,
     released,
+    restored,
+    /** „Върни“ brings these Covered seats back too. */
+    restoreCovers: (covers: string[]) => {
+      coversOnRestore = covers
+    },
     /** „Не съм …“ takes the seat off the bill, with this name. */
     removeSeatOnRelease: (name: string) => {
       removedOnRelease = name
@@ -176,22 +193,46 @@ describe('opening the join link again', () => {
     expect(store.current()).toEqual(aniOnThisPhone)
   })
 
-  it('a seat the Host merged away is not claimed: the phone hears whom it became', async () => {
-    const store = memoryStore(aniOnThisPhone)
+  const anniMerge = { fromName: 'Ани', intoId: 'anna', intoName: 'Анна' }
+
+  it('a seat the Host merged away: the phone takes the kept seat and hears so', async () => {
+    const store = memoryStore({
+      ...aniOnThisPhone,
+      coveredParticipantIds: ['bobi', 'anna'],
+    })
     const { server, claims } = fakeServer()
 
-    expect(
-      await flowWith(store, server).resume(LINK, {
-        fromName: 'Ани',
-        intoName: 'Анна',
-      }),
-    ).toEqual({
-      to: 'picker',
-      message:
-        'Домакинът обедини „Ани“ с „Анна“. Ако не си Анна, натисни „Няма ме“.',
+    expect(await flowWith(store, server).resume(LINK, anniMerge)).toEqual({
+      to: 'claim',
+      message: 'Домакинът те обедини с „Анна“.',
       notice: true,
     })
-    expect(claims).toEqual([])
+    expect(claims).toEqual([
+      expect.objectContaining({
+        participantId: 'anna',
+        sessionToken: 'ani-token',
+        coveredParticipantIds: ['bobi'],
+      }),
+    ])
+    expect(store.current()).toEqual({
+      ...aniOnThisPhone,
+      participantId: 'anna',
+      coveredParticipantIds: ['bobi'],
+    })
+  })
+
+  it('a merged seat whose kept seat is on another phone lets go, saying whom to ask', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const taken = refusal(GUEST_FLOW_MESSAGES.nameTaken)
+    // Refused with the Covered seats, and again without them.
+    const { server } = fakeServer(taken, taken)
+
+    expect(await flowWith(store, server).resume(LINK, anniMerge)).toEqual({
+      to: 'picker',
+      message:
+        'Домакинът обедини „Ани“ с „Анна“, но „Анна“ е на друг телефон. Ако си ти, помоли домакина.',
+      notice: true,
+    })
     expect(store.current()).toBeNull()
   })
 
@@ -281,7 +322,6 @@ describe('adding yourself', () => {
       participantId: 'seat-of-new-token',
       sessionToken: 'new-token',
       shareToken: LINK,
-      selfAdded: true,
     })
   })
 
@@ -447,13 +487,67 @@ describe('on the claim and pay pages', () => {
   })
 
   it('„Не съм Иван“ that took the seat off the bill says so, to offer it back', async () => {
-    const store = memoryStore({ ...aniOnThisPhone, selfAdded: true })
+    const store = memoryStore(aniOnThisPhone)
     const { server, removeSeatOnRelease } = fakeServer()
     removeSeatOnRelease('Иван')
     const removed = vi.fn()
 
     flowWith(store, server).switchIdentity(store.current()!, removed)
-    await vi.waitFor(() => expect(removed).toHaveBeenCalledWith('Иван'))
+    await vi.waitFor(() =>
+      expect(removed).toHaveBeenCalledWith('Иван', expect.any(Function)),
+    )
+  })
+
+  /** „Не съм Иван“ took the seat off; resolves with „Върни“. */
+  async function takenOff(
+    store: ReturnType<typeof memoryStore>,
+    server: SeatServer,
+  ) {
+    let putBack: (() => Promise<unknown>) | undefined
+    flowWith(store, server).switchIdentity(store.current()!, (_name, back) => {
+      putBack = back
+    })
+    await vi.waitFor(() => expect(putBack).toBeDefined())
+    return putBack!
+  }
+
+  it('„Върни“ brings the same seat back to this phone, with its Covered seats', async () => {
+    const store = memoryStore({
+      ...aniOnThisPhone,
+      coveredParticipantIds: ['bobi'],
+    })
+    const fake = fakeServer()
+    fake.removeSeatOnRelease('Иван')
+    fake.restoreCovers(['bobi'])
+
+    const putBack = await takenOff(store, fake.server)
+    expect(store.current()).toBeNull()
+
+    expect(await putBack()).toEqual({ to: 'claim' })
+    // The same session token: the server knows the phone that made the seat.
+    expect(fake.restored).toEqual(['ani-token'])
+    expect(fake.added).toEqual([])
+    expect(store.current()).toEqual({
+      billId: BILL,
+      participantId: 'back-ani-token',
+      sessionToken: 'ani-token',
+      shareToken: LINK,
+      coveredParticipantIds: ['bobi'],
+    })
+  })
+
+  it('„Върни“ too late, or with the name taken meanwhile, says why and stays on the picker', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer(refusal(GUEST_FLOW_MESSAGES.seatNotRestorable))
+    fake.removeSeatOnRelease('Иван')
+
+    const putBack = await takenOff(store, fake.server)
+
+    expect(await putBack()).toEqual({
+      to: 'picker',
+      message: GUEST_FLOW_MESSAGES.seatNotRestorable,
+    })
+    expect(store.current()).toBeNull()
   })
 
   it('„Не съм Ани“ that only let go of the seat offers nothing back', async () => {
@@ -473,6 +567,7 @@ describe('on the claim and pay pages', () => {
       claim: vi.fn(),
       joinAsNew: vi.fn(),
       release: () => Promise.reject(new Error('offline')),
+      restoreSelf: vi.fn(),
     }
 
     expect(flowWith(store, server).switchIdentity(aniOnThisPhone).to).toBe(
@@ -579,19 +674,46 @@ describe('a seat the Host merged away', () => {
     ).toBeNull()
   })
 
-  it('leaving the claim page says who the seat became', () => {
-    const flow = flowWith(memoryStore(aniOnThisPhone), fakeServer().server)
+  const intoMaria = { fromName: 'Ани', intoId: 'maria', intoName: 'Мария' }
+
+  it('the claim page stays, on the kept seat, when the server moved this phone there', () => {
+    const store = memoryStore({
+      ...aniOnThisPhone,
+      coveredParticipantIds: ['ani', 'maria', 'bobi'],
+    })
+    const flow = flowWith(store, fakeServer().server)
     expect(
       flow.leaveClaimPage('seat-removed', LINK, {
-        fromName: 'Мими',
-        intoName: 'Мария',
+        ...intoMaria,
+        heldHere: true,
+      }),
+    ).toEqual({
+      to: 'claim',
+      message: 'Домакинът те обедини с „Мария“.',
+      notice: true,
+    })
+    expect(store.current()).toEqual({
+      ...aniOnThisPhone,
+      participantId: 'maria',
+      coveredParticipantIds: ['bobi'],
+    })
+  })
+
+  it('the kept seat on another phone: leave, saying whom to ask', () => {
+    const store = memoryStore(aniOnThisPhone)
+    const flow = flowWith(store, fakeServer().server)
+    expect(
+      flow.leaveClaimPage('seat-removed', LINK, {
+        ...intoMaria,
+        heldHere: false,
       }),
     ).toEqual({
       to: 'join',
       shareToken: LINK,
       message:
-        'Домакинът обедини „Мими“ с „Мария“. Ако не си Мария, натисни „Няма ме“.',
+        'Домакинът обедини „Ани“ с „Мария“, но „Мария“ е на друг телефон. Ако си ти, помоли домакина.',
       notice: true,
     })
+    expect(store.current()).toBeNull()
   })
 })

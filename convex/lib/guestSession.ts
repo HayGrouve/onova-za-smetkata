@@ -355,37 +355,55 @@ export async function dropSeatFromGuestSessions(
 
 /**
  * The Host merged seat `fromId` into `intoId`. The phone whose own seat was
- * `fromId` lets go (it is told which seat it became). A phone covering
- * `fromId` covers `intoId` instead — unless `intoId` is its own seat, or
- * another live phone already holds or covers it; then the cover just goes.
+ * `fromId` now holds `intoId` (and is told so) — unless `intoId` is the Host
+ * seat or another live phone holds or covers it; then it lets go. A phone
+ * covering `fromId` covers `intoId` instead, on the same terms, and never
+ * when `intoId` is its own seat: otherwise the cover just goes. No phone ever
+ * pays for the Host seat.
  */
 export async function moveSeatInGuestSessions(
   ctx: MutationCtx,
-  billId: Id<'bills'>,
+  bill: Pick<Doc<'bills'>, '_id' | 'hostParticipantId'>,
   fromId: Id<'participants'>,
   intoId: Id<'participants'>,
   now: number,
 ): Promise<void> {
-  const live = await liveSessionsForBill(ctx, billId, now)
-  for (const session of await sessionsForBill(ctx, billId)) {
-    if (session.participantId === fromId) {
+  const sessions = await sessionsForBill(ctx, bill._id)
+  const live = await liveSessionsForBill(ctx, bill._id, now)
+  // Who already has `intoId`, apart from the phones that are moving to it.
+  let intoTaken =
+    intoId === bill.hostParticipantId ||
+    live.some(
+      (session) =>
+        session.participantId !== fromId &&
+        sessionSeatIds(session).includes(intoId),
+    )
+
+  for (const session of sessions) {
+    if (session.participantId !== fromId) continue
+    if (intoTaken) {
       await endGuestSession(ctx, session)
       continue
     }
+    intoTaken = true
+    await ctx.db.patch(session._id, {
+      participantId: intoId,
+      coveredParticipantIds: (session.coveredParticipantIds ?? []).filter(
+        (id) => id !== intoId,
+      ),
+    })
+  }
+
+  for (const session of sessions) {
     const covered = session.coveredParticipantIds ?? []
-    if (!covered.includes(fromId)) continue
-    const intoHeldElsewhere = live.some(
-      (other) =>
-        other._id !== session._id &&
-        other.participantId !== fromId &&
-        sessionSeatIds(other).includes(intoId),
-    )
+    if (session.participantId === fromId || !covered.includes(fromId)) continue
     const next = covered.filter((id) => id !== fromId)
     if (
+      !intoTaken &&
       session.participantId !== intoId &&
-      !next.includes(intoId) &&
-      !intoHeldElsewhere
+      !next.includes(intoId)
     ) {
+      intoTaken = true
       next.push(intoId)
     }
     await ctx.db.patch(session._id, { coveredParticipantIds: next })
