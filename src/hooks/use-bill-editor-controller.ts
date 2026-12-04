@@ -249,7 +249,7 @@ export function useBillEditorController({
         relations,
         receiptUploaded,
         // Uploading counts as reading; a read closed unchecked still waits.
-        receiptScanning: receiptScan.isOcrBusy,
+        receiptScanning: receiptScan.isReading,
         scanReviewOpen:
           receiptScan.reviewSheetOpen ||
           receiptScan.unreviewedScan !== undefined,
@@ -263,7 +263,7 @@ export function useBillEditorController({
       derived.guestCount,
       relations,
       receiptUploaded,
-      receiptScan.isOcrBusy,
+      receiptScan.isReading,
       receiptScan.reviewSheetOpen,
       receiptScan.unreviewedScan,
     ],

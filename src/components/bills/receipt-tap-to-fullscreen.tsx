@@ -21,6 +21,8 @@ export interface ReceiptTapToFullscreenProps {
   className?: string
   /** Shown under the full-size photo; `close` shuts the viewer. */
   actions?: (close: () => void) => ReactNode
+  /** Extra content inside the thumbnail button (a badge, a caption). */
+  children?: ReactNode
 }
 
 export function ReceiptTapToFullscreen({
@@ -31,6 +33,7 @@ export function ReceiptTapToFullscreen({
   showHint = true,
   className,
   actions,
+  children,
 }: ReceiptTapToFullscreenProps) {
   const [open, setOpen] = useState(false)
 
@@ -41,7 +44,7 @@ export function ReceiptTapToFullscreen({
           type="button"
           onClick={() => setOpen(true)}
           aria-label={label}
-          className="tap-feedback w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="tap-feedback relative w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           data-interactive="true"
         >
           {receiptUrl ? (
@@ -64,6 +67,7 @@ export function ReceiptTapToFullscreen({
               <ImageOffIcon className="size-5" strokeWidth={1.75} aria-hidden />
             </span>
           )}
+          {children}
         </button>
         {showHint ? (
           <p className="mt-2 text-center text-xs text-muted-foreground">

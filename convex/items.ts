@@ -16,10 +16,18 @@ export const add = mutation({
     unitPriceCents: v.number(),
     quantity: v.optional(v.number()),
     note: v.optional(v.string()),
+    /** The receipt this line belongs to (the line it was missing). */
+    receiptId: v.optional(v.id('billReceipts')),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     assertBillDraft(bill)
+    if (args.receiptId) {
+      const receipt = await ctx.db.get(args.receiptId)
+      if (!receipt || receipt.billId !== args.billId) {
+        throw new ConvexError('Бележката не е в тази сметка.')
+      }
+    }
 
     const validated = validateItemAddArgs({
       name: args.name,
@@ -42,6 +50,7 @@ export const add = mutation({
       quantity: validated.data.quantity,
       note: validated.data.note,
       sortOrder: nextSortOrder(existing),
+      ...(args.receiptId ? { receiptId: args.receiptId } : {}),
     })
     await touchBill(ctx, args.billId)
     return id

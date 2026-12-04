@@ -177,48 +177,61 @@ export function receiptLinesGapCents(
   return cents - receipt.receiptTotalCents
 }
 
-function lineKey(line: {
-  name: string
-  unitPriceCents: number
-  quantity: number
-}): string {
-  return `${line.name.trim().toLowerCase()}|${line.unitPriceCents}|${line.quantity}`
+/** Share of a read's lines that must match to call it the same receipt. */
+const SAME_RECEIPT_LINE_SHARE = 0.8
+
+/** Lines matched by what they cost (price × quantity), names aside. */
+function matchingLineCount(
+  read: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+  held: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+): number {
+  const left = new Map<number, number>()
+  for (const line of held) {
+    const cents = line.unitPriceCents * line.quantity
+    left.set(cents, (left.get(cents) ?? 0) + 1)
+  }
+  let matched = 0
+  for (const line of read) {
+    const cents = line.unitPriceCents * line.quantity
+    const count = left.get(cents) ?? 0
+    if (count > 0) {
+      left.set(cents, count - 1)
+      matched++
+    }
+  }
+  return matched
 }
 
 /**
- * Another imported receipt on the bill that this read repeats: the same
- * printed total and the same lines (e.g. one photo added twice). Its id, or
- * null.
+ * Another imported receipt on the bill that this read repeats (e.g. one photo
+ * added twice): the same printed total, and at least 80 % of the lines cost
+ * the same (price × quantity). Names are ignored: a second read may spell
+ * them differently. Its id, or null.
  */
 export function sameReceiptAlreadyAdded(
   read: {
     receiptId: string | undefined
     receiptTotalCents: number | undefined
-    items: ReadonlyArray<{
-      name: string
-      unitPriceCents: number
-      quantity: number
-    }>
+    items: ReadonlyArray<{ unitPriceCents: number; quantity: number }>
   },
   receipts: readonly ReceiptState[],
   lines: ReadonlyArray<{
     receiptId?: string
-    name: string
     unitPriceCents: number
     quantity: number
   }>,
 ): string | null {
-  if (read.receiptTotalCents === undefined) return null
-  const readKeys = read.items.map(lineKey).sort().join('\n')
+  if (read.receiptTotalCents === undefined || read.items.length === 0) {
+    return null
+  }
   for (const other of receipts) {
     if (other._id === read.receiptId || !isImported(other)) continue
     if (other.receiptTotalCents !== read.receiptTotalCents) continue
-    const keys = lines
-      .filter((line) => line.receiptId === other._id)
-      .map(lineKey)
-      .sort()
-      .join('\n')
-    if (keys === readKeys) return other._id
+    const held = lines.filter((line) => line.receiptId === other._id)
+    const out = Math.max(read.items.length, held.length)
+    if (matchingLineCount(read.items, held) >= SAME_RECEIPT_LINE_SHARE * out) {
+      return other._id
+    }
   }
   return null
 }

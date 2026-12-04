@@ -311,7 +311,7 @@ describe('sameReceiptAlreadyAdded', () => {
     ).toBe('a')
   })
 
-  it('is null when the total or any line differs', () => {
+  it('is null when the printed total differs', () => {
     expect(
       sameReceiptAlreadyAdded(
         { receiptId: 'b', receiptTotalCents: 1400, items: read },
@@ -319,17 +319,81 @@ describe('sameReceiptAlreadyAdded', () => {
         lines,
       ),
     ).toBeNull()
+  })
+
+  it('ignores names: a second read spells lines differently', () => {
+    const respelled = [
+      { name: 'ШОПСКА САЛ.', unitPriceCents: 700, quantity: 1 },
+      { name: 'Бира 0,5', unitPriceCents: 300, quantity: 2 },
+    ]
     expect(
       sameReceiptAlreadyAdded(
         {
           receiptId: 'b',
           receiptTotalCents: 1300,
-          items: [read[0], { ...read[1], quantity: 3 }],
+          items: respelled,
         },
         [imported('a', 1300), unread('b')],
         lines,
       ),
-    ).toBeNull()
+    ).toBe('a')
+  })
+
+  describe('with five lines', () => {
+    const five = [100, 200, 300, 400, 500].map((cents, i) => ({
+      receiptId: 'a',
+      name: `ред ${i}`,
+      unitPriceCents: cents,
+      quantity: 1,
+    }))
+    const readOf = (prices: number[]) =>
+      prices.map((cents) => ({ name: 'x', unitPriceCents: cents, quantity: 1 }))
+
+    it('matches when 4 of 5 lines cost the same (80 %)', () => {
+      expect(
+        sameReceiptAlreadyAdded(
+          {
+            receiptId: 'b',
+            receiptTotalCents: 1500,
+            items: readOf([100, 200, 300, 400, 990]),
+          },
+          [imported('a', 1500), unread('b')],
+          five,
+        ),
+      ).toBe('a')
+    })
+
+    it('does not match when only 3 of 5 do', () => {
+      expect(
+        sameReceiptAlreadyAdded(
+          {
+            receiptId: 'b',
+            receiptTotalCents: 1500,
+            items: readOf([100, 200, 300, 880, 990]),
+          },
+          [imported('a', 1500), unread('b')],
+          five,
+        ),
+      ).toBeNull()
+    })
+
+    it('compares price × quantity, so 2 × 1,00 € matches one 2,00 € line', () => {
+      expect(
+        sameReceiptAlreadyAdded(
+          {
+            receiptId: 'b',
+            receiptTotalCents: 1500,
+            items: [
+              { name: 'x', unitPriceCents: 100, quantity: 1 },
+              { name: 'x', unitPriceCents: 100, quantity: 2 },
+              ...readOf([300, 400, 500]),
+            ],
+          },
+          [imported('a', 1500), unread('b')],
+          five,
+        ),
+      ).toBe('a')
+    })
   })
 
   it('never matches the receipt against itself', () => {

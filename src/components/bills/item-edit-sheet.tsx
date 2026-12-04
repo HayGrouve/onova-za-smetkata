@@ -13,6 +13,10 @@ export interface ItemEditSheetProps {
   billId: Id<'bills'>
   /** Edit this item; add a new one when omitted. */
   item?: Doc<'items'>
+  /** A new line starts with this price. */
+  defaultPriceCents?: number
+  /** A new line belongs to this receipt (the line it was missing). */
+  receiptId?: Id<'billReceipts'>
 }
 
 /** Add or edit one item line of a bill. */
@@ -21,6 +25,8 @@ export function ItemEditSheet({
   onOpenChange,
   billId,
   item,
+  defaultPriceCents,
+  receiptId,
 }: ItemEditSheetProps) {
   const addItem = useMutation(api.items.add)
   const updateItem = useMutation(api.items.update)
@@ -59,6 +65,7 @@ export function ItemEditSheet({
       onOpenChange={onOpenChange}
       item={item}
       itemKey={item?._id}
+      defaultPriceCents={defaultPriceCents}
       onSave={async (data, changes) => {
         try {
           if (item) {
@@ -71,6 +78,7 @@ export function ItemEditSheet({
               name: data.name,
               unitPriceCents: data.unitPriceCents,
               quantity: data.quantity,
+              ...(receiptId ? { receiptId } : {}),
             })
           }
           return true

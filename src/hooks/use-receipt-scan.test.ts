@@ -44,6 +44,7 @@ const mutations = {
   'receiptScan:startScan': vi.fn(),
   'receiptScan:importScannedItems': vi.fn(),
   'receiptScan:undoImport': vi.fn(),
+  'receiptScan:dismissScan': vi.fn(),
 }
 
 vi.mock('convex/react', () => ({
@@ -79,6 +80,8 @@ const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
   warning: vi.fn(),
+  info: vi.fn(),
+  dismiss: vi.fn(),
 }))
 vi.mock('sonner', () => ({ toast }))
 
@@ -113,8 +116,20 @@ function renderScan(items: Parameters<typeof useReceiptScan>[0]['items'] = []) {
 
 type Hook = ReturnType<typeof renderScan>
 
+/** A real file input, standing in for the camera. */
+function cameraInput(hook: Hook): HTMLInputElement {
+  const input = document.createElement('input')
+  hook.result.current.cameraInputRef.current = input
+  return input
+}
+
 /** Pick `count` photos; the list then shows them as the server would. */
-async function upload(hook: Hook, count: number, firstN = 1) {
+async function upload(
+  hook: Hook,
+  count: number,
+  firstN = 1,
+  from?: HTMLInputElement,
+) {
   let next = firstN
   mutations['billReceipts:addReceipt'].mockImplementation(() =>
     Promise.resolve(rid(next++)),
@@ -123,7 +138,11 @@ async function upload(hook: Hook, count: number, firstN = 1) {
     { length: count },
     (_, i) => new File(['x'], `${i}.jpg`, { type: 'image/jpeg' }),
   )
-  const input = { files, value: 'x' } as unknown as HTMLInputElement
+  let input = { files, value: 'x' } as unknown as HTMLInputElement
+  if (from) {
+    Object.defineProperty(from, 'files', { value: files, configurable: true })
+    input = from
+  }
   await act(async () => {
     await hook.result.current.handleReceiptChange({
       target: input,
@@ -170,6 +189,7 @@ beforeEach(() => {
   toast.success.mockReset()
   toast.error.mockReset()
   toast.warning.mockReset()
+  toast.info.mockReset()
 })
 
 afterEach(cleanup)
@@ -350,5 +370,176 @@ describe('useReceiptScan', () => {
       receiptId: 'r1',
       kind: 'photo',
     })
+  })
+
+  describe('„Снимай пак“', () => {
+    beforeEach(() => {
+      store.receipts = [receipt(1)]
+    })
+
+    it('replaces the failed photo with the new camera photo', async () => {
+      const hook = renderScan()
+      const camera = cameraInput(hook)
+      act(() => hook.result.current.retakePhoto(rid(1)))
+      await upload(hook, 1, 2, camera)
+      expect(mutations['billReceipts:removeReceipt']).toHaveBeenCalledWith({
+        receiptId: 'r1',
+      })
+    })
+
+    it('keeps the photo when the camera is closed without one', async () => {
+      const hook = renderScan()
+      const camera = cameraInput(hook)
+      act(() => hook.result.current.retakePhoto(rid(1)))
+      camera.dispatchEvent(new Event('cancel'))
+      await upload(hook, 1, 2, camera)
+      expect(mutations['billReceipts:removeReceipt']).not.toHaveBeenCalled()
+    })
+
+    it('keeps the photo when a later pick comes from the gallery', async () => {
+      const hook = renderScan()
+      cameraInput(hook)
+      act(() => hook.result.current.retakePhoto(rid(1)))
+      await upload(hook, 1, 2)
+      expect(mutations['billReceipts:removeReceipt']).not.toHaveBeenCalled()
+    })
+
+    it('keeps a photo that has lines by now', async () => {
+      const items = [
+        {
+          _id: 'i1',
+          receiptId: rid(1),
+          name: 'Бира',
+          unitPriceCents: 300,
+          quantity: 1,
+        },
+      ] as unknown as Parameters<typeof useReceiptScan>[0]['items']
+      const hook = renderScan(items)
+      const camera = cameraInput(hook)
+      act(() => hook.result.current.retakePhoto(rid(1)))
+      await upload(hook, 1, 2, camera)
+      expect(mutations['billReceipts:removeReceipt']).not.toHaveBeenCalled()
+    })
+  })
+
+  it('stops reading when the photo is removed on another phone mid-read', async () => {
+    const hook = renderScan()
+    await upload(hook, 1)
+    await serve(hook, {
+      latestScan: { ...doneScan(1, 1), status: 'processing' },
+    })
+    expect(hook.result.current.isReading).toBe(true)
+    // Removing the photo deletes its scan too.
+    await serve(hook, { receipts: [], latestScan: null })
+    expect(hook.result.current.isScanning).toBe(false)
+    expect(hook.result.current.isReading).toBe(false)
+  })
+
+  it('stops waiting when the photo goes before its scan was seen', async () => {
+    const hook = renderScan()
+    await upload(hook, 1)
+    expect(hook.result.current.isScanning).toBe(true)
+    await serve(hook, { receipts: [] })
+    expect(hook.result.current.isScanning).toBe(false)
+  })
+
+  it('reopens a closed review in the mode it was opened with', async () => {
+    const typed = [
+      { _id: 'i0', name: 'Хляб', unitPriceCents: 200, quantity: 1 },
+    ] as unknown as Parameters<typeof useReceiptScan>[0]['items']
+    store.receipts = [receipt(1), receipt(2)]
+    const hook = renderScan(typed)
+    await act(async () => {
+      await hook.result.current.scanReceipt(rid(1))
+    })
+    await act(async () => {
+      await hook.result.current.handlePreScanChoice('replace')
+    })
+    await serve(hook, {
+      latestScan: doneScan(1, 1, { receiptTotalCents: 9999 }),
+    })
+    expect(hook.result.current.importMode).toBe('replace')
+    act(() => hook.result.current.setReviewSheetOpen(false))
+
+    // Another photo is read meanwhile, in another mode.
+    await act(async () => {
+      await hook.result.current.scanReceipt(rid(2))
+    })
+    await act(async () => {
+      await hook.result.current.handlePreScanChoice('add')
+    })
+    await serve(hook, {
+      latestScan: { ...doneScan(2, 2), status: 'processing', createdAt: 5 },
+    })
+    // Its scan goes away; the first read is the latest again.
+    await serve(hook, {
+      latestScan: doneScan(1, 1, { receiptTotalCents: 9999 }),
+    })
+    act(() => hook.result.current.reopenReview())
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+    expect(hook.result.current.importMode).toBe('replace')
+  })
+
+  it('ignores an older failure of another photo while one is read', async () => {
+    const hook = renderScan()
+    await upload(hook, 3)
+    await serve(hook, { latestScan: doneScan(1, 1) })
+    await serve(hook, {
+      latestScan: null,
+      receipts: [receipt(1, { importedAt: 2 }), receipt(2), receipt(3)],
+    })
+    expect(startedFor()).toEqual(['r1', 'r2'])
+    await serve(hook, {
+      latestScan: {
+        ...doneScan(9, 1),
+        status: 'failed',
+        createdAt: 0,
+        extractedItems: undefined,
+      },
+    })
+    expect(hook.result.current.isScanning).toBe(true)
+    expect(hook.result.current.queuedReads).toBe(1)
+  })
+
+  it('counts a photo about to be read as reading, with no flash', async () => {
+    const hook = renderScan()
+    mutations['billReceipts:addReceipt'].mockResolvedValue(rid(1))
+    const files = [new File(['x'], 'a.jpg', { type: 'image/jpeg' })]
+    await act(async () => {
+      await hook.result.current.handleReceiptChange({
+        target: { files, value: 'x' },
+      } as unknown as React.ChangeEvent<HTMLInputElement>)
+    })
+    // Uploaded, not listed yet, not started: still reading.
+    expect(hook.result.current.isUploading).toBe(false)
+    expect(startedFor()).toEqual([])
+    expect(hook.result.current.isReading).toBe(true)
+  })
+
+  it('says so plainly when „Отмени“ finds nothing left to take off', async () => {
+    mutations['receiptScan:undoImport'].mockResolvedValue({
+      removed: 0,
+      kept: 0,
+    })
+    const hook = renderScan()
+    await upload(hook, 1)
+    await serve(hook, { latestScan: doneScan(1, 1) })
+    await act(async () => {
+      hook.result.current.undoLastImport?.()
+      await Promise.resolve()
+    })
+    expect(toast.info).toHaveBeenCalledWith('Редовете вече не са в сметката.')
+    // The toast's „Отмени“ goes with it.
+    expect(toast.dismiss).toHaveBeenCalled()
+    expect(hook.result.current.undoneReceiptIds.size).toBe(0)
+  })
+
+  it('keeps „Отмени“ under the photos until the next action', async () => {
+    const hook = renderScan()
+    await upload(hook, 1)
+    await serve(hook, { latestScan: doneScan(1, 1) })
+    expect(hook.result.current.undoLastImport).not.toBeNull()
+    await upload(hook, 1, 2)
+    expect(hook.result.current.undoLastImport).toBeNull()
   })
 })

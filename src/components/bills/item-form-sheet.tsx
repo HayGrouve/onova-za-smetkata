@@ -37,6 +37,7 @@ export function ItemFormSheet({
   itemKey,
   onSave,
   onDelete,
+  defaultPriceCents,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -54,6 +55,8 @@ export function ItemFormSheet({
   ) => Promise<boolean>
   /** Offered when editing; the sheet closes before it runs. */
   onDelete?: () => void
+  /** A new line starts with this price (e.g. what the receipt is missing). */
+  defaultPriceCents?: number
 }) {
   const nameRef = useRef<HTMLInputElement>(null)
 
@@ -68,7 +71,13 @@ export function ItemFormSheet({
   useEffect(() => {
     if (!open) return
     setName(item?.name ?? '')
-    setPrice(item ? formatEurInputValue(item.unitPriceCents) : '')
+    setPrice(
+      item
+        ? formatEurInputValue(item.unitPriceCents)
+        : defaultPriceCents !== undefined
+          ? formatEurInputValue(defaultPriceCents)
+          : '',
+    )
     setQuantity(String(item?.quantity ?? 1))
     setFieldErrors({})
     openedWithRef.current = item

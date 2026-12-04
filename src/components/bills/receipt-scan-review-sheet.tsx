@@ -6,10 +6,10 @@ import {
   Trash2Icon,
   Undo2Icon,
   XIcon,
+  ZoomInIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { ReceiptTapToFullscreen } from '#/components/bills/receipt-tap-to-fullscreen.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -24,7 +24,6 @@ import {
 } from '#/components/ui/sheet.tsx'
 import { ICON } from '#/lib/app-icons.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
-import { getScanDismissCopy } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { formatEurInput } from '../../../shared/validation/eur.ts'
 import {
@@ -58,6 +57,8 @@ export interface ReceiptScanReviewSheetProps {
   duplicate?: boolean
   /** The lines went in; the caller says so (with „Отмени“). */
   onImportSuccess?: (lines: ImportedLine[]) => void
+  /** Take the read photo off the bill (a receipt added twice). */
+  onRemovePhoto?: () => void
   scanReviewGuidance?: GuidanceFocusHandle
 }
 
@@ -78,6 +79,15 @@ const NEW_ROW: ReviewRow = {
   removed: false,
 }
 
+/** One thing to check; a missing sum offers a line for that much. */
+export interface ScanProblem {
+  text: string
+  /** „+ Добави ред за …“: a new line with this price. */
+  addCents?: number
+  /** A repeated receipt: offer to take the photo off instead. */
+  removePhoto?: boolean
+}
+
 /** One short sentence per thing to check, most likely cause first. */
 export function scanProblemLines({
   duplicate,
@@ -91,27 +101,36 @@ export function scanProblemLines({
   linesCents: number
   receiptTotalCents: number | undefined
   lowNames: string[]
-}): string[] {
-  const problems: string[] = []
-  if (duplicate) problems.push('Тази бележка вече е добавена.')
+}): ScanProblem[] {
+  const problems: ScanProblem[] = []
+  if (duplicate) {
+    problems.push({ text: 'Тази бележка вече е добавена.', removePhoto: true })
+  }
   if (nothingRead) {
-    problems.push('Не намерихме редове. Добави ги на ръка.')
+    problems.push({ text: 'Не намерихме редове. Добави ги на ръка.' })
     return problems
   }
   if (receiptTotalCents === undefined) {
-    problems.push('Няма обща сума на снимката. Сравни редовете с бележката.')
+    problems.push({
+      text: 'Няма обща сума на снимката. Сравни редовете с бележката.',
+    })
   } else if (scanTotalsDiffer(linesCents, receiptTotalCents)) {
     const diff = linesCents - receiptTotalCents
     problems.push(
       diff < 0
-        ? `Липсват ${formatEur(-diff)}: има ли пропуснат ред?`
-        : `${formatEur(diff)} в повече: има ли излишен ред?`,
+        ? {
+            text: `Липсват ${formatEur(-diff)}: има ли пропуснат ред?`,
+            addCents: -diff,
+          }
+        : { text: `${formatEur(diff)} в повече: има ли излишен ред?` },
     )
   }
   if (lowNames.length > 2) {
-    problems.push(`${lowNames.length} реда са под въпрос (?).`)
+    problems.push({ text: `${lowNames.length} реда са под въпрос (?).` })
   } else {
-    for (const name of lowNames) problems.push(`„${name}“ е под въпрос.`)
+    for (const name of lowNames) {
+      problems.push({ text: `„${name}“ е под въпрос.` })
+    }
   }
   return problems
 }
@@ -130,12 +149,11 @@ export function ReceiptScanReviewSheet({
   receiptUrl = null,
   duplicate = false,
   onImportSuccess,
+  onRemovePhoto,
   scanReviewGuidance,
 }: ReceiptScanReviewSheetProps) {
   const scan = useQuery(api.receiptScan.getScan, { scanId })
   const importScannedItems = useMutation(api.receiptScan.importScannedItems)
-  const dismissScan = useMutation(api.receiptScan.dismissScan)
-  const { confirm } = useConfirmAction()
 
   const [rows, setRows] = useState<ReviewRow[]>([])
   /** The one line open for editing. */
@@ -204,9 +222,14 @@ export function ReceiptScanReviewSheet({
     )
   }
 
-  function addRow() {
+  function addRow(priceCents?: number) {
     const index = rows.length
-    setRows((prev) => [...prev, NEW_ROW])
+    setRows((prev) => [
+      ...prev,
+      priceCents === undefined
+        ? NEW_ROW
+        : { ...NEW_ROW, priceInput: formatEurInput(priceCents) },
+    ])
     setEditingIndex(index)
     setScrollTarget(index)
   }
@@ -258,13 +281,6 @@ export function ReceiptScanReviewSheet({
   ]
     .filter(Boolean)
     .join(' · ')
-
-  async function handleCancel() {
-    // Dismissing deletes the scan; nothing to lose when nothing was read.
-    if (rows.length > 0 && !(await confirm(getScanDismissCopy()))) return
-    await dismissScan({ scanId })
-    onOpenChange(false)
-  }
 
   async function handleImport() {
     const importSelection = validateReceiptImportSelection(selectionInput)
@@ -329,7 +345,7 @@ export function ReceiptScanReviewSheet({
         showCloseButton={false}
         onOpenAutoFocus={focusContentInsteadOfField}
         {...(subtitle ? {} : { 'aria-describedby': undefined })}
-        className="mx-auto flex max-h-[80dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-t-xl border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] shadow-lg"
+        className="mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-t-xl border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] shadow-lg"
       >
         <SheetClose className="absolute top-2 right-2 z-10 grid size-11 place-items-center rounded-full opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" aria-hidden />
@@ -339,11 +355,24 @@ export function ReceiptScanReviewSheet({
         <SheetHeader className="flex-row items-center gap-3 pr-14 pb-2 text-left">
           <ReceiptTapToFullscreen
             receiptUrl={receiptUrl}
-            label="Снимката на бележката"
+            label="Виж снимката"
             showHint={false}
-            className="w-12 shrink-0"
-            thumbnailClassName="h-16 w-12 rounded-sm object-cover object-top"
-          />
+            className="w-16 shrink-0"
+            thumbnailClassName="h-[88px] w-16 rounded-sm object-cover object-top"
+          >
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-[64px] right-1 grid size-5 place-items-center rounded-full bg-ink text-paper"
+            >
+              <ZoomInIcon className="size-3" strokeWidth={2.25} />
+            </span>
+            <span
+              aria-hidden
+              className="mt-1 block text-center text-[11px] leading-tight font-semibold underline underline-offset-2"
+            >
+              Виж снимката
+            </span>
+          </ReceiptTapToFullscreen>
           <div className="min-w-0">
             <SheetTitle>Провери редовете</SheetTitle>
             {subtitle ? (
@@ -363,13 +392,47 @@ export function ReceiptScanReviewSheet({
               className="flex flex-col gap-1 border-2 border-dashed border-stamp/60 px-3 py-2 text-[13px] leading-snug font-semibold"
             >
               {problems.map((problem) => (
-                <li key={problem} className="flex list-none items-start gap-2">
-                  <AlertTriangleIcon
-                    className="mt-0.5 size-3.5 shrink-0 text-stamp"
-                    strokeWidth={2}
-                    aria-hidden
-                  />
-                  {problem}
+                <li key={problem.text} className="list-none">
+                  <p className="flex items-start gap-2">
+                    <AlertTriangleIcon
+                      className="mt-0.5 size-3.5 shrink-0 text-stamp"
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                    {problem.text}
+                  </p>
+                  {problem.addCents !== undefined ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-1.5 ml-5.5 min-h-11"
+                      onClick={() => addRow(problem.addCents)}
+                    >
+                      <PlusIcon
+                        className="size-4"
+                        strokeWidth={1.75}
+                        aria-hidden
+                      />
+                      Добави ред за {formatEur(problem.addCents)}
+                    </Button>
+                  ) : null}
+                  {problem.removePhoto && onRemovePhoto ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-1.5 ml-5.5 min-h-11"
+                      onClick={onRemovePhoto}
+                    >
+                      <Trash2Icon
+                        className="size-4"
+                        strokeWidth={1.75}
+                        aria-hidden
+                      />
+                      Махни снимката
+                    </Button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -421,8 +484,8 @@ export function ReceiptScanReviewSheet({
               <Button
                 type="button"
                 variant="ghost"
-                className="min-h-11 justify-start self-stretch px-1 text-ink-muted"
-                onClick={addRow}
+                className="min-h-11 justify-start self-stretch px-1 font-semibold text-ink"
+                onClick={() => addRow()}
               >
                 <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
                 Добави ред
@@ -450,15 +513,6 @@ export function ReceiptScanReviewSheet({
               )}
             </div>
             <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="h-11"
-                onClick={() => void handleCancel()}
-                disabled={isSubmitting}
-              >
-                Отказ
-              </Button>
               {scanReviewGuidance ? (
                 <GuidanceTarget
                   stepId="scan-review"
@@ -561,7 +615,10 @@ function ReviewRowView({
             firstError && 'font-semibold text-destructive',
           )}
         >
-          {firstError ?? `${row.quantity} × ${row.priceInput} €`}
+          {firstError ??
+            (validated.ok
+              ? `${validated.data.quantity} × ${formatEur(validated.data.unitPriceCents)}`
+              : null)}
         </span>
       </button>
     )

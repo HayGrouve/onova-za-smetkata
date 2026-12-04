@@ -9,6 +9,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   Trash2Icon,
+  Undo2Icon,
 } from 'lucide-react'
 import { ItemEditSheet } from '#/components/bills/item-edit-sheet.tsx'
 import { ReceiptStrip } from '#/components/host/receipt-strip.tsx'
@@ -18,7 +19,10 @@ import { formatEur } from '#/lib/format-currency.ts'
 import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { cn } from '#/lib/utils.ts'
-import { receiptsCheckTotal } from '../../../shared/bill-receipts.ts'
+import {
+  receiptLinesGapCents,
+  receiptsCheckTotal,
+} from '../../../shared/bill-receipts.ts'
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -42,11 +46,20 @@ export function AssembleLines({
 }) {
   const [editing, setEditing] = useState<Doc<'items'> | null>(null)
   const [adding, setAdding] = useState(false)
+  /** A new line opens with this price, on this receipt (what it misses). */
+  const [addFor, setAddFor] = useState<{
+    priceCents?: number
+    receiptId?: Id<'billReceipts'>
+  }>({})
+  const addLine = (priceCents?: number, receiptId?: Id<'billReceipts'>) => {
+    setAddFor({ priceCents, receiptId })
+    setAdding(true)
+  }
   const sorted = [...items].sort((a, b) => a.sortOrder - b.sortOrder)
   const hasItems = sorted.length > 0
   const receipts = receiptScan.receipts
   const checkTotal = receiptsCheckTotal(receipts, items)
-  const reading = receiptScan.isUploading || receiptScan.isScanning
+  const reading = receiptScan.isReading
 
   const fileInputs = (
     <>
@@ -74,7 +87,7 @@ export function AssembleLines({
       <Button
         type="button"
         disabled={receiptScan.isOcrBusy}
-        onClick={() => receiptScan.cameraInputRef.current?.click()}
+        onClick={receiptScan.openCamera}
       >
         <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
         {receiptScan.isUploading ? 'Качване...' : 'Снимай бележката'}
@@ -83,7 +96,7 @@ export function AssembleLines({
         type="button"
         variant="outline"
         disabled={receiptScan.isOcrBusy}
-        onClick={() => receiptScan.galleryInputRef.current?.click()}
+        onClick={receiptScan.openGallery}
       >
         <ImageIcon className="size-4" strokeWidth={1.75} aria-hidden />
         От галерията
@@ -105,10 +118,8 @@ export function AssembleLines({
             canAdd={receiptScan.canAddReceipt}
             onScan={(receiptId) => void receiptScan.scanReceipt(receiptId)}
             onRemove={receiptScan.removeReceiptPhoto}
-            onTakePhoto={() => receiptScan.cameraInputRef.current?.click()}
-            onPickFromGallery={() =>
-              receiptScan.galleryInputRef.current?.click()
-            }
+            onTakePhoto={receiptScan.openCamera}
+            onPickFromGallery={receiptScan.openGallery}
           />
           <ReceiptReadStatus
             receiptScan={receiptScan}
@@ -116,6 +127,8 @@ export function AssembleLines({
             checkTotal={checkTotal}
             linesCents={itemsSubtotalCents}
             guidanceFocus={guidanceFocus}
+            onAddLine={addLine}
+            lines={items}
           />
         </div>
       ) : null}
@@ -129,7 +142,7 @@ export function AssembleLines({
             type="button"
             variant="outline"
             className="mt-1"
-            onClick={() => setAdding(true)}
+            onClick={() => addLine()}
           >
             <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
             Добави ред на ръка
@@ -150,7 +163,7 @@ export function AssembleLines({
                   type="button"
                   variant="link"
                   className="mt-1"
-                  onClick={() => setAdding(true)}
+                  onClick={() => addLine()}
                 >
                   Добави ред на ръка
                 </Button>
@@ -204,11 +217,7 @@ export function AssembleLines({
           </ul>
           <div className="mt-2 flex flex-wrap gap-2">
             <GuidanceTarget stepId="items" focus={guidanceFocus}>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setAdding(true)}
-              >
+              <Button type="button" variant="outline" onClick={() => addLine()}>
                 <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
                 Добави ред
               </Button>
@@ -218,7 +227,7 @@ export function AssembleLines({
                 type="button"
                 variant="outline"
                 disabled={receiptScan.isOcrBusy}
-                onClick={() => receiptScan.cameraInputRef.current?.click()}
+                onClick={receiptScan.openCamera}
               >
                 <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
                 Снимай бележката
@@ -241,6 +250,8 @@ export function AssembleLines({
         }}
         billId={billId}
         item={editing ?? undefined}
+        defaultPriceCents={editing ? undefined : addFor.priceCents}
+        receiptId={editing ? undefined : addFor.receiptId}
       />
     </section>
   )
@@ -259,12 +270,17 @@ function ReceiptReadStatus({
   checkTotal,
   linesCents,
   guidanceFocus,
+  onAddLine,
+  lines,
 }: {
   receiptScan: ReturnType<typeof useReceiptScan>
   hasItems: boolean
   checkTotal: { totalCents: number; receiptCount: number } | null
   linesCents: number
   guidanceFocus: GuidanceFocusHandle
+  /** Opens a new line, with the missing sum as its price when given. */
+  onAddLine: (priceCents?: number, receiptId?: Id<'billReceipts'>) => void
+  lines: Doc<'items'>[]
 }) {
   const { receipts, nextScan, failedRead, unreviewedScan } = receiptScan
   const numberOf = (receiptId: string | null | undefined) => {
@@ -280,9 +296,29 @@ function ReceiptReadStatus({
   let message: string | null = null
   let actions: React.ReactNode = null
 
-  if (receiptScan.isUploading || receiptScan.isScanning) {
+  /** The one receipt whose own lines miss exactly this much, if any. */
+  const shortReceiptId = (diff: number) => {
+    const short = receipts.filter(
+      (r) => receiptLinesGapCents(r, lines) === diff,
+    )
+    return short.length === 1 ? short[0]._id : undefined
+  }
+
+  const undoButton = receiptScan.undoLastImport ? (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      onClick={receiptScan.undoLastImport}
+    >
+      <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      Отмени
+    </Button>
+  ) : null
+
+  if (receiptScan.isReading) {
     tone = 'busy'
-    const number = numberOf(receiptScan.scanningReceiptId)
+    const number = numberOf(receiptScan.readingReceiptId)
     message = receiptScan.isUploading
       ? 'Качваме снимката…'
       : number
@@ -311,6 +347,14 @@ function ReceiptReadStatus({
             Прочети следващата
           </Button>
         ) : null}
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => void receiptScan.dismissUnreviewed()}
+        >
+          Откажи
+        </Button>
       </>
     )
   } else if (failedRead) {
@@ -391,6 +435,14 @@ function ReceiptReadStatus({
         </Button>
       </GuidanceTarget>
     )
+    if (undoButton) {
+      actions = (
+        <>
+          {actions}
+          {undoButton}
+        </>
+      )
+    }
   } else if (receipts.length > 0 && hasItems && checkTotal) {
     const diff = linesCents - checkTotal.totalCents
     const onPaper =
@@ -402,15 +454,33 @@ function ReceiptReadStatus({
         : diff < 0
           ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред?`
           : `Редовете са с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред?`
+    actions =
+      diff < 0 || undoButton ? (
+        <>
+          {diff < 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => onAddLine(-diff, shortReceiptId(diff))}
+            >
+              <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+              Добави ред за {formatEur(-diff)}
+            </Button>
+          ) : null}
+          {undoButton}
+        </>
+      ) : null
   } else if (receipts.length > 0 && hasItems) {
     message =
       receipts.length === 1
         ? 'Редовете от бележката са добавени. Докосни снимката, за да я провериш.'
         : 'Редовете от бележките са добавени. Докосни снимка, за да я провериш.'
+    actions = undoButton
   }
 
   return (
-    <div className="mt-3 empty:hidden">
+    <div className="mt-3">
       <p
         role="status"
         className={cn(

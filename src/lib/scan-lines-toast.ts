@@ -15,15 +15,24 @@ export function linesUndoneCopy(result: {
   removed: number
   kept: number
 }): string {
+  if (result.removed === 0 && result.kept === 0) {
+    return 'Редовете вече не са в сметката.'
+  }
   if (result.kept === 0) return 'Редовете са махнати'
   const kept =
     result.kept === 1 ? '1 ред остана' : `${result.kept} реда останаха`
   return `${kept}: вече са взети или променени.`
 }
 
-/** The toast after lines go onto the bill, with „Отмени“ when it can undo. */
-export function showLinesAddedToast(count: number, onUndo?: () => void) {
-  toast.success(linesAddedCopy(count), {
+/**
+ * The toast after lines go onto the bill, with „Отмени“ when it can undo.
+ * Its id, to close it when the lines are taken back another way.
+ */
+export function showLinesAddedToast(
+  count: number,
+  onUndo?: () => void,
+): string | number {
+  return toast.success(linesAddedCopy(count), {
     duration: 8000,
     ...(onUndo ? { action: { label: 'Отмени', onClick: onUndo } } : {}),
   })
