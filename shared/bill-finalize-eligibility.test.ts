@@ -55,7 +55,7 @@ describe('getBillFinalizeEligibility', () => {
       result.validationErrors.some((e) => e.code === 'missing_restaurant'),
     ).toBe(true)
   })
-  it('names who gets overpaid money back before the bill can close', () => {
+  it('names who gets overpaid money back, for the close dialog', () => {
     const payments = [
       { participantId: 'ani', amountCents: 650, paidAt: 1 },
       {
@@ -101,7 +101,7 @@ describe('getBillFinalizeEligibility', () => {
 
     // Ани owes 5,00 and got 9,80: Боби's 3,30 is newest, then 1,50 of hers.
     expect(result.giveBack).toEqual({
-      text: 'Първо върни 3,30 € на Боби и 1,50 € на Ани.',
+      text: '3,30 € на Боби, 1,50 € на Ани',
       names: ['Боби', 'Ани'],
     })
   })

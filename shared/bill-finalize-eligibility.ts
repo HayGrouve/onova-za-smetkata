@@ -22,7 +22,7 @@ export interface BillFinalizeEligibility {
   validationErrors: ValidationError[]
   finalizeValidationPasses: boolean
   unpaidCount: number
-  /** „Първо върни 1,50 € на Ани.“ while overpay is open; finalize waits. */
+  /** „8,80 € на Ани, 3,30 € на Боби“ while overpay is open; closing asks once. */
   giveBack: GiveBack | null
 }
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   CLOSE_BLOCKED_COPY,
+  CLOSE_WITH_MONEY_BACK_COPY,
   EVEN_SPLIT_COPY,
   getCloseBlockedCopy,
+  getCloseWithMoneyBackCopy,
   getEvenSplitCopy,
 } from './destructive-action-copy.ts'
 
@@ -73,6 +75,37 @@ describe('getEvenSplitCopy', () => {
     )
   })
 
+  it('names the one free Unit instead of counting it', () => {
+    const base = {
+      freeUnits: 1,
+      foodAmount: '2,00 €',
+      withTipAmount: '2,20 €',
+      includedNames: ['теб'],
+      freeUnitName: 'Салата',
+    }
+    for (const onlyHostLeft of [false, true]) {
+      const description = getEvenSplitCopy({
+        ...base,
+        onlyHostLeft,
+      }).description!
+      expect(description).toContain(
+        `Салата, 2,00 € ${EVEN_SPLIT_COPY.withTip('2,20 €')}`,
+      )
+      expect(description).not.toContain('1 бр')
+    }
+    // Several Units are counted, whatever name comes in.
+    expect(
+      getEvenSplitCopy({ ...base, freeUnits: 2, includedNames: ['теб', 'Ани'] })
+        .description,
+    ).not.toContain('Салата')
+  })
+
+  it('never leaves „за теб?“ on a line of its own', () => {
+    for (const { title } of Object.values(EVEN_SPLIT_COPY.hostKeeps)) {
+      expect(title).toMatch(/\u00a0за\u00a0теб\?$/)
+    }
+  })
+
   it('does not call a Sent transfer paid', () => {
     const base = {
       freeUnits: 1,
@@ -104,29 +137,14 @@ describe('getCloseBlockedCopy', () => {
     ).toBe(CLOSE_BLOCKED_COPY.show)
   })
 
-  it('keeps the reasons in order, money to give back last', () => {
+  it('keeps the reasons in order, free Units first', () => {
     const reasons = getCloseBlockedCopy({
       open: [CLOSE_BLOCKED_COPY.freeUnits(4), 'Мария дължи 3,30 €.'],
-      giveBack: { text: 'Първо върни 3,30 € на Боби.', names: ['Боби'] },
     }).reasons!
-    expect(reasons).toHaveLength(3)
-    expect(reasons[0]).toBe(CLOSE_BLOCKED_COPY.freeUnits(4))
-    expect(reasons[2]).toContain('Първо върни 3,30 € на Боби.')
-  })
-
-  it('names the one slip, or points at several', () => {
-    const last = (names: string[]) =>
-      getCloseBlockedCopy({ giveBack: { text: 'T.', names } }).reasons?.at(-1)
-    expect(last(['Боби'])).toBe(
-      `T. ${CLOSE_BLOCKED_COPY.giveBackWhere(['Боби'])}`,
-    )
-    expect(last(['Ани', 'Боби'])).toBe(
-      `T. ${CLOSE_BLOCKED_COPY.giveBackWhere(['Ани', 'Боби'])}`,
-    )
-    expect(CLOSE_BLOCKED_COPY.giveBackWhere(['Боби'])).toContain('Боби')
-    expect(CLOSE_BLOCKED_COPY.giveBackWhere(['Ани', 'Боби'])).not.toContain(
-      'Ани',
-    )
+    expect(reasons).toEqual([
+      CLOSE_BLOCKED_COPY.freeUnits(4),
+      'Мария дължи 3,30 €.',
+    ])
   })
 
   it('counts one free Unit apart from several', () => {
@@ -135,5 +153,24 @@ describe('getCloseBlockedCopy', () => {
     expect(CLOSE_BLOCKED_COPY.freeUnits(1)).not.toBe(
       CLOSE_BLOCKED_COPY.freeUnits(4).replace('4', '1'),
     )
+  })
+})
+
+describe('getCloseWithMoneyBackCopy', () => {
+  it('asks once: show the money, or close anyway', () => {
+    const copy = getCloseWithMoneyBackCopy({
+      text: '8,80 € на Ани, 3,30 € на Боби',
+      names: ['Ани', 'Боби'],
+    })
+    expect(copy).toMatchObject({
+      title: CLOSE_WITH_MONEY_BACK_COPY.title,
+      confirmLabel: CLOSE_WITH_MONEY_BACK_COPY.show,
+      secondaryLabel: CLOSE_WITH_MONEY_BACK_COPY.closeAnyway,
+      cancelLabel: null,
+    })
+    expect(copy.reasons?.[0]).toBe(
+      CLOSE_WITH_MONEY_BACK_COPY.toGiveBack('8,80 € на Ани, 3,30 € на Боби'),
+    )
+    expect(copy.reasons?.[0]).toContain('3,30 € на Боби')
   })
 })

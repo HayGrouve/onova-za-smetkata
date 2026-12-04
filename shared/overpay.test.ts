@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { calculateBillTotals } from './bill-calculations'
+import type { BillTotals } from './bill-calculations'
 import {
   ROUNDING_OVERPAY_CENTS,
-  giveBackFirstText,
-  lastRowOf,
+  giveBackOf,
+  moneyBackByPerson,
   moneyStillToGiveBack,
-  routeGiveBack,
+  overpayBySeat,
   seatOverpay,
   sentBySeat,
 } from './overpay'
@@ -31,19 +33,19 @@ const refund = (to: string, cents: number, paidAt: number): PaymentRecord => ({
   paidAt,
   refundToParticipantId: to,
 })
-const kept = (from: string, cents: number, paidAt: number): PaymentRecord => ({
-  participantId: 'x',
-  amountCents: 0,
-  paidAt,
-  keptFromParticipantId: from,
-  keptCents: cents,
-})
+/** Totals with only the Shares the overpay rule reads. */
+const owing = (byId: Record<string, number>) =>
+  ({
+    byParticipant: Object.fromEntries(
+      Object.entries(byId).map(([id, owedCents]) => [id, { owedCents }]),
+    ),
+  }) as unknown as BillTotals
 
 describe('seatOverpay', () => {
   it('is nothing while the seat paid at most its Share', () => {
     expect(
       seatOverpay({ seatId: 'x', owedCents: 500, payments: [cash(500, 1)] }),
-    ).toEqual({ open: [], returned: [], kept: [], paidCents: 500 })
+    ).toEqual({ open: [], returned: [], paidCents: 500 })
   })
 
   it('splits the overpay by sender, newest payment first', () => {
@@ -68,7 +70,6 @@ describe('seatOverpay', () => {
     expect(seatOverpay({ seatId: 'x', owedCents: 0, payments })).toEqual({
       open: [{ toId: 'x', cents: 500 }],
       returned: [{ toId: 'b', cents: 1500 }],
-      kept: [],
       paidCents: 2000,
     })
   })
@@ -78,7 +79,6 @@ describe('seatOverpay', () => {
     expect(seatOverpay({ seatId: 'x', owedCents: 300, payments })).toEqual({
       open: [],
       returned: [{ toId: 'x', cents: 800 }],
-      kept: [],
       paidCents: 1100,
     })
   })
@@ -95,264 +95,184 @@ describe('seatOverpay', () => {
   })
 })
 
-describe('kept overpay („Задръж ги“)', () => {
-  it('is no longer open, and is listed as kept', () => {
-    const payments = [cash(1100, 1), kept('x', 800, 2)]
-    expect(seatOverpay({ seatId: 'x', owedCents: 300, payments })).toEqual({
-      open: [],
-      returned: [],
-      kept: [{ toId: 'x', cents: 800 }],
-      paidCents: 1100,
-    })
-  })
-
-  it('counts against that sender only, like a refund', () => {
-    // B covered X for 15 €, X paid 5 € cash, X's Units moved away; X
-    // left their 5 € with the Host. B still gets 15 € back.
-    const payments = [cash(500, 1), coveredBy('b', 1500, 2), kept('x', 500, 3)]
-    expect(seatOverpay({ seatId: 'x', owedCents: 0, payments }).open).toEqual([
-      { toId: 'b', cents: 1500 },
-    ])
-  })
-
-  it('takes kept money off the newest payment of whoever kept it', () => {
-    // B kept their 15 €; X's own 5 € is still to give back.
-    const payments = [cash(500, 1), coveredBy('b', 1500, 2), kept('b', 1500, 3)]
-    expect(seatOverpay({ seatId: 'x', owedCents: 0, payments }).open).toEqual([
-      { toId: 'x', cents: 500 },
-    ])
-  })
-
-  it('opens again when the Share grows back and shrinks again', () => {
-    // Kept 2 €, then the seat owes 3 € less: 3 € more is open.
-    const payments = [cash(1000, 1), kept('x', 200, 2)]
-    expect(seatOverpay({ seatId: 'x', owedCents: 500, payments }).open).toEqual(
-      [{ toId: 'x', cents: 300 }],
-    )
-  })
-
-  it('is left out of what finalize waits for', () => {
-    const totals = {
-      byParticipant: {
-        x: { owedCents: 300 },
-        y: { owedCents: 200 },
-      },
-    } as unknown as Parameters<typeof moneyStillToGiveBack>[0]['totals']
-    const payments: PaymentRecord[] = [
-      cash(1100, 1),
-      kept('x', 800, 2),
-      { participantId: 'y', amountCents: 500, paidAt: 1 },
-    ]
-    expect(moneyStillToGiveBack({ totals, payments })).toEqual([
-      { toId: 'y', cents: 300 },
-    ])
+describe('a few cents over is rounding, per sender across the bill', () => {
+  it('keeps every cent on the seat itself', () => {
     expect(
-      moneyStillToGiveBack({
-        totals,
-        payments: payments.filter((p) => p.keptCents === undefined),
-      }),
-    ).toEqual([
-      { toId: 'x', cents: 800 },
-      { toId: 'y', cents: 300 },
-    ])
+      seatOverpay({ seatId: 'x', owedCents: 500, payments: [cash(505, 1)] })
+        .open,
+    ).toEqual([{ toId: 'x', cents: 5 }])
   })
-})
 
-describe('a few cents over is rounding', () => {
   it.each([
-    ['0,09 € over', [cash(509, 1)], []],
-    ['0,10 € over', [cash(510, 1)], [{ toId: 'x', cents: 10 }]],
+    ['0,09 € over', { x: [cash(509, 1)] }, []],
+    ['0,10 € over', { x: [cash(510, 1)] }, [{ toId: 'x', cents: 10 }]],
     [
       'two senders, one under the limit',
-      [cash(509, 1), coveredBy('b', 50, 2)],
+      { x: [cash(509, 1), coveredBy('b', 50, 2)] },
       [{ toId: 'b', cents: 50 }],
     ],
     [
-      'two senders, the newest under the limit',
-      [cash(520, 1), coveredBy('b', 5, 2)],
-      [{ toId: 'x', cents: 20 }],
-    ],
-    [
       'two senders, both under the limit',
-      [cash(505, 1), coveredBy('b', 8, 2)],
+      { x: [cash(505, 1), coveredBy('b', 8, 2)] },
       [],
     ],
-  ] as const)('%s', (_, payments, open) => {
+  ] as const)('%s', (_, rows, open) => {
     expect(
-      seatOverpay({ seatId: 'x', owedCents: 500, payments: [...payments] })
-        .open,
+      moneyStillToGiveBack({
+        totals: owing({ x: 500 }),
+        payments: [...rows.x],
+      }),
     ).toEqual(open)
   })
 
-  it('is one limit, and finalize does not wait for it', () => {
-    expect(ROUNDING_OVERPAY_CENTS).toBe(10)
-    const totals = {
-      byParticipant: { x: { owedCents: 500 }, y: { owedCents: 300 } },
-    } as unknown as Parameters<typeof moneyStillToGiveBack>[0]['totals']
-    const payments: PaymentRecord[] = [
-      cash(509, 1),
-      { participantId: 'y', amountCents: 309, paidAt: 1 },
-    ]
-    expect(moneyStillToGiveBack({ totals, payments })).toEqual([])
-  })
-})
-
-describe('kept money follows the Share', () => {
-  it('shrinks when the tip goes back up after a keep', () => {
-    const payments = [cash(1210, 1), kept('x', 880, 2)]
-    expect(seatOverpay({ seatId: 'x', owedCents: 340, payments })).toEqual({
-      open: [],
-      returned: [],
-      kept: [{ toId: 'x', cents: 870 }],
-      paidCents: 1210,
+  it('sums a sender over every seat before the limit', () => {
+    // B covered three seats, 5 cents over on each: 0,15 € to give back.
+    const on = (seatId: string, cents: number): PaymentRecord => ({
+      participantId: seatId,
+      amountCents: cents,
+      paidAt: 1,
+      paidByParticipantId: 'b',
     })
+    const totals = owing({ x: 500, y: 500, z: 500, b: 0 })
+    const payments = [on('x', 505), on('y', 505), on('z', 505)]
+    expect(moneyStillToGiveBack({ totals, payments })).toEqual([
+      { toId: 'b', cents: 15 },
+    ])
+    // Each seat keeps its part, for the note on that seat.
+    expect(overpayBySeat({ totals, payments }).get('y')?.open).toEqual([
+      { toId: 'b', cents: 5 },
+    ])
   })
 
-  it('is gone once the Share grows past what was paid', () => {
-    // Ани paid 20,00 €, Share 11,20 €, kept 8,80 €; Share becomes 25,00 €.
-    const payments = [cash(2000, 1), kept('x', 880, 2)]
-    expect(seatOverpay({ seatId: 'x', owedCents: 2500, payments })).toEqual({
-      open: [],
-      returned: [],
-      kept: [],
-      paidCents: 2000,
-    })
-  })
-
-  it('is capped by sender, newest keep first', () => {
-    const payments = [
-      cash(500, 1),
-      coveredBy('b', 1500, 2),
-      kept('x', 500, 3),
-      kept('b', 1500, 4),
-    ]
-    // 12,00 € of Share now: 8,00 € above it, all of it B's newer keep.
-    expect(
-      seatOverpay({ seatId: 'x', owedCents: 1200, payments }).kept,
-    ).toEqual([{ toId: 'b', cents: 800 }])
-  })
-})
-
-describe('lastRowOf', () => {
-  it.each([
-    ['nothing', [], null],
-    ['a payment', [cash(500, 1)], { kind: 'payment', toId: null }],
-    [
-      'a refund',
-      [cash(500, 1), refund('b', 200, 2)],
-      { kind: 'refund', toId: 'b' },
-    ],
-    [
-      'kept money',
-      [cash(500, 1), kept('x', 200, 2)],
-      { kind: 'kept', toId: 'x' },
-    ],
-    [
-      'a newer payment',
-      [kept('x', 200, 1), cash(500, 2)],
-      { kind: 'payment', toId: null },
-    ],
-  ] as const)('after %s', (_, payments, last) => {
-    expect(lastRowOf(payments, 'x')).toEqual(last)
-  })
-
-  it('reads only this seat and breaks ties by creation time', () => {
+  it('drops a sender just under the limit in total, on every seat', () => {
+    // B: 3 + 3 + 3 cents is rounding; X's own 10 cents is not.
+    const totals = owing({ x: 500, y: 500, z: 500, b: 0 })
     const payments: PaymentRecord[] = [
-      { ...refund('x', 100, 5), _creationTime: 2 },
-      { ...cash(300, 5), _creationTime: 1 },
-      { participantId: 'y', amountCents: 50, paidAt: 9 },
-    ]
-    expect(lastRowOf(payments, 'x')?.kind).toBe('refund')
-    expect(lastRowOf(payments, 'y')?.kind).toBe('payment')
-  })
-})
-
-describe('routeGiveBack', () => {
-  const route = (
-    seats: Array<{
-      seatId: string
-      open: Array<{ toId: string; cents: number }>
-    }>,
-  ) => routeGiveBack(seats)
-
-  it.each([
-    {
-      name: 'own money stays on the seat',
-      seats: [{ seatId: 'a', open: [{ toId: 'a', cents: 100 }] }],
-      a: {
-        open: [{ toId: 'a', cents: 100, onSenderSlip: false }],
-        waitingForMe: [],
-      },
-      toGiveBack: [{ toId: 'a', cents: 100 }],
-    },
-    {
-      name: 'a covering sender with a Slip gets the button',
-      seats: [
-        { seatId: 'a', open: [{ toId: 'b', cents: 330 }] },
-        { seatId: 'b', open: [] },
-      ],
-      a: {
-        open: [{ toId: 'b', cents: 330, onSenderSlip: true }],
-        waitingForMe: [],
-      },
-      b: { open: [], waitingForMe: [{ onSeatId: 'a', cents: 330 }] },
-      toGiveBack: [{ toId: 'b', cents: 330 }],
-    },
-    {
-      name: 'a sender with no Slip keeps the button on the seat',
-      seats: [{ seatId: 'a', open: [{ toId: 'gone', cents: 50 }] }],
-      a: {
-        open: [{ toId: 'gone', cents: 50, onSenderSlip: false }],
-        waitingForMe: [],
-      },
-      toGiveBack: [{ toId: 'gone', cents: 50 }],
-    },
-    {
-      name: 'one person, two seats: summed for the footer',
-      seats: [
-        { seatId: 'a', open: [{ toId: 'b', cents: 100 }] },
-        { seatId: 'c', open: [{ toId: 'b', cents: 200 }] },
-        { seatId: 'b', open: [{ toId: 'b', cents: 5 }] },
-      ],
-      b: {
-        open: [{ toId: 'b', cents: 5, onSenderSlip: false }],
-        waitingForMe: [
-          { onSeatId: 'a', cents: 100 },
-          { onSeatId: 'c', cents: 200 },
-        ],
-      },
-      toGiveBack: [{ toId: 'b', cents: 305 }],
-    },
-  ])('$name', ({ seats, a, b, toGiveBack }) => {
-    const routing = route(seats)
-    if (a) expect(routing.bySeat.get('a')).toEqual({ settledForMe: [], ...a })
-    if (b) expect(routing.bySeat.get('b')).toEqual({ settledForMe: [], ...b })
-    expect(routing.toGiveBack).toEqual(toGiveBack)
-  })
-
-  it('shows money given back or kept on the sender’s Slip too', () => {
-    const routing = routeGiveBack([
+      cash(510, 1),
+      coveredBy('b', 3, 2),
       {
-        seatId: 'maria',
-        open: [],
-        returned: [{ toId: 'bobi', cents: 330 }],
-        kept: [
-          { toId: 'ani', cents: 120 },
-          { toId: 'maria', cents: 40 },
-        ],
+        participantId: 'y',
+        amountCents: 503,
+        paidAt: 1,
+        paidByParticipantId: 'b',
       },
-      { seatId: 'bobi', open: [] },
-      { seatId: 'ani', open: [] },
+      {
+        participantId: 'z',
+        amountCents: 503,
+        paidAt: 1,
+        paidByParticipantId: 'b',
+      },
+    ]
+    const bySeat = overpayBySeat({ totals, payments })
+    expect(bySeat.get('x')?.open).toEqual([{ toId: 'x', cents: 10 }])
+    expect(bySeat.get('y')?.open).toEqual([])
+    expect(moneyStillToGiveBack({ totals, payments })).toEqual([
+      { toId: 'x', cents: 10 },
     ])
-    expect(routing.bySeat.get('bobi')?.settledForMe).toEqual([
-      { onSeatId: 'maria', cents: 330, kind: 'refund' },
+  })
+
+  it('catches a Host drink that shrinks ten tips by 5 cents each', () => {
+    // Боби paid for ten seats; then the Host adds a 10 € drink, so each
+    // seat's tip drops from 0,15 € to 0,10 €: Боби is 0,50 € over.
+    const guests = Array.from({ length: 10 }, (_, i) => `g${i}`)
+    const input = {
+      participants: [
+        { id: 'host', sortOrder: 0 },
+        { id: 'bobi', sortOrder: 1 },
+        ...guests.map((id, i) => ({ id, sortOrder: i + 2 })),
+      ],
+      items: guests.map((id) => ({
+        id: `food-${id}`,
+        unitPriceCents: 200,
+        quantity: 1,
+      })),
+      assignments: guests.map((id) => ({
+        itemId: `food-${id}`,
+        participantId: id,
+        unitIndex: 0,
+      })),
+      payments: guests.map((id) => ({
+        participantId: id,
+        amountCents: 215,
+        paidAt: 1,
+        paidByParticipantId: 'bobi',
+      })),
+      tipCents: 150,
+      hostParticipantId: 'host',
+    }
+    const before = calculateBillTotals(input)
+    expect(before.byParticipant.g0.owedCents).toBe(215)
+    expect(
+      moneyStillToGiveBack({
+        totals: before,
+        payments: input.payments,
+        hostParticipantId: 'host',
+      }),
+    ).toEqual([])
+
+    const after = calculateBillTotals({
+      ...input,
+      items: [
+        ...input.items,
+        { id: 'drink', unitPriceCents: 1000, quantity: 1 },
+      ],
+      assignments: [
+        ...input.assignments,
+        { itemId: 'drink', participantId: 'host', unitIndex: 0 },
+      ],
+    })
+    expect(after.byParticipant.g0.owedCents).toBe(210)
+    expect(
+      moneyStillToGiveBack({
+        totals: after,
+        payments: input.payments,
+        hostParticipantId: 'host',
+      }),
+    ).toEqual([{ toId: 'bobi', cents: 50 }])
+  })
+
+  it('is one limit, and the Host is never overpaid', () => {
+    expect(ROUNDING_OVERPAY_CENTS).toBe(10)
+    const payments: PaymentRecord[] = [
+      { participantId: 'h', amountCents: 900, paidAt: 1 },
+    ]
+    expect(
+      moneyStillToGiveBack({
+        totals: owing({ h: 0 }),
+        payments,
+        hostParticipantId: 'h',
+      }),
+    ).toEqual([])
+  })
+})
+
+describe('moneyBackByPerson', () => {
+  it('groups each person’s money by the seats it sits on', () => {
+    expect(
+      moneyBackByPerson([
+        {
+          seatId: 'maria',
+          open: [{ toId: 'bobi', cents: 330 }],
+          returned: [{ toId: 'ani', cents: 120 }],
+        },
+        {
+          seatId: 'bobi',
+          open: [{ toId: 'bobi', cents: 50 }],
+          returned: [],
+        },
+        { seatId: 'ani', open: [], returned: [{ toId: 'ani', cents: 0 }] },
+      ]),
+    ).toEqual([
+      {
+        toId: 'bobi',
+        open: [
+          { seatId: 'maria', cents: 330 },
+          { seatId: 'bobi', cents: 50 },
+        ],
+        returned: [],
+      },
+      { toId: 'ani', open: [], returned: [{ seatId: 'maria', cents: 120 }] },
     ])
-    expect(routing.bySeat.get('ani')?.settledForMe).toEqual([
-      { onSeatId: 'maria', cents: 120, kind: 'kept' },
-    ])
-    // Мария's own money stays on her own Slip only.
-    expect(routing.bySeat.get('maria')?.settledForMe).toEqual([])
-    expect(routing.toGiveBack).toEqual([])
   })
 })
 
@@ -392,23 +312,17 @@ describe('sentBySeat', () => {
   })
 })
 
-describe('giveBackFirstText', () => {
-  it('names one, two or three people', () => {
-    expect(giveBackFirstText([{ name: 'Ани', amount: '1,50 €' }])).toBe(
-      'Първо върни 1,50 € на Ани.',
-    )
+describe('giveBackOf', () => {
+  it('lists each person once, and is nothing when nobody waits', () => {
+    expect(giveBackOf([])).toBeNull()
     expect(
-      giveBackFirstText([
-        { name: 'Ани', amount: '1,50 €' },
+      giveBackOf([
+        { name: 'Ани', amount: '8,80 €' },
         { name: 'Боби', amount: '3,30 €' },
       ]),
-    ).toBe('Първо върни 1,50 € на Ани и 3,30 € на Боби.')
-    expect(
-      giveBackFirstText([
-        { name: 'Ани', amount: '1 €' },
-        { name: 'Боби', amount: '2 €' },
-        { name: 'Вики', amount: '3 €' },
-      ]),
-    ).toBe('Първо върни 1 € на Ани, 2 € на Боби и 3 € на Вики.')
+    ).toEqual({
+      text: '8,80 € на Ани, 3,30 € на Боби',
+      names: ['Ани', 'Боби'],
+    })
   })
 })

@@ -66,9 +66,7 @@ async function deletePaymentsNaming(
       (p.paidByParticipantId !== undefined &&
         leaving.has(p.paidByParticipantId)) ||
       (p.refundToParticipantId !== undefined &&
-        leaving.has(p.refundToParticipantId)) ||
-      (p.keptFromParticipantId !== undefined &&
-        leaving.has(p.keptFromParticipantId))
+        leaving.has(p.refundToParticipantId))
     ) {
       await ctx.db.delete(p._id)
     }

@@ -17,15 +17,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '#/components/ui/alert-dialog.tsx'
-import { buttonVariants } from '#/components/ui/button.tsx'
+import { Button, buttonVariants } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { cn } from '#/lib/utils.ts'
 import type { ConfirmOptions } from '#/lib/destructive-action-copy.ts'
 import { createConfirmActionState } from '#/lib/confirm-action-state.ts'
+import type { ConfirmChoice } from '#/lib/confirm-action-state.ts'
 
 type ConfirmActionContextValue = {
+  /** true only for the main button. */
   confirm: (options: ConfirmOptions) => Promise<boolean>
+  /** Which button closed it, for a dialog with `secondaryLabel`. */
+  choose: (options: ConfirmOptions) => Promise<ConfirmChoice>
 }
 
 const ConfirmActionContext = createContext<ConfirmActionContextValue | null>(
@@ -40,14 +44,14 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
   const [isConfirming, setIsConfirming] = useState(false)
   const [typed, setTyped] = useState('')
 
-  const close = useCallback((confirmed: boolean) => {
-    stateRef.current.resolveConfirm(confirmed)
+  const close = useCallback((choice: ConfirmChoice) => {
+    stateRef.current.resolveConfirm(choice)
     setOpen(false)
     setRequest(null)
     setIsConfirming(false)
   }, [])
 
-  const confirm = useCallback(async (options: ConfirmOptions) => {
+  const choose = useCallback(async (options: ConfirmOptions) => {
     const full = {
       title: options.title,
       description: options.description ?? '',
@@ -55,6 +59,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
       confirmLabel: options.confirmLabel ?? 'Потвърди',
       cancelLabel:
         options.cancelLabel === null ? null : (options.cancelLabel ?? 'Отказ'),
+      secondaryLabel: options.secondaryLabel ?? null,
       variant: options.variant ?? 'destructive',
       typedConfirmation: options.typedConfirmation ?? null,
     } as const
@@ -66,7 +71,12 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
     return stateRef.current.requestConfirm(full)
   }, [])
 
-  const value = useMemo(() => ({ confirm }), [confirm])
+  const confirm = useCallback(
+    async (options: ConfirmOptions) => (await choose(options)) === 'confirm',
+    [choose],
+  )
+
+  const value = useMemo(() => ({ confirm, choose }), [confirm, choose])
   const typedConfirmation = request?.typedConfirmation ?? null
   const typedMismatch =
     typedConfirmation !== null && typed !== typedConfirmation.expected
@@ -77,7 +87,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
       <AlertDialog
         open={open}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen && !isConfirming) close(false)
+          if (!nextOpen && !isConfirming) close('cancel')
         }}
       >
         <AlertDialogContent className="max-w-lg">
@@ -122,6 +132,19 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
                 {request?.cancelLabel ?? 'Отказ'}
               </AlertDialogCancel>
             )}
+            {request?.secondaryLabel ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isConfirming}
+                onClick={() => {
+                  setIsConfirming(true)
+                  close('secondary')
+                }}
+              >
+                {request.secondaryLabel}
+              </Button>
+            ) : null}
             <AlertDialogAction
               disabled={isConfirming || typedMismatch}
               aria-busy={isConfirming}
@@ -132,7 +155,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
               onClick={(event) => {
                 event.preventDefault()
                 setIsConfirming(true)
-                close(true)
+                close('confirm')
               }}
             >
               {request?.confirmLabel ?? 'Потвърди'}

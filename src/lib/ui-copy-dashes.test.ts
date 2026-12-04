@@ -14,6 +14,7 @@ import {
 import { RECEIPT_IMAGE_MESSAGES } from '../../shared/receipt-image.ts'
 import { SUBSCRIPTION_MESSAGES } from '../../shared/subscription-messages.ts'
 import * as destructiveActionCopy from './destructive-action-copy.ts'
+import { GUEST_MONEY_COPY, HOST_SLIP_COPY } from './money-back-copy.ts'
 import { QUICK_BILL_SHARE_COPY } from './quick-bill-share.ts'
 import { buildHomeHead, buildJoinShareHead } from './site-meta.ts'
 
@@ -96,6 +97,8 @@ describe('UI copy', () => {
       SUBSCRIPTION_MESSAGES,
       destructiveActionCopy,
       QUICK_BILL_SHARE_COPY,
+      HOST_SLIP_COPY,
+      GUEST_MONEY_COPY,
       buildHomeHead('https://example.test'),
       buildJoinShareHead('b1', 'https://example.test'),
     ])

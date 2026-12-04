@@ -15,6 +15,8 @@ export type ConfirmOptions = {
   confirmLabel?: string
   /** null: one button only, the dialog just tells something. */
   cancelLabel?: string | null
+  /** A second way on, beside the main button (`choose` tells them apart). */
+  secondaryLabel?: string | null
   variant?: 'destructive' | 'default'
   typedConfirmation?: TypedConfirmation | null
 }
@@ -34,6 +36,7 @@ function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
       options.cancelLabel === null
         ? null
         : (options.cancelLabel ?? DEFAULTS.cancelLabel),
+    secondaryLabel: options.secondaryLabel ?? null,
     variant: options.variant ?? DEFAULTS.variant,
     typedConfirmation: options.typedConfirmation ?? null,
     title: options.title,
@@ -124,14 +127,6 @@ export function getRefundUndoCopy(): ConfirmOptions {
   })
 }
 
-export function getKeptUndoCopy(): ConfirmOptions {
-  return withDefaults({
-    title: 'Отмяна на задържането?',
-    description: 'Парите пак ще се водят надплатени, за връщане.',
-    confirmLabel: 'Отмени задържането',
-  })
-}
-
 export function getStopGuidanceCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Спиране на напътствията?',
@@ -208,8 +203,15 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
 export const EVEN_SPLIT_COPY = {
   /** Every Guest paid: the free Units stay with the Host. */
   hostKeeps: {
-    one: { title: 'Ничията бройка остава за теб?', confirmLabel: 'Вземи я' },
-    many: { title: 'Ничиите бройки остават за теб?', confirmLabel: 'Вземи ги' },
+    // No-break spaces: „за теб?“ never wraps onto a line of its own.
+    one: {
+      title: 'Ничията бройка остава\u00a0за\u00a0теб?',
+      confirmLabel: 'Вземи я',
+    },
+    many: {
+      title: 'Ничиите бройки остават\u00a0за\u00a0теб?',
+      confirmLabel: 'Вземи ги',
+    },
   },
   /** Why nobody else is in; a Sent transfer is not paid until confirmed. */
   guestsDone: {
@@ -250,6 +252,7 @@ export function getEvenSplitCopy({
   paidNames = [],
   sentNames = [],
   onlyHostLeft = false,
+  freeUnitName = '',
 }: {
   freeUnits?: number
   /** Free Units' price, as the bar shows it. */
@@ -263,13 +266,18 @@ export function getEvenSplitCopy({
   sentNames?: string[]
   /** Every Guest paid: the free Units stay with the Host. */
   onlyHostLeft?: boolean
+  /** The one free Unit's line („Салата“), named instead of counted. */
+  freeUnitName?: string
 }): ConfirmOptions {
   const C = EVEN_SPLIT_COPY
   const one = freeUnits === 1
-  const money =
+  const price =
     withTipAmount && withTipAmount !== foodAmount
-      ? `за ${foodAmount} ${C.withTip(withTipAmount)}`
-      : `за ${foodAmount}`
+      ? `${foodAmount} ${C.withTip(withTipAmount)}`
+      : foodAmount
+  const money = `за ${price}`
+  // „Салата, 2,00 €“: one Unit reads better by name than as „1 бр.“.
+  const named = one && freeUnitName ? `${freeUnitName}, ${price}` : null
   if (onlyHostLeft) {
     const guests =
       sentNames.length === 0
@@ -279,11 +287,11 @@ export function getEvenSplitCopy({
           : C.guestsDone.paidOrSent
     return withDefaults({
       ...(one ? C.hostKeeps.one : C.hostKeeps.many),
-      description: `${guests} ${freeUnits} бр. ${money}.`,
+      description: `${guests} ${named ?? `${freeUnits} бр. ${money}`}.`,
       variant: 'default',
     })
   }
-  const units = `${C.units(freeUnits)} ${money}`
+  const units = named ?? `${C.units(freeUnits)} ${money}`
   const who =
     includedNames.length === 1
       ? `${units} ${one ? 'отива' : 'отиват'} при ${includedNames[0]}.`
@@ -313,38 +321,53 @@ export const CLOSE_BLOCKED_COPY = {
       : `${count} бройки са ничии. Раздели ги в „На масата“.`,
   waits: (name: string) => `${name} чака твоето потвърждение.`,
   owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
-  /** Where „Върнах ги“ is: one slip by name, or several. */
-  giveBackWhere: (names: readonly string[]) =>
-    names.length === 1
-      ? `Натисни „Върнах ги“ на листчето на ${names[0]}.`
-      : 'Натисни „Върнах ги“ на листчетата им.',
 } as const
 
 /**
- * Приключи while something still blocks it: the Host's footer and the
- * header menu both say what, one reason per line.
+ * Приключи while something still blocks it (free Units, someone owes, a
+ * transfer waits): the Host's footer and the header menu say what, one
+ * reason per line.
  */
 export function getCloseBlockedCopy(blocked: {
   /** What still stops it, one sentence each (`CLOSE_BLOCKED_COPY`). */
   open?: readonly string[]
-  /** Overpay still to go back: „Първо върни 3,30 € на Боби.“ */
-  giveBack?: GiveBack | null
   /** The button takes the Host to the fix („Покажи“), not just closes. */
   leadsToFix?: boolean
 }): ConfirmOptions {
-  const lines = [...(blocked.open ?? [])]
-  const giveBack = blocked.giveBack
-  if (giveBack) {
-    lines.push(
-      `${giveBack.text} ${CLOSE_BLOCKED_COPY.giveBackWhere(giveBack.names)}`,
-    )
-  }
   return withDefaults({
     title: CLOSE_BLOCKED_COPY.title,
-    reasons: lines,
+    reasons: [...(blocked.open ?? [])],
     confirmLabel: blocked.leadsToFix
       ? CLOSE_BLOCKED_COPY.show
       : CLOSE_BLOCKED_COPY.understood,
+    cancelLabel: null,
+    variant: 'default',
+  })
+}
+
+export const CLOSE_WITH_MONEY_BACK_COPY = {
+  title: 'Има пари за връщане',
+  /** „Да върнеш: 8,80 € на Ани, 3,30 € на Боби.“ */
+  toGiveBack: (text: string) => `Да върнеш: ${text}.`,
+  leftWithHost: 'Ако са ги оставили у теб, приключи все пак.',
+  /** Takes the Host to the first „Върнах ги“. */
+  show: 'Покажи',
+  closeAnyway: 'Приключи все пак',
+} as const
+
+/**
+ * Приключи with overpay still to give back: asked once, never blocked. The
+ * Guest may have left the money with the Host; closing records nothing.
+ */
+export function getCloseWithMoneyBackCopy(giveBack: GiveBack): ConfirmOptions {
+  return withDefaults({
+    title: CLOSE_WITH_MONEY_BACK_COPY.title,
+    reasons: [
+      CLOSE_WITH_MONEY_BACK_COPY.toGiveBack(giveBack.text),
+      CLOSE_WITH_MONEY_BACK_COPY.leftWithHost,
+    ],
+    confirmLabel: CLOSE_WITH_MONEY_BACK_COPY.show,
+    secondaryLabel: CLOSE_WITH_MONEY_BACK_COPY.closeAnyway,
     cancelLabel: null,
     variant: 'default',
   })

@@ -8,7 +8,7 @@ import { calculateBillTotals } from '../shared/bill-calculations'
 import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { loadBillRelations } from './lib/billListSummary'
 import { validatePaymentAdd } from '../shared/payment-amount-schema'
-import { seatOverpay } from '../shared/overpay'
+import { overpayBySeat } from '../shared/overpay'
 import { PAYMENT_MESSAGES } from '../shared/payment-messages'
 import { touchBill } from './lib/touchBill'
 
@@ -119,101 +119,121 @@ export const undoLast = mutation({
         : latest,
     )
 
-    await ctx.db.delete(lastPayment._id)
+    // A refund went out to several seats in one tap: take it all back.
+    if (lastPayment.refundToParticipantId !== undefined) {
+      await deleteRefundBatch(ctx, args.billId, {
+        toId: lastPayment.refundToParticipantId,
+        paidAt: lastPayment.paidAt,
+      })
+    } else {
+      await ctx.db.delete(lastPayment._id)
+    }
     await touchBill(ctx, args.billId)
     return lastPayment._id
   },
 })
 
-/** The overpay on `participantId` still open for `toParticipantId`, as seen now. */
-async function openOverpay(
+/** One „Върнах ги“: every refund row it wrote to that person, on any seat. */
+async function deleteRefundBatch(
   ctx: MutationCtx,
-  args: {
-    billId: Id<'bills'>
-    participantId: Id<'participants'>
-    toParticipantId: Id<'participants'>
-    amountCents: number
-  },
-): Promise<number> {
-  const bill = await requireBillOwner(ctx, args.billId)
-  assertBillDraft(bill)
-  const participant = await ctx.db.get(args.participantId)
-  if (!participant || participant.billId !== args.billId) {
-    throw new ConvexError('Участникът не принадлежи на тази сметка.')
+  billId: Id<'bills'>,
+  batch: { toId: Id<'participants'>; paidAt: number },
+) {
+  const rows = await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .collect()
+  for (const row of rows) {
+    if (
+      row.refundToParticipantId === batch.toId &&
+      row.paidAt === batch.paidAt
+    ) {
+      await ctx.db.delete(row._id)
+    }
   }
-
-  const relations = await loadBillRelations(ctx, args.billId)
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
-  const totals = calculateBillTotals(calculationInput)
-  const open = seatOverpay({
-    seatId: args.participantId,
-    owedCents: totals.byParticipant[args.participantId].owedCents,
-    payments: relations.payments,
-  }).open.find((back) => back.toId === args.toParticipantId)
-  if (!open || args.participantId === bill.hostParticipantId) {
-    throw new ConvexError(PAYMENT_MESSAGES.nothingToReturn)
-  }
-  // The Host's tap carries the amount it showed; refuse if it moved since.
-  if (open.cents !== args.amountCents) {
-    throw new ConvexError(PAYMENT_MESSAGES.refundAmountChanged)
-  }
-  return open.cents
-}
-
-const overpayArgs = {
-  billId: v.id('bills'),
-  participantId: v.id('participants'),
-  toParticipantId: v.id('participants'),
-  /** What the Host saw on the slip; refused if it changed since. */
-  amountCents: v.number(),
 }
 
 /**
- * „Върнах ги“: the Host gave a seat's overpay back to one person. Recorded as
- * a negative payment on the seat naming who got the money, so balances,
- * finalize and home summaries net it out; it is never more than is still
- * open for that person.
+ * „Върнах ги“: the Host gave one person all their overpay back, across every
+ * seat it sits on. Recorded as a negative payment on each of those seats
+ * naming who got the money, all with one `paidAt`, so balances, finalize and
+ * home summaries net it out and one undo takes it all back. The amount is
+ * what the Host saw: refused if it moved since, or if it is only rounding.
  */
 export const refund = mutation({
-  args: overpayArgs,
+  args: {
+    billId: v.id('bills'),
+    toParticipantId: v.id('participants'),
+    /** What the Host saw on the slip; refused if it changed since. */
+    amountCents: v.number(),
+  },
   handler: async (ctx, args) => {
-    const cents = await openOverpay(ctx, args)
-    const id = await ctx.db.insert('payments', {
-      billId: args.billId,
-      participantId: args.participantId,
-      amountCents: -cents,
-      note: PAYMENT_MESSAGES.refundNote,
-      paidAt: Date.now(),
-      refundToParticipantId: args.toParticipantId,
+    const bill = await requireBillOwner(ctx, args.billId)
+    assertBillDraft(bill)
+    const relations = await loadBillRelations(ctx, args.billId)
+    const { calculationInput } = toBillCalculationSnapshot(relations, {
+      tipCents: bill.tipCents ?? 0,
+      hostParticipantId: bill.hostParticipantId,
     })
+    const overpay = overpayBySeat({
+      totals: calculateBillTotals(calculationInput),
+      payments: relations.payments,
+      hostParticipantId: bill.hostParticipantId,
+    })
+    const parts: Array<{ seatId: Id<'participants'>; cents: number }> = []
+    for (const [seatId, seat] of overpay) {
+      const back = seat.open.find((line) => line.toId === args.toParticipantId)
+      if (back)
+        parts.push({ seatId: seatId as Id<'participants'>, cents: back.cents })
+    }
+    const cents = parts.reduce((sum, part) => sum + part.cents, 0)
+    if (cents === 0) {
+      throw new ConvexError(PAYMENT_MESSAGES.nothingToReturn)
+    }
+    // The Host's tap carries the amount it showed; refuse if it moved since.
+    if (cents !== args.amountCents) {
+      throw new ConvexError(PAYMENT_MESSAGES.refundAmountChanged)
+    }
+    const paidAt = Date.now()
+    for (const part of parts) {
+      await ctx.db.insert('payments', {
+        billId: args.billId,
+        participantId: part.seatId,
+        amountCents: -part.cents,
+        note: PAYMENT_MESSAGES.refundNote,
+        paidAt,
+        refundToParticipantId: args.toParticipantId,
+      })
+    }
     await touchBill(ctx, args.billId)
-    return { id, amountCents: cents }
+    return { amountCents: cents }
   },
 })
 
-/**
- * „Задръж ги“: the person left the overpay with the Host (keep the change).
- * The money stays paid; a row of its own marks it kept, so it is no longer
- * money to give back and finalize does not wait for it. Undo („Отмени“)
- * removes that row like any newest row.
- */
-export const keep = mutation({
-  args: overpayArgs,
+/** „Отмени връщането“: takes back the newest „Върнах ги“ to that person. */
+export const undoRefund = mutation({
+  args: {
+    billId: v.id('bills'),
+    toParticipantId: v.id('participants'),
+  },
   handler: async (ctx, args) => {
-    const cents = await openOverpay(ctx, args)
-    const id = await ctx.db.insert('payments', {
-      billId: args.billId,
-      participantId: args.participantId,
-      amountCents: 0,
-      note: PAYMENT_MESSAGES.keptNote,
-      paidAt: Date.now(),
-      keptFromParticipantId: args.toParticipantId,
-      keptCents: cents,
+    const bill = await requireBillOwner(ctx, args.billId)
+    assertBillDraft(bill)
+    const rows = await ctx.db
+      .query('payments')
+      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
+      .collect()
+    const refunds = rows.filter(
+      (row) => row.refundToParticipantId === args.toParticipantId,
+    )
+    if (refunds.length === 0) {
+      throw new ConvexError('Няма връщане за отмяна.')
+    }
+    const paidAt = Math.max(...refunds.map((row) => row.paidAt))
+    await deleteRefundBatch(ctx, args.billId, {
+      toId: args.toParticipantId,
+      paidAt,
     })
     await touchBill(ctx, args.billId)
-    return { id, amountCents: cents }
   },
 })

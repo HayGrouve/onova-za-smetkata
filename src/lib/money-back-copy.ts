@@ -1,0 +1,80 @@
+import { joinLabels } from '#/lib/participant-labels.ts'
+
+/**
+ * Whose seats a person's overpay sits on, after „за“: „Мария“, or „себе си и
+ * Мария“ when it is also on their own seat. null: only their own seat.
+ */
+export function overpayForWhom(input: {
+  self: boolean
+  others: readonly string[]
+}): string | null {
+  if (input.others.length === 0) return null
+  return joinLabels([...(input.self ? ['себе си'] : []), ...input.others])
+}
+
+const forPart = (whom: string | null) => (whom ? ` за ${whom}` : '')
+
+/** Everything a Host's Slip says. Amounts come in already formatted. */
+export const HOST_SLIP_COPY = {
+  host: 'домакин',
+  hostShare: (amount: string) => `твой дял ${amount}`,
+  owesNothing: 'не дължи',
+  paidStamp: 'Платено',
+  waitStamp: 'Чака',
+  /** Subtitle, one figure each so a label never wraps away from its number. */
+  paid: (amount: string) => `платени ${amount}`,
+  share: (amount: string) => `дял ${amount}`,
+  units: (count: number) => `${count} бр.`,
+  tipOnly: (amount: string) => `още нищо, бакшиш ${amount}`,
+  nothingYet: 'още нищо не е отбелязал',
+  transferMarked: (amount: string) => `отбеляза превод ${amount}`,
+  paysOther: (name: string) => `плаща ${name}`,
+  /** What the person sent in all, when they also paid for others. */
+  gaveInAll: (amount: string) => `даде общо ${amount}`,
+  /** On the sender's own Slip, with „Върнах ги“: the sum across the bill. */
+  overpaid: (name: string, amount: string, whom: string | null) =>
+    `${name} даде ${amount} повече${forPart(whom)}.`,
+  returned: (amount: string, name: string, whom: string | null) =>
+    `Върнати ${amount} на ${name}${forPart(whom)}.`,
+  /** On a seat someone else paid for: a note only, the button is theirs. */
+  coveredOverpaid: (from: string, amount: string, seat: string) =>
+    `${from} даде ${amount} повече за ${seat}. Връщаш ги на ${from}.`,
+  coveredReturned: (amount: string, from: string) =>
+    `Върнати ${amount} на ${from}.`,
+  gaveBack: 'Върнах ги',
+  gaveBackAria: (amount: string, name: string) => `Върнах ${amount} на ${name}`,
+  gaveBackToast: (amount: string, name: string) =>
+    `Върнати ${amount} на ${name}`,
+  undoRefund: 'Отмени връщането',
+  refundUndone: 'Връщането е отменено',
+  confirm: (amount: string) => `Потвърди ${amount}`,
+  cash: 'В брой',
+  cashAria: (name: string) => `Отбележи ${name} като платил в брой`,
+  remind: 'Напомни',
+  remindTitle: 'Напомняне',
+  remindText: (name: string, where: string, amount: string, link: string) =>
+    `Здрасти, ${name}! За ${where} остава ${amount}.${link ? ` Може да платиш от линка: ${link}` : ''}`,
+  remindCopied: 'Напомнянето е копирано',
+  paidToast: (name: string) => `${name}: платено`,
+  breakdownAria: (name: string) => `Разбивка за ${name}`,
+} as const
+
+/** What a Guest phone says about money paid above a Share. */
+export const GUEST_MONEY_COPY = {
+  /** This phone's own money. */
+  overpaidMine: (amount: string, forName: string | null) =>
+    `Даде ${amount} повече${forPart(forName)}.`,
+  askMine: (host: string) => `Кажи на ${host} да ти ги върне.`,
+  /** A Covered seat's own cash. */
+  overpaidOther: (from: string, amount: string, forName: string | null) =>
+    `${from} даде ${amount} повече${forPart(forName)}.`,
+  askOther: (host: string, from: string) =>
+    `Кажи на ${host} да ги върне на ${from}.`,
+  returned: (host: string, amount: string) => `${host} ти върна ${amount}.`,
+  returnedAfterSent: (sent: string, host: string, amount: string) =>
+    `Ти прати ${sent}, ${host} ти върна ${amount}.`,
+  settled: 'Сметката ти е чиста.',
+  /** The Pay step's big number once settled, when it paid for others too. */
+  paidFor: (names: readonly string[]) => `Платено за ${joinLabels([...names])}`,
+  paid: 'Платени',
+} as const

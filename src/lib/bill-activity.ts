@@ -20,8 +20,8 @@ export interface ActivitySnapshot {
 }
 
 /**
- * What each seat received: positive rows only. A refund (negative) or a
- * kept row (0) is not a payment, so undoing a refund never reads „платено“.
+ * What each seat received: positive rows only. A refund (negative) is not a
+ * payment, so undoing a refund never reads „платено“.
  */
 export function receivedBySeat(
   payments: ReadonlyArray<{ participantId: string; amountCents: number }>,

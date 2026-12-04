@@ -22,9 +22,8 @@ Use these consistently in code, UI copy, tests, and issues. Full glossary: **`GL
 | **Claim group** | Identical lines (same name + unit price) shown as one claim row | Merging stored items |
 | **Covered seat** | Extra seat a Guest's phone claims and pays for (added from the Slip on the claim page) | "member", "companion" |
 | **Outstanding** | Money still to collect: guests' balances plus free („ничии“) Units with their tip | Outstanding for the host (host never has it) |
-| **Overpaid** | Seat paid above its Share („Ани даде 8,80 € повече.“); counts as paid; goes back to each sender, newest payment first; finalize waits until it is given back; below 0,10 € per sender it is rounding (`ROUNDING_OVERPAY_CENTS`) | Negative balance, refusing to confirm a transfer |
-| **Refund** | „Върнах ги“: negative payment on the overpaid seat naming who got the money | Refunding money that was never overpaid; „Върни ги“ |
-| **Kept overpay** | „Задръж ги“: the person left the overpay with the Host; a 0 € row with `keptFromParticipantId`/`keptCents`, no longer to give back | Calling it the tip or a refund |
+| **Overpaid** | Seat paid above its Share („Ани даде 8,80 € повече.“); counts as paid; goes back to each sender, newest payment first; summed per person across the bill, one „Върнах ги“ on their own Slip; closing asks once („Покажи“ / „Приключи все пак“), never blocks; below 0,10 € per person across the bill it is rounding (`ROUNDING_OVERPAY_CENTS`) | Negative balance, refusing to confirm a transfer |
+| **Refund** | „Върнах ги“: negative payments on each seat the person's overpay sits on, one `paidAt`, naming who got the money; `payments.undoRefund` takes it back | Refunding money that was never overpaid; „Върни ги“ |
 | **Bill status** | **draft** (Чернова) or **final** (Приключени) | completed, closed, settled |
 
 ## Key modules (logic lives here, not in routes)

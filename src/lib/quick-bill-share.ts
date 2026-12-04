@@ -13,9 +13,18 @@ export const QUICK_BILL_SHARE_COPY = {
     }
     return `${names.slice(0, 3).join(', ')} и още ${names.length - 3}`
   },
-  free(names: readonly string[], amount: string, withTip: boolean): string {
+  /** One free Unit reads singular („Ничия: Хляб … да я поеме.“). */
+  free(
+    names: readonly string[],
+    amount: string,
+    withTip: boolean,
+    units: number,
+  ): string {
     const tip = withTip ? ' с бакшиша' : ''
-    return `Ничии: ${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${amount}${tip}. Някой трябва да ги поеме.`
+    const list = `${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${amount}${tip}.`
+    return units === 1
+      ? `Ничия: ${list} Някой трябва да я поеме.`
+      : `Ничии: ${list} Някой трябва да ги поеме.`
   },
   roundedNote: {
     plain: 'закръглено',
@@ -61,6 +70,7 @@ export function formatQuickBillShareText(
         summary.unassignedNames,
         formatEur(summary.unassignedWithTipCents),
         summary.tipCents > 0,
+        summary.unassignedUnits,
       ),
     )
   }

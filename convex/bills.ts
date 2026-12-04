@@ -34,12 +34,7 @@ import { parseBillMetadataPatch } from '../shared/bill-metadata-schema'
 import { createShareToken } from './lib/shareToken'
 import { calculateBillTotals } from '../shared/bill-calculations'
 import { isAwaitingHostConfirmation } from '../shared/combined-payment'
-import {
-  giveBackFirstText,
-  moneyStillToGiveBack,
-  sentBySeat,
-} from '../shared/overpay'
-import { formatEurInput } from '../shared/validation/eur'
+import { sentBySeat } from '../shared/overpay'
 import { buildSeatLedger } from '../shared/live-receipt'
 import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { touchBill } from './lib/touchBill'
@@ -283,23 +278,8 @@ export const finalize = mutation({
       restaurantName: bill.restaurantName,
       ...calculationInput,
     })
-    // Overpay goes back first: after finalize nobody could record it.
-    const toGiveBack = moneyStillToGiveBack({
-      totals: calculateBillTotals(calculationInput),
-      payments,
-      hostParticipantId: bill.hostParticipantId,
-    })
-    if (toGiveBack.length > 0) {
-      const names = new Map(participants.map((p) => [p._id as string, p.name]))
-      throw new ConvexError(
-        giveBackFirstText(
-          toGiveBack.map((back) => ({
-            name: names.get(back.toId) ?? 'участника',
-            amount: `${formatEurInput(back.cents)} €`,
-          })),
-        ),
-      )
-    }
+    // Money still to give back does not block: the Host was asked once and
+    // chose to close (the Guest left it, or keeps the change).
     await onBillFinalizing(ctx, args.billId)
 
     await ctx.db.patch(args.billId, {

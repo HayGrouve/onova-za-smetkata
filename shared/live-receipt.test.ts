@@ -339,32 +339,38 @@ describe('overpaid seats', () => {
     expect(asHost.ani.paidCents).toBe(900)
   })
 
-  it('a Share that grows after a keep is owed again, with nothing kept', () => {
-    // Ани paid 20,00 €, kept 8,80 € above an 11,20 € Share; now owes 25,00 €.
-    const payments = [
-      { participantId: 'ani', amountCents: 2000, paidAt: 1 },
-      {
-        participantId: 'ani',
-        amountCents: 0,
-        paidAt: 2,
-        keptFromParticipantId: 'ani',
-        keptCents: 880,
-      },
-    ]
-    const totals = totalsWith(payments)
-    totals.byParticipant.ani = {
-      ...totals.byParticipant.ani,
-      owedCents: 2500,
-      balanceCents: 500,
-    }
-    const ledger = buildSeatLedger({ totals, sentRequests: [], payments })
-    expect(ledger.ani).toMatchObject({
-      remainingCents: 500,
-      overpaidCents: 0,
-      kept: [],
-    })
-    expect(seatStatus({ isHost: false, money: ledger.ani })).toBe('owes')
-  })
+  it.each([
+    [6, 6],
+    [4, 0],
+  ])(
+    'sums a sender’s cents over every seat on a Guest phone (%i each)',
+    (over, shown) => {
+      // Ани pays her own Share and Боби's, a few cents over on each.
+      const owed = totalsWith([]).byParticipant
+      const payments = [
+        {
+          participantId: 'ani',
+          amountCents: owed.ani.owedCents + over,
+          paidAt: 1,
+        },
+        {
+          participantId: 'bobi',
+          amountCents: owed.bobi.owedCents + over,
+          paidAt: 1,
+          paidByParticipantId: 'ani',
+        },
+      ]
+      const asAni = buildSeatLedger({
+        totals: totalsWith(payments),
+        sentRequests: [],
+        payments,
+        phoneSeatIds: ['ani'],
+        hostParticipantId: 'host',
+      })
+      expect(asAni.ani.overpaidCents).toBe(shown)
+      expect(asAni.bobi.overpaidCents).toBe(shown)
+    },
+  )
 
   it('a seat with no Share that still holds money reads paid', () => {
     const payments = [{ participantId: 'bobi', amountCents: 5, paidAt: 1 }]

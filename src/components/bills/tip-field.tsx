@@ -1,3 +1,4 @@
+import { CheckIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -138,6 +139,13 @@ export function TipField({
                 )}
                 onClick={() => handlePercentSelect(percent)}
               >
+                {lit ? (
+                  <CheckIcon
+                    className="size-3.5 shrink-0"
+                    strokeWidth={2.5}
+                    aria-hidden
+                  />
+                ) : null}
                 {percent}% · {formatEur(cents)}
                 {suggested ? (
                   <span className="absolute -top-2.5 right-3 rounded-full bg-paper px-1.5 text-[10px] leading-4 font-normal text-ink-muted">

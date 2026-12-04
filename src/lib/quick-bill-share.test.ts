@@ -69,8 +69,16 @@ describe('the quick bill message', () => {
       summarizeQuickBill(bill),
     ).split('\n')
     expect(lines).toContain(
-      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(150), false),
+      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(150), false, 1),
     )
+  })
+
+  it('reads singular for one free Unit, plural for more', () => {
+    const one = QUICK_BILL_SHARE_COPY.free(['Хляб'], '1,50 €', false, 1)
+    const two = QUICK_BILL_SHARE_COPY.free(['Хляб'], '3,00 €', false, 2)
+    expect(one).not.toBe(two.replace('3,00 €', '1,50 €'))
+    expect(one).toMatch(/^Ничия: Хляб/)
+    expect(two).toMatch(/^Ничии: Хляб/)
   })
 
   it('lists up to three free lines, then counts the rest', () => {
@@ -127,7 +135,7 @@ describe('the quick bill message', () => {
     expect(lines.some((line) => line.includes(TIP_SHARE_RULE_TEXT))).toBe(true)
     // 1,50 € bread nobody took carries its 0,15 € tip with it.
     expect(lines).toContain(
-      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(165), true),
+      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(165), true, 1),
     )
   })
 
@@ -178,7 +186,7 @@ describe('the quick bill message', () => {
     const bill = take(tableOfThree(), 'l3', 's3')
     const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
     expect(text).not.toContain(
-      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(150), false),
+      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(150), false, 1),
     )
     expect(summarizeQuickBill(bill).unassignedWithTipCents).toBe(0)
   })

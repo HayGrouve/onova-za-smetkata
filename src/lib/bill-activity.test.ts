@@ -102,13 +102,12 @@ describe('diffActivity', () => {
   it('undoing a refund is not a payment', () => {
     const paid = { participantId: 'b', amountCents: 1210 }
     const refund = { participantId: 'b', amountCents: -880 }
-    const kept = { participantId: 'b', amountCents: 0 }
     const withRefund = snapshot({
-      paidCents: receivedBySeat([paid, refund, kept]),
+      paidCents: receivedBySeat([paid, refund]),
     })
     const undone = snapshot({ paidCents: receivedBySeat([paid]) })
     expect(diffActivity(withRefund, undone, labelOf, 1)).toEqual([])
-    expect(receivedBySeat([paid, refund, kept]).get('b')).toBe(1210)
+    expect(receivedBySeat([paid, refund]).get('b')).toBe(1210)
   })
 
   it('is quiet when nothing changed', () => {

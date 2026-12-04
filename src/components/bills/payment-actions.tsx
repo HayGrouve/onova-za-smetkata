@@ -129,9 +129,7 @@ export function PaymentActions({
                 <span>
                   {payment.amountCents < 0
                     ? `Върнати ${formatEur(-payment.amountCents)}`
-                    : payment.keptCents !== undefined
-                      ? `Задържани ${formatEur(payment.keptCents)}`
-                      : formatEur(payment.amountCents)}
+                    : formatEur(payment.amountCents)}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {paidAtFormatter.format(new Date(payment.paidAt))}

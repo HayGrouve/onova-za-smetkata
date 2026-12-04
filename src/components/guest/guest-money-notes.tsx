@@ -3,6 +3,7 @@ import { AlertTriangleIcon, CheckIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { formatEur } from '#/lib/format-currency.ts'
 import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
+import { GUEST_MONEY_COPY as C } from '#/lib/money-back-copy.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -32,23 +33,20 @@ export function OverpaidNote({
             strokeWidth={2}
             aria-hidden
           />
-          {item.fromName === null ? (
-            <span>
-              <b>
-                Даде {formatEur(item.cents)} повече
-                {item.forName ? ` за ${item.forName}` : ''}.
-              </b>{' '}
-              Кажи на {hostName} да ти ги върне.
-            </span>
-          ) : (
-            <span>
-              <b>
-                {item.fromName} даде {formatEur(item.cents)} повече
-                {item.forName ? ` за ${item.forName}` : ''}.
-              </b>{' '}
-              Кажи на {hostName} да ги върне на {item.fromName}.
-            </span>
-          )}
+          <span>
+            <b>
+              {item.fromName === null
+                ? C.overpaidMine(formatEur(item.cents), item.forName)
+                : C.overpaidOther(
+                    item.fromName,
+                    formatEur(item.cents),
+                    item.forName,
+                  )}
+            </b>{' '}
+            {item.fromName === null
+              ? C.askMine(hostName)
+              : C.askOther(hostName, item.fromName)}
+          </span>
         </p>
       ))}
     </>
@@ -81,38 +79,13 @@ export function ReturnedNote({
       />
       <span>
         {sentCents !== undefined
-          ? `Ти прати ${formatEur(sentCents)}, ${hostName} ти върна ${formatEur(cents)}.`
-          : `${hostName} ти върна ${formatEur(cents)}.`}
-        {settled ? ' Сметката ти е чиста.' : ''}
-      </span>
-    </p>
-  )
-}
-
-/** The phone's overpay stayed with the Host („Задръж ги“). */
-export function KeptNote({
-  cents,
-  settled = false,
-  hostName,
-}: {
-  cents: number
-  /** Nothing more goes back to this phone. */
-  settled?: boolean
-  hostName: string
-}) {
-  return (
-    <p
-      className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug"
-      data-testid="guest-kept"
-    >
-      <CheckIcon
-        className="mt-px size-3.5 shrink-0 text-ink-muted"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <span>
-        Даде {formatEur(cents)} повече, {hostName} ги задържа.
-        {settled ? ' Сметката ти е чиста.' : ''}
+          ? C.returnedAfterSent(
+              formatEur(sentCents),
+              hostName,
+              formatEur(cents),
+            )
+          : C.returned(hostName, formatEur(cents))}
+        {settled ? ` ${C.settled}` : ''}
       </span>
     </p>
   )

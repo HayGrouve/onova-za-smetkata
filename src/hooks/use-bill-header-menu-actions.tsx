@@ -19,7 +19,7 @@ import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
   getBillDeleteCopy,
-  getCloseBlockedCopy,
+  getCloseWithMoneyBackCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
@@ -70,7 +70,7 @@ export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
   unpaidCount: number
-  /** „Първо върни …“ while overpay is open: Приключи says so and waits. */
+  /** Overpay still to give back: Приключи asks once before closing. */
   giveBack?: GiveBack | null
 }
 
@@ -81,7 +81,7 @@ export function useBillHeaderMenuActions({
   giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
-  const { confirm } = useConfirmAction()
+  const { confirm, choose } = useConfirmAction()
   const finalizeBill = useMutation(api.bills.finalize)
   const removeBill = useMutation(api.bills.remove)
   const rotateShareToken = useMutation(api.bills.rotateShareToken)
@@ -217,11 +217,11 @@ export function useBillHeaderMenuActions({
       case 'finalizeBill':
         // Nothing may sit on top of either dialog.
         toast.dismiss()
-        if (giveBack) {
-          void confirm(
-            getCloseBlockedCopy({ giveBack, leadsToFix: true }),
-          ).then((understood) => {
-            if (understood) scrollToFirstGiveBack()
+        // Money still to give back is asked once, then closing goes on.
+        if (giveBack && unpaidCount === 0) {
+          void choose(getCloseWithMoneyBackCopy(giveBack)).then((choice) => {
+            if (choice === 'confirm') scrollToFirstGiveBack()
+            if (choice === 'secondary') void handleFinalize()
           })
         } else setFinalizeOpen(true)
         break

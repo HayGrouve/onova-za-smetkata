@@ -62,6 +62,7 @@ import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import {
   CLOSE_BLOCKED_COPY,
   getCloseBlockedCopy,
+  getCloseWithMoneyBackCopy,
   getEvenSplitCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
@@ -73,8 +74,7 @@ import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snap
 import { evenSplitSeats } from '../../../shared/even-split.ts'
 import {
   giveBackOf,
-  lastRowOf,
-  routeGiveBack,
+  moneyBackByPerson,
   sentBySeat,
 } from '../../../shared/overpay.ts'
 import {
@@ -229,22 +229,18 @@ function HostBillTable({
   const { membersOf, freeUnits, freeCents } = receipt
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
 
-  // Each overpay gets its one „Върнах ги“ on the Slip of whoever gets the
-  // money back; the footer, the close dialog and finalize sum the same lines.
-  const routing = routeGiveBack(
+  // Each person's overpay, summed across the bill, gets its one „Върнах ги“
+  // on their own Slip; each seat it sits on only notes its part.
+  const people = moneyBackByPerson(
     receipt.seats.map((seat) => ({
       seatId: seat.id,
       open: seat.overpaid,
       returned: seat.returned,
-      kept: seat.kept,
     })),
   )
-  const labelled = (back: { toId: string; cents: number }) => ({
-    ...back,
-    toLabel: labels[back.toId] ?? 'Участник',
-  })
+  const labelOf = (id: string) => labels[id] ?? 'Участник'
   const slips: HostSlipModel[] = receipt.seats.map((seat, index) => {
-    const routed = routing.bySeat.get(seat.id)
+    const mine = people.find((person) => person.toId === seat.id)
     return {
       seat: railSeats[index].seat,
       status: seat.status,
@@ -253,25 +249,26 @@ function HostBillTable({
       // The Host's ledger knows every seat's payments.
       paidCents: seat.paidCents ?? 0,
       sentCents: sentBySeat(payments, seat.id),
-      moneyBack: {
-        open: (routed?.open ?? []).map(labelled),
-        returned: seat.returned.map(labelled),
-        kept: seat.kept.map(labelled),
-      },
-      lastRow: lastRowOf(payments, seat.id)?.kind ?? null,
-      waitingForMe: (routed?.waitingForMe ?? []).map((line) => ({
-        ...line,
-        onSeatLabel: labels[line.onSeatId] ?? 'Участник',
-      })),
-      settledForMe: (routed?.settledForMe ?? []).map((line) => {
-        // Its undo is here too while that row is the other seat's newest.
-        const last = lastRowOf(payments, line.onSeatId)
-        return {
-          ...line,
-          onSeatLabel: labels[line.onSeatId] ?? 'Участник',
-          undoable: last?.kind === line.kind && last.toId === seat.id,
-        }
-      }),
+      myMoneyBack: mine
+        ? {
+            open: mine.open.map((part) => ({
+              ...part,
+              seatLabel: labelOf(part.seatId),
+            })),
+            returned: mine.returned.map((part) => ({
+              ...part,
+              seatLabel: labelOf(part.seatId),
+            })),
+          }
+        : null,
+      othersOnMe: [
+        ...seat.overpaid
+          .filter((back) => back.toId !== seat.id)
+          .map((back) => ({ ...back, state: 'open' as const })),
+        ...seat.returned
+          .filter((back) => back.toId !== seat.id && back.cents > 0)
+          .map((back) => ({ ...back, state: 'returned' as const })),
+      ].map((back) => ({ ...back, fromLabel: labelOf(back.toId) })),
       pending: seat.sent
         ? {
             requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
@@ -282,7 +279,13 @@ function HostBillTable({
         : null,
     }
   })
-  const moneyBackToGive = routing.toGiveBack.map(labelled)
+  const moneyBackToGive = people
+    .map((person) => ({
+      toId: person.toId,
+      toLabel: labelOf(person.toId),
+      cents: person.open.reduce((sum, part) => sum + part.cents, 0),
+    }))
+    .filter((back) => back.cents > 0)
 
   const events = useBillActivity({
     items,
@@ -463,6 +466,13 @@ function HostBillTable({
       freeUnits={freeUnits}
       freeCents={freeCents}
       freeWithTipCents={receipt.freeWithTipCents}
+      freeUnitName={
+        freeUnits === 1
+          ? (receipt.lines.find((line) =>
+              line.units.some((unit) => membersOf(unit).length === 0),
+            )?.name ?? '')
+          : ''
+      }
       hostId={bill.hostParticipantId}
       moneyBack={moneyBackToGive}
       split={evenSplitSeats({
@@ -796,6 +806,7 @@ function PhaseActions({
   freeUnits,
   freeCents,
   freeWithTipCents,
+  freeUnitName,
   hostId,
   moneyBack,
   split,
@@ -814,6 +825,8 @@ function PhaseActions({
   freeCents: number
   /** Free Units' price plus the tip they carry. */
   freeWithTipCents: number
+  /** The one free Unit's line name, when exactly one is free. */
+  freeUnitName: string
   hostId: string | undefined
   /** Overpay still to give back, summed per person. */
   moneyBack: Array<{ toId: string; toLabel: string; cents: number }>
@@ -836,7 +849,7 @@ function PhaseActions({
   const owedBack = outstandingCents === 0 && moneyBackCents > 0
   const assignAll = useMutation(api.assignments.assignAll)
   const finalizeBill = useMutation(api.bills.finalize)
-  const { confirm } = useConfirmAction()
+  const { confirm, choose } = useConfirmAction()
   const [triedNext, setTriedNext] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -912,6 +925,7 @@ function PhaseActions({
         freeUnits,
         foodAmount: formatEur(freeCents),
         withTipAmount: formatEur(freeWithTipCents),
+        freeUnitName,
         eachAmount: formatEur(
           Math.round(freeWithTipCents / Math.max(1, split.includedIds.length)),
         ),
@@ -955,7 +969,8 @@ function PhaseActions({
           ),
     ),
   ]
-  const blocked = blockedBy.length > 0 || giveBack !== null
+  // Money to give back never blocks: closing asks about it once.
+  const blocked = blockedBy.length > 0
 
   async function finalize() {
     // Nothing may sit on top of either dialog.
@@ -964,16 +979,21 @@ function PhaseActions({
       const understood = await confirm(
         getCloseBlockedCopy({
           open: blockedBy,
-          giveBack,
-          leadsToFix: freeUnitsLine !== null || giveBack !== null,
+          leadsToFix: freeUnitsLine !== null,
         }),
       )
-      if (!understood) return
-      // One order everywhere: free Units first, then the money to give back.
-      if (freeUnitsLine) {
+      if (understood && freeUnitsLine) {
         onPhase?.('table')
         flashSplitRest()
-      } else if (giveBack) scrollToFirstGiveBack()
+      }
+      return
+    }
+    if (giveBack) {
+      // „Покажи“ leads to the first „Върнах ги“; „Приключи все пак“ closes
+      // as it is (the Guest left the money), recording nothing.
+      const choice = await choose(getCloseWithMoneyBackCopy(giveBack))
+      if (choice === 'confirm') scrollToFirstGiveBack()
+      if (choice === 'secondary') await closeBill()
       return
     }
     const confirmed = await confirm({
@@ -983,7 +1003,10 @@ function PhaseActions({
       confirmLabel: 'Приключи',
       variant: 'default',
     })
-    if (!confirmed) return
+    if (confirmed) await closeBill()
+  }
+
+  async function closeBill() {
     setBusy(true)
     try {
       await finalizeBill({ billId })

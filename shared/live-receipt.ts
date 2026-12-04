@@ -13,7 +13,7 @@ import {
 } from './claim-groups'
 import type { ClaimGroup, ClaimGroupSeatView, UnitRef } from './claim-groups'
 import { getCoveredParticipantIds } from './combined-payment'
-import { seatOverpay } from './overpay'
+import { overpayBySeat } from './overpay'
 import type { MoneyBack, PaymentRecord } from './overpay'
 
 /** A seat's state on the rail and its Slip. */
@@ -38,11 +38,9 @@ export interface SeatMoney {
   overpaidCents: number
   /** Overpay the Host already gave back („Върнах ги“), by recipient. */
   returned: MoneyBack[]
-  /** Overpay left with the Host („Задръж ги“), by whose money it was. */
-  kept: MoneyBack[]
   /**
-   * The Share is 0 but money still counts for the seat (kept, or a few cents
-   * of rounding): the seat reads paid. Says no more than „paid“ does.
+   * The Share is 0 but the seat got money (given back, or a few cents of
+   * rounding): the seat reads paid. Says no more than „paid“ does.
    */
   holdsMoney: boolean
   /**
@@ -90,16 +88,19 @@ export function buildSeatLedger(input: {
     input.phoneSeatIds === undefined || input.phoneSeatIds.includes(seatId)
   const visible = (back: MoneyBack) => knows(back.toId)
 
+  // Rounding counts per sender across the whole bill, before any filter.
+  const overpay = overpayBySeat({
+    totals: input.totals,
+    payments: input.payments ?? [],
+    hostParticipantId: input.hostParticipantId,
+  })
   const ledger: Record<string, SeatMoney> = {}
   for (const [id, totals] of Object.entries(input.totals.byParticipant)) {
-    const money =
-      id === input.hostParticipantId
-        ? { open: [], returned: [], kept: [], paidCents: totals.paidCents }
-        : seatOverpay({
-            seatId: id,
-            owedCents: totals.owedCents,
-            payments: input.payments ?? [],
-          })
+    const money = overpay.get(id) ?? {
+      open: [],
+      returned: [],
+      paidCents: totals.paidCents,
+    }
     const overpaid = money.open.filter(visible)
     ledger[id] = {
       owedCents: totals.owedCents,
@@ -111,7 +112,6 @@ export function buildSeatLedger(input: {
       overpaid,
       overpaidCents: overpaid.reduce((sum, back) => sum + back.cents, 0),
       returned: money.returned.filter(visible),
-      kept: money.kept.filter(visible),
       holdsMoney:
         id !== input.hostParticipantId &&
         totals.owedCents === 0 &&
@@ -155,7 +155,6 @@ export interface LiveReceiptSeat {
   overpaid: MoneyBack[]
   overpaidCents: number
   returned: MoneyBack[]
-  kept: MoneyBack[]
   /** Known to the Host and the seat's own phone only (see `SeatMoney`). */
   paidCents?: number
 }
@@ -301,7 +300,6 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         overpaid: money?.overpaid ?? [],
         overpaidCents: money?.overpaidCents ?? 0,
         returned: money?.returned ?? [],
-        kept: money?.kept ?? [],
         paidCents: money?.paidCents,
       }
     })
