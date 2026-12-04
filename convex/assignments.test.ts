@@ -183,7 +183,7 @@ describe('who may claim for a seat', () => {
     await expect(
       stranger.mutation(api.assignments.assignAll, {
         billId: bill.billId,
-        mode: 'all_items',
+        participantIds: [],
       }),
     ).rejects.toThrow()
   })
@@ -250,7 +250,7 @@ describe('claims on a locked or malformed bill', () => {
     await expect(
       bill.host.mutation(api.assignments.assignAll, {
         billId: bill.billId,
-        mode: 'all_items',
+        participantIds: [],
       }),
     ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
   })
@@ -385,18 +385,26 @@ describe('Host bulk assignment', () => {
       amountCents: 300,
     })
     // The dialog was opened before Ани paid; now the set is different.
-    for (const participantIds of [
-      undefined,
-      [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
-    ]) {
-      await expect(
-        bill.host.mutation(api.assignments.assignAll, {
-          billId: bill.billId,
-          mode: 'unassigned_only',
-          ...(participantIds ? { participantIds } : {}),
-        }),
-      ).rejects.toThrow(CLAIM_MESSAGES.splitSeatsChanged)
-    }
+    await expect(
+      bill.host.mutation(api.assignments.assignAll, {
+        billId: bill.billId,
+        participantIds: [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
+      }),
+    ).rejects.toThrow(CLAIM_MESSAGES.splitSeatsChanged)
     expect((await unitMembers(t, bread)).get(1)).toBeUndefined()
+  })
+
+  it('tells an older client to reload instead of blaming a payment', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      items: [{ name: 'Хляб', unitPriceCents: 300, quantity: 2 }],
+    })
+    await expect(
+      bill.host.mutation(api.assignments.assignAll, {
+        billId: bill.billId,
+        mode: 'unassigned_only',
+      }),
+    ).rejects.toThrow(CLAIM_MESSAGES.splitNeedsReload)
+    expect((await unitMembers(t, bill.itemIds[0])).get(0)).toBeUndefined()
   })
 })

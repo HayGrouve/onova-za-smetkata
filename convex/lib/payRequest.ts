@@ -138,7 +138,8 @@ export async function payRequestCovering(
 
 /**
  * The Host rejected this phone's latest Sent transfer („Не виждам превода“)
- * and the phone has not dismissed the notice yet. Only this phone sees it.
+ * and the phone has not dismissed the notice yet. Only this phone sees it. A
+ * Reservation the phone dropped since (never sent) does not hide it.
  */
 export async function unseenRejectionOf(
   ctx: QueryCtx | MutationCtx,
@@ -148,22 +149,48 @@ export async function unseenRejectionOf(
     .query('combinedPaymentRequests')
     .withIndex('by_guestSessionId', (q) => q.eq('guestSessionId', session._id))
     .collect()
-  const latest = requests
-    .filter((request) => request.billId === session.billId)
+  const latestSent = requests
+    .filter(
+      (request) =>
+        request.billId === session.billId &&
+        request.transferInitiatedAt != null,
+    )
     .reduce<PayRequest | null>(
       (newest, request) =>
         !newest || request.createdAt >= newest.createdAt ? request : newest,
       null,
     )
   if (
-    !latest ||
-    latest.status !== 'rejected' ||
-    latest.transferInitiatedAt == null ||
-    latest.rejectionSeenAt != null
+    !latestSent ||
+    latestSent.status !== 'rejected' ||
+    latestSent.rejectionSeenAt != null
   ) {
     return null
   }
-  return latest
+  return latestSent
+}
+
+/** The seat sent a new transfer: its earlier rejections are old news. */
+async function markRejectionsSeen(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  payerParticipantId: Id<'participants'>,
+): Promise<void> {
+  const rejected = await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_billId_status', (q) =>
+      q.eq('billId', billId).eq('status', 'rejected'),
+    )
+    .collect()
+  const now = Date.now()
+  for (const request of rejected) {
+    if (
+      request.payerParticipantId === payerParticipantId &&
+      request.rejectionSeenAt == null
+    ) {
+      await ctx.db.patch(request._id, { rejectionSeenAt: now })
+    }
+  }
 }
 
 /** The phone read „<Host> не вижда превода ти“: do not show it again. */
@@ -298,6 +325,9 @@ async function writePending(
         createdAt: Date.now(),
       })
   if (existing) await ctx.db.patch(requestId, fields)
+  if (sent) {
+    await markRejectionsSeen(ctx, guest.bill._id, guest.session.participantId)
+  }
   const request = await ctx.db.get(requestId)
   if (!request) throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotFound)
   return request
@@ -507,19 +537,30 @@ export async function onSeatClaimed(
     sessionId: Id<'guestSessions'>
   },
 ): Promise<void> {
-  const unseenRejections = (
-    await ctx.db
-      .query('combinedPaymentRequests')
-      .withIndex('by_billId_status', (q) =>
-        q.eq('billId', args.billId).eq('status', 'rejected'),
-      )
-      .collect()
-  ).filter((request) => request.rejectionSeenAt == null)
-  for (const request of [
-    ...(await pendingForBill(ctx, args.billId)),
-    ...unseenRejections,
-  ]) {
-    if (request.payerParticipantId !== args.participantId) continue
+  const onBill = await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_billId_status', (q) => q.eq('billId', args.billId))
+    .collect()
+  const seatRequests = onBill.filter(
+    (request) => request.payerParticipantId === args.participantId,
+  )
+  // Only the seat's newest Sent request may still owe the phone a rejection
+  // notice: a transfer sent since makes an old rejection stale. A Reservation
+  // that was never sent does not count.
+  const newestSent = seatRequests
+    .filter((request) => request.transferInitiatedAt != null)
+    .reduce<PayRequest | null>(
+      (latest, request) =>
+        !latest || request.createdAt > latest.createdAt ? request : latest,
+      null,
+    )
+  for (const request of seatRequests) {
+    const carries =
+      request.status === 'pending' ||
+      (request.status === 'rejected' &&
+        request.rejectionSeenAt == null &&
+        request._id === newestSent?._id)
+    if (!carries) continue
     if (request.guestSessionId === args.sessionId) continue
     if ((await ctx.db.get(request.guestSessionId)) !== null) continue
     await ctx.db.patch(request._id, { guestSessionId: args.sessionId })

@@ -108,6 +108,14 @@ export function getPaymentUndoCopy(): ConfirmOptions {
   })
 }
 
+export function getRefundUndoCopy(): ConfirmOptions {
+  return withDefaults({
+    title: 'Отмяна на връщането?',
+    description: 'Парите пак ще се водят надплатени, за връщане.',
+    confirmLabel: 'Отмени връщането',
+  })
+}
+
 export function getStopGuidanceCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Спиране на напътствията?',
@@ -184,24 +192,39 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
  * „Раздели поравно“: who shares the free Units, and who is left out because
  * they already paid or sent a transfer („Мария вече плати и не влиза“).
  */
+/**
+ * „Раздели поравно“ confirm. Amounts include the tip the free Units carry;
+ * names are as the Host reads them, so the Host's own seat is „теб“.
+ */
 export function getEvenSplitCopy({
   freeUnits = 0,
   freeAmount = '',
+  eachAmount = '',
   includedNames = [],
   paidNames = [],
   sentNames = [],
+  everyonePaid = false,
 }: {
   freeUnits?: number
+  /** Free Units' price plus the tip they carry. */
   freeAmount?: string
+  /** Roughly what each included seat gets. */
+  eachAmount?: string
   includedNames?: string[]
   paidNames?: string[]
   sentNames?: string[]
+  everyonePaid?: boolean
 }): ConfirmOptions {
+  const units =
+    freeUnits === 1
+      ? `1 свободна бройка (${freeAmount})`
+      : `${freeUnits} свободни бройки (${freeAmount})`
   const who =
     includedNames.length === 1
-      ? `Всичко отива при ${includedNames[0]}.`
-      : `Делят се поравно между ${joinLabels(includedNames)}.`
+      ? `${units} ${freeUnits === 1 ? 'отива' : 'отиват'} при ${includedNames[0]}.`
+      : `${units} ${freeUnits === 1 ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, по около ${eachAmount}.`
   const left: string[] = []
+  if (everyonePaid) left.push('Всички вече платиха, така че ще дължат още.')
   if (paidNames.length > 0) {
     left.push(
       paidNames.length === 1
@@ -219,7 +242,7 @@ export function getEvenSplitCopy({
   return withDefaults({
     title: 'Раздели неразпределеното поравно?',
     description: [
-      `Свободните бройки: ${freeUnits} бр., ${freeAmount}. ${who}`,
+      who,
       ...left,
       'Вече отбелязаните бройки остават както са.',
     ].join(' '),

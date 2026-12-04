@@ -126,7 +126,11 @@ export function PaymentActions({
                 key={payment._id}
                 className="money flex items-center justify-between gap-2"
               >
-                <span>{formatEur(payment.amountCents)}</span>
+                <span>
+                  {payment.amountCents < 0
+                    ? `Върнати ${formatEur(-payment.amountCents)}`
+                    : formatEur(payment.amountCents)}
+                </span>
                 <span className="text-xs text-muted-foreground">
                   {paidAtFormatter.format(new Date(payment.paidAt))}
                 </span>

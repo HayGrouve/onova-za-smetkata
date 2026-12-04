@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from 'convex/react'
-import { AlertTriangleIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { AlertTriangleIcon, CheckIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { formatEur } from '#/lib/format-currency.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
@@ -29,6 +29,47 @@ export function OverpaidNote({
       </span>
     </p>
   )
+}
+
+/** On the Guest's slip: the Host gave the overpay back („Върнах ги“). */
+export function ReturnedNote({
+  cents,
+  hostName,
+}: {
+  cents: number
+  hostName: string
+}) {
+  return (
+    <p
+      className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug"
+      data-testid="guest-returned"
+    >
+      <CheckIcon
+        className="mt-px size-3.5 shrink-0 text-ink-muted"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <span>
+        {hostName} ти върна {formatEur(cents)}.
+      </span>
+    </p>
+  )
+}
+
+/** Overpay sums on this phone: the server sends only what concerns it. */
+export function moneyBackForPhone(
+  seats: ReadonlyArray<{
+    overpaidCents: number
+    returned: ReadonlyArray<{ cents: number }>
+  }>,
+): { overpaidCents: number; returnedCents: number } {
+  let overpaidCents = 0
+  let returnedCents = 0
+  for (const seat of seats) {
+    overpaidCents += seat.overpaidCents
+    for (const back of seat.returned) returnedCents += back.cents
+  }
+  return { overpaidCents, returnedCents }
 }
 
 /**
@@ -73,7 +114,10 @@ export function TransferRejectedNotice({
         aria-hidden
       />
       <p className="min-w-0 flex-1 text-[13px] leading-snug">
-        {COMBINED_PAYMENT_MESSAGES.transferRejected.replace('{host}', hostName)}
+        {COMBINED_PAYMENT_MESSAGES.transferRejected.replaceAll(
+          '{host}',
+          hostName,
+        )}
         <span className="mt-0.5 block text-[11px] text-ink-muted">
           Преводът беше за {formatEur(rejected.totalCents)}.
         </span>

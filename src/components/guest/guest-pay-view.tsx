@@ -12,7 +12,9 @@ import {
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
   OverpaidNote,
+  ReturnedNote,
   TransferRejectedNotice,
+  moneyBackForPhone,
 } from '#/components/guest/guest-money-notes.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { Perforation } from '#/components/receipt/paper.tsx'
@@ -99,12 +101,10 @@ export function GuestPayView({
     0,
   )
   // The server shows this phone only the overpay that goes back to it.
-  const overpaidCents = receipt.seats.reduce(
-    (sum, seat) => sum + seat.overpaidCents,
-    0,
-  )
-  const nothingClaimed = owed === 0 && overpaidCents === 0
-  const settled = remaining === 0 && (owed > 0 || overpaidCents > 0)
+  const { overpaidCents, returnedCents } = moneyBackForPhone(receipt.seats)
+  const moneyMoved = overpaidCents > 0 || returnedCents > 0
+  const nothingClaimed = owed === 0 && !moneyMoved
+  const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
   const seatNames = mySeatIds.map((id) =>
     id === payerId ? 'теб' : (labels[id] ?? 'Участник'),
@@ -183,7 +183,7 @@ export function GuestPayView({
 
             <p className="text-[12px] text-ink-muted">
               {settled
-                ? 'Плати'
+                ? 'Платени'
                 : pending
                   ? 'Преведе'
                   : readOnly
@@ -196,9 +196,12 @@ export function GuestPayView({
                 data-testid="pay-total"
               >
                 {formatEur(
-                  settled || readOnly
-                    ? owed + overpaidCents
-                    : payment.amountCents,
+                  settled
+                    ? // What this phone actually sent, for itself and others.
+                      Math.max(data.sentByMeCents, owed)
+                    : readOnly
+                      ? owed
+                      : payment.amountCents,
                 )}
               </p>
               {!readOnly &&
@@ -322,12 +325,17 @@ export function GuestPayView({
 
             {settled ? (
               <div className="space-y-3 text-[12px]">
-                {overpaidCents > 0 ? (
+                {moneyMoved ? (
                   <>
                     <p className="leading-relaxed">
                       {hostName} потвърди плащането.
                     </p>
-                    <OverpaidNote cents={overpaidCents} hostName={hostName} />
+                    {overpaidCents > 0 ? (
+                      <OverpaidNote cents={overpaidCents} hostName={hostName} />
+                    ) : null}
+                    {returnedCents > 0 ? (
+                      <ReturnedNote cents={returnedCents} hostName={hostName} />
+                    ) : null}
                   </>
                 ) : (
                   <p className="leading-relaxed">

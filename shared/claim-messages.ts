@@ -6,6 +6,7 @@ export const CLAIM_MESSAGES = {
   unitNotInGroup: 'Невалидна бройка.',
   invalidItems: 'Невалидни артикули.',
   alreadyOnUnit: 'Вече си на тази бройка.',
+  splitNeedsReload: 'Обнови страницата и опитай „Раздели поравно“ пак.',
   splitSeatsChanged:
     'Някой току-що плати или прати превод. Отвори „Раздели поравно“ пак.',
 } as const

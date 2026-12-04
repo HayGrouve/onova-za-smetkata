@@ -26,23 +26,6 @@ const unitRefValidator = v.object({
   unitIndex: v.number(),
 })
 
-async function getSortedParticipantIds(
-  ctx: MutationCtx,
-  billId: Id<'bills'>,
-  participantIds: Id<'participants'>[],
-): Promise<Id<'participants'>[]> {
-  const participants = await ctx.db
-    .query('participants')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
-  const order = new Map(
-    participants.map((participant) => [participant._id, participant.sortOrder]),
-  )
-  return [...participantIds].sort(
-    (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0),
-  )
-}
-
 /**
  * Who an even split goes to: seats that have not paid and have no Sent
  * transfer (`shared/even-split.ts`), in table order.
@@ -70,16 +53,6 @@ async function evenSplitParticipantIds(
   return includedIds as Id<'participants'>[]
 }
 
-async function deleteItemAssignments(ctx: MutationCtx, itemId: Id<'items'>) {
-  const existing = await ctx.db
-    .query('itemAssignments')
-    .withIndex('by_itemId', (q) => q.eq('itemId', itemId))
-    .collect()
-  for (const assignment of existing) {
-    await ctx.db.delete(assignment._id)
-  }
-}
-
 async function insertUnitMembership(
   ctx: MutationCtx,
   args: {
@@ -95,32 +68,6 @@ async function insertUnitMembership(
     participantId: args.participantId,
     unitIndex: args.unitIndex,
   })
-}
-
-async function applyEvenSplitToItem(
-  ctx: MutationCtx,
-  item: { _id: Id<'items'>; billId: Id<'bills'>; quantity: number },
-  participantIds: Id<'participants'>[],
-) {
-  await deleteItemAssignments(ctx, item._id)
-  if (participantIds.length === 0) return
-
-  const sortedIds = await getSortedParticipantIds(
-    ctx,
-    item.billId,
-    participantIds,
-  )
-
-  for (let unitIndex = 0; unitIndex < item.quantity; unitIndex++) {
-    for (const participantId of sortedIds) {
-      await insertUnitMembership(ctx, {
-        billId: item.billId,
-        itemId: item._id,
-        participantId,
-        unitIndex,
-      })
-    }
-  }
 }
 
 function assertUnitIndexInRange(item: { quantity: number }, unitIndex: number) {
@@ -482,23 +429,6 @@ export const shareUnit = mutation({
   },
 })
 
-export const assignEven = mutation({
-  args: { itemId: v.id('items') },
-  handler: async (ctx, args) => {
-    const item = await ctx.db.get(args.itemId)
-    if (!item) {
-      throw new ConvexError('Артикулът не е намерен.')
-    }
-
-    const bill = await requireBillOwner(ctx, item.billId)
-    assertBillDraft(bill)
-
-    const participantIds = await evenSplitParticipantIds(ctx, item.billId)
-    await applyEvenSplitToItem(ctx, item, participantIds)
-    await touchBill(ctx, item.billId)
-  },
-})
-
 /**
  * „Раздели поравно“. `participantIds` is who the Host's dialog said would
  * share — it must match the server's set (seats that have not paid and have
@@ -507,17 +437,19 @@ export const assignEven = mutation({
 export const assignAll = mutation({
   args: {
     billId: v.id('bills'),
-    mode: v.union(v.literal('all_items'), v.literal('unassigned_only')),
+    /** Only free Units are split; kept so older clients still validate. */
+    mode: v.optional(v.literal('unassigned_only')),
     participantIds: v.optional(v.array(v.id('participants'))),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     assertBillDraft(bill)
+    // A client from before the split named its seats cannot show who shares.
+    if (!args.participantIds) {
+      throw new ConvexError(CLAIM_MESSAGES.splitNeedsReload)
+    }
     const participantIds = await evenSplitParticipantIds(ctx, args.billId)
-    if (
-      !args.participantIds ||
-      !isSameSeatSet(args.participantIds, participantIds)
-    ) {
+    if (!isSameSeatSet(args.participantIds, participantIds)) {
       throw new ConvexError(CLAIM_MESSAGES.splitSeatsChanged)
     }
     const items = await ctx.db
@@ -525,13 +457,9 @@ export const assignAll = mutation({
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .collect()
 
+    // Only free Units get the split's seats; Units someone already took stay
+    // exactly as they are.
     for (const item of items) {
-      if (args.mode === 'all_items') {
-        await applyEvenSplitToItem(ctx, item, participantIds)
-        continue
-      }
-      // „Раздели неразпределеното поравно“: only free Units get the split's
-      // seats; Units someone already took stay exactly as they are.
       const existing = await ctx.db
         .query('itemAssignments')
         .withIndex('by_itemId', (q) => q.eq('itemId', item._id))

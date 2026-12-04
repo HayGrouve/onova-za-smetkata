@@ -191,6 +191,11 @@ export default defineSchema({
     paidAt: v.number(),
     /** Who sent it, when a confirmed Pay request paid for this seat. */
     paidByParticipantId: v.optional(v.id('participants')),
+    /**
+     * A refund („Върнах ги“): the Host gave overpaid money back to this
+     * person. Stored as a negative `amountCents` on the overpaid seat.
+     */
+    refundToParticipantId: v.optional(v.id('participants')),
   })
     .index('by_billId', ['billId'])
     .index('by_participantId', ['participantId']),

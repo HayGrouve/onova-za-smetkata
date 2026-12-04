@@ -12,6 +12,8 @@ import {
 } from './claim-groups'
 import type { ClaimGroup, ClaimGroupSeatView, UnitRef } from './claim-groups'
 import { getCoveredParticipantIds } from './combined-payment'
+import { seatOverpay } from './overpay'
+import type { MoneyBack, PaymentRecord } from './overpay'
 
 /** A seat's state on the rail and its Slip. */
 export type SeatStatus = 'host' | 'paid' | 'pending' | 'owes' | 'empty'
@@ -29,57 +31,21 @@ export interface SeatMoney {
   owedCents: number
   remainingCents: number
   sent: SentTransfer | null
-  /** Paid above the Share; the Host gives it back to `returnToId`. */
+  /** Paid above the Share, still to give back, by who sent it. */
+  overpaid: MoneyBack[]
+  /** Sum of `overpaid`. */
   overpaidCents: number
-  returnToId: string | null
-}
-
-/** A recorded payment, as the overpay rule needs it. */
-export interface PaymentRecord {
-  participantId: string
-  amountCents: number
-  paidAt: number
-  /** Who sent it, when a Pay request paid for another seat. */
-  paidByParticipantId?: string
-}
-
-/**
- * Overpaid: what a seat paid above its Share — e.g. a transfer the Host
- * confirmed after the Share shrank. It goes back to whoever sent the seat's
- * latest payment: the seat itself, or the Guest whose Pay request covered it.
- * The Host is never overpaid (the Host's seat is never Outstanding either).
- */
-function overpaymentsBySeat(
-  totals: BillTotals,
-  payments: readonly PaymentRecord[],
-): Map<string, { overpaidCents: number; returnToId: string }> {
-  const latest = new Map<string, PaymentRecord>()
-  for (const payment of payments) {
-    const seen = latest.get(payment.participantId)
-    if (!seen || payment.paidAt >= seen.paidAt) {
-      latest.set(payment.participantId, payment)
-    }
-  }
-  const overpaid = new Map<
-    string,
-    { overpaidCents: number; returnToId: string }
-  >()
-  for (const [id, seat] of Object.entries(totals.byParticipant)) {
-    if (seat.balanceCents >= 0) continue
-    const last = latest.get(id)
-    overpaid.set(id, {
-      overpaidCents: -seat.balanceCents,
-      returnToId: last?.paidByParticipantId ?? id,
-    })
-  }
-  return overpaid
+  /** Overpay the Host already gave back („Върнах ги“), by recipient. */
+  returned: MoneyBack[]
+  /** Every payment the seat got, before refunds. */
+  paidCents: number
 }
 
 /**
  * Per-seat money from the bill's totals and the Sent Pay requests a phone may
  * see: the Host sees every one, a Guest phone only its own. Overpay works the
  * same way: a Guest phone (`overpayVisibleTo` its seats) sees only the money
- * that goes back to one of its seats.
+ * that goes back to one of its seats. The Host is never overpaid.
  */
 export function buildSeatLedger(input: {
   totals: BillTotals
@@ -92,6 +58,7 @@ export function buildSeatLedger(input: {
   }>
   payments?: readonly PaymentRecord[]
   overpayVisibleTo?: readonly string[]
+  hostParticipantId?: string
 }): Record<string, SeatMoney> {
   const sentBySeat = new Map<string, SentTransfer>()
   for (const request of input.sentRequests) {
@@ -106,21 +73,29 @@ export function buildSeatLedger(input: {
     }
   }
 
-  const overpaid = overpaymentsBySeat(input.totals, input.payments ?? [])
-  const visible = (returnToId: string) =>
+  const visible = (back: MoneyBack) =>
     input.overpayVisibleTo === undefined ||
-    input.overpayVisibleTo.includes(returnToId)
+    input.overpayVisibleTo.includes(back.toId)
 
   const ledger: Record<string, SeatMoney> = {}
   for (const [id, totals] of Object.entries(input.totals.byParticipant)) {
-    const over = overpaid.get(id)
-    const shown = over && visible(over.returnToId) ? over : null
+    const money =
+      id === input.hostParticipantId
+        ? { open: [], returned: [], paidCents: totals.paidCents }
+        : seatOverpay({
+            seatId: id,
+            owedCents: totals.owedCents,
+            payments: input.payments ?? [],
+          })
+    const overpaid = money.open.filter(visible)
     ledger[id] = {
       owedCents: totals.owedCents,
       remainingCents: Math.max(0, totals.balanceCents),
       sent: sentBySeat.get(id) ?? null,
-      overpaidCents: shown?.overpaidCents ?? 0,
-      returnToId: shown?.returnToId ?? null,
+      overpaid,
+      overpaidCents: overpaid.reduce((sum, back) => sum + back.cents, 0),
+      returned: money.returned.filter(visible),
+      paidCents: money.paidCents,
     }
   }
   return ledger
@@ -155,8 +130,10 @@ export interface LiveReceiptSeat {
   owedCents: number
   remainingCents: number
   sent: SentTransfer | null
+  overpaid: MoneyBack[]
   overpaidCents: number
-  returnToId: string | null
+  returned: MoneyBack[]
+  paidCents: number
 }
 
 /** One short line under a seat on the rail: „на масата, 3 бр.“. */
@@ -285,8 +262,10 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         owedCents: money?.owedCents ?? 0,
         remainingCents: money?.remainingCents ?? 0,
         sent: money?.sent ?? null,
+        overpaid: money?.overpaid ?? [],
         overpaidCents: money?.overpaidCents ?? 0,
-        returnToId: money?.returnToId ?? null,
+        returned: money?.returned ?? [],
+        paidCents: money?.paidCents ?? 0,
       }
     })
   const seatsById = new Map(seats.map((seat) => [seat.id, seat]))

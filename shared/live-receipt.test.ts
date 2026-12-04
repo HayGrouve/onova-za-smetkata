@@ -213,7 +213,8 @@ describe('overpaid seats', () => {
     expect(ledger.ani).toMatchObject({
       remainingCents: 0,
       overpaidCents: 200,
-      returnToId: 'ani',
+      overpaid: [{ toId: 'ani', cents: 200 }],
+      paidCents: 900,
     })
     expect(seatStatus({ isHost: false, money: ledger.ani })).toBe('paid')
     expect(ledger.bobi.overpaidCents).toBe(0)
@@ -236,7 +237,7 @@ describe('overpaid seats', () => {
     })
     expect(ledger.bobi).toMatchObject({
       overpaidCents: 300,
-      returnToId: 'ani',
+      overpaid: [{ toId: 'ani', cents: 300 }],
     })
   })
 
@@ -287,6 +288,7 @@ describe('overpaid seats', () => {
       totals: totalsWith(payments),
       sentRequests: [],
       payments,
+      hostParticipantId: 'host',
     })
     expect(ledger.host.overpaidCents).toBe(0)
   })

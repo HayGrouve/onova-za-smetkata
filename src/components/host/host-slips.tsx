@@ -12,7 +12,10 @@ import { Button } from '#/components/ui/button.tsx'
 import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
-import { getPaymentUndoCopy } from '#/lib/destructive-action-copy.ts'
+import {
+  getPaymentUndoCopy,
+  getRefundUndoCopy,
+} from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import type { ParticipantTotals } from '../../../shared/bill-calculations.ts'
 import type { SeatStatus } from '../../../shared/live-receipt.ts'
@@ -25,8 +28,15 @@ export interface HostSlipModel {
   status: SeatStatus
   totals: ParticipantTotals
   units: number
-  /** Paid above the Share: how much, and who to give it back to (null: the seat). */
-  overpaid: { cents: number; returnToLabel: string | null } | null
+  /** Every payment the seat got, before refunds. */
+  paidCents: number
+  /** Overpay: still to give back by who sent it, and what already went back. */
+  moneyBack: {
+    open: MoneyBackLine[]
+    returned: MoneyBackLine[]
+  }
+  /** The seat's newest payment row is a refund („Върнах ги“). */
+  lastIsRefund: boolean
   /** Awaiting the Host: the request and what it covers. */
   pending: {
     requestId: Id<'combinedPaymentRequests'>
@@ -35,6 +45,50 @@ export interface HostSlipModel {
     payerId: string
     payerLabel: string
   } | null
+}
+
+export interface MoneyBackLine {
+  toId: string
+  toLabel: string
+  cents: number
+}
+
+/** Whether a seat's newest payment row is a refund, so undo takes it back. */
+export function lastRowIsRefund(
+  payments: ReadonlyArray<{
+    participantId: string
+    paidAt: number
+    _creationTime: number
+    refundToParticipantId?: string
+  }>,
+  seatId: string,
+): boolean {
+  let last: (typeof payments)[number] | undefined
+  for (const payment of payments) {
+    if (payment.participantId !== seatId) continue
+    if (
+      !last ||
+      payment.paidAt > last.paidAt ||
+      (payment.paidAt === last.paidAt &&
+        payment._creationTime > last._creationTime)
+    ) {
+      last = payment
+    }
+  }
+  return last?.refundToParticipantId !== undefined
+}
+
+/** Overpay still to give back across every Slip, summed per person. */
+export function sumMoneyBack(slips: HostSlipModel[]): MoneyBackLine[] {
+  const byPerson = new Map<string, MoneyBackLine>()
+  for (const slip of slips) {
+    for (const line of slip.moneyBack.open) {
+      const seen = byPerson.get(line.toId)
+      if (seen) seen.cents += line.cents
+      else byPerson.set(line.toId, { ...line })
+    }
+  }
+  return [...byPerson.values()]
 }
 
 const RANK: Record<SeatStatus, number> = {
@@ -70,11 +124,14 @@ export function HostSlip({
   const confirmRequest = useMutation(api.combinedPayments.confirm)
   const addPayment = useMutation(api.payments.add)
   const undoLast = useMutation(api.payments.undoLast)
+  const refund = useMutation(api.payments.refund)
   const { confirm } = useConfirmAction()
   const [busy, setBusy] = useState(false)
   const { seat, status, totals } = slip
   const remaining = Math.max(0, totals.balanceCents)
   const participantId = seat.id as Id<'participants'>
+  const hasMoneyBack =
+    slip.moneyBack.open.length > 0 || slip.moneyBack.returned.length > 0
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -89,8 +146,28 @@ export function HostSlip({
   }
 
   async function undoWithConfirm() {
+    if (slip.lastIsRefund) {
+      if (!(await confirm(getRefundUndoCopy()))) return
+      await run(
+        () => undoLast({ billId, participantId }),
+        'Връщането е отменено',
+      )
+      return
+    }
     if (!(await confirm(getPaymentUndoCopy()))) return
     await run(() => undoLast({ billId, participantId }), 'Плащането е отменено')
+  }
+
+  function giveBack(line: MoneyBackLine) {
+    void run(
+      () =>
+        refund({
+          billId,
+          participantId,
+          toParticipantId: line.toId as Id<'participants'>,
+        }),
+      `Върна ${formatEur(line.cents)} на ${line.toLabel}`,
+    )
   }
 
   async function remind() {
@@ -160,7 +237,7 @@ export function HostSlip({
       disabled={busy}
       onClick={() => void undoWithConfirm()}
     >
-      Отмени плащането
+      {slip.lastIsRefund ? 'Отмени връщането' : 'Отмени плащането'}
     </button>
   ) : null
 
@@ -185,15 +262,17 @@ export function HostSlip({
               ? paysForSelf
                 ? `отбеляза превод ${formatEur(slip.pending.totalCents)}`
                 : `плаща ${slip.pending.payerLabel}`
-              : status === 'paid'
-                ? `платени ${formatEur(totals.paidCents)}`
-                : status === 'host'
-                  ? `твой дял ${formatEur(totals.owedCents)}`
-                  : totals.owedCents > 0
-                    ? slip.units > 0
-                      ? `${slip.units} бр., дял ${formatEur(totals.owedCents)}`
-                      : `още нищо, бакшиш ${formatEur(totals.owedCents)}`
-                    : 'още нищо не е отбелязал'}
+              : hasMoneyBack && status !== 'host'
+                ? `платени ${formatEur(slip.paidCents)}, дял ${formatEur(totals.owedCents)}`
+                : status === 'paid'
+                  ? `платени ${formatEur(totals.paidCents)}`
+                  : status === 'host'
+                    ? `твой дял ${formatEur(totals.owedCents)}`
+                    : totals.owedCents > 0
+                      ? slip.units > 0
+                        ? `${slip.units} бр., дял ${formatEur(totals.owedCents)}`
+                        : `още нищо, бакшиш ${formatEur(totals.owedCents)}`
+                      : 'още нищо не е отбелязал'}
           </span>
         </button>
         <div className="relative flex min-h-9 shrink-0 items-center justify-end">
@@ -228,23 +307,59 @@ export function HostSlip({
           </AnimatePresence>
         </div>
       </div>
-      {slip.overpaid && status !== 'pending' ? (
-        <p
-          className="mt-1.5 flex items-start gap-1.5 text-[12px] leading-snug font-semibold text-stamp"
-          data-testid="slip-overpaid"
-        >
-          <Undo2Icon
-            className="mt-px size-3.5 shrink-0"
-            strokeWidth={2}
-            aria-hidden
-          />
-          <span>
-            Надплати {formatEur(slip.overpaid.cents)}.{' '}
-            <span className="font-normal">
-              Върни ги на {slip.overpaid.returnToLabel ?? seat.label}.
-            </span>
-          </span>
-        </p>
+      {status !== 'pending' && hasMoneyBack ? (
+        <ul className="mt-1.5 space-y-1.5">
+          {slip.moneyBack.open.map((line) => (
+            <li
+              key={`open-${line.toId}`}
+              className="flex items-start gap-1.5 text-[12px] leading-snug"
+              data-testid="slip-overpaid"
+            >
+              <Undo2Icon
+                className="mt-px size-3.5 shrink-0 text-stamp"
+                strokeWidth={2}
+                aria-hidden
+              />
+              <span className="min-w-0 flex-1">
+                <b className="text-stamp">
+                  {line.toId === seat.id
+                    ? `Надплати ${formatEur(line.cents)}.`
+                    : `${line.toLabel} плати ${formatEur(line.cents)} отгоре за ${seat.label}.`}
+                </b>{' '}
+                Върни ги на {line.toLabel}.
+              </span>
+              {readOnly ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="-my-1 shrink-0"
+                  disabled={busy}
+                  aria-label={`Върнах ${formatEur(line.cents)} на ${line.toLabel}`}
+                  onClick={() => giveBack(line)}
+                >
+                  Върнах ги
+                </Button>
+              )}
+            </li>
+          ))}
+          {slip.moneyBack.returned.map((line) => (
+            <li
+              key={`returned-${line.toId}`}
+              className="flex items-start gap-1.5 text-[12px] leading-snug text-ink-muted"
+              data-testid="slip-returned"
+            >
+              <CheckIcon
+                className="mt-px size-3.5 shrink-0"
+                strokeWidth={2}
+                aria-hidden
+              />
+              <span>
+                Върна {formatEur(line.cents)} на {line.toLabel}.
+              </span>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {actions ? (
         <div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>

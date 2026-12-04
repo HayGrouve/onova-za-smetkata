@@ -6,6 +6,8 @@ import { calculateBillTotals } from '../shared/bill-calculations'
 import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { loadBillRelations } from './lib/billListSummary'
 import { validatePaymentAdd } from '../shared/payment-amount-schema'
+import { seatOverpay } from '../shared/overpay'
+import { PAYMENT_MESSAGES } from '../shared/payment-messages'
 import { touchBill } from './lib/touchBill'
 
 export const add = mutation({
@@ -118,5 +120,53 @@ export const undoLast = mutation({
     await ctx.db.delete(lastPayment._id)
     await touchBill(ctx, args.billId)
     return lastPayment._id
+  },
+})
+
+/**
+ * „Върнах ги“: the Host gave a seat's overpay back to one person. Recorded as
+ * a negative payment on the seat naming who got the money, so balances,
+ * finalize and home summaries net it out; it is never more than is still
+ * open for that person.
+ */
+export const refund = mutation({
+  args: {
+    billId: v.id('bills'),
+    participantId: v.id('participants'),
+    toParticipantId: v.id('participants'),
+  },
+  handler: async (ctx, args) => {
+    const bill = await requireBillOwner(ctx, args.billId)
+    assertBillDraft(bill)
+    const participant = await ctx.db.get(args.participantId)
+    if (!participant || participant.billId !== args.billId) {
+      throw new ConvexError('Участникът не принадлежи на тази сметка.')
+    }
+
+    const relations = await loadBillRelations(ctx, args.billId)
+    const { calculationInput } = toBillCalculationSnapshot(relations, {
+      tipCents: bill.tipCents ?? 0,
+      hostParticipantId: bill.hostParticipantId,
+    })
+    const totals = calculateBillTotals(calculationInput)
+    const open = seatOverpay({
+      seatId: args.participantId,
+      owedCents: totals.byParticipant[args.participantId].owedCents,
+      payments: relations.payments,
+    }).open.find((back) => back.toId === args.toParticipantId)
+    if (!open || args.participantId === bill.hostParticipantId) {
+      throw new ConvexError(PAYMENT_MESSAGES.nothingToReturn)
+    }
+
+    const id = await ctx.db.insert('payments', {
+      billId: args.billId,
+      participantId: args.participantId,
+      amountCents: -open.cents,
+      note: PAYMENT_MESSAGES.refundNote,
+      paidAt: Date.now(),
+      refundToParticipantId: args.toParticipantId,
+    })
+    await touchBill(ctx, args.billId)
+    return { id, amountCents: open.cents }
   },
 })

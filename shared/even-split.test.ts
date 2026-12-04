@@ -25,13 +25,18 @@ describe('who „Раздели поравно“ splits free Units among', () =
         { id: 'maria', reason: 'paid' },
         { id: 'bobi', reason: 'sent' },
       ],
+      everyonePaid: false,
     })
   })
 
   it('splits among everyone, in table order, when nobody paid', () => {
     expect(
       evenSplitSeats({ participants: seats, payments: [], sentRequests: [] }),
-    ).toEqual({ includedIds: ['host', 'ani', 'maria', 'bobi'], excluded: [] })
+    ).toEqual({
+      includedIds: ['host', 'ani', 'maria', 'bobi'],
+      excluded: [],
+      everyonePaid: false,
+    })
   })
 
   it('falls back to everyone when that would leave nobody', () => {
@@ -40,7 +45,11 @@ describe('who „Раздели поравно“ splits free Units among', () =
       payments: [{ participantId: 'maria', amountCents: 500 }],
       sentRequests: [],
     })
-    expect(result).toEqual({ includedIds: ['maria'], excluded: [] })
+    expect(result).toEqual({
+      includedIds: ['maria'],
+      excluded: [],
+      everyonePaid: true,
+    })
   })
 
   it('counts a partial payment as paid', () => {
@@ -50,5 +59,17 @@ describe('who „Раздели поравно“ splits free Units among', () =
       sentRequests: [],
     })
     expect(result.excluded).toEqual([{ id: 'bobi', reason: 'paid' }])
+  })
+
+  it('counts a seat whose money all went back as not paid', () => {
+    const result = evenSplitSeats({
+      participants: seats,
+      payments: [
+        { participantId: 'bobi', amountCents: 300 },
+        { participantId: 'bobi', amountCents: -300 },
+      ],
+      sentRequests: [],
+    })
+    expect(result.excluded).toEqual([])
   })
 })

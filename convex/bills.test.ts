@@ -212,11 +212,10 @@ describe('a final bill is locked', () => {
           participantId: bill.seats['Ани'],
         }),
       () => bill.host.mutation(api.friendGroups.addToBill, { billId, groupId }),
-      () => bill.host.mutation(api.assignments.assignEven, { itemId }),
       () =>
         bill.host.mutation(api.assignments.assignAll, {
           billId,
-          mode: 'all_items',
+          participantIds: [],
         }),
     ]) {
       await expect(attempt()).rejects.toThrow(
@@ -236,14 +235,9 @@ describe('a final bill is locked', () => {
     const stranger = t.withIdentity(STRANGER)
 
     await expect(
-      stranger.mutation(api.assignments.assignEven, {
-        itemId: bill.itemIds[0],
-      }),
-    ).rejects.not.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
-    await expect(
       stranger.mutation(api.assignments.assignAll, {
         billId: bill.billId,
-        mode: 'all_items',
+        participantIds: [],
       }),
     ).rejects.not.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
   })
@@ -346,7 +340,7 @@ describe('finalizing', () => {
         billId,
         participantId: bill.seats['Ани'],
       }),
-      host.mutation(api.assignments.assignAll, { billId, mode: 'all_items' }),
+      host.mutation(api.assignments.assignAll, { billId, participantIds: [] }),
       t.mutation(api.assignments.releaseUnit, {
         itemIds: bill.itemIds,
         ...ani,

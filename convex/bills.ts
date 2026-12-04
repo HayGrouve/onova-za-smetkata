@@ -34,6 +34,7 @@ import { parseBillMetadataPatch } from '../shared/bill-metadata-schema'
 import { createShareToken } from './lib/shareToken'
 import { calculateBillTotals } from '../shared/bill-calculations'
 import { isAwaitingHostConfirmation } from '../shared/combined-payment'
+import { sentBySeats } from '../shared/overpay'
 import { buildSeatLedger } from '../shared/live-receipt'
 import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { touchBill } from './lib/touchBill'
@@ -173,6 +174,7 @@ export const getForGuest = query({
       // Overpay only shows on the phone it goes back to.
       payments,
       overpayVisibleTo: mySeatIds,
+      hostParticipantId: bill.hostParticipantId,
     })
     const participantBalances = participants.map((p) => ({
       participantId: p._id,
@@ -189,6 +191,8 @@ export const getForGuest = query({
       myPayments,
       mySeatIds,
       participantBalances,
+      /** What this phone's seats sent, for itself and for others. */
+      sentByMeCents: sentBySeats(payments, mySeatIds),
     }
   },
 })

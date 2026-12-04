@@ -34,6 +34,27 @@ async function deleteParticipantWithRelations(
   for (const p of payments) {
     await ctx.db.delete(p._id)
   }
+  // Money this seat sent for others, or got back, stays on those seats as
+  // the seat's own: no Slip may name someone who is no longer on the bill.
+  const billPayments = await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', bill._id))
+    .collect()
+  for (const p of billPayments) {
+    if (
+      p.paidByParticipantId === participantId ||
+      p.refundToParticipantId === participantId
+    ) {
+      await ctx.db.patch(p._id, {
+        ...(p.paidByParticipantId === participantId
+          ? { paidByParticipantId: undefined }
+          : {}),
+        ...(p.refundToParticipantId === participantId
+          ? { refundToParticipantId: p.participantId }
+          : {}),
+      })
+    }
+  }
 
   await onSeatRemoved(ctx, bill._id, participantId)
   await dropSeatFromGuestSessions(ctx, bill._id, participantId)

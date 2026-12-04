@@ -7,7 +7,9 @@ import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
   OverpaidNote,
+  ReturnedNote,
   TransferRejectedNotice,
+  moneyBackForPhone,
 } from '#/components/guest/guest-money-notes.tsx'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
@@ -140,10 +142,7 @@ function GuestClaimTable({
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const transferSent = mySeatIds.some((id) => receipt.seat(id)?.sent)
   // The server shows this phone only the overpay that goes back to it.
-  const overpaidCents = receipt.seats.reduce(
-    (sum, seat) => sum + seat.overpaidCents,
-    0,
-  )
+  const { overpaidCents, returnedCents } = moneyBackForPhone(receipt.seats)
   const hostName = data.hostParticipantId
     ? (labels[data.hostParticipantId] ?? 'Домакинът')
     : 'Домакинът'
@@ -247,6 +246,7 @@ function GuestClaimTable({
       seatOf={receipt.seat}
       pending={transferSent}
       overpaidCents={overpaidCents}
+      returnedCents={returnedCents}
       hostName={hostName}
       readOnly={readOnly}
       canCover={!readOnly && coveredCandidates.length > 0}
@@ -452,6 +452,7 @@ function MySlip({
   seatOf: moneyOf,
   pending,
   overpaidCents,
+  returnedCents,
   hostName,
   readOnly,
   canCover,
@@ -470,6 +471,8 @@ function MySlip({
   pending: boolean
   /** Paid above the Share; the Host owes it back to this phone. */
   overpaidCents: number
+  /** Overpay the Host already gave back to this phone. */
+  returnedCents: number
   hostName: string
   readOnly: boolean
   canCover: boolean
@@ -490,8 +493,9 @@ function MySlip({
   const owed = sum((seat) => seat.owedCents)
   const remaining = sum((seat) => seat.remainingCents)
   const units = sum((seat) => seat.unitCount)
-  const settled = remaining === 0 && (owed > 0 || overpaidCents > 0)
-  const nothingYet = owed === 0 && overpaidCents === 0
+  const moneyMoved = overpaidCents > 0 || returnedCents > 0
+  const settled = remaining === 0 && (owed > 0 || moneyMoved)
+  const nothingYet = owed === 0 && !moneyMoved
   const anyPaid = remaining < owed && remaining > 0
   const activeSeat = seatOf(activeId)
   const amount = anyPaid ? remaining : owed
@@ -606,6 +610,9 @@ function MySlip({
           </div>
           {overpaidCents > 0 ? (
             <OverpaidNote cents={overpaidCents} hostName={hostName} />
+          ) : null}
+          {returnedCents > 0 ? (
+            <ReturnedNote cents={returnedCents} hostName={hostName} />
           ) : null}
           {undo ? (
             <div className="mt-3">

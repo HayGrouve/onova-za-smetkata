@@ -22,7 +22,9 @@ import {
 import {
   HostSlip,
   SlipStack,
+  lastRowIsRefund,
   sortSlips,
+  sumMoneyBack,
 } from '#/components/host/host-slips.tsx'
 import type { HostSlipModel } from '#/components/host/host-slips.tsx'
 import { HostUnitDrawer } from '#/components/host/host-unit-drawer.tsx'
@@ -63,6 +65,7 @@ import { getEvenSplitCopy } from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   calculateBillTotals,
+  tipForFoodCents,
   validateBillForFinalize,
 } from '../../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
@@ -196,6 +199,7 @@ function HostBillTable({
           totals,
           sentRequests: pendingRequests ?? [],
           payments,
+          hostParticipantId: bill.hostParticipantId,
         }),
         joinedSeatIds: activeIds,
       }),
@@ -218,16 +222,20 @@ function HostBillTable({
     status: seat.status,
     totals: totals.byParticipant[seat.id],
     units: seat.unitCount,
-    overpaid:
-      seat.overpaidCents > 0
-        ? {
-            cents: seat.overpaidCents,
-            returnToLabel:
-              seat.returnToId && seat.returnToId !== seat.id
-                ? (labels[seat.returnToId] ?? null)
-                : null,
-          }
-        : null,
+    paidCents: seat.paidCents,
+    moneyBack: {
+      open: seat.overpaid.map((back) => ({
+        toId: back.toId,
+        toLabel: labels[back.toId] ?? 'Участник',
+        cents: back.cents,
+      })),
+      returned: seat.returned.map((back) => ({
+        toId: back.toId,
+        toLabel: labels[back.toId] ?? 'Участник',
+        cents: back.cents,
+      })),
+    },
+    lastIsRefund: lastRowIsRefund(payments, seat.id),
     pending: seat.sent
       ? {
           requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
@@ -237,6 +245,8 @@ function HostBillTable({
         }
       : null,
   }))
+
+  const moneyBackToGive = sumMoneyBack(slips)
 
   const events = useBillActivity({
     items,
@@ -416,6 +426,12 @@ function HostBillTable({
       clearUndo={clearUndo}
       freeUnits={freeUnits}
       freeCents={freeCents}
+      freeWithTipCents={
+        freeCents +
+        tipForFoodCents(freeCents, receipt.subtotalCents, receipt.tipCents)
+      }
+      hostId={bill.hostParticipantId}
+      moneyBack={moneyBackToGive}
       split={evenSplitSeats({
         participants: receipt.seatOrder,
         payments,
@@ -740,6 +756,9 @@ function PhaseActions({
   clearUndo,
   freeUnits,
   freeCents,
+  freeWithTipCents,
+  hostId,
+  moneyBack,
   split,
   labels,
   outstandingCents,
@@ -754,6 +773,11 @@ function PhaseActions({
   clearUndo: () => void
   freeUnits: number
   freeCents: number
+  /** Free Units' price plus the tip they carry. */
+  freeWithTipCents: number
+  hostId: string | undefined
+  /** Overpay still to give back, summed per person. */
+  moneyBack: Array<{ toId: string; toLabel: string; cents: number }>
   /** Who „Раздели поравно“ splits among, and who is left out. */
   split: EvenSplitSeats
   labels: Record<string, string>
@@ -829,7 +853,8 @@ function PhaseActions({
   }
 
   async function splitRest() {
-    const name = (id: string) => labels[id] ?? 'Участник'
+    const name = (id: string) =>
+      id === hostId ? 'теб' : (labels[id] ?? 'Участник')
     const left = (reason: 'paid' | 'sent') =>
       split.excluded
         .filter((seat) => seat.reason === reason)
@@ -837,10 +862,14 @@ function PhaseActions({
     const confirmed = await confirm(
       getEvenSplitCopy({
         freeUnits,
-        freeAmount: formatEur(freeCents),
+        freeAmount: formatEur(freeWithTipCents),
+        eachAmount: formatEur(
+          Math.round(freeWithTipCents / Math.max(1, split.includedIds.length)),
+        ),
         includedNames: split.includedIds.map(name),
         paidNames: left('paid'),
         sentNames: left('sent'),
+        everyonePaid: split.everyonePaid,
       }),
     )
     if (!confirmed) return
@@ -848,7 +877,6 @@ function PhaseActions({
     try {
       await assignAll({
         billId,
-        mode: 'unassigned_only',
         participantIds: split.includedIds as Id<'participants'>[],
       })
       toast.success('Неразпределеното е разделено поравно')
@@ -955,8 +983,19 @@ function PhaseActions({
               Приключи
             </Button>
           </div>
-          {finalizeErrors.length > 0 || unpaid.length > 0 ? (
+          {finalizeErrors.length > 0 ||
+          unpaid.length > 0 ||
+          moneyBack.length > 0 ? (
             <ul className="mt-1 space-y-0.5 pb-1 text-[11px] leading-snug text-on-table-muted">
+              {moneyBack.map((back) => (
+                <li
+                  key={`back-${back.toId}`}
+                  className="font-semibold text-on-table"
+                  data-testid="settle-money-back"
+                >
+                  Върни {formatEur(back.cents)} на {back.toLabel}.
+                </li>
+              ))}
               {finalizeErrors.map((error) => (
                 <li key={error}>{error}</li>
               ))}

@@ -7,6 +7,8 @@ export interface EvenSplitSeats {
   includedIds: string[]
   /** Seats left out so nobody who paid gets a new debt, in table order. */
   excluded: Array<{ id: string; reason: EvenSplitExclusion }>
+  /** Everyone paid or sent already, so everyone shares and owes more. */
+  everyonePaid: boolean
 }
 
 /**
@@ -29,10 +31,16 @@ export function evenSplitSeats(input: {
     sent.add(request.payerParticipantId)
     for (const id of getCoveredParticipantIds(request)) sent.add(id)
   }
+  // Net of refunds: a seat whose money all went back paid nothing.
+  const netPaid = new Map<string, number>()
+  for (const payment of input.payments) {
+    netPaid.set(
+      payment.participantId,
+      (netPaid.get(payment.participantId) ?? 0) + payment.amountCents,
+    )
+  }
   const paid = new Set(
-    input.payments
-      .filter((payment) => payment.amountCents > 0)
-      .map((payment) => payment.participantId),
+    [...netPaid].filter(([, cents]) => cents > 0).map(([id]) => id),
   )
 
   const ordered = [...input.participants].sort(
@@ -46,9 +54,13 @@ export function evenSplitSeats(input: {
     else includedIds.push(id)
   }
   if (includedIds.length === 0) {
-    return { includedIds: ordered.map((seat) => seat.id), excluded: [] }
+    return {
+      includedIds: ordered.map((seat) => seat.id),
+      excluded: [],
+      everyonePaid: ordered.length > 0,
+    }
   }
-  return { includedIds, excluded }
+  return { includedIds, excluded, everyonePaid: false }
 }
 
 /** The Host's split matches the server's set (order does not matter). */
