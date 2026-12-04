@@ -87,11 +87,35 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     }
   }
 
+  /**
+   * Add the Guest's own seat and open the claim page. When the name is
+   * already on the bill, returns that seat (null for the Host's) for the page
+   * to ask „Ти ли си…?“.
+   */
+  async function addSelf(
+    name: string,
+  ): Promise<{ sameName: Id<'participants'> | null } | null> {
+    setJoining(true)
+    try {
+      const outcome = await flow.addSelf(shareToken, name)
+      if (outcome.to === 'same-name') {
+        return {
+          sameName: outcome.participantId as Id<'participants'> | null,
+        }
+      }
+      follow(outcome)
+      return null
+    } finally {
+      setJoining(false)
+    }
+  }
+
   return {
     gate,
     data,
     takenSeats: taken,
     joining,
     join,
+    addSelf,
   }
 }

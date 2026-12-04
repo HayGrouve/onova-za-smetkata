@@ -9,6 +9,7 @@ import {
   SheetTitle,
 } from '#/components/ui/sheet.tsx'
 import { ParticipantBreakdownContent } from '#/components/bills/participant-breakdown-content.tsx'
+import { SeatManageSection } from '#/components/bills/seat-manage-section.tsx'
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 export interface ParticipantDetailSheetProps {
@@ -24,6 +25,8 @@ export interface ParticipantDetailSheetProps {
   showPaymentActions?: boolean
   paymentActionsReadOnly?: boolean
   showPayActions?: boolean
+  /** Host on a draft: rename, merge or remove this seat (its stored name). */
+  manageName?: string
 }
 
 export function ParticipantDetailSheet({
@@ -39,6 +42,7 @@ export function ParticipantDetailSheet({
   showPaymentActions = true,
   paymentActionsReadOnly = false,
   showPayActions = true,
+  manageName,
 }: ParticipantDetailSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -50,6 +54,13 @@ export function ParticipantDetailSheet({
           <SheetTitle className="pr-8">{label}</SheetTitle>
         </SheetHeader>
         <div className="overflow-y-auto px-4 pb-4">
+          {manageName !== undefined ? (
+            <SeatManageSection
+              participantId={participantId}
+              name={manageName}
+              onGone={() => onOpenChange(false)}
+            />
+          ) : null}
           <ParticipantBreakdownContent
             billId={billId}
             participantId={participantId}

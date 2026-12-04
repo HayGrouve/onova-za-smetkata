@@ -2,12 +2,13 @@ import type { AssignmentInput, ItemInput } from './bill-calculations'
 import {
   hasPricedItems,
   isAllocationReady,
-  isPreparedBill,
   isRestaurantReady,
 } from './bill-readiness'
 import {
+  HOST_ONBOARDING_CLAIMS,
   HOST_ONBOARDING_CONTENT_ROUTE,
   HOST_ONBOARDING_ITEMS,
+  HOST_ONBOARDING_LEFTOVERS,
   HOST_ONBOARDING_REVIEW,
   HOST_ONBOARDING_SCAN,
   HOST_ONBOARDING_SHARE,
@@ -76,12 +77,15 @@ function hasMultiUnitItem(items: ItemInput[]): boolean {
   return items.some((item) => item.quantity > 1)
 }
 
-/** Contextual curriculum derived from real bill state (#56, #63). */
+/**
+ * Contextual curriculum derived from real bill state (#56, #63): lines in →
+ * share the link → watch people claim → give out the leftovers → confirm
+ * payments.
+ */
 export function deriveHostOnboardingGuidance(
   input: DeriveGuidanceInput,
 ): GuidanceStep[] {
   const { bill } = input
-  const hostSeat = bill.hostParticipantName
 
   const content: GuidanceStep = (() => {
     if (!bill.contentRoute) {
@@ -166,50 +170,43 @@ export function deriveHostOnboardingGuidance(
     done: hasPricedItems(bill.items),
   }
 
-  const participants: GuidanceStep = {
-    id: 'participants',
-    anchor: 'participants',
-    step: 2,
-    title: 'Добави хората на масата',
-    body: `Твоето място „${hostSeat}“ вече е добавено. Добави поне един гост, за да разпределиш сметката.`,
-    done: bill.guestCount > 0,
+  // Names are optional: Guests add themselves from the link. So once the
+  // lines are in, the Host shares first and paints only what is left.
+  const share: GuidanceStep = {
+    id: 'share',
+    anchor: 'share',
+    step: 3,
+    title: HOST_ONBOARDING_SHARE.title,
+    body: HOST_ONBOARDING_SHARE.body,
+    done: bill.sharedAt !== undefined,
+  }
+
+  const allocationReady = isAllocationReady({
+    items: bill.items,
+    assignments: bill.assignments,
+  })
+
+  const claims: GuidanceStep = {
+    id: 'claims',
+    anchor: 'allocation',
+    step: 3,
+    title: HOST_ONBOARDING_CLAIMS.title,
+    body: HOST_ONBOARDING_CLAIMS.body,
+    done: bill.guestCount > 0 || allocationReady,
   }
 
   const allocation: GuidanceStep = {
     id: 'allocation',
     anchor: 'allocation',
     step: 3,
-    title: 'Разпредели артикулите',
+    title: HOST_ONBOARDING_LEFTOVERS.title,
     body:
       bill.items.length === 0
-        ? 'Първо добави редовете на бележката в Сглобяване.'
+        ? HOST_ONBOARDING_LEFTOVERS.bodyNoLines
         : hasMultiUnitItem(bill.items)
-          ? 'Избери човек от масата и докосвай редовете му: всяко докосване е една бройка. Или прати линка и гостите ще си отбележат сами.'
-          : 'Избери човек от масата и докосни редовете му. Делено ястие: „⋯“ на реда. Или прати линка и гостите ще си отбележат сами.',
-    done: isAllocationReady({
-      items: bill.items,
-      assignments: bill.assignments,
-    }),
-  }
-
-  const prepared = isPreparedBill({
-    restaurantName: bill.restaurantName,
-    guestCount: bill.guestCount,
-    items: bill.items,
-    assignments: bill.assignments,
-  })
-
-  const share: GuidanceStep = {
-    id: 'share',
-    anchor: 'share',
-    step: 3,
-    title: prepared
-      ? HOST_ONBOARDING_SHARE.titleReady
-      : HOST_ONBOARDING_SHARE.titleNotReady,
-    body: prepared
-      ? HOST_ONBOARDING_SHARE.bodyReady
-      : HOST_ONBOARDING_SHARE.bodyNotReady,
-    done: bill.sharedAt !== undefined,
+          ? HOST_ONBOARDING_LEFTOVERS.bodyMultiUnit
+          : HOST_ONBOARDING_LEFTOVERS.body,
+    done: allocationReady,
   }
 
   const review: GuidanceStep = {
@@ -221,7 +218,7 @@ export function deriveHostOnboardingGuidance(
     done: bill.sharedAt === undefined,
   }
 
-  return [content, details, itemsStep, participants, allocation, share, review]
+  return [content, details, itemsStep, share, claims, allocation, review]
 }
 
 export function currentGuidanceStep(

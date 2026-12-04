@@ -3,6 +3,7 @@ import { useMutation } from 'convex/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useMemo, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
+import type { FormEvent } from 'react'
 import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
@@ -40,6 +41,7 @@ import {
 import type { RailSeat, UndoEntry } from '#/components/receipt/table.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { Input } from '#/components/ui/input.tsx'
 import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useClaimActions } from '#/hooks/use-claim-actions.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
@@ -122,6 +124,11 @@ function GuestClaimTable({
   const { lineError, flashError } = useFlashError()
   const [undo, pushUndo, clearUndo] = useUndo()
   const [coveredOpen, setCoveredOpen] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const ownSeat = data.participants.find((p) => p._id === participantId)
+  const meName = ownSeat?.name ?? ''
+  // Only a seat this Guest added themselves; the Host's names stay as written.
+  const canRename = !readOnly && ownSeat?.addedByGuest === true
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
   const actions = useClaimActions({ seatId: actorId, sessionToken })
@@ -303,18 +310,36 @@ function GuestClaimTable({
               date={data.bill.date}
               title={<RestaurantTitle name={data.bill.restaurantName} />}
             >
-              <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
-                <span>
-                  Ти си <b className="text-ink">{meLabel}</b>.
-                </span>
-                <button
-                  type="button"
-                  className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
-                  onClick={onSwitchIdentity}
-                >
-                  Не съм {meLabel}
-                </button>
-              </p>
+              {renaming ? (
+                <RenameSelfForm
+                  billId={billId}
+                  sessionToken={sessionToken}
+                  currentName={meName}
+                  onDone={() => setRenaming(false)}
+                />
+              ) : (
+                <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
+                  <span>
+                    Ти си <b className="text-ink">{meLabel}</b>.
+                  </span>
+                  {canRename ? (
+                    <button
+                      type="button"
+                      className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+                      onClick={() => setRenaming(true)}
+                    >
+                      Поправи името
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+                    onClick={onSwitchIdentity}
+                  >
+                    Не съм {meLabel}
+                  </button>
+                </p>
+              )}
               <p className="text-[12px] leading-relaxed">
                 {readOnly
                   ? 'Сметката е приключена. Само преглед.'
@@ -626,5 +651,70 @@ function MySlip({
         </div>
       </motion.div>
     </div>
+  )
+}
+
+/** The Guest fixes the name of the seat they added themselves. */
+function RenameSelfForm({
+  billId,
+  sessionToken,
+  currentName,
+  onDone,
+}: {
+  billId: Id<'bills'>
+  sessionToken: string
+  currentName: string
+  onDone: () => void
+}) {
+  const renameSelf = useMutation(api.guestSessions.renameSelf)
+  const [name, setName] = useState(currentName)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      await renameSelf({ billId, sessionToken, name })
+      onDone()
+    } catch (caught) {
+      setError(getConvexErrorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="mt-2 flex flex-col gap-1.5"
+      onSubmit={(e) => void submit(e)}
+    >
+      <div className="flex gap-2">
+        <Input
+          // Opened by „Поправи името“: the keyboard is what was asked for.
+          autoFocus
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value)
+            if (error) setError(null)
+          }}
+          aria-label="Твоето име"
+          autoComplete="given-name"
+          aria-invalid={Boolean(error)}
+          className="flex-1"
+        />
+        <Button type="submit" disabled={busy || !name.trim()}>
+          Запази
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Отказ
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-[12px] font-semibold text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </form>
   )
 }

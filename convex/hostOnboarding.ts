@@ -115,7 +115,8 @@ export const recordPreparedIfNeeded = mutation({
   args: {
     billId: v.id('bills'),
     restaurantName: v.string(),
-    guestCount: v.number(),
+    /** Ignored: a Prepared bill needs no Guest seat. Kept for older clients. */
+    guestCount: v.optional(v.number()),
     items: v.array(
       v.object({
         id: v.string(),
@@ -141,7 +142,6 @@ export const recordPreparedIfNeeded = mutation({
     if (
       !isPreparedBill({
         restaurantName: args.restaurantName,
-        guestCount: args.guestCount,
         items: args.items,
         assignments: args.assignments,
       })

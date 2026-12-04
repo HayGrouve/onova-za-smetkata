@@ -8,11 +8,7 @@ import type {
   ParticipantInput,
   PaymentInput,
 } from './bill-calculations'
-import {
-  isAllocationReady,
-  isBillDetailsStepReady,
-  isParticipantsStepReady,
-} from './bill-readiness'
+import { isAllocationReady, isBillDetailsStepReady } from './bill-readiness'
 
 export type BillStepNumber = 1 | 2 | 3 | 4
 
@@ -35,10 +31,8 @@ export function getBillStepCompletion(
     restaurantName: input.restaurantName,
     items: input.items,
   })
-  const step2 = isParticipantsStepReady({
-    participants: input.participants,
-    hostParticipantId: input.hostParticipantId,
-  })
+  // Names are optional: Guests may add themselves from the link.
+  const step2 = true
   const step3 = isAllocationReady({
     items: input.items,
     assignments: input.assignments,

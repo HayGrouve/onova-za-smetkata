@@ -167,12 +167,10 @@ export function deriveBillNextAction(
  */
 export function describeMissingForBill(input: {
   restaurantName: string
-  guestCount: number
   hasPricedItems: boolean
   unassignedItemCount: number
 }): string | null {
   if (!isRestaurantReady(input.restaurantName)) return 'Липсва ресторант'
-  if (input.guestCount < 1) return 'Няма гости'
   if (!input.hasPricedItems) return 'Няма артикули с цена'
   if (input.unassignedItemCount > 0) {
     return input.unassignedItemCount === 1

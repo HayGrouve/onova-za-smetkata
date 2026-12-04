@@ -74,6 +74,16 @@ export default defineSchema({
     listFirstIncompleteStep: v.optional(v.number()),
     listUnassignedItemCount: v.optional(v.number()),
     listHasPricedItems: v.optional(v.boolean()),
+    /**
+     * Names of the seats Guests added themselves, kept out of the Host's
+     * recent names. Written by `touchBill`; absent when there are none.
+     */
+    listGuestAddedNames: v.optional(v.array(v.string())),
+    /**
+     * Whether Guests may add their own seat from the join link. Absent means
+     * yes: every bill allows it until the Host turns it off.
+     */
+    guestsMayAdd: v.optional(v.boolean()),
     /** Participant seat for the Host; set at bill create. */
     hostParticipantId: v.optional(v.id('participants')),
     createdAt: v.number(),
@@ -104,6 +114,8 @@ export default defineSchema({
     billId: v.id('bills'),
     name: v.string(),
     sortOrder: v.number(),
+    /** A Guest made this seat from the join link (a Self-added seat). */
+    addedByGuest: v.optional(v.literal(true)),
   }).index('by_billId', ['billId']),
 
   items: defineTable({

@@ -117,15 +117,68 @@ describe('deriveHostOnboardingGuidance', () => {
 })
 
 describe('isPreparedBill', () => {
-  it('requires restaurant, guest, priced items, and full unit coverage', () => {
-    expect(
-      isPreparedBill({
-        restaurantName: 'Механа',
-        guestCount: 1,
-        items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
-        assignments: [{ itemId: 'i1', participantId: 'g1', unitIndex: 0 }],
-      }),
-    ).toBe(true)
+  it('needs a restaurant, priced items and every Unit held — no Guest seat', () => {
+    const bill = {
+      restaurantName: 'Механа',
+      items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
+      assignments: [{ itemId: 'i1', participantId: 'host', unitIndex: 0 }],
+    }
+    expect(isPreparedBill(bill)).toBe(true)
+    expect(isPreparedBill({ ...bill, assignments: [] })).toBe(false)
+    expect(isPreparedBill({ ...bill, restaurantName: ' ' })).toBe(false)
+  })
+})
+
+describe('first-run order: scan, share, watch claims, leftovers, payments', () => {
+  const lined = {
+    ...baseBill,
+    contentRoute: 'scan' as const,
+    restaurantName: 'Механа',
+    restaurantFromOcr: true,
+    items: [{ id: 'i1', unitPriceCents: 500, quantity: 2 }],
+  }
+  const active = (
+    bill: Parameters<typeof deriveHostOnboardingGuidance>[0]['bill'],
+  ) =>
+    deriveHostOnboardingGuidance({ bill, dismissedHintIds: [] }).find(
+      (step) => !step.done,
+    )?.id
+
+  it('asks to share the link once the lines are in, with nobody named', () => {
+    expect(active(lined)).toBe('share')
+  })
+
+  it('never asks for names before sharing', () => {
+    const ids = deriveHostOnboardingGuidance({
+      bill: lined,
+      dismissedHintIds: [],
+    }).map((step) => step.id)
+    expect(ids).not.toContain('participants')
+    expect(ids.indexOf('share')).toBeLessThan(ids.indexOf('allocation'))
+  })
+
+  it('then waits for people to claim, then the leftovers, then payments', () => {
+    const shared = { ...lined, sharedAt: 1 }
+    expect(active(shared)).toBe('claims')
+    const joined = { ...shared, guestCount: 1 }
+    expect(active(joined)).toBe('allocation')
+    const allocated = {
+      ...joined,
+      assignments: [
+        { itemId: 'i1', participantId: 'g1', unitIndex: 0 },
+        { itemId: 'i1', participantId: 'g1', unitIndex: 1 },
+      ],
+    }
+    expect(active(allocated)).toBe('review')
+  })
+
+  it('share is the next step from the lines even before anything is assigned', () => {
+    const share = deriveHostOnboardingGuidance({
+      bill: lined,
+      dismissedHintIds: [],
+    }).find((step) => step.id === 'share')
+    expect(share?.step).toBe(3)
+    expect(share?.anchor).toBe('share')
   })
 })
 
@@ -147,10 +200,11 @@ describe('stepBarGuidanceLabel', () => {
       dismissedHintIds: [],
       stepLabels: ['Сметка', 'Участници', 'Разпределение', 'Плащания'],
     })
+    // Names are optional: from the lines the next step is the table, to share.
     expect(label).toEqual({
       kind: 'pointer',
-      step: 2,
-      label: 'Участници',
+      step: 3,
+      label: 'Разпределение',
     })
   })
 })

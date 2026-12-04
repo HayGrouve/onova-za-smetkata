@@ -27,9 +27,23 @@ import {
   hasSentPayRequest,
   onCoveredSeatsChanging,
   onSeatClaimed,
+  seatHasPendingPayRequest,
 } from './lib/payRequest'
 import { assertRateLimit } from './lib/rateLimit'
 import { assertShareToken, billIdFromLink } from './lib/guestAccess'
+import { removeSeat, renameSeat } from './lib/seats'
+import { touchBill } from './lib/touchBill'
+import {
+  findSeatNamed,
+  participantNameKey,
+  validateParticipantAdd,
+} from '../shared/participant-schema'
+import { nextSortOrder } from '../shared/sort-order'
+import {
+  GUEST_ADDED_SEATS_MAX,
+  GUEST_ADD_RATE_MAX,
+  GUEST_ADD_RATE_WINDOW_MS,
+} from '../shared/validation/constants'
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
@@ -98,6 +112,52 @@ async function assertClaimRateLimits(
     60_000,
     GUEST_FLOW_MESSAGES.claimRateLimitBill,
   )
+}
+
+/**
+ * This phone now holds `participantId` (plus Covered seats): a session token
+ * names one session, so whatever it held before ends first.
+ */
+async function openGuestSession(
+  ctx: MutationCtx,
+  args: {
+    billId: Id<'bills'>
+    participantId: Id<'participants'>
+    coveredParticipantIds: Id<'participants'>[] | undefined
+    sessionToken: string
+    now: number
+  },
+) {
+  const existingTokenSession = await ctx.db
+    .query('guestSessions')
+    .withIndex('by_sessionToken', (q) =>
+      q.eq('sessionToken', args.sessionToken),
+    )
+    .first()
+  if (existingTokenSession) {
+    await endGuestSession(ctx, existingTokenSession)
+  }
+
+  const covered = args.coveredParticipantIds ?? []
+  const sessionId = await ctx.db.insert('guestSessions', {
+    billId: args.billId,
+    participantId: args.participantId,
+    ...(covered.length > 0 ? { coveredParticipantIds: covered } : {}),
+    sessionToken: args.sessionToken,
+    lastSeenAt: args.now,
+    createdAt: args.now,
+    hasPresence: true,
+  })
+  await touchGuestPresence(
+    ctx,
+    { _id: sessionId, billId: args.billId },
+    args.now,
+  )
+  await onSeatClaimed(ctx, {
+    billId: args.billId,
+    participantId: args.participantId,
+    sessionId,
+  })
 }
 
 type ActiveSeat = {
@@ -212,36 +272,157 @@ export const claim = mutation({
       return { ok: true as const }
     }
 
-    const existingTokenSession = await ctx.db
-      .query('guestSessions')
-      .withIndex('by_sessionToken', (q) =>
-        q.eq('sessionToken', args.sessionToken),
-      )
-      .first()
-    if (existingTokenSession) {
-      await endGuestSession(ctx, existingTokenSession)
-    }
-
-    const sessionId = await ctx.db.insert('guestSessions', {
+    await openGuestSession(ctx, {
       billId: args.billId,
       participantId: args.participantId,
-      ...(coveredParticipantIds && coveredParticipantIds.length > 0
-        ? { coveredParticipantIds }
-        : {}),
+      coveredParticipantIds,
       sessionToken: args.sessionToken,
-      lastSeenAt: now,
-      createdAt: now,
-      hasPresence: true,
-    })
-    await touchGuestPresence(ctx, { _id: sessionId, billId: args.billId }, now)
-    await onSeatClaimed(ctx, {
-      billId: args.billId,
-      participantId: args.participantId,
-      sessionId,
+      now,
     })
     return { ok: true as const }
   },
 })
+
+/**
+ * The Guest is not on the list and adds their own seat (a Self-added seat),
+ * then holds it like a picked one. Same link and limits as `claim`, plus: the
+ * bill is a draft, the Host allows it, and no seat has the name already — that
+ * answer carries the seat so the phone can ask „Ти ли си Иван?“. Sending the
+ * same session token and name again returns the seat it already made.
+ */
+export const joinAsNew = mutation({
+  args: {
+    billId: v.id('bills'),
+    shareToken: v.string(),
+    name: v.string(),
+    sessionToken: v.string(),
+    deviceId: v.optional(v.string()),
+  },
+  returns: v.object({ participantId: v.id('participants') }),
+  handler: async (ctx, args) => {
+    const bill = await assertShareToken(ctx, args.billId, args.shareToken)
+    if (!isValidSessionToken(args.sessionToken)) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.sessionRequired)
+    }
+    const parsedDevice = parseGuestClaimInput({ deviceId: args.deviceId })
+    if (!parsedDevice.ok) {
+      throw new ConvexError(parsedDevice.message)
+    }
+    const now = Date.now()
+
+    // A retry after a lost answer: this phone already made the seat.
+    const retried = await findGuest(ctx, args)
+    if (retried) {
+      const seat = await ctx.db.get(retried.session.participantId)
+      if (
+        seat?.addedByGuest &&
+        participantNameKey(seat.name) === participantNameKey(args.name)
+      ) {
+        await touchGuestPresence(ctx, retried.session, now)
+        return { participantId: seat._id }
+      }
+    }
+
+    assertBillDraft(bill)
+    if (bill.guestsMayAdd === false) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.guestsMayNotAdd)
+    }
+    await assertClaimRateLimits(
+      ctx,
+      args.billId,
+      args.sessionToken,
+      parsedDevice.deviceId,
+    )
+
+    const participants = await ctx.db
+      .query('participants')
+      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
+      .collect()
+    const sameName = findSeatNamed(participants, args.name)
+    if (sameName) {
+      throw new ConvexError({
+        message: GUEST_FLOW_MESSAGES.nameOnBill,
+        // The Host seat is never a Guest's to pick: the phone asks for a letter.
+        ...(sameName._id !== bill.hostParticipantId
+          ? { participantId: sameName._id }
+          : {}),
+      })
+    }
+    const validated = validateParticipantAdd(
+      { name: args.name },
+      {
+        existingNames: participants.map((participant) => participant.name),
+        participantCount: participants.length,
+      },
+    )
+    if (!validated.ok) {
+      throw new ConvexError(validated.message)
+    }
+    const guestAdded = participants.filter((p) => p.addedByGuest).length
+    if (guestAdded >= GUEST_ADDED_SEATS_MAX) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
+    }
+    // Last, so only seats really made count against the bill's burst cap.
+    await assertRateLimit(
+      ctx,
+      `selfAdd:bill:${args.billId}`,
+      GUEST_ADD_RATE_MAX,
+      GUEST_ADD_RATE_WINDOW_MS,
+      GUEST_FLOW_MESSAGES.selfAddRateLimit,
+    )
+
+    const participantId = await ctx.db.insert('participants', {
+      billId: args.billId,
+      name: validated.name,
+      sortOrder: nextSortOrder(participants),
+      addedByGuest: true,
+    })
+    await endExpiredGuestSessions(ctx, args.billId, now)
+    await openGuestSession(ctx, {
+      billId: args.billId,
+      participantId,
+      coveredParticipantIds: undefined,
+      sessionToken: args.sessionToken,
+      now,
+    })
+    await touchBill(ctx, args.billId)
+    return { participantId }
+  },
+})
+
+/** The Guest fixes the name of the seat they added themselves. */
+export const renameSelf = mutation({
+  args: {
+    billId: v.id('bills'),
+    sessionToken: v.string(),
+    name: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const { session, bill } = await requireGuest(ctx, args)
+    assertBillDraft(bill)
+    await assertRateLimit(ctx, `renameSelf:${args.sessionToken}`, 10, 60_000)
+    const seat = await ctx.db.get(session.participantId)
+    if (!seat?.addedByGuest) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.notSelfAdded)
+    }
+    await renameSeat(ctx, seat, args.name)
+  },
+})
+
+/** The phone's own seat is untouched: no Units, payments or pay requests. */
+async function isUntouchedSeat(ctx: MutationCtx, seat: Doc<'participants'>) {
+  const unit = await ctx.db
+    .query('itemAssignments')
+    .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
+    .first()
+  if (unit) return false
+  const payment = await ctx.db
+    .query('payments')
+    .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
+    .first()
+  if (payment) return false
+  return !(await seatHasPendingPayRequest(ctx, seat.billId, seat._id))
+}
 
 /** Change which Covered seats this phone claims and pays for. */
 export const updateCoveredSeats = mutation({
@@ -325,7 +506,18 @@ export const release = mutation({
     if (guest) {
       // Rate-limit only real sessions: unknown tokens must not grow buckets.
       await assertRateLimit(ctx, `release:${args.sessionToken}`, 20, 60_000)
+      // „Не съм Иван“ right after adding „Иван“: an untouched Self-added seat
+      // goes with the phone instead of lingering on everyone's list.
+      const seat = await ctx.db.get(guest.session.participantId)
+      const dropSeat =
+        seat?.addedByGuest === true &&
+        guest.bill.status === 'draft' &&
+        (await isUntouchedSeat(ctx, seat))
       await endGuestSession(ctx, guest.session)
+      if (dropSeat) {
+        await removeSeat(ctx, seat._id, guest.bill)
+        await touchBill(ctx, args.billId)
+      }
     }
   },
 })

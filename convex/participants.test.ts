@@ -1,7 +1,19 @@
 // @vitest-environment edge-runtime
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
-import { seedBill, setupConvex } from './test.setup'
+import type { Id } from './_generated/dataModel'
+import { COMBINED_PAYMENT_MESSAGES } from '../shared/combined-payment-messages'
+import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import {
+  hostTakesUnits,
+  joinAsGuest,
+  paymentsFor,
+  seedBill,
+  setBillStatus,
+  setupConvex,
+  unitMembers,
+} from './test.setup'
+import type { TestConvex } from './test.setup'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -35,5 +47,204 @@ describe('recent names', () => {
     expect(await bill.host.query(api.participants.listRecentNames, {})).toEqual(
       [hostName, 'Ани', 'Боби'],
     )
+  })
+})
+
+describe('recent names leave out Self-added seats', () => {
+  it('names Guests typed in themselves never show up in the Host’s quick-add list', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    await t.mutation(api.guestSessions.joinAsNew, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      name: 'Ванката',
+      sessionToken: `session-${crypto.randomUUID()}`,
+    })
+    const names = await bill.host.query(api.participants.listRecentNames, {})
+    expect(names).toContain('Ани')
+    expect(names).not.toContain('Ванката')
+  })
+})
+
+describe('the Host renames a seat', () => {
+  it('renames any seat, never to a name another seat has', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    await bill.host.mutation(api.participants.rename, {
+      participantId: bill.seats['Ани'],
+      name: 'Анна',
+    })
+    expect((await t.run((ctx) => ctx.db.get(bill.seats['Ани'])))!.name).toBe(
+      'Анна',
+    )
+    await expect(
+      bill.host.mutation(api.participants.rename, {
+        participantId: bill.seats['Ани'],
+        name: 'боби',
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('only the Host, and only on a draft', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    await expect(
+      t
+        .withIdentity({ subject: 'user_stranger' })
+        .mutation(api.participants.rename, {
+          participantId: bill.seats['Ани'],
+          name: 'Анна',
+        }),
+    ).rejects.toThrow()
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(
+      bill.host.mutation(api.participants.rename, {
+        participantId: bill.seats['Ани'],
+        name: 'Анна',
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
+  })
+})
+
+describe('the Host merges two seats of one person', () => {
+  async function seedTwoSeats(t: TestConvex) {
+    const bill = await seedBill(t, {
+      guests: ['Иван', 'Ванката', 'Ани'],
+      items: [
+        { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+        { name: 'Салата', unitPriceCents: 600, quantity: 1 },
+      ],
+    })
+    return bill
+  }
+
+  async function rowsOf(t: TestConvex, participantId: Id<'participants'>) {
+    return await t.run((ctx) =>
+      ctx.db
+        .query('itemAssignments')
+        .withIndex('by_participantId', (q) =>
+          q.eq('participantId', participantId),
+        )
+        .collect(),
+    )
+  }
+
+  it('moves Units and payments into the kept seat; a Unit both share counts once', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    const [beer, salad] = bill.itemIds
+    const { Иван: ivan, Ванката: vanka, Ани: ani } = bill.seats
+    // Ванката took a beer; both are on the salad with Ани.
+    await hostTakesUnits(bill, beer, [vanka])
+    for (const participantId of [ivan, vanka, ani]) {
+      await bill.host.mutation(api.assignments.joinUnit, {
+        itemId: salad,
+        unitIndex: 0,
+        participantId,
+      })
+    }
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: vanka,
+      amountCents: 200,
+    })
+
+    await bill.host.mutation(api.participants.merge, {
+      fromId: vanka,
+      intoId: ivan,
+    })
+
+    expect(await t.run((ctx) => ctx.db.get(vanka))).toBeNull()
+    expect(await unitMembers(t, beer)).toEqual(new Map([[0, [ivan]]]))
+    expect(new Set((await unitMembers(t, salad)).get(0))).toEqual(
+      new Set([ivan, ani]),
+    )
+    expect(await rowsOf(t, ivan)).toHaveLength(2)
+    expect(await paymentsFor(t, ivan)).toEqual([
+      expect.objectContaining({ amountCents: 200 }),
+    ])
+  })
+
+  it('the phone holding the merged-away seat lets go of it', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    const vanka = await joinAsGuest(t, bill, bill.seats['Ванката'])
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bill.seats['Ванката'],
+      intoId: bill.seats['Иван'],
+    })
+    expect(
+      await t.query(api.guestSessions.listActiveForBill, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+      }),
+    ).toEqual([])
+    await expect(
+      t.mutation(api.guestSessions.heartbeat, {
+        billId: bill.billId,
+        participantId: vanka.participantId,
+        sessionToken: vanka.sessionToken,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('is refused while a Sent transfer pays for either seat', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    const { Иван: ivan, Ванката: vanka } = bill.seats
+    await hostTakesUnits(bill, bill.itemIds[0], [ivan, vanka])
+    const ivanPhone = await joinAsGuest(t, bill, ivan)
+    await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: ivanPhone.sessionToken,
+      otherParticipantIds: [],
+    })
+
+    for (const [fromId, intoId] of [
+      [vanka, ivan],
+      [ivan, vanka],
+    ]) {
+      await expect(
+        bill.host.mutation(api.participants.merge, { fromId, intoId }),
+      ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.participantHasTransfer)
+    }
+    expect(await t.run((ctx) => ctx.db.get(vanka))).not.toBeNull()
+  })
+
+  it('the Host seat may take a seat in but never merges away', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    await expect(
+      bill.host.mutation(api.participants.merge, {
+        fromId: bill.hostSeat,
+        intoId: bill.seats['Иван'],
+      }),
+    ).rejects.toThrow()
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bill.seats['Ванката'],
+      intoId: bill.hostSeat,
+    })
+    expect(await t.run((ctx) => ctx.db.get(bill.seats['Ванката']))).toBeNull()
+  })
+
+  it('only the Host, only on a draft, and never a seat into itself', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    const args = { fromId: bill.seats['Ванката'], intoId: bill.seats['Иван'] }
+    await expect(
+      t
+        .withIdentity({ subject: 'user_stranger' })
+        .mutation(api.participants.merge, args),
+    ).rejects.toThrow()
+    await expect(
+      bill.host.mutation(api.participants.merge, {
+        fromId: args.intoId,
+        intoId: args.intoId,
+      }),
+    ).rejects.toThrow()
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(
+      bill.host.mutation(api.participants.merge, args),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
   })
 })

@@ -15,3 +15,8 @@ export const FRIEND_GROUP_MAX_MEMBERS = 20
 
 export const BILL_DATE_MIN_MS = Date.UTC(2000, 0, 1)
 export const BILL_DATE_MAX_FUTURE_MS = 365 * 24 * 60 * 60 * 1000
+/** Seats Guests may add themselves on one bill (within BILL_PARTICIPANTS_MAX). */
+export const GUEST_ADDED_SEATS_MAX = 30
+/** New self-added seats per bill per window: a burst cap against a leaked link. */
+export const GUEST_ADD_RATE_MAX = 20
+export const GUEST_ADD_RATE_WINDOW_MS = 10 * 60_000

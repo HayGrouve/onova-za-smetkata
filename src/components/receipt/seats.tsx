@@ -13,6 +13,8 @@ export interface Seat {
   /** Index into the five seat hues (`--seat-0` … `--seat-4`). */
   hue: number
   isHost: boolean
+  /** A Guest added this seat from the join link (a Self-added seat). */
+  addedByGuest?: boolean
 }
 
 interface SeatDirectory {
@@ -26,7 +28,7 @@ const SeatsContext = createContext<SeatDirectory>({
 })
 
 export function buildSeats(
-  participants: ParticipantForLabel[],
+  participants: Array<ParticipantForLabel & { addedByGuest?: boolean }>,
   hostParticipantId: string | null | undefined,
 ): SeatDirectory {
   const labels = buildParticipantLabels(participants)
@@ -39,6 +41,7 @@ export function buildSeats(
       initials: initials[participant._id] ?? '?',
       hue: index % 5,
       isHost: participant._id === hostParticipantId,
+      ...(participant.addedByGuest ? { addedByGuest: true } : {}),
     }))
   return { ordered, byId: new Map(ordered.map((seat) => [seat.id, seat])) }
 }
@@ -49,7 +52,7 @@ export function SeatsProvider({
   hostParticipantId,
   children,
 }: {
-  participants: ParticipantForLabel[]
+  participants: Array<ParticipantForLabel & { addedByGuest?: boolean }>
   hostParticipantId: string | null | undefined
   children: ReactNode
 }) {

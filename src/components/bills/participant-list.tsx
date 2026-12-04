@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from 'convex/react'
-import { MoreHorizontalIcon, UserPlusIcon, XIcon } from 'lucide-react'
+import { LinkIcon, MoreHorizontalIcon, UserPlusIcon, XIcon } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { FormEvent, FocusEvent } from 'react'
 import { toast } from 'sonner'
@@ -278,6 +278,13 @@ export function ParticipantList({
                     <span className="min-w-0 wrap-anywhere">
                       {labels[participant._id] ?? participant.name}
                     </span>
+                    {participant.addedByGuest ? (
+                      <LinkIcon
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-label="добави се сам"
+                        role="img"
+                      />
+                    ) : null}
                     {!readOnly ? (
                       <button
                         type="button"

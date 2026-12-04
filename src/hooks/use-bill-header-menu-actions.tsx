@@ -38,6 +38,7 @@ export interface BillData {
     shareToken?: string
     tipCents?: number
     hostParticipantId?: Id<'participants'>
+    guestsMayAdd?: boolean
   }
   participants: Array<{
     _id: Id<'participants'>
@@ -77,6 +78,7 @@ export function useBillHeaderMenuActions({
   const finalizeBill = useMutation(api.bills.finalize)
   const removeBill = useMutation(api.bills.remove)
   const rotateShareToken = useMutation(api.bills.rotateShareToken)
+  const setGuestsMayAdd = useMutation(api.bills.setGuestsMayAdd)
 
   const [rotateOpen, setRotateOpen] = useState(false)
   const [isRotating, setIsRotating] = useState(false)
@@ -133,6 +135,21 @@ export function useBillHeaderMenuActions({
       toast.error(getConvexErrorMessage(error))
     } finally {
       setIsRotating(false)
+    }
+  }
+
+  async function handleToggleGuestsMayAdd() {
+    if (!billId || !billData) return
+    const allowed = billData.bill.guestsMayAdd === false
+    try {
+      await setGuestsMayAdd({ billId, allowed })
+      toast.success(
+        allowed
+          ? 'Гостите могат да се добавят сами'
+          : 'Само ти добавяш хора на масата',
+      )
+    } catch (error) {
+      toast.error(getConvexErrorMessage(error))
     }
   }
 
@@ -222,6 +239,9 @@ export function useBillHeaderMenuActions({
         break
       case 'shareBillText':
         void handleShareBillText()
+        break
+      case 'toggleGuestsMayAdd':
+        void handleToggleGuestsMayAdd()
         break
     }
   }

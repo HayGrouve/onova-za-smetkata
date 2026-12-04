@@ -617,3 +617,68 @@ describe('touching the bill after an edit', () => {
     )
   })
 })
+
+describe('letting Guests add themselves', () => {
+  function guestView(t: TestConvex, bill: SeededBill) {
+    return t.query(api.bills.getForGuest, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+    })
+  }
+
+  it('is on for every bill until the Host turns it off, and Guests see which', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    expect((await guestView(t, bill)).bill.guestsMayAdd).toBe(true)
+
+    await bill.host.mutation(api.bills.setGuestsMayAdd, {
+      billId: bill.billId,
+      allowed: false,
+    })
+    expect((await guestView(t, bill)).bill.guestsMayAdd).toBe(false)
+
+    await bill.host.mutation(api.bills.setGuestsMayAdd, {
+      billId: bill.billId,
+      allowed: true,
+    })
+    expect((await guestView(t, bill)).bill.guestsMayAdd).toBe(true)
+    expect(
+      (await t.run((ctx) => ctx.db.get(bill.billId)))!.guestsMayAdd,
+    ).toBeUndefined()
+  })
+
+  it('only the Host switches it, and only on a draft', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    await expect(
+      t
+        .withIdentity({ subject: 'user_stranger' })
+        .mutation(api.bills.setGuestsMayAdd, {
+          billId: bill.billId,
+          allowed: false,
+        }),
+    ).rejects.toThrow()
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(
+      bill.host.mutation(api.bills.setGuestsMayAdd, {
+        billId: bill.billId,
+        allowed: false,
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
+  })
+
+  it('rotating the link keeps the seats Guests added', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const { participantId } = await t.mutation(api.guestSessions.joinAsNew, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      name: 'Иван',
+      sessionToken: `session-${crypto.randomUUID()}`,
+    })
+    await bill.host.mutation(api.bills.rotateShareToken, {
+      billId: bill.billId,
+    })
+    expect(await t.run((ctx) => ctx.db.get(participantId))).not.toBeNull()
+  })
+})

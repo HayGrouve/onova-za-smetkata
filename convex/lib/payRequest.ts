@@ -501,10 +501,8 @@ export async function onSeatRemoved(
   billId: Id<'bills'>,
   participantId: Id<'participants'>,
 ): Promise<void> {
-  const involving = (await pendingForBill(ctx, billId)).filter(
-    (request) =>
-      request.payerParticipantId === participantId ||
-      getCoveredParticipantIds(request).includes(participantId),
+  const involving = (await pendingForBill(ctx, billId)).filter((request) =>
+    involvesSeat(request, participantId),
   )
   if (involving.some(isAwaitingHostConfirmation)) {
     throw new ConvexError(COMBINED_PAYMENT_MESSAGES.participantHasTransfer)
@@ -512,6 +510,49 @@ export async function onSeatRemoved(
   for (const request of involving) {
     await resolve(ctx, request, 'cancelled')
   }
+}
+
+function involvesSeat(request: PayRequest, participantId: Id<'participants'>) {
+  return (
+    request.payerParticipantId === participantId ||
+    getCoveredParticipantIds(request).includes(participantId)
+  )
+}
+
+/** Any pending request — a Reservation or Sent — pays for or covers the seat. */
+export async function seatHasPendingPayRequest(
+  ctx: QueryCtx | MutationCtx,
+  billId: Id<'bills'>,
+  participantId: Id<'participants'>,
+): Promise<boolean> {
+  return (await pendingForBill(ctx, billId)).some((request) =>
+    involvesSeat(request, participantId),
+  )
+}
+
+/**
+ * The Host merges seat `fromId` into `intoId`. A Sent transfer for either was
+ * priced for the seats as they were: the Host confirms or rejects it first.
+ * Unsent requests for `fromId` go, as when a seat is removed.
+ */
+export async function onSeatsMerging(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  fromId: Id<'participants'>,
+  intoId: Id<'participants'>,
+): Promise<void> {
+  const sent = (await pendingForBill(ctx, billId)).filter(
+    isAwaitingHostConfirmation,
+  )
+  if (
+    sent.some(
+      (request) =>
+        involvesSeat(request, fromId) || involvesSeat(request, intoId),
+    )
+  ) {
+    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.participantHasTransfer)
+  }
+  await onSeatRemoved(ctx, billId, fromId)
 }
 
 /**

@@ -36,9 +36,10 @@ function memoryStore(initial: StoredGuestSession | null = null): SeatStore & {
   }
 }
 
-/** A server that answers each claim from `answers` in turn (ok when empty). */
+/** A server that answers each claim or new seat from `answers` in turn (ok when empty). */
 function fakeServer(...answers: Array<Error | 'ok'>) {
   const claims: Array<Parameters<SeatServer['claim']>[0]> = []
+  const added: Array<Parameters<SeatServer['joinAsNew']>[0]> = []
   const released: string[] = []
   const server: SeatServer = {
     claim: (args) => {
@@ -46,20 +47,31 @@ function fakeServer(...answers: Array<Error | 'ok'>) {
       const answer = answers.shift() ?? 'ok'
       return answer === 'ok' ? Promise.resolve() : Promise.reject(answer)
     },
+    joinAsNew: (args) => {
+      added.push(args)
+      const answer = answers.shift() ?? 'ok'
+      return answer === 'ok'
+        ? Promise.resolve({ participantId: `seat-of-${args.sessionToken}` })
+        : Promise.reject(answer)
+    },
     release: (args) => {
       released.push(args.sessionToken)
       return Promise.resolve()
     },
   }
-  return { server, claims, released }
+  return { server, claims, added, released }
 }
 
-function flowWith(store: SeatStore, server: SeatServer) {
+function flowWith(
+  store: SeatStore,
+  server: SeatServer,
+  newSessionToken: () => string = () => 'new-token',
+) {
   return createGuestFlowSession({
     billId: BILL,
     store,
     server,
-    newSessionToken: () => 'new-token',
+    newSessionToken,
     deviceId: () => 'device',
   })
 }
@@ -197,6 +209,95 @@ describe('picking a seat', () => {
   })
 })
 
+describe('adding yourself', () => {
+  function counter() {
+    let n = 0
+    return () => `token-${++n}`
+  }
+
+  it('makes a seat, remembers it on this phone and goes to claiming', async () => {
+    const store = memoryStore()
+    const { server, added } = fakeServer()
+
+    expect(await flowWith(store, server).addSelf(LINK, 'Иван')).toEqual({
+      to: 'claim',
+    })
+    expect(added).toEqual([
+      expect.objectContaining({
+        name: 'Иван',
+        sessionToken: 'new-token',
+        shareToken: LINK,
+      }),
+    ])
+    expect(store.current()).toEqual({
+      billId: BILL,
+      participantId: 'seat-of-new-token',
+      sessionToken: 'new-token',
+      shareToken: LINK,
+    })
+  })
+
+  it('after a dropped connection, trying the same name again reuses the session token', async () => {
+    const store = memoryStore()
+    const { server, added } = fakeServer(new Error('network'))
+    const flow = flowWith(store, server, counter())
+
+    expect(await flow.addSelf(LINK, 'Иван')).toMatchObject({ to: 'picker' })
+    expect(store.current()).toBeNull()
+    expect(await flow.addSelf(LINK, ' иван ')).toEqual({ to: 'claim' })
+    expect(added.map((args) => args.sessionToken)).toEqual([
+      'token-1',
+      'token-1',
+    ])
+  })
+
+  it('a different name gets a fresh session token', async () => {
+    const { server, added } = fakeServer(new Error('network'))
+    const flow = flowWith(memoryStore(), server, counter())
+    await flow.addSelf(LINK, 'Иван')
+    await flow.addSelf(LINK, 'Мария')
+    expect(added.map((args) => args.sessionToken)).toEqual([
+      'token-1',
+      'token-2',
+    ])
+  })
+
+  it('a name already on the bill comes back as that seat, to ask „Ти ли си…?“', async () => {
+    const store = memoryStore()
+    const { server } = fakeServer(
+      Object.assign(new Error('taken'), {
+        data: {
+          message: GUEST_FLOW_MESSAGES.nameOnBill,
+          participantId: 'ivan',
+        },
+      }),
+    )
+    expect(await flowWith(store, server).addSelf(LINK, 'Иван')).toEqual({
+      to: 'same-name',
+      participantId: 'ivan',
+    })
+    expect(store.current()).toBeNull()
+  })
+
+  it('the Host’s name comes back with no seat to offer', async () => {
+    const { server } = fakeServer(
+      Object.assign(new Error('taken'), {
+        data: { message: GUEST_FLOW_MESSAGES.nameOnBill },
+      }),
+    )
+    expect(
+      await flowWith(memoryStore(), server).addSelf(LINK, 'Цвети'),
+    ).toEqual({ to: 'same-name', participantId: null })
+  })
+
+  it('any other refusal stays on the join page and says why', async () => {
+    const { server } = fakeServer(refusal(GUEST_FLOW_MESSAGES.guestsMayNotAdd))
+    expect(await flowWith(memoryStore(), server).addSelf(LINK, 'Иван')).toEqual(
+      { to: 'picker', message: GUEST_FLOW_MESSAGES.guestsMayNotAdd },
+    )
+  })
+})
+
 describe('on the claim and pay pages', () => {
   const bill = { participants: [{ _id: 'ani' }, { _id: 'bobi' }] }
 
@@ -269,6 +370,7 @@ describe('on the claim and pay pages', () => {
     const store = memoryStore(aniOnThisPhone)
     const server: SeatServer = {
       claim: vi.fn(),
+      joinAsNew: vi.fn(),
       release: () => Promise.reject(new Error('offline')),
     }
 

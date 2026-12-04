@@ -7,42 +7,10 @@ import {
   validateParticipantAdd,
 } from '../shared/participant-schema'
 import { touchBill } from './lib/touchBill'
-import { dropSeatFromGuestSessions } from './lib/guestSession'
-import { onSeatRemoved } from './lib/payRequest'
-import { shouldClearHostParticipantId } from '../shared/host-bill-participant'
+import { mergeSeats, removeSeat, renameSeat } from './lib/seats'
 import { nextSortOrder } from '../shared/sort-order'
-import type { Doc, Id } from './_generated/dataModel'
-import type { MutationCtx } from './_generated/server'
 
 const RECENT_NAMES_BILL_SCAN_LIMIT = 24
-
-async function deleteParticipantWithRelations(
-  ctx: MutationCtx,
-  participantId: Id<'participants'>,
-  bill: Doc<'bills'>,
-) {
-  const assignments = await ctx.db
-    .query('itemAssignments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', participantId))
-    .collect()
-  for (const a of assignments) await ctx.db.delete(a._id)
-
-  const payments = await ctx.db
-    .query('payments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', participantId))
-    .collect()
-  for (const p of payments) {
-    await ctx.db.delete(p._id)
-  }
-
-  await onSeatRemoved(ctx, bill._id, participantId)
-  await dropSeatFromGuestSessions(ctx, bill._id, participantId)
-  await ctx.db.delete(participantId)
-
-  if (shouldClearHostParticipantId(participantId, bill.hostParticipantId)) {
-    await ctx.db.patch(bill._id, { hostParticipantId: undefined })
-  }
-}
 
 export const listRecentNames = query({
   args: { limit: v.optional(v.number()) },
@@ -58,7 +26,9 @@ export const listRecentNames = query({
     const names: string[] = []
     for (const bill of bills) {
       // `touchBill` keeps the names on the bill, in seat order; only a bill
-      // that predates the field reads its seats.
+      // that predates the field reads its seats. Names Guests typed in
+      // themselves stay out: strangers' spellings, jokes and „Иван К.“ do not
+      // belong in the Host's own quick-add list.
       const billNames =
         bill.listParticipantNames ??
         (
@@ -66,10 +36,15 @@ export const listRecentNames = query({
             .query('participants')
             .withIndex('by_billId', (q) => q.eq('billId', bill._id))
             .collect()
-        ).map((participant) => participant.name)
+        )
+          .filter((participant) => !participant.addedByGuest)
+          .map((participant) => participant.name)
+      const guestAdded = new Set(
+        (bill.listGuestAddedNames ?? []).map(participantNameKey),
+      )
       for (const name of billNames) {
         const key = participantNameKey(name)
-        if (!key || seen.has(key)) continue
+        if (!key || seen.has(key) || guestAdded.has(key)) continue
         seen.add(key)
         names.push(name.trim())
         if (names.length >= max) return names
@@ -122,7 +97,7 @@ export const remove = mutation({
     const bill = await requireBillOwner(ctx, participant.billId)
     assertBillDraft(bill)
 
-    await deleteParticipantWithRelations(ctx, args.participantId, bill)
+    await removeSeat(ctx, args.participantId, bill)
     await touchBill(ctx, participant.billId)
   },
 })
@@ -146,10 +121,52 @@ export const removeAllGuests = mutation({
     }
 
     for (const guest of guests) {
-      await deleteParticipantWithRelations(ctx, guest._id, bill)
+      await removeSeat(ctx, guest._id, bill)
     }
 
     await touchBill(ctx, args.billId)
     return { removedCount: guests.length }
+  },
+})
+
+/** The Host renames any seat on the bill; no two seats share a name. */
+export const rename = mutation({
+  args: { participantId: v.id('participants'), name: v.string() },
+  handler: async (ctx, args) => {
+    const seat = await ctx.db.get(args.participantId)
+    if (!seat) {
+      throw new ConvexError('Участникът не е намерен.')
+    }
+    const bill = await requireBillOwner(ctx, seat.billId)
+    assertBillDraft(bill)
+    await renameSeat(ctx, seat, args.name)
+  },
+})
+
+/**
+ * One person, two seats (e.g. the Host wrote „Иван“ and he added „Ванката“):
+ * the Host merges `fromId` into `intoId`. The Host seat can take a seat in but
+ * never goes away itself.
+ */
+export const merge = mutation({
+  args: {
+    fromId: v.id('participants'),
+    intoId: v.id('participants'),
+  },
+  handler: async (ctx, args) => {
+    const from = await ctx.db.get(args.fromId)
+    const into = await ctx.db.get(args.intoId)
+    if (!from || !into || from.billId !== into.billId) {
+      throw new ConvexError('Участникът не е намерен.')
+    }
+    const bill = await requireBillOwner(ctx, from.billId)
+    assertBillDraft(bill)
+    if (from._id === into._id) {
+      throw new ConvexError('Избери друг човек.')
+    }
+    if (from._id === bill.hostParticipantId) {
+      throw new ConvexError('Твоето място не може да се слее с друго.')
+    }
+    await mergeSeats(ctx, bill, from, into)
   },
 })

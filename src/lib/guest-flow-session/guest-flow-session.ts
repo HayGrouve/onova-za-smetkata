@@ -1,8 +1,10 @@
 import {
   getConvexErrorData,
   getConvexErrorMessage,
+  getConvexErrorPayload,
 } from '#/lib/convex-error.ts'
 import { GUEST_FLOW_MESSAGES } from '../../../shared/guest-flow-messages.ts'
+import { participantNameKey } from '../../../shared/participant-schema.ts'
 
 /** What a phone remembers about its Guest session between visits. */
 export type StoredGuestSession = {
@@ -32,6 +34,14 @@ export interface SeatServer {
     deviceId: string
     coveredParticipantIds?: string[]
   }) => Promise<unknown>
+  /** Add the Guest's own seat by name and hold it (a Self-added seat). */
+  joinAsNew: (args: {
+    billId: string
+    shareToken: string
+    name: string
+    sessionToken: string
+    deviceId: string
+  }) => Promise<{ participantId: string }>
   release: (args: { billId: string; sessionToken: string }) => Promise<unknown>
 }
 
@@ -40,6 +50,28 @@ export type FlowOutcome =
   | { to: 'claim' }
   | { to: 'picker'; message: string }
   | { to: 'join'; shareToken: string; message?: string }
+
+/**
+ * Adding yourself: as `FlowOutcome`, or the name is already on the bill —
+ * with that seat to offer („Ти ли си Иван?“), or null when it is the Host's.
+ */
+export type AddSelfOutcome =
+  FlowOutcome | { to: 'same-name'; participantId: string | null }
+
+/** The seat a „name already on the bill“ refusal offers, if it was one. */
+function sameNameRefusal(
+  error: unknown,
+): { participantId: string | null } | null {
+  if (getConvexErrorData(error) !== GUEST_FLOW_MESSAGES.nameOnBill) return null
+  const payload = getConvexErrorPayload(error)
+  const participantId =
+    payload && typeof payload === 'object'
+      ? Reflect.get(payload, 'participantId')
+      : undefined
+  return {
+    participantId: typeof participantId === 'string' ? participantId : null,
+  }
+}
 
 /** Answers that mean this phone's stored seat is gone for good. */
 const SEAT_LOST_REASONS = new Set<string>([
@@ -173,6 +205,12 @@ export function createGuestFlowSession(deps: {
   deviceId: () => string
 }) {
   const { billId, store, server } = deps
+  /**
+   * The session token of a seat being added. Trying the same name again after
+   * a lost answer sends the same token, so the server returns the seat it
+   * already made instead of refusing the name as taken.
+   */
+  let pendingAdd: { nameKey: string; sessionToken: string } | null = null
 
   return {
     /**
@@ -253,6 +291,36 @@ export function createGuestFlowSession(deps: {
       if (!ownSeatAgain) {
         store.write({ billId, participantId, sessionToken, shareToken })
       }
+      return { to: 'claim' }
+    },
+
+    /** The Guest is not on the list: add their seat by name and go claim. */
+    async addSelf(shareToken: string, name: string): Promise<AddSelfOutcome> {
+      const nameKey = participantNameKey(name)
+      const sessionToken =
+        pendingAdd?.nameKey === nameKey
+          ? pendingAdd.sessionToken
+          : deps.newSessionToken()
+      pendingAdd = { nameKey, sessionToken }
+      let participantId: string
+      try {
+        ;({ participantId } = await server.joinAsNew({
+          billId,
+          shareToken,
+          name,
+          sessionToken,
+          deviceId: deps.deviceId(),
+        }))
+      } catch (error) {
+        const sameName = sameNameRefusal(error)
+        if (sameName) {
+          pendingAdd = null
+          return { to: 'same-name', participantId: sameName.participantId }
+        }
+        return { to: 'picker', message: getConvexErrorMessage(error) }
+      }
+      pendingAdd = null
+      store.write({ billId, participantId, sessionToken, shareToken })
       return { to: 'claim' }
     },
 

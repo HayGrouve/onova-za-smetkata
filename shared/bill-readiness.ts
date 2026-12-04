@@ -16,32 +16,12 @@ export interface BillReadinessInput {
 
 export interface PreparedBillInput {
   restaurantName: string
-  guestCount: number
   items: ItemInput[]
   assignments: AssignmentInput[]
 }
 
 export function isRestaurantReady(restaurantName: string): boolean {
   return restaurantName.trim().length > 0
-}
-
-function countGuests(
-  participants: ParticipantInput[],
-  hostParticipantId?: string,
-): number {
-  if (!hostParticipantId) {
-    return participants.length
-  }
-  return participants.filter(
-    (participant) => participant.id !== hostParticipantId,
-  ).length
-}
-
-function hasAtLeastOneGuest(input: {
-  participants: ParticipantInput[]
-  hostParticipantId?: string
-}): boolean {
-  return countGuests(input.participants, input.hostParticipantId) >= 1
 }
 
 export function hasAtLeastOneParticipant(
@@ -71,13 +51,13 @@ function hasFullUnitCoverageOnAllItems(
 }
 
 /**
- * Prepared bill milestone (GLOSSARY.md): restaurant, Guest, priced items,
- * every Unit assigned.
+ * Prepared bill milestone (GLOSSARY.md): restaurant, priced items, every Unit
+ * assigned. No Guest seat is needed up front: Guests may add themselves from
+ * the link, and a Unit counts once anyone — the Host included — holds it.
  */
 export function isPreparedBill(input: PreparedBillInput): boolean {
   return (
     isRestaurantReady(input.restaurantName) &&
-    input.guestCount >= 1 &&
     hasPricedItems(input.items) &&
     hasFullUnitCoverageOnAllItems(input.items, input.assignments)
   )
@@ -88,7 +68,6 @@ export function isPreparedBillFromParticipants(
 ): boolean {
   return isPreparedBill({
     restaurantName: input.restaurantName,
-    guestCount: countGuests(input.participants, input.hostParticipantId),
     items: input.items,
     assignments: input.assignments,
   })
@@ -111,12 +90,4 @@ export function isBillDetailsStepReady(input: {
   items: ItemInput[]
 }): boolean {
   return isRestaurantReady(input.restaurantName) && hasPricedItems(input.items)
-}
-
-/** Step 2 — at least one Guest (host seat excluded when known). */
-export function isParticipantsStepReady(input: {
-  participants: ParticipantInput[]
-  hostParticipantId?: string
-}): boolean {
-  return hasAtLeastOneGuest(input)
 }

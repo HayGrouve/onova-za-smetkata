@@ -338,8 +338,11 @@ function HostBillTable({
           </ReceiptHeader>
           <Rule />
           {guidanceFocus && activePhase === 'table' ? (
-            <GuidanceTarget stepId="allocation" focus={guidanceFocus}>
-              {lines}
+            // Watching people claim, then giving out the leftovers: both on the lines.
+            <GuidanceTarget stepId="claims" focus={guidanceFocus}>
+              <GuidanceTarget stepId="allocation" focus={guidanceFocus}>
+                {lines}
+              </GuidanceTarget>
             </GuidanceTarget>
           ) : (
             lines
@@ -416,6 +419,14 @@ function HostBillTable({
   const brushable = activePhase === 'table'
   const toggleBrush = (id: string) =>
     setBrushId((current) => (current === id ? null : id))
+  // На масата a seat is the brush; in Сглобяване tapping it opens the seat
+  // (rename, merge, remove). Слипове open it in every phase.
+  const seatTap =
+    activePhase === 'table'
+      ? toggleBrush
+      : activePhase === 'assemble'
+        ? setDetailId
+        : undefined
 
   return (
     <>
@@ -446,7 +457,8 @@ function HostBillTable({
             hostId={bill.hostParticipantId}
             liveIds={liveIds}
             brushId={brushable ? brushId : null}
-            onSeat={brushable ? toggleBrush : undefined}
+            onSeat={seatTap}
+            seatAction={brushable ? 'brush' : 'open'}
             hint={brushable}
           />
           {activePhase !== 'assemble' ? <ActivityFeed events={events} /> : null}
@@ -467,7 +479,8 @@ function HostBillTable({
               hostId={bill.hostParticipantId}
               liveIds={liveIds}
               brushId={brushable ? brushId : null}
-              onSeat={brushable ? toggleBrush : undefined}
+              onSeat={seatTap}
+              seatAction={brushable ? 'brush' : 'open'}
               hint={brushable}
             />
           </div>
@@ -488,7 +501,9 @@ function HostBillTable({
                     meId={bill.hostParticipantId}
                     liveIds={liveIds}
                     brushId={brushable ? brushId : null}
-                    onSeat={brushable ? toggleBrush : undefined}
+                    onSeat={seatTap}
+                    seatAction={brushable ? 'brush' : 'open'}
+                    markSelfAdded
                     onAdd={
                       activePhase === 'assemble'
                         ? () =>
@@ -536,7 +551,8 @@ function HostBillTable({
         </aside>
       </div>
 
-      {detailId ? (
+      {/* A merged or removed seat closes its sheet. */}
+      {detailId && participants.some((p) => p._id === detailId) ? (
         <ParticipantDetailSheet
           open
           onOpenChange={(open) => {
@@ -552,6 +568,11 @@ function HostBillTable({
           showPaymentActions={detailId !== bill.hostParticipantId}
           paymentActionsReadOnly={final}
           showPayActions={false}
+          manageName={
+            !final && detailId !== bill.hostParticipantId
+              ? participants.find((p) => p._id === detailId)?.name
+              : undefined
+          }
         />
       ) : null}
     </>
@@ -668,6 +689,7 @@ function TableColumn({
   liveIds,
   brushId,
   onSeat,
+  seatAction,
   hint,
 }: {
   seats: RailSeat[]
@@ -675,6 +697,7 @@ function TableColumn({
   liveIds: Set<string>
   brushId: string | null
   onSeat?: (id: string) => void
+  seatAction: 'brush' | 'open'
   hint: boolean
 }) {
   return (
@@ -692,7 +715,15 @@ function TableColumn({
         liveIds={liveIds}
         brushId={brushId}
         onSeat={onSeat}
-        label={onSeat ? 'Избери човек' : undefined}
+        seatAction={seatAction}
+        markSelfAdded
+        label={
+          onSeat
+            ? seatAction === 'brush'
+              ? 'Избери човек'
+              : 'Хората на масата'
+            : undefined
+        }
       />
     </section>
   )

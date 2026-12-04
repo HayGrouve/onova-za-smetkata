@@ -48,6 +48,8 @@ export interface BillListSummaryFields {
   listFirstIncompleteStep: number
   listUnassignedItemCount: number
   listHasPricedItems: boolean
+  /** Unset (removed by the patch) when no Guest added a seat. */
+  listGuestAddedNames: string[] | undefined
 }
 
 export function buildListSummaryFields(
@@ -74,6 +76,10 @@ export function buildListSummaryFields(
     })),
   })
 
+  const guestAddedNames = relations.participants
+    .filter((participant) => participant.addedByGuest)
+    .map((participant) => participant.name)
+
   return {
     listBillTotalCents: totals.billTotalCents,
     listOutstandingCents: collection.outstandingCents,
@@ -92,6 +98,8 @@ export function buildListSummaryFields(
     listFirstIncompleteStep: collection.firstIncompleteStep,
     listUnassignedItemCount: collection.unassignedItemCount,
     listHasPricedItems: collection.hasPricedItems,
+    listGuestAddedNames:
+      guestAddedNames.length > 0 ? guestAddedNames : undefined,
   }
 }
 

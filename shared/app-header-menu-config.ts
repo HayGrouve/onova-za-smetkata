@@ -17,6 +17,7 @@ export type AppHeaderMenuBillActionId =
   | 'editBill'
   | 'shareBillText'
   | 'goToEditor'
+  | 'toggleGuestsMayAdd'
 
 export interface AppHeaderMenuItemDescriptor {
   id: AppHeaderMenuBillActionId
@@ -25,6 +26,8 @@ export interface AppHeaderMenuItemDescriptor {
   disabled?: boolean
   hidden?: boolean
   tooltip?: string
+  /** Set on a switch: whether it is on. */
+  checked?: boolean
 }
 
 export interface AppHeaderMenuConfigInput {
@@ -34,6 +37,8 @@ export interface AppHeaderMenuConfigInput {
   /** True when validateBillForFinalize passes excluding unpaid guest checks. */
   finalizeValidationPasses: boolean
   unpaidCount: number
+  /** Guests may add their own seat from the link (absent counts as yes). */
+  guestsMayAdd?: boolean
 }
 
 const FINALIZE_UNPAID_TOOLTIP =
@@ -84,6 +89,17 @@ function rotateShareTokenItem(
     id: 'rotateShareToken',
     label: 'Обнови линка',
     hidden,
+  }
+}
+
+function toggleGuestsMayAddItem(
+  input: AppHeaderMenuConfigInput,
+): AppHeaderMenuItemDescriptor {
+  return {
+    id: 'toggleGuestsMayAdd',
+    label: 'Гостите могат да се добавят сами',
+    hidden: input.billStatus !== 'draft',
+    checked: input.guestsMayAdd !== false,
   }
 }
 
@@ -138,6 +154,7 @@ export function buildAppHeaderMenuConfig(
       return [
         shareJoinLinkItem(input),
         rotateShareTokenItem(input),
+        toggleGuestsMayAddItem(input),
         finalizeItem(input),
         deleteBillItem(),
       ]
@@ -158,6 +175,7 @@ export function buildAppHeaderMenuConfig(
       return [
         shareJoinLinkItem(input),
         rotateShareTokenItem(input),
+        toggleGuestsMayAddItem(input),
         goToEditorItem(input),
         deleteBillItem(),
       ]

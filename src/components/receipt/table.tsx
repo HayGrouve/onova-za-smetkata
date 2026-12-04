@@ -1,6 +1,13 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckIcon, Clock3Icon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
+import {
+  CheckIcon,
+  Clock3Icon,
+  LinkIcon,
+  PlusIcon,
+  Undo2Icon,
+  XIcon,
+} from 'lucide-react'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import type { Seat } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -55,6 +62,8 @@ export function SeatsRail({
   addLabel = 'Добави хора',
   label,
   onTable = true,
+  markSelfAdded = false,
+  seatAction = 'brush',
 }: {
   seats: RailSeat[]
   orientation?: 'row' | 'column'
@@ -69,6 +78,10 @@ export function SeatsRail({
   label?: string
   /** Rendered on the table surface (vs on paper). */
   onTable?: boolean
+  /** Host phone: badge the seats Guests added themselves. */
+  markSelfAdded?: boolean
+  /** What tapping a seat does: pick it as the brush, or open it. */
+  seatAction?: 'brush' | 'open'
 }) {
   const column = orientation === 'column'
   return (
@@ -88,6 +101,7 @@ export function SeatsRail({
       {seats.map(({ seat, joined, status, presence }) => {
         const brush = brushId === seat.id
         const name = seat.id === meId ? 'Ти' : seat.label
+        const selfAdded = markSelfAdded && seat.addedByGuest === true
         const inner = (
           <>
             <motion.span
@@ -107,6 +121,18 @@ export function SeatsRail({
               {brush && onSeat ? (
                 <span className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-on-table text-table ring-2 ring-table-2">
                   <XIcon className="size-3" strokeWidth={3} aria-hidden />
+                </span>
+              ) : null}
+              {selfAdded ? (
+                <span
+                  data-testid="self-added-mark"
+                  className="absolute -top-1 -left-1 grid size-[18px] place-items-center rounded-full bg-on-table text-table ring-2 ring-table-2"
+                >
+                  <LinkIcon
+                    className="size-2.5"
+                    strokeWidth={2.5}
+                    aria-hidden
+                  />
                 </span>
               ) : null}
               {status === 'paid' ? (
@@ -169,11 +195,13 @@ export function SeatsRail({
             type="button"
             className={className}
             onClick={() => onSeat(seat.id)}
-            aria-pressed={brush}
+            aria-pressed={seatAction === 'brush' ? brush : undefined}
             aria-label={
-              brush
-                ? `Избран: ${seat.label}. Докосни, за да спреш`
-                : `Избери ${seat.label}. ${presence}`
+              seatAction === 'open'
+                ? `${seat.label}${selfAdded ? ', добави се сам' : ''}. ${presence}`
+                : brush
+                  ? `Избран: ${seat.label}. Докосни, за да спреш`
+                  : `Избери ${seat.label}${selfAdded ? ', добави се сам' : ''}. ${presence}`
             }
           >
             {inner}

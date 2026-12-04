@@ -73,6 +73,15 @@ export function getParticipantRemoveCopy(name: string): ConfirmOptions {
   })
 }
 
+export function getSeatMergeCopy(from: string, into: string): ConfirmOptions {
+  return withDefaults({
+    title: `${from} и ${into} са един човек?`,
+    description: `Бройките и плащанията на „${from}“ отиват при „${into}“, а „${from}“ изчезва от масата.`,
+    confirmLabel: 'Слей',
+    variant: 'default',
+  })
+}
+
 export function getClearAllGuestsCopy(count: number): ConfirmOptions {
   const guestLabel = count === 1 ? '1 гост' : `${count} госта`
   return withDefaults({

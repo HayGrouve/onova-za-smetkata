@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  findSeatNamed,
   participantNameKey,
   parseParticipantName,
   validateParticipantAdd,
+  validateParticipantRename,
 } from './participant-schema'
 import { BILL_PARTICIPANTS_MAX, PERSON_NAME_MAX } from './validation/constants'
 
@@ -73,5 +75,40 @@ describe('validateParticipantAdd', () => {
   it('accepts a new valid name', () => {
     const result = validateParticipantAdd({ name: 'Георги' }, baseContext)
     expect(result).toEqual({ ok: true, name: 'Георги' })
+  })
+})
+
+describe('findSeatNamed', () => {
+  const seats = [
+    { _id: 'a', name: 'Иван' },
+    { _id: 'b', name: 'Мария К.' },
+  ]
+
+  it('finds the seat whose name looks the same', () => {
+    expect(findSeatNamed(seats, ' иван ')?._id).toBe('a')
+    expect(findSeatNamed(seats, 'мария  к.')?._id).toBe('b')
+  })
+
+  it('finds nothing for a different name', () => {
+    expect(findSeatNamed(seats, 'Иван К.')).toBeUndefined()
+  })
+})
+
+describe('validateParticipantRename', () => {
+  it('lets a seat respell its own name', () => {
+    expect(
+      validateParticipantRename('ИВАН', { otherNames: ['Мария'] }),
+    ).toEqual({ ok: true, name: 'ИВАН' })
+  })
+
+  it('refuses a name another seat has', () => {
+    const result = validateParticipantRename('мария', {
+      otherNames: ['Мария'],
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it('refuses an invalid name', () => {
+    expect(validateParticipantRename('  ', { otherNames: [] }).ok).toBe(false)
   })
 })

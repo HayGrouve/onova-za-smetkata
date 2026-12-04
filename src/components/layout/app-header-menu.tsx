@@ -12,6 +12,7 @@ import {
   ShareIcon,
   SparklesIcon,
   Trash2Icon,
+  UserPlusIcon,
   UsersIcon,
 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
@@ -34,6 +35,7 @@ import {
 } from '#/components/ui/collapsible.tsx'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -65,6 +67,7 @@ const BILL_ACTION_ICONS: Record<AppHeaderMenuBillActionId, typeof Share2Icon> =
     editBill: PencilIcon,
     shareBillText: ShareIcon,
     goToEditor: PencilIcon,
+    toggleGuestsMayAdd: UserPlusIcon,
   }
 
 export interface AppHeaderMenuProps {
@@ -84,6 +87,19 @@ function BillMenuItem({
   onSelect: () => void
 }) {
   const Icon = BILL_ACTION_ICONS[item.id]
+  if (item.checked !== undefined) {
+    return (
+      <DropdownMenuCheckboxItem
+        checked={item.checked}
+        onSelect={(event) => {
+          event.preventDefault()
+          onSelect()
+        }}
+      >
+        {item.label}
+      </DropdownMenuCheckboxItem>
+    )
+  }
   const menuItem = (
     <DropdownMenuItem
       variant={item.variant}

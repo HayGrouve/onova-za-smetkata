@@ -1,13 +1,21 @@
 // @vitest-environment edge-runtime
+import { ConvexError } from 'convex/values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, internal } from './_generated/api'
+import type { Id } from './_generated/dataModel'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import {
+  GUEST_ADDED_SEATS_MAX,
+  GUEST_ADD_RATE_MAX,
+  GUEST_ADD_RATE_WINDOW_MS,
+} from '../shared/validation/constants'
 import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
 import {
   hostTakesUnits,
   joinAsGuest,
   reserve,
   seedBill,
+  setBillStatus,
   setupConvex,
 } from './test.setup'
 import type { SeededBill, TestConvex } from './test.setup'
@@ -746,5 +754,265 @@ describe('leaving the bill', () => {
     }
 
     expect(await buckets()).toBe(before)
+  })
+})
+
+function addSelf(
+  t: TestConvex,
+  bill: Pick<SeededBill, 'billId' | 'shareToken'>,
+  name: string,
+  sessionToken = `session-${crypto.randomUUID()}`,
+) {
+  return t
+    .mutation(api.guestSessions.joinAsNew, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      name,
+      sessionToken,
+    })
+    .then(({ participantId }) => ({ participantId, sessionToken }))
+}
+
+async function seat(t: TestConvex, participantId: Id<'participants'>) {
+  return await t.run((ctx) => ctx.db.get(participantId))
+}
+
+describe('adding yourself', () => {
+  it('a Guest with no name on the list adds a seat and holds it at once', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, '  Иван ')
+
+    expect(await seat(t, ivan.participantId)).toMatchObject({
+      name: 'Иван',
+      addedByGuest: true,
+    })
+    expect(await activeSeats(t, bill)).toEqual([
+      { participantId: ivan.participantId },
+    ])
+    // The seat is theirs: they can take a Unit right away.
+    await t.mutation(api.assignments.takeUnit, {
+      itemIds: [bill.itemIds[0]],
+      participantId: ivan.participantId,
+      sessionToken: ivan.sessionToken,
+    })
+  })
+
+  it('new seats go last, after the names the Host made', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const ani = await seat(t, bill.seats['Ани'])
+    expect((await seat(t, ivan.participantId))!.sortOrder).toBeGreaterThan(
+      ani!.sortOrder,
+    )
+  })
+
+  it('a retry with the same session token returns the same seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const first = await addSelf(t, bill, 'Иван')
+    const retry = await addSelf(t, bill, 'Иван', first.sessionToken)
+
+    expect(retry.participantId).toBe(first.participantId)
+    const seats = await t.run((ctx) =>
+      ctx.db
+        .query('participants')
+        .withIndex('by_billId', (q) => q.eq('billId', bill.billId))
+        .collect(),
+    )
+    expect(seats.filter((p) => p.addedByGuest)).toHaveLength(1)
+  })
+
+  it('a name already on the bill is refused with that seat, so the phone can ask „Ти ли си…?“', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Иван'] })
+
+    const error = await addSelf(t, bill, 'иван').catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ConvexError)
+    expect((error as ConvexError<{ message: string }>).data).toEqual({
+      message: GUEST_FLOW_MESSAGES.nameOnBill,
+      participantId: bill.seats['Иван'],
+    })
+  })
+
+  it('the Host’s own name is refused without offering the Host seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const hostName = (await seat(t, bill.hostSeat))!.name
+
+    const error = await addSelf(t, bill, hostName).catch((e: unknown) => e)
+    expect((error as ConvexError<{ message: string }>).data).toEqual({
+      message: GUEST_FLOW_MESSAGES.nameOnBill,
+    })
+  })
+
+  it('is refused once the Host turns adding off, and allowed again after', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    await bill.host.mutation(api.bills.setGuestsMayAdd, {
+      billId: bill.billId,
+      allowed: false,
+    })
+    await expect(addSelf(t, bill, 'Иван')).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.guestsMayNotAdd,
+    )
+    await bill.host.mutation(api.bills.setGuestsMayAdd, {
+      billId: bill.billId,
+      allowed: true,
+    })
+    await expect(addSelf(t, bill, 'Иван')).resolves.toBeTruthy()
+  })
+
+  it('a final bill takes no new seats', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(addSelf(t, bill, 'Иван')).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.billFinalNoEdit,
+    )
+  })
+
+  it('a wrong link adds nobody', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    await expect(
+      addSelf(t, { ...bill, shareToken: 'guessed' }, 'Иван'),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.invalidShareLink)
+  })
+
+  it('a burst of new seats on one bill is capped, and the cap resets', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    for (let index = 0; index < GUEST_ADD_RATE_MAX; index++) {
+      await addSelf(t, bill, `Гост ${index}`)
+    }
+    await expect(addSelf(t, bill, 'Още един')).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.selfAddRateLimit,
+    )
+    vi.setSystemTime(Date.now() + GUEST_ADD_RATE_WINDOW_MS)
+    await expect(addSelf(t, bill, 'Още един')).resolves.toBeTruthy()
+  })
+
+  it('refused tries do not count against the burst cap', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Иван'] })
+    for (let index = 0; index < GUEST_ADD_RATE_MAX; index++) {
+      await addSelf(t, bill, 'Иван').catch(() => undefined)
+    }
+    await expect(addSelf(t, bill, 'Мария')).resolves.toBeTruthy()
+  })
+
+  it('Guests add at most so many seats themselves', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    for (let index = 0; index < GUEST_ADDED_SEATS_MAX; index++) {
+      if (index > 0 && index % GUEST_ADD_RATE_MAX === 0) {
+        vi.setSystemTime(Date.now() + GUEST_ADD_RATE_WINDOW_MS)
+      }
+      await addSelf(t, bill, `Гост ${index}`)
+    }
+    vi.setSystemTime(Date.now() + GUEST_ADD_RATE_WINDOW_MS)
+    await expect(addSelf(t, bill, 'Още един')).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.selfAddFull,
+    )
+    // The Host can still seat people up to the bill's limit.
+    await expect(
+      bill.host.mutation(api.participants.add, {
+        billId: bill.billId,
+        name: 'Още един',
+      }),
+    ).resolves.toBeTruthy()
+  })
+
+  it('the seat stays when the phone goes quiet and its session lapses', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1)
+    await t.mutation(internal.guestSessions.endQuiet, {})
+
+    expect(await activeSeats(t, bill)).toEqual([])
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+  })
+})
+
+describe('fixing a seat you added', () => {
+  it('the Guest renames their own Self-added seat, never to a name already on the bill', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Ивн')
+
+    await t.mutation(api.guestSessions.renameSelf, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+      name: 'Иван',
+    })
+    expect((await seat(t, ivan.participantId))!.name).toBe('Иван')
+    await expect(
+      t.mutation(api.guestSessions.renameSelf, {
+        billId: bill.billId,
+        sessionToken: ivan.sessionToken,
+        name: 'ани',
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('a seat the Host made cannot be renamed from a phone', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await expect(
+      t.mutation(api.guestSessions.renameSelf, {
+        billId: bill.billId,
+        sessionToken: ani.sessionToken,
+        name: 'Анна',
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.notSelfAdded)
+  })
+
+  it('„Не съм Иван“ removes an untouched Self-added seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    expect(await seat(t, ivan.participantId)).toBeNull()
+  })
+
+  it('„Не съм Иван“ keeps the seat once it holds a Unit', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await t.mutation(api.assignments.takeUnit, {
+      itemIds: [bill.itemIds[0]],
+      participantId: ivan.participantId,
+      sessionToken: ivan.sessionToken,
+    })
+
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+    expect(await activeSeats(t, bill)).toEqual([])
+  })
+
+  it('„Не съм Ани“ never removes a seat the Host made', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+    })
+    expect(await seat(t, bill.seats['Ани'])).not.toBeNull()
   })
 })

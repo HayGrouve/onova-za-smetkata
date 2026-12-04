@@ -295,6 +295,19 @@ export const rotateShareToken = mutation({
   },
 })
 
+/** The Host lets Guests add their own seat from the link, or stops it. */
+export const setGuestsMayAdd = mutation({
+  args: { billId: v.id('bills'), allowed: v.boolean() },
+  handler: async (ctx, args) => {
+    const bill = await requireBillOwner(ctx, args.billId)
+    assertBillDraft(bill)
+    // Absent means allowed, so turning it back on clears the field.
+    await ctx.db.patch(args.billId, {
+      guestsMayAdd: args.allowed ? undefined : false,
+    })
+  },
+})
+
 export const remove = mutation({
   args: { billId: v.id('bills') },
   handler: async (ctx, args) => {

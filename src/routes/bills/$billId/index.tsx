@@ -136,12 +136,11 @@ function BillEditorContent({
   }, [step])
 
   const phase = phaseForStep(step)
-  const guestCount = derived.guestCount
+  // Names are optional: Guests add themselves from the link.
   const blockers: string[] = []
   if (!metadata.restaurantName.trim())
     blockers.push('Въведи име на заведението.')
   if (items.length === 0) blockers.push('Добави поне един ред.')
-  if (guestCount === 0) blockers.push('Добави поне един човек на масата.')
 
   const stepBarGuidanceNode =
     stepBarSignal?.kind === 'on' ? (
@@ -290,6 +289,11 @@ function BillEditorContent({
         >
           Кой беше на масата?
         </h3>
+        {bill.guestsMayAdd !== false && bill.status === 'draft' ? (
+          <p className="mb-2 text-[11px] text-ink-muted">
+            По желание. Гостите могат да се добавят сами от линка.
+          </p>
+        ) : null}
         <ParticipantList
           billId={billId}
           participants={participants}
@@ -333,18 +337,13 @@ function BillEditorContent({
           title: restaurantField,
           body: assembleBody,
           blockers,
-          primary:
-            step === 1
-              ? {
-                  label: 'Към хората',
-                  onClick: () => goToStep(2, { resetScroll: false }),
-                  ready: true,
-                }
-              : {
-                  label: 'Сложи я на масата',
-                  onClick: () => goToStep(3),
-                  ready: blockers.length === 0,
-                },
+          // Straight from the lines to the table and its link: the people
+          // section below is optional, and the seats rail's „+“ reaches it.
+          primary: {
+            label: 'Сложи я на масата',
+            onClick: () => goToStep(3),
+            ready: blockers.length === 0,
+          },
           popToken: guidanceFocus.nextButtonPopToken,
           onPopEnd: guidanceFocus.onNextButtonPopEnd,
         }}

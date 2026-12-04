@@ -20,7 +20,7 @@ const GUIDANCE_SCROLL_BLOCKS: Record<string, GuidanceScrollBlock> = {
   'scan-review': 'center',
   restaurant: 'start',
   items: 'center',
-  participants: 'center',
+  claims: 'center',
   allocation: 'center',
   share: 'center',
   review: 'center',

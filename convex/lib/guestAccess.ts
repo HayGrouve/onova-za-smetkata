@@ -41,6 +41,8 @@ export type GuestVisibleBill = {
   note?: string
   status: 'draft' | 'final'
   tipCents?: number
+  /** Guests may add their own seat from the join link. */
+  guestsMayAdd: boolean
   createdAt: number
   updatedAt: number
 }
@@ -53,6 +55,7 @@ export function toGuestVisibleBill(bill: Doc<'bills'>): GuestVisibleBill {
     note: bill.note,
     status: bill.status,
     tipCents: bill.tipCents,
+    guestsMayAdd: bill.guestsMayAdd !== false,
     createdAt: bill.createdAt,
     updatedAt: bill.updatedAt,
   }
