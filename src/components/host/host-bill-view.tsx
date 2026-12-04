@@ -60,6 +60,7 @@ import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focu
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import {
+  CLOSE_BLOCKED_COPY,
   getCloseBlockedCopy,
   getEvenSplitCopy,
 } from '#/lib/destructive-action-copy.ts'
@@ -72,11 +73,15 @@ import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snap
 import { evenSplitSeats } from '../../../shared/even-split.ts'
 import {
   giveBackOf,
-  lastRowKind,
+  lastRowOf,
   routeGiveBack,
   sentBySeat,
 } from '../../../shared/overpay.ts'
-import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
+import {
+  SPLIT_REST_ATTR,
+  flashSplitRest,
+  scrollToFirstGiveBack,
+} from '#/lib/scroll-to-give-back.ts'
 import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
 import {
@@ -227,7 +232,12 @@ function HostBillTable({
   // Each overpay gets its one „Върнах ги“ on the Slip of whoever gets the
   // money back; the footer, the close dialog and finalize sum the same lines.
   const routing = routeGiveBack(
-    receipt.seats.map((seat) => ({ seatId: seat.id, open: seat.overpaid })),
+    receipt.seats.map((seat) => ({
+      seatId: seat.id,
+      open: seat.overpaid,
+      returned: seat.returned,
+      kept: seat.kept,
+    })),
   )
   const labelled = (back: { toId: string; cents: number }) => ({
     ...back,
@@ -248,11 +258,20 @@ function HostBillTable({
         returned: seat.returned.map(labelled),
         kept: seat.kept.map(labelled),
       },
-      lastRow: lastRowKind(payments, seat.id),
+      lastRow: lastRowOf(payments, seat.id)?.kind ?? null,
       waitingForMe: (routed?.waitingForMe ?? []).map((line) => ({
         ...line,
         onSeatLabel: labels[line.onSeatId] ?? 'Участник',
       })),
+      settledForMe: (routed?.settledForMe ?? []).map((line) => {
+        // Its undo is here too while that row is the other seat's newest.
+        const last = lastRowOf(payments, line.onSeatId)
+        return {
+          ...line,
+          onSeatLabel: labels[line.onSeatId] ?? 'Участник',
+          undoable: last?.kind === line.kind && last.toId === seat.id,
+        }
+      }),
       pending: seat.sent
         ? {
             requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
@@ -923,18 +942,17 @@ function PhaseActions({
   // Why „Приключи“ cannot close yet, one sentence each: free Units first,
   // counted the way the receipt counts them.
   const freeUnitsLine =
-    freeUnits === 0
-      ? null
-      : freeUnits === 1
-        ? '1 бройка е ничия. Дай я на някого в „На масата“.'
-        : `${freeUnits} бройки са ничии. Раздели ги в „На масата“.`
+    freeUnits === 0 ? null : CLOSE_BLOCKED_COPY.freeUnits(freeUnits)
   const blockedBy = [
     ...(freeUnitsLine ? [freeUnitsLine] : []),
     ...finalizeErrors,
     ...unpaid.map((slip) =>
       slip.status === 'pending'
-        ? `${slip.seat.label} чака твоето потвърждение.`
-        : `${slip.seat.label} дължи ${formatEur(Math.max(0, slip.totals.balanceCents))}.`,
+        ? CLOSE_BLOCKED_COPY.waits(slip.seat.label)
+        : CLOSE_BLOCKED_COPY.owes(
+            slip.seat.label,
+            formatEur(Math.max(0, slip.totals.balanceCents)),
+          ),
     ),
   ]
   const blocked = blockedBy.length > 0 || giveBack !== null
@@ -944,12 +962,18 @@ function PhaseActions({
     toast.dismiss()
     if (blocked) {
       const understood = await confirm(
-        getCloseBlockedCopy({ open: blockedBy, giveBack }),
+        getCloseBlockedCopy({
+          open: blockedBy,
+          giveBack,
+          leadsToFix: freeUnitsLine !== null || giveBack !== null,
+        }),
       )
       if (!understood) return
       // One order everywhere: free Units first, then the money to give back.
-      if (freeUnitsLine) onPhase?.('table')
-      else if (giveBack) scrollToFirstGiveBack()
+      if (freeUnitsLine) {
+        onPhase?.('table')
+        flashSplitRest()
+      } else if (giveBack) scrollToFirstGiveBack()
       return
     }
     const confirmed = await confirm({
@@ -999,8 +1023,10 @@ function PhaseActions({
               <Button
                 type="button"
                 variant="outline"
-                className="shrink-0"
+                // Outlined for a moment when the close-blocked dialog leads here.
+                className="shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp motion-safe:transition-shadow"
                 disabled={busy || split.includedIds.length === 0}
+                {...{ [SPLIT_REST_ATTR]: true }}
                 onClick={() => void splitRest()}
               >
                 <SplitIcon className="size-4" strokeWidth={1.75} aria-hidden />

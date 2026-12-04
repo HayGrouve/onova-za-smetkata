@@ -14,6 +14,7 @@ import {
 import { RECEIPT_IMAGE_MESSAGES } from '../../shared/receipt-image.ts'
 import { SUBSCRIPTION_MESSAGES } from '../../shared/subscription-messages.ts'
 import * as destructiveActionCopy from './destructive-action-copy.ts'
+import { QUICK_BILL_SHARE_COPY } from './quick-bill-share.ts'
 import { buildHomeHead, buildJoinShareHead } from './site-meta.ts'
 
 const DASH = /[–—]/
@@ -23,8 +24,15 @@ const ROOT = join(import.meta.dirname, '..', '..')
 function collectStrings(value: unknown, out: string[] = []): string[] {
   if (typeof value === 'string') out.push(value)
   else if (typeof value === 'function') {
-    // Copy getters take a name or a count; either reads fine as text.
-    collectStrings((value as (arg: string) => unknown)('Иван'), out)
+    // Copy getters take a name, a count or a list of names.
+    const getter = value as (arg: unknown) => unknown
+    let text: unknown
+    try {
+      text = getter('Иван')
+    } catch {
+      text = getter(['Иван', 'Мария', 'Ани'])
+    }
+    collectStrings(text, out)
   } else if (value && typeof value === 'object') {
     for (const inner of Object.values(value)) collectStrings(inner, out)
   }
@@ -87,6 +95,7 @@ describe('UI copy', () => {
       RECEIPT_IMAGE_MESSAGES,
       SUBSCRIPTION_MESSAGES,
       destructiveActionCopy,
+      QUICK_BILL_SHARE_COPY,
       buildHomeHead('https://example.test'),
       buildJoinShareHead('b1', 'https://example.test'),
     ])

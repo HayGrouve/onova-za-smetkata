@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffActivity } from './bill-activity.ts'
+import { diffActivity, receivedBySeat } from './bill-activity.ts'
 import type { ActivitySnapshot } from './bill-activity.ts'
 
 const names: Record<string, string> = { a: 'Деси', b: 'Явор', c: 'Мила' }
@@ -97,6 +97,18 @@ describe('diffActivity', () => {
       'Мила седна на масата',
       'Явор: платено',
     ])
+  })
+
+  it('undoing a refund is not a payment', () => {
+    const paid = { participantId: 'b', amountCents: 1210 }
+    const refund = { participantId: 'b', amountCents: -880 }
+    const kept = { participantId: 'b', amountCents: 0 }
+    const withRefund = snapshot({
+      paidCents: receivedBySeat([paid, refund, kept]),
+    })
+    const undone = snapshot({ paidCents: receivedBySeat([paid]) })
+    expect(diffActivity(withRefund, undone, labelOf, 1)).toEqual([])
+    expect(receivedBySeat([paid, refund, kept]).get('b')).toBe(1210)
   })
 
   it('is quiet when nothing changed', () => {

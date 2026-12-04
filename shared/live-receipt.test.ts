@@ -339,6 +339,49 @@ describe('overpaid seats', () => {
     expect(asHost.ani.paidCents).toBe(900)
   })
 
+  it('a Share that grows after a keep is owed again, with nothing kept', () => {
+    // Ани paid 20,00 €, kept 8,80 € above an 11,20 € Share; now owes 25,00 €.
+    const payments = [
+      { participantId: 'ani', amountCents: 2000, paidAt: 1 },
+      {
+        participantId: 'ani',
+        amountCents: 0,
+        paidAt: 2,
+        keptFromParticipantId: 'ani',
+        keptCents: 880,
+      },
+    ]
+    const totals = totalsWith(payments)
+    totals.byParticipant.ani = {
+      ...totals.byParticipant.ani,
+      owedCents: 2500,
+      balanceCents: 500,
+    }
+    const ledger = buildSeatLedger({ totals, sentRequests: [], payments })
+    expect(ledger.ani).toMatchObject({
+      remainingCents: 500,
+      overpaidCents: 0,
+      kept: [],
+    })
+    expect(seatStatus({ isHost: false, money: ledger.ani })).toBe('owes')
+  })
+
+  it('a seat with no Share that still holds money reads paid', () => {
+    const payments = [{ participantId: 'bobi', amountCents: 5, paidAt: 1 }]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(
+        payments,
+        bill.assignments.filter((a) => a.participantId !== 'bobi'),
+      ),
+      sentRequests: [],
+      payments,
+      phoneSeatIds: ['ani'],
+    })
+    expect(ledger.bobi).toMatchObject({ overpaidCents: 0, holdsMoney: true })
+    expect(ledger.bobi).not.toHaveProperty('paidCents')
+    expect(seatStatus({ isHost: false, money: ledger.bobi })).toBe('paid')
+  })
+
   it('never makes the Host overpaid', () => {
     const payments = [{ participantId: 'host', amountCents: 5000, paidAt: 1 }]
     const ledger = buildSeatLedger({

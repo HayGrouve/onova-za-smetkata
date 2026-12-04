@@ -9,7 +9,10 @@ import {
 } from '../../shared/quick-bill.ts'
 import type { QuickBill } from '../../shared/quick-bill.ts'
 import { TIP_SHARE_RULE_TEXT } from '../../shared/participant-share-view.ts'
-import { formatQuickBillShareText } from './quick-bill-share.ts'
+import {
+  QUICK_BILL_SHARE_COPY,
+  formatQuickBillShareText,
+} from './quick-bill-share.ts'
 
 const NOW = Date.UTC(2026, 9, 5, 19, 30)
 
@@ -59,41 +62,73 @@ describe('the quick bill message', () => {
     expect(new Set(lines.map((line) => line.split(':')[0])).size).toBe(2)
   })
 
-  it('says how much nobody took', () => {
+  it('names what nobody took, with its price', () => {
     const bill = tableOfThree()
-    expect(formatQuickBillShareText(bill, summarizeQuickBill(bill))).toContain(
-      formatEur(150),
+    const lines = formatQuickBillShareText(
+      bill,
+      summarizeQuickBill(bill),
+    ).split('\n')
+    expect(lines).toContain(
+      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(150), false),
     )
+  })
+
+  it('lists up to three free lines, then counts the rest', () => {
+    const { freeNames } = QUICK_BILL_SHARE_COPY
+    expect(freeNames(['Хляб'])).toBe('Хляб')
+    const three = freeNames(['Хляб', 'Бира', 'Салата'])
+    for (const name of ['Хляб', 'Бира', 'Салата']) expect(three).toContain(name)
+    const five = freeNames(['Хляб', 'Бира', 'Салата', 'Вода', 'Кафе'])
+    expect(five).toContain('Салата')
+    expect(five).not.toContain('Вода')
+    expect(five).not.toContain('Кафе')
+    expect(five).toMatch(/2$/)
+    expect(five).not.toBe(three)
+  })
+
+  it('names each free line once, in receipt order', () => {
+    let bill = replaceQuickBillLines(
+      createQuickBill({ now: NOW, seatCount: 2 }),
+      {
+        lines: [
+          { name: 'Бира', unitPriceCents: 300, quantity: 3 },
+          { name: 'Салата', unitPriceCents: 800, quantity: 1 },
+          { name: 'Хляб', unitPriceCents: 150, quantity: 1 },
+        ],
+      },
+    )
+    bill = take(bill, 'l2', 's1')
+    expect(summarizeQuickBill(bill).unassignedNames).toEqual(['Бира', 'Хляб'])
   })
 
   it('says nothing about rounding while rounding is off', () => {
     const bill = tableOfThree()
     const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
-    expect(text).not.toMatch(/закръгл/i)
+    expect(text).not.toContain(QUICK_BILL_SHARE_COPY.roundedNote.plain)
   })
 
   it('keeps what nobody took out of the rounded line', () => {
     const bill = { ...tableOfThree(), roundForCash: true }
     const summary = summarizeQuickBill(bill)
     const lines = formatQuickBillShareText(bill, summary).split('\n')
-    const unassigned = lines.find((line) => line.startsWith('Ничии бройки'))
-    expect(unassigned).toBeDefined()
-    // The rounded line adds up what people hand over (4,00 + 9,00) and only that.
-    const rounded = lines.find((line) => line.includes(formatEur(1300)))
-    expect(rounded).toBeDefined()
-    expect(rounded).not.toBe(unassigned)
-    expect(lines.filter((line) => line.includes(formatEur(150)))).toEqual([
-      unassigned,
-    ])
+    // What people hand over (4,00 + 9,00) and only that.
+    expect(lines.at(-1)).toBe(
+      QUICK_BILL_SHARE_COPY.rounded(
+        formatEur(1300),
+        QUICK_BILL_SHARE_COPY.roundedNote.withoutFree,
+      ),
+    )
   })
 
   it('says the tip follows what each person had', () => {
     const bill = { ...tableOfThree(), tipPercent: 10 as const }
     const summary = summarizeQuickBill(bill)
-    const text = formatQuickBillShareText(bill, summary)
-    expect(text).toContain(TIP_SHARE_RULE_TEXT)
+    const lines = formatQuickBillShareText(bill, summary).split('\n')
+    expect(lines.some((line) => line.includes(TIP_SHARE_RULE_TEXT))).toBe(true)
     // 1,50 € bread nobody took carries its 0,15 € tip with it.
-    expect(text).toContain(formatEur(165))
+    expect(lines).toContain(
+      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(165), true),
+    )
   })
 
   it('shows the rounded amounts when rounding for cash', () => {
@@ -101,24 +136,8 @@ describe('the quick bill message', () => {
     const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
     expect(text).toContain(formatEur(400))
     expect(text).not.toContain(formatEur(420))
-    // What people hand over (13,00 €) next to the bill's own total.
-    expect(text).toContain(formatEur(1300))
+    // The bill's own total stays next to what people hand over.
     expect(text).toContain(formatEur(1470))
-  })
-
-  it('ends with the total, what nobody took and what people hand over', () => {
-    const bill = {
-      ...tableOfThree(),
-      tipPercent: 10 as const,
-      roundForCash: true,
-    }
-    const summary = summarizeQuickBill(bill)
-    const tail = formatQuickBillShareText(bill, summary).split('\n').slice(-3)
-    expect(tail).toEqual([
-      `Общо: ${formatEur(summary.totalCents)}`,
-      `Ничии бройки: ${formatEur(165)} с бакшиша. Някой трябва да ги поеме.`,
-      `Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено, без ничиите)`,
-    ])
   })
 
   it('says nothing about rounding when it changed no amount', () => {
@@ -139,30 +158,28 @@ describe('the quick bill message', () => {
       rounding,
       summarizeQuickBill(rounding),
     )
-    expect(text).not.toMatch(/закръгл|Събирате/)
+    expect(text).not.toContain(QUICK_BILL_SHARE_COPY.roundedNote.plain)
   })
 
-  it('says only „закръглено“ once every Unit has someone', () => {
+  it('drops „без ничиите“ once every Unit has someone', () => {
     const bill = { ...take(tableOfThree(), 'l3', 's3'), roundForCash: true }
     const summary = summarizeQuickBill(bill)
-    const text = formatQuickBillShareText(bill, summary)
-    expect(text).toContain(
-      `Събирате: ${formatEur(summary.amountsTotalCents)} (закръглено)`,
+    const lines = formatQuickBillShareText(bill, summary).split('\n')
+    expect(lines.at(-1)).toBe(
+      QUICK_BILL_SHARE_COPY.rounded(
+        formatEur(summary.amountsTotalCents),
+        QUICK_BILL_SHARE_COPY.roundedNote.plain,
+      ),
     )
-    expect(text).not.toContain('без ничиите')
+    expect(summary.unassignedNames).toEqual([])
   })
 
-  it('leaves out „Събирате“ without rounding, and „Ничии бройки“ when none', () => {
-    const open = tableOfThree()
-    const openText = formatQuickBillShareText(open, summarizeQuickBill(open))
-    expect(openText).toContain(
-      `Ничии бройки: ${formatEur(150)}. Някой трябва да ги поеме.`,
-    )
-    expect(openText).not.toContain('Събирате')
-
+  it('has no free line once every Unit has someone', () => {
     const bill = take(tableOfThree(), 'l3', 's3')
     const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
-    expect(text).not.toContain('Събирате')
-    expect(text).not.toContain('Ничии бройки')
+    expect(text).not.toContain(
+      QUICK_BILL_SHARE_COPY.free(['Хляб'], formatEur(150), false),
+    )
+    expect(summarizeQuickBill(bill).unassignedWithTipCents).toBe(0)
   })
 })

@@ -204,6 +204,38 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
   })
 }
 
+/** „Раздели поравно“ words, one per branch, so tests check the branch. */
+export const EVEN_SPLIT_COPY = {
+  /** Every Guest paid: the free Units stay with the Host. */
+  hostKeeps: {
+    one: { title: 'Ничията бройка остава за теб?', confirmLabel: 'Вземи я' },
+    many: { title: 'Ничиите бройки остават за теб?', confirmLabel: 'Вземи ги' },
+  },
+  /** Why nobody else is in; a Sent transfer is not paid until confirmed. */
+  guestsDone: {
+    paid: 'Всички гости платиха.',
+    sent: 'Всички гости пратиха превод.',
+    paidOrSent: 'Всички гости платиха или пратиха превод.',
+  },
+  splitTitle: {
+    one: 'Раздели ничията бройка поравно?',
+    many: 'Раздели ничиите поравно?',
+  },
+  units: (count: number) =>
+    count === 1 ? '1 ничия бройка' : `${count} ничии бройки`,
+  withTip: (amount: string) => `(${amount} с бакшиша)`,
+  leftOut: {
+    paid: (names: string[]) =>
+      names.length === 1
+        ? `${names[0]} вече плати и не участва.`
+        : `${joinLabels(names)} вече платиха и не участват.`,
+    sent: (names: string[]) =>
+      names.length === 1
+        ? `${names[0]} прати превод и не участва.`
+        : `${joinLabels(names)} пратиха превод и не участват.`,
+  },
+} as const
+
 /**
  * „Раздели поравно“ confirm. The food amount matches the bar behind it; the
  * tip the free Units carry is added in brackets. Names are as the Host reads
@@ -232,85 +264,87 @@ export function getEvenSplitCopy({
   /** Every Guest paid: the free Units stay with the Host. */
   onlyHostLeft?: boolean
 }): ConfirmOptions {
+  const C = EVEN_SPLIT_COPY
+  const one = freeUnits === 1
   const money =
     withTipAmount && withTipAmount !== foodAmount
-      ? `за ${foodAmount} (${withTipAmount} с бакшиша)`
+      ? `за ${foodAmount} ${C.withTip(withTipAmount)}`
       : `за ${foodAmount}`
-  const units =
-    freeUnits === 1
-      ? `1 ничия бройка ${money}`
-      : `${freeUnits} ничии бройки ${money}`
   if (onlyHostLeft) {
-    // A Sent transfer is not paid until the Host confirms it.
     const guests =
       sentNames.length === 0
-        ? 'Всички гости платиха.'
+        ? C.guestsDone.paid
         : paidNames.length === 0
-          ? 'Всички гости пратиха превод.'
-          : 'Всички гости платиха или пратиха превод.'
-    const one = freeUnits === 1
+          ? C.guestsDone.sent
+          : C.guestsDone.paidOrSent
     return withDefaults({
-      title: one
-        ? 'Ничията бройка остава за теб?'
-        : 'Ничиите бройки остават за теб?',
+      ...(one ? C.hostKeeps.one : C.hostKeeps.many),
       description: `${guests} ${freeUnits} бр. ${money}.`,
-      confirmLabel: one ? 'Вземи я' : 'Вземи ги',
       variant: 'default',
     })
   }
+  const units = `${C.units(freeUnits)} ${money}`
   const who =
     includedNames.length === 1
-      ? `${units} ${freeUnits === 1 ? 'отива' : 'отиват'} при ${includedNames[0]}.`
-      : `${units} ${freeUnits === 1 ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, около ${eachAmount} на човек.`
-  const left: string[] = []
-  if (paidNames.length > 0) {
-    left.push(
-      paidNames.length === 1
-        ? `${paidNames[0]} вече плати и не участва.`
-        : `${joinLabels(paidNames)} вече платиха и не участват.`,
-    )
-  }
-  if (sentNames.length > 0) {
-    left.push(
-      sentNames.length === 1
-        ? `${sentNames[0]} прати превод и не участва.`
-        : `${joinLabels(sentNames)} пратиха превод и не участват.`,
-    )
-  }
+      ? `${units} ${one ? 'отива' : 'отиват'} при ${includedNames[0]}.`
+      : `${units} ${one ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, около ${eachAmount} на човек.`
+  const left = [
+    ...(paidNames.length > 0 ? [C.leftOut.paid(paidNames)] : []),
+    ...(sentNames.length > 0 ? [C.leftOut.sent(sentNames)] : []),
+  ]
   return withDefaults({
-    title:
-      freeUnits === 1
-        ? 'Раздели ничията бройка поравно?'
-        : 'Раздели ничиите поравно?',
+    title: one ? C.splitTitle.one : C.splitTitle.many,
     description: [who, ...left].join(' '),
     confirmLabel: 'Раздели поравно',
     variant: 'default',
   })
 }
 
+/** Why Приключи cannot close yet: one sentence per reason. */
+export const CLOSE_BLOCKED_COPY = {
+  title: 'Още не можеш да приключиш',
+  /** The button only closes the dialog. */
+  understood: 'Разбрах',
+  /** The button takes the Host where the fix is. */
+  show: 'Покажи',
+  freeUnits: (count: number) =>
+    count === 1
+      ? '1 бройка е ничия. Дай я на някого в „На масата“.'
+      : `${count} бройки са ничии. Раздели ги в „На масата“.`,
+  waits: (name: string) => `${name} чака твоето потвърждение.`,
+  owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
+  /** Where „Върнах ги“ is: one slip by name, or several. */
+  giveBackWhere: (names: readonly string[]) =>
+    names.length === 1
+      ? `Натисни „Върнах ги“ на листчето на ${names[0]}.`
+      : 'Натисни „Върнах ги“ на листчетата им.',
+} as const
+
 /**
- * Приключи while overpay is still to give back: the Host's footer and the
- * header menu both say who gets what and wait.
+ * Приключи while something still blocks it: the Host's footer and the
+ * header menu both say what, one reason per line.
  */
 export function getCloseBlockedCopy(blocked: {
-  /** What still stops it, one sentence each („Мария дължи 3,30 €.“). */
+  /** What still stops it, one sentence each (`CLOSE_BLOCKED_COPY`). */
   open?: readonly string[]
   /** Overpay still to go back: „Първо върни 3,30 € на Боби.“ */
   giveBack?: GiveBack | null
+  /** The button takes the Host to the fix („Покажи“), not just closes. */
+  leadsToFix?: boolean
 }): ConfirmOptions {
   const lines = [...(blocked.open ?? [])]
   const giveBack = blocked.giveBack
   if (giveBack) {
-    const where =
-      giveBack.names.length === 1
-        ? `на листчето на ${giveBack.names[0]}`
-        : 'на листчетата им'
-    lines.push(`${giveBack.text} Натисни „Върнах ги“ ${where}.`)
+    lines.push(
+      `${giveBack.text} ${CLOSE_BLOCKED_COPY.giveBackWhere(giveBack.names)}`,
+    )
   }
   return withDefaults({
-    title: 'Още не можеш да приключиш',
+    title: CLOSE_BLOCKED_COPY.title,
     reasons: lines,
-    confirmLabel: 'Разбрах',
+    confirmLabel: blocked.leadsToFix
+      ? CLOSE_BLOCKED_COPY.show
+      : CLOSE_BLOCKED_COPY.understood,
     cancelLabel: null,
     variant: 'default',
   })

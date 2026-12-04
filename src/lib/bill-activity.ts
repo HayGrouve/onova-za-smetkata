@@ -13,10 +13,28 @@ export interface ActivitySnapshot {
   /** Seats with a phone on the table right now. */
   activeSeatIds: Set<string>
   /**
-   * Seat id to recorded payments. Hosts see every seat; a guest phone sees
-   * only its own seats (payments of others stay private).
+   * Seat id to money received, before refunds (`receivedBySeat`). Hosts see
+   * every seat; a guest phone sees only its own seats.
    */
   paidCents: Map<string, number>
+}
+
+/**
+ * What each seat received: positive rows only. A refund (negative) or a
+ * kept row (0) is not a payment, so undoing a refund never reads „платено“.
+ */
+export function receivedBySeat(
+  payments: ReadonlyArray<{ participantId: string; amountCents: number }>,
+): Map<string, number> {
+  const received = new Map<string, number>()
+  for (const payment of payments) {
+    if (payment.amountCents <= 0) continue
+    received.set(
+      payment.participantId,
+      (received.get(payment.participantId) ?? 0) + payment.amountCents,
+    )
+  }
+  return received
 }
 
 export type ActivityKind = 'joined' | 'took' | 'released' | 'shared' | 'paid'

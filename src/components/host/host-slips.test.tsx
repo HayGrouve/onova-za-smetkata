@@ -38,6 +38,7 @@ function slip(overrides: Partial<HostSlipModel> = {}): HostSlipModel {
     moneyBack: { open: [], returned: [], kept: [] },
     lastRow: 'payment',
     waitingForMe: [],
+    settledForMe: [],
     pending: null,
     ...overrides,
   }
@@ -131,8 +132,76 @@ describe('HostSlip money back', () => {
     ).toBeTruthy()
   })
 
-  it('says what was sent when it paid for others too', () => {
+  it('says what was sent when it paid for others too, on its own line', () => {
     renderSlip(slip({ sentCents: 550 }))
-    expect(screen.getByText('платени 3,30 €, прати 5,50 €')).toBeTruthy()
+    expect(screen.getByTestId('slip-sent').textContent).toMatch(/5,50/)
+    expect(screen.getByText(/^платени 3,30/).textContent).not.toMatch(/5,50/)
+  })
+
+  it('shows net paid after a refund, with the refund under it', () => {
+    renderSlip(
+      slip({
+        totals: {
+          owedCents: 330,
+          paidCents: 330,
+          balanceCents: 0,
+          status: 'paid',
+        },
+        paidCents: 1210,
+        sentCents: 1210,
+        moneyBack: {
+          open: [],
+          returned: [{ toId: 'bobi', toLabel: 'Боби', cents: 880 }],
+          kept: [],
+        },
+        lastRow: 'refund',
+      }),
+    )
+    expect(screen.getByText(/^платени 3,30/)).toBeTruthy()
+    expect(screen.queryByText(/12,10/)).toBeNull()
+    expect(screen.getByTestId('slip-returned')).toBeTruthy()
+  })
+
+  it('names the sender in the give-back line, not „чака“', () => {
+    renderSlip(
+      slip({
+        waitingForMe: [{ onSeatId: 'maria', onSeatLabel: 'Мария', cents: 330 }],
+      }),
+    )
+    const line = screen.getByTestId('slip-waiting-back').textContent
+    expect(line).toMatch(/^Боби .*3,30.* Мария\./)
+    expect(line).not.toMatch(/Чака/i)
+  })
+
+  it('shows covered money given back on the sender’s Slip, with its undo', () => {
+    renderSlip(
+      slip({
+        settledForMe: [
+          {
+            onSeatId: 'maria',
+            onSeatLabel: 'Мария',
+            cents: 330,
+            kind: 'refund',
+            undoable: true,
+          },
+          {
+            onSeatId: 'vicky',
+            onSeatLabel: 'Вики',
+            cents: 120,
+            kind: 'kept',
+            undoable: false,
+          },
+        ],
+      }),
+    )
+    const lines = screen.getAllByTestId('slip-settled-for-me')
+    expect(lines).toHaveLength(2)
+    expect(lines[0].textContent).toMatch(/3,30.*Мария/)
+    expect(
+      screen.getByRole('button', { name: 'Отмени връщането' }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('button', { name: 'Отмени задържането' }),
+    ).toBeNull()
   })
 })

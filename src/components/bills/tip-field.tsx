@@ -126,10 +126,13 @@ export function TipField({
               <Button
                 key={percent}
                 type="button"
-                variant={lit ? 'default' : 'outline'}
+                variant="outline"
                 aria-pressed={lit}
                 className={cn(
                   'w-full min-w-0 px-2 text-xs sm:text-sm',
+                  // Picked, but lighter than the one solid red action.
+                  lit &&
+                    'border-2 border-stamp bg-stamp/10 font-bold text-stamp hover:bg-stamp/15',
                   suggested &&
                     'relative border-2 border-dashed border-foreground/50',
                 )}

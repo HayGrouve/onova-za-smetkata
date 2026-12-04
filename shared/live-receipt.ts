@@ -41,6 +41,11 @@ export interface SeatMoney {
   /** Overpay left with the Host („Задръж ги“), by whose money it was. */
   kept: MoneyBack[]
   /**
+   * The Share is 0 but money still counts for the seat (kept, or a few cents
+   * of rounding): the seat reads paid. Says no more than „paid“ does.
+   */
+  holdsMoney: boolean
+  /**
    * Every payment the seat got, before refunds. Only the Host and the seat's
    * own phone know it; another Guest phone never sees what someone paid.
    */
@@ -107,6 +112,10 @@ export function buildSeatLedger(input: {
       overpaidCents: overpaid.reduce((sum, back) => sum + back.cents, 0),
       returned: money.returned.filter(visible),
       kept: money.kept.filter(visible),
+      holdsMoney:
+        id !== input.hostParticipantId &&
+        totals.owedCents === 0 &&
+        totals.paidCents > 0,
       ...(knows(id) ? { paidCents: money.paidCents } : {}),
     }
   }
@@ -127,6 +136,7 @@ export function seatStatus(input: {
   if (money.sent) return 'pending'
   if (money.overpaidCents > 0) return 'paid'
   if (money.owedCents > 0 && money.remainingCents === 0) return 'paid'
+  if (money.holdsMoney) return 'paid'
   if (money.remainingCents > 0) return 'owes'
   return 'empty'
 }

@@ -218,7 +218,9 @@ export function useBillHeaderMenuActions({
         // Nothing may sit on top of either dialog.
         toast.dismiss()
         if (giveBack) {
-          void confirm(getCloseBlockedCopy({ giveBack })).then((understood) => {
+          void confirm(
+            getCloseBlockedCopy({ giveBack, leadsToFix: true }),
+          ).then((understood) => {
             if (understood) scrollToFirstGiveBack()
           })
         } else setFinalizeOpen(true)

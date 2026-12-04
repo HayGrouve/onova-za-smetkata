@@ -3,6 +3,29 @@ import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { TIP_SHARE_RULE_TEXT } from '../../shared/participant-share-view.ts'
 import type { QuickBill, QuickBillSummary } from '../../shared/quick-bill.ts'
 
+/** The share text's own words, so tests check which one was used. */
+export const QUICK_BILL_SHARE_COPY = {
+  /** „Хляб“, „Хляб и Бира“, „Хляб, Бира, Салата и още 2“. */
+  freeNames(names: readonly string[]): string {
+    if (names.length <= 1) return names[0] ?? ''
+    if (names.length <= 3) {
+      return `${names.slice(0, -1).join(', ')} и ${names.at(-1)}`
+    }
+    return `${names.slice(0, 3).join(', ')} и още ${names.length - 3}`
+  },
+  free(names: readonly string[], amount: string, withTip: boolean): string {
+    const tip = withTip ? ' с бакшиша' : ''
+    return `Ничии: ${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${amount}${tip}. Някой трябва да ги поеме.`
+  },
+  roundedNote: {
+    plain: 'закръглено',
+    withoutFree: 'закръглено, без ничиите',
+  },
+  rounded(amount: string, note: string): string {
+    return `Събирате: ${amount} (${note})`
+  },
+} as const
+
 /**
  * The quick bill as a message for the group chat. The quick bill itself is
  * thrown away, so this text is all that is left of it.
@@ -33,9 +56,12 @@ export function formatQuickBillShareText(
   }
   lines.push(`Общо: ${formatEur(summary.totalCents)}`)
   if (summary.unassignedWithTipCents > 0) {
-    const withTip = summary.tipCents > 0 ? ' с бакшиша' : ''
     lines.push(
-      `Ничии бройки: ${formatEur(summary.unassignedWithTipCents)}${withTip}. Някой трябва да ги поеме.`,
+      QUICK_BILL_SHARE_COPY.free(
+        summary.unassignedNames,
+        formatEur(summary.unassignedWithTipCents),
+        summary.tipCents > 0,
+      ),
     )
   }
   // What people hand over once rounded, only when rounding moved an amount;
@@ -46,9 +72,11 @@ export function formatQuickBillShareText(
   if (bill.roundForCash && rounded) {
     const note =
       summary.unassignedWithTipCents > 0
-        ? 'закръглено, без ничиите'
-        : 'закръглено'
-    lines.push(`Събирате: ${formatEur(summary.amountsTotalCents)} (${note})`)
+        ? QUICK_BILL_SHARE_COPY.roundedNote.withoutFree
+        : QUICK_BILL_SHARE_COPY.roundedNote.plain
+    lines.push(
+      QUICK_BILL_SHARE_COPY.rounded(formatEur(summary.amountsTotalCents), note),
+    )
   }
   return lines.join('\n')
 }

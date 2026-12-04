@@ -1,54 +1,75 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CLOSE_BLOCKED_COPY,
+  EVEN_SPLIT_COPY,
   getCloseBlockedCopy,
   getEvenSplitCopy,
 } from './destructive-action-copy.ts'
 
 describe('getEvenSplitCopy', () => {
-  it('matches the bar, adds the tip and names who is left out', () => {
-    expect(
-      getEvenSplitCopy({
-        freeUnits: 3,
-        foodAmount: '13,00 €',
-        withTipAmount: '14,30 €',
-        eachAmount: '7,15 €',
-        includedNames: ['теб', 'Вики'],
-        paidNames: ['Ани', 'Боби', 'Мария'],
-      }).description,
-    ).toBe(
-      '3 ничии бройки за 13,00 € (14,30 € с бакшиша) се делят между теб и Вики, около 7,15 € на човек. Ани, Боби и Мария вече платиха и не участват.',
-    )
-  })
+  const split = {
+    freeUnits: 3,
+    foodAmount: '13,00 €',
+    withTipAmount: '14,30 €',
+    eachAmount: '7,15 €',
+    includedNames: ['теб', 'Вики'],
+  }
 
-  it('leaves the tip out when there is none', () => {
-    expect(
-      getEvenSplitCopy({
-        freeUnits: 1,
-        foodAmount: '3,00 €',
-        withTipAmount: '3,00 €',
-        eachAmount: '3,00 €',
-        includedNames: ['Вики'],
-        sentNames: ['Мария'],
-      }).description,
-    ).toBe(
-      '1 ничия бройка за 3,00 € отива при Вики. Мария прати превод и не участва.',
-    )
-  })
-
-  it('says plainly when every Guest paid and the Host keeps the rest', () => {
+  it('splits among the included seats and leaves out who paid', () => {
     const copy = getEvenSplitCopy({
-      freeUnits: 2,
+      ...split,
+      paidNames: ['Ани', 'Боби', 'Мария'],
+    })
+    expect(copy.title).toBe(EVEN_SPLIT_COPY.splitTitle.many)
+    expect(copy.description).toContain(EVEN_SPLIT_COPY.units(3))
+    expect(copy.description).toContain(EVEN_SPLIT_COPY.withTip('14,30 €'))
+    expect(copy.description).toContain('7,15 €')
+    expect(copy.description).toContain(
+      EVEN_SPLIT_COPY.leftOut.paid(['Ани', 'Боби', 'Мария']),
+    )
+    expect(copy.description).not.toContain(
+      EVEN_SPLIT_COPY.leftOut.sent(['Ани', 'Боби', 'Мария']),
+    )
+  })
+
+  it('leaves the tip out when there is none, and names a Sent transfer', () => {
+    const copy = getEvenSplitCopy({
+      freeUnits: 1,
+      foodAmount: '3,00 €',
+      withTipAmount: '3,00 €',
+      includedNames: ['Вики'],
+      sentNames: ['Мария'],
+    })
+    expect(copy.title).toBe(EVEN_SPLIT_COPY.splitTitle.one)
+    expect(copy.description).toContain(EVEN_SPLIT_COPY.units(1))
+    expect(copy.description).not.toContain(EVEN_SPLIT_COPY.withTip('3,00 €'))
+    expect(copy.description).toContain(EVEN_SPLIT_COPY.leftOut.sent(['Мария']))
+  })
+
+  it('counts one and several the right way', () => {
+    expect(EVEN_SPLIT_COPY.units(1)).not.toBe(
+      EVEN_SPLIT_COPY.units(2).replace('2', '1'),
+    )
+    expect(EVEN_SPLIT_COPY.leftOut.paid(['Ани'])).not.toBe(
+      EVEN_SPLIT_COPY.leftOut.paid(['Ани', 'Боби']).replace(' и Боби', ''),
+    )
+  })
+
+  it('every Guest paid: the Host keeps the free Units, plural or singular', () => {
+    const base = {
       foodAmount: '6,00 €',
-      withTipAmount: '6,60 €',
-      eachAmount: '6,60 €',
       includedNames: ['теб'],
       paidNames: ['Ани', 'Боби'],
       onlyHostLeft: true,
-    })
-    expect(copy.title).toBe('Ничиите бройки остават за теб?')
-    expect(copy.confirmLabel).toBe('Вземи ги')
-    expect(copy.description).toBe(
-      'Всички гости платиха. 2 бр. за 6,00 € (6,60 € с бакшиша).',
+    }
+    expect(getEvenSplitCopy({ ...base, freeUnits: 2 })).toMatchObject(
+      EVEN_SPLIT_COPY.hostKeeps.many,
+    )
+    expect(getEvenSplitCopy({ ...base, freeUnits: 1 })).toMatchObject(
+      EVEN_SPLIT_COPY.hostKeeps.one,
+    )
+    expect(getEvenSplitCopy({ ...base, freeUnits: 1 }).description).toMatch(
+      new RegExp(`^${EVEN_SPLIT_COPY.guestsDone.paid}`),
     )
   })
 
@@ -59,62 +80,60 @@ describe('getEvenSplitCopy', () => {
       onlyHostLeft: true,
       includedNames: ['теб'],
     }
-    expect(
-      getEvenSplitCopy({ ...base, paidNames: ['Ани'], sentNames: ['Вики'] })
-        .description,
-    ).toBe('Всички гости платиха или пратиха превод. 1 бр. за 3,00 €.')
-    expect(getEvenSplitCopy({ ...base, sentNames: ['Вики'] }).description).toBe(
-      'Всички гости пратиха превод. 1 бр. за 3,00 €.',
+    const description = (paidNames: string[], sentNames: string[]) =>
+      getEvenSplitCopy({ ...base, paidNames, sentNames }).description
+    expect(description(['Ани'], ['Вики'])).toMatch(
+      new RegExp(`^${EVEN_SPLIT_COPY.guestsDone.paidOrSent}`),
     )
-  })
-
-  it('speaks of one free Unit in the singular', () => {
-    const copy = getEvenSplitCopy({
-      freeUnits: 1,
-      foodAmount: '2,00 €',
-      includedNames: ['теб'],
-      paidNames: ['Ани'],
-      onlyHostLeft: true,
-    })
-    expect(copy).toMatchObject({
-      title: 'Ничията бройка остава за теб?',
-      confirmLabel: 'Вземи я',
-    })
+    expect(description([], ['Вики'])).toMatch(
+      new RegExp(`^${EVEN_SPLIT_COPY.guestsDone.sent}`),
+    )
   })
 })
 
 describe('getCloseBlockedCopy', () => {
-  it('names who gets money back and has one button', () => {
-    expect(
-      getCloseBlockedCopy({
-        giveBack: {
-          text: 'Първо върни 8,80 € на Ани и 3,30 € на Боби.',
-          names: ['Ани', 'Боби'],
-        },
-      }),
-    ).toMatchObject({
-      title: 'Още не можеш да приключиш',
-      reasons: [
-        'Първо върни 8,80 € на Ани и 3,30 € на Боби. Натисни „Върнах ги“ на листчетата им.',
-      ],
-      confirmLabel: 'Разбрах',
+  it('has one button that only closes, unless it leads to the fix', () => {
+    const copy = getCloseBlockedCopy({ open: ['x'] })
+    expect(copy).toMatchObject({
+      title: CLOSE_BLOCKED_COPY.title,
+      confirmLabel: CLOSE_BLOCKED_COPY.understood,
       cancelLabel: null,
     })
+    expect(
+      getCloseBlockedCopy({ open: ['x'], leadsToFix: true }).confirmLabel,
+    ).toBe(CLOSE_BLOCKED_COPY.show)
   })
 
-  it('gives one reason per line, naming the one slip', () => {
-    expect(
-      getCloseBlockedCopy({
-        open: [
-          '4 бройки са ничии. Раздели ги в „На масата“.',
-          'Мария дължи 3,30 €.',
-        ],
-        giveBack: { text: 'Първо върни 3,30 € на Боби.', names: ['Боби'] },
-      }).reasons,
-    ).toEqual([
-      '4 бройки са ничии. Раздели ги в „На масата“.',
-      'Мария дължи 3,30 €.',
-      'Първо върни 3,30 € на Боби. Натисни „Върнах ги“ на листчето на Боби.',
-    ])
+  it('keeps the reasons in order, money to give back last', () => {
+    const reasons = getCloseBlockedCopy({
+      open: [CLOSE_BLOCKED_COPY.freeUnits(4), 'Мария дължи 3,30 €.'],
+      giveBack: { text: 'Първо върни 3,30 € на Боби.', names: ['Боби'] },
+    }).reasons!
+    expect(reasons).toHaveLength(3)
+    expect(reasons[0]).toBe(CLOSE_BLOCKED_COPY.freeUnits(4))
+    expect(reasons[2]).toContain('Първо върни 3,30 € на Боби.')
+  })
+
+  it('names the one slip, or points at several', () => {
+    const last = (names: string[]) =>
+      getCloseBlockedCopy({ giveBack: { text: 'T.', names } }).reasons?.at(-1)
+    expect(last(['Боби'])).toBe(
+      `T. ${CLOSE_BLOCKED_COPY.giveBackWhere(['Боби'])}`,
+    )
+    expect(last(['Ани', 'Боби'])).toBe(
+      `T. ${CLOSE_BLOCKED_COPY.giveBackWhere(['Ани', 'Боби'])}`,
+    )
+    expect(CLOSE_BLOCKED_COPY.giveBackWhere(['Боби'])).toContain('Боби')
+    expect(CLOSE_BLOCKED_COPY.giveBackWhere(['Ани', 'Боби'])).not.toContain(
+      'Ани',
+    )
+  })
+
+  it('counts one free Unit apart from several', () => {
+    expect(CLOSE_BLOCKED_COPY.freeUnits(1)).not.toContain('1 бройки')
+    expect(CLOSE_BLOCKED_COPY.freeUnits(4)).toContain('4')
+    expect(CLOSE_BLOCKED_COPY.freeUnits(1)).not.toBe(
+      CLOSE_BLOCKED_COPY.freeUnits(4).replace('4', '1'),
+    )
   })
 })

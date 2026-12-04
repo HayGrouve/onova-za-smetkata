@@ -13,6 +13,12 @@ import type { BillTotals } from './bill-calculations'
  * totals stay honest, but it is no longer money to give back.
  */
 
+/**
+ * An overpay below this, per sender on a seat, is rounding: it does not
+ * block closing, is not money to give back, and no phone asks for it.
+ */
+export const ROUNDING_OVERPAY_CENTS = 10
+
 /** A recorded payment row, as the overpay rule needs it. */
 export interface PaymentRecord {
   participantId: string
@@ -42,7 +48,10 @@ export interface SeatOverpay {
   open: MoneyBack[]
   /** Already given back, by recipient. */
   returned: MoneyBack[]
-  /** Left with the Host („Задръж ги“), by whose money it was. */
+  /**
+   * Left with the Host („Задръж ги“), by whose money it was: at most what the
+   * seat still has above its Share, so a Share that grew takes it back.
+   */
   kept: MoneyBack[]
   /** Every payment the seat got, before refunds. */
   paidCents: number
@@ -56,18 +65,26 @@ export function isKept(payment: PaymentRecord): boolean {
   return payment.keptFromParticipantId !== undefined
 }
 
-/** What a seat's newest row is: undo on its Slip takes that row back. */
-export function lastRowKind(
+export type RowKind = 'payment' | 'refund' | 'kept'
+
+/**
+ * A seat's newest row: undo on a Slip takes that row back. `toId` is who a
+ * refund went to, or whose money was kept.
+ */
+export function lastRowOf(
   payments: readonly PaymentRecord[],
   seatId: string,
-): 'payment' | 'refund' | 'kept' | null {
+): { kind: RowKind; toId: string | null } | null {
   let last: PaymentRecord | undefined
   for (const payment of payments) {
     if (payment.participantId !== seatId) continue
     if (!last || newestFirst(payment, last) < 0) last = payment
   }
   if (!last) return null
-  return isRefund(last) ? 'refund' : isKept(last) ? 'kept' : 'payment'
+  if (isRefund(last))
+    return { kind: 'refund', toId: last.refundToParticipantId! }
+  if (isKept(last)) return { kind: 'kept', toId: last.keptFromParticipantId! }
+  return { kind: 'payment', toId: null }
 }
 
 /** Who sent a payment: the covering Guest, else the seat itself. */
@@ -108,26 +125,36 @@ export function seatOverpay(input: {
   for (const refund of rows.filter(isRefund)) {
     addTo(returned, refund.refundToParticipantId!, -refund.amountCents)
   }
-  const kept: MoneyBack[] = []
-  for (const row of rows.filter(isKept)) {
-    addTo(kept, row.keptFromParticipantId!, row.keptCents ?? 0)
+  const keptRows = rows.filter(isKept).sort(newestFirst)
+  const stored: MoneyBack[] = []
+  for (const row of keptRows) {
+    addTo(stored, row.keptFromParticipantId!, row.keptCents ?? 0)
   }
 
   const paidCents = received.reduce((sum, p) => sum + p.amountCents, 0)
   const returnedCents = returned.reduce((sum, r) => sum + r.cents, 0)
-  const keptCents = kept.reduce((sum, k) => sum + k.cents, 0)
-  let over = Math.max(
-    0,
-    paidCents - returnedCents - input.owedCents - keptCents,
-  )
+  const storedCents = stored.reduce((sum, k) => sum + k.cents, 0)
+  const aboveShare = Math.max(0, paidCents - returnedCents - input.owedCents)
+  let over = Math.max(0, aboveShare - storedCents)
+
+  // Kept as it stands now: never more than the seat has above its Share,
+  // newest keep first, so a Share that grew back eats the kept money.
+  const kept: MoneyBack[] = []
+  let keptRoom = aboveShare
+  for (const row of keptRows) {
+    const cents = Math.min(keptRoom, row.keptCents ?? 0)
+    if (cents <= 0) continue
+    addTo(kept, row.keptFromParticipantId!, cents)
+    keptRoom -= cents
+  }
 
   // Money already given back or kept counts against that sender's newest
   // payments first, so it is not offered again.
   const refundLeft = new Map<string, number>()
-  for (const back of [...returned, ...kept]) {
+  for (const back of [...returned, ...stored]) {
     refundLeft.set(back.toId, (refundLeft.get(back.toId) ?? 0) + back.cents)
   }
-  const open: MoneyBack[] = []
+  const byPerson: MoneyBack[] = []
   for (const payment of received) {
     if (over <= 0) break
     const sender = senderOf(payment)
@@ -135,9 +162,11 @@ export function seatOverpay(input: {
     refundLeft.set(sender, (refundLeft.get(sender) ?? 0) - refunded)
     const take = Math.min(over, payment.amountCents - refunded)
     if (take <= 0) continue
-    addTo(open, sender, take)
+    addTo(byPerson, sender, take)
     over -= take
   }
+  // A few cents per sender is rounding, not money to give back.
+  const open = byPerson.filter((back) => back.cents >= ROUNDING_OVERPAY_CENTS)
   return { open, returned, kept, paidCents }
 }
 
@@ -209,20 +238,38 @@ export interface WaitingBack {
   cents: number
 }
 
+/** This person's money on another seat, already given back or kept. */
+export interface SettledBack extends WaitingBack {
+  kind: 'refund' | 'kept'
+}
+
 export interface GiveBackRouting {
-  bySeat: Map<string, { open: SlipOverpayLine[]; waitingForMe: WaitingBack[] }>
+  bySeat: Map<
+    string,
+    {
+      open: SlipOverpayLine[]
+      waitingForMe: WaitingBack[]
+      settledForMe: SettledBack[]
+    }
+  >
   /** Summed per person: what the footer, the close dialog and finalize use. */
   toGiveBack: MoneyBack[]
 }
 
 /**
  * Where each overpay gets its one „Върнах ги“ / „Задръж ги“: on the Slip of
- * the person who gets the money back („Чака 3,30 € от теб (за Мария).“),
+ * the person who gets the money back („Боби даде 3,30 € повече за Мария.“),
  * so the seat it sits on only notes it. A seat's own money, or money from
- * someone with no Slip, keeps its buttons on the seat itself.
+ * someone with no Slip, keeps its buttons on the seat itself. Once given
+ * back or kept, the result shows on that person's Slip too (`settledForMe`).
  */
 export function routeGiveBack(
-  seats: ReadonlyArray<{ seatId: string; open: readonly MoneyBack[] }>,
+  seats: ReadonlyArray<{
+    seatId: string
+    open: readonly MoneyBack[]
+    returned?: readonly MoneyBack[]
+    kept?: readonly MoneyBack[]
+  }>,
 ): GiveBackRouting {
   const ids = new Set(seats.map((seat) => seat.seatId))
   const bySeat: GiveBackRouting['bySeat'] = new Map(
@@ -234,15 +281,29 @@ export function routeGiveBack(
           onSenderSlip: back.toId !== seat.seatId && ids.has(back.toId),
         })),
         waitingForMe: [],
+        settledForMe: [],
       },
     ]),
   )
+  const elsewhere = (seatId: string, back: MoneyBack) =>
+    back.toId !== seatId && ids.has(back.toId)
   for (const seat of seats) {
     for (const back of seat.open) {
-      if (back.toId === seat.seatId || !ids.has(back.toId)) continue
+      if (!elsewhere(seat.seatId, back)) continue
       bySeat
         .get(back.toId)!
         .waitingForMe.push({ onSeatId: seat.seatId, cents: back.cents })
+    }
+    for (const [kind, list] of [
+      ['refund', seat.returned ?? []],
+      ['kept', seat.kept ?? []],
+    ] as const) {
+      for (const back of list) {
+        if (!elsewhere(seat.seatId, back)) continue
+        bySeat
+          .get(back.toId)!
+          .settledForMe.push({ onSeatId: seat.seatId, cents: back.cents, kind })
+      }
     }
   }
   return { bySeat, toGiveBack: sumByPerson(seats) }

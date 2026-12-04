@@ -908,6 +908,55 @@ describe('bill invariants', () => {
     )
   })
 
+  it('with a Host who ate nothing, Shares are at most half a cent per Guest over the bill', () => {
+    // Two Guests, 1,00 € each, tip 0,01 €: each tip is half a cent, rounds
+    // up to 1 cent, and the Host has no food to take the cent back.
+    const example: BillCalculationInput = {
+      participants: [
+        { id: 'host', sortOrder: 0 },
+        { id: 'a', sortOrder: 1 },
+        { id: 'b', sortOrder: 2 },
+      ],
+      items: [{ id: 'i', unitPriceCents: 100, quantity: 2 }],
+      assignments: [
+        { itemId: 'i', unitIndex: 0, participantId: 'a' },
+        { itemId: 'i', unitIndex: 1, participantId: 'b' },
+      ],
+      payments: [],
+      tipCents: 1,
+      hostParticipantId: 'host',
+    }
+    expect(sumOwed(example) - calculateBillTotals(example).billTotalCents).toBe(
+      1,
+    )
+
+    fc.assert(
+      fc.property(arbitraryBill, (input) => {
+        const host = input.hostParticipantId
+        if (!host) return
+        const guests = guestIds(input)
+        if (guests.length === 0) return
+        // Every Unit claimed by Guests only; the Host has no food.
+        const noHostFood = {
+          ...input,
+          assignments: input.items.flatMap((item) =>
+            Array.from({ length: item.quantity }, (_, unitIndex) => ({
+              itemId: item.id,
+              unitIndex,
+              participantId:
+                guests[(unitIndex + item.id.length) % guests.length],
+            })),
+          ),
+        }
+        if (claimedCents(noHostFood) === 0) return
+        const over =
+          sumOwed(noHostFood) - calculateBillTotals(noHostFood).billTotalCents
+        expect(over).toBeGreaterThanOrEqual(0)
+        expect(over * 2).toBeLessThanOrEqual(guests.length)
+      }),
+    )
+  })
+
   it("a Guest's tip is within a cent of its food × tip ÷ bill food", () => {
     fc.assert(
       fc.property(arbitraryBill, (input) => {
