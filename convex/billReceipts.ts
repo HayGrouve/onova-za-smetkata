@@ -1,17 +1,10 @@
 import { v } from 'convex/values'
 import { mutation, query } from './_generated/server'
-import type { Id } from './_generated/dataModel'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
-import { addBillReceipt, receiptsOfBill } from './lib/billReceipts'
+import { addBillReceipt, receiptsWithWaitingReads } from './lib/billReceipts'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { touchBill } from './lib/touchBill'
-import { MAX_RECEIPTS_PER_BILL } from '../shared/bill-receipts'
-import { waitingReadOf } from '../shared/receipt-scan-status'
-
-function waitingScanField(scanId: Id<'receiptScans'> | null) {
-  return scanId ? { waitingScanId: scanId } : {}
-}
 
 /** Attach one more receipt photo (a fresh upload) to a draft bill. */
 export const addReceipt = mutation({
@@ -83,13 +76,7 @@ export const listReceipts = query({
   ),
   handler: async (ctx, args) => {
     await requireBillOwner(ctx, args.billId)
-    const receipts = await receiptsOfBill(ctx, args.billId)
-    // A bill keeps one scan per receipt, so this reads a handful of rows.
-    const scans = await ctx.db
-      .query('receiptScans')
-      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
-      .order('desc')
-      .take(2 * MAX_RECEIPTS_PER_BILL)
+    const receipts = await receiptsWithWaitingReads(ctx, args.billId)
     return await Promise.all(
       receipts.map(async (receipt) => ({
         _id: receipt._id,
@@ -103,7 +90,9 @@ export const listReceipts = query({
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }
           : {}),
-        ...waitingScanField(waitingReadOf({ receipt, scans })),
+        ...(receipt.waitingScanId !== undefined
+          ? { waitingScanId: receipt.waitingScanId }
+          : {}),
         url: await ctx.storage.getUrl(receipt.storageId),
       })),
     )

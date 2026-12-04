@@ -564,34 +564,120 @@ describe('scanning one of several receipt photos', () => {
     ).rejects.toThrow(BILL_RECEIPT_MESSAGES.notFound)
   })
 
-  it('keeps another receipt’s read waiting for review, and drops this one’s', async () => {
+  it('reading a receipt again replaces only its own scan', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const first = await addReceipt(t, bill)
     const second = await addReceipt(t, bill)
-
-    const waiting = await bill.host.mutation(api.receiptScan.startScan, {
+    const firstRead = await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
       receiptId: first.receiptId,
     })
-    await t.run((ctx) => ctx.db.patch(waiting, { status: 'done' }))
-
+    await t.run((ctx) => ctx.db.patch(firstRead, { status: 'failed' }))
     const secondRead = await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
       receiptId: second.receiptId,
     })
-    expect(await t.run((ctx) => ctx.db.get(waiting))).not.toBeNull()
-
-    // Reading the second receipt again replaces only its own scan.
     await t.run((ctx) => ctx.db.patch(secondRead, { status: 'failed' }))
+
     await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
       receiptId: second.receiptId,
     })
     expect(await t.run((ctx) => ctx.db.get(secondRead))).toBeNull()
-    expect(
-      await bill.host.query(api.receiptScan.getScan, { scanId: waiting }),
-    ).toMatchObject({ receiptId: first.receiptId, status: 'done' })
+    expect(await t.run((ctx) => ctx.db.get(firstRead))).toMatchObject({
+      receiptId: first.receiptId,
+      status: 'failed',
+    })
+  })
+})
+
+describe('at most one read waits for its check per bill', () => {
+  it('refuses to read another photo while photo 1’s read waits, naming it', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const first = await addReceipt(t, bill)
+    const second = await addReceipt(t, bill)
+    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
+      receiptId: first.receiptId,
+    })
+    await expect(
+      bill.host.mutation(api.receiptScan.startScan, {
+        billId: bill.billId,
+        receiptId: second.receiptId,
+      }),
+    ).rejects.toThrow('Първо провери редовете на бележка 1.')
+    // Nothing spent, nothing replaced: photo 1's read still waits.
+    expect(await t.run((ctx) => ctx.db.get(waiting))).not.toBeNull()
+    const scans = await t.run((ctx) => ctx.db.query('receiptScans').collect())
+    expect(scans.map((scan) => scan._id)).toEqual([waiting])
+  })
+
+  it('makes two closed checks at once impossible, also for a photo read before', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const first = await addReceipt(t, bill)
+    const second = await addReceipt(t, bill)
+    const third = await addReceipt(t, bill)
+    await importReceipt(t, bill, third, 'add', ['Шопска'])
+    // Photo 1's read is not trusted; its check is closed.
+    await insertDoneScan(t, bill.billId, first.storageId, {
+      receiptId: first.receiptId,
+    })
+    for (const receipt of [second, third]) {
+      await expect(
+        bill.host.mutation(api.receiptScan.startScan, {
+          billId: bill.billId,
+          receiptId: receipt.receiptId,
+        }),
+      ).rejects.toThrow('Първо провери редовете на бележка 1.')
+    }
+  })
+
+  it('reads the next photo once the waiting read is turned down', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const first = await addReceipt(t, bill)
+    const second = await addReceipt(t, bill)
+    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
+      receiptId: first.receiptId,
+    })
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: waiting })
+    await expect(
+      bill.host.mutation(api.receiptScan.startScan, {
+        billId: bill.billId,
+        receiptId: second.receiptId,
+      }),
+    ).resolves.toBeDefined()
+  })
+
+  it('reads the next photo once the waiting read’s lines go in', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const first = await addReceipt(t, bill)
+    const second = await addReceipt(t, bill)
+    await importReceipt(t, bill, first, 'add', ['Шопска'])
+    await expect(
+      bill.host.mutation(api.receiptScan.startScan, {
+        billId: bill.billId,
+        receiptId: second.receiptId,
+      }),
+    ).resolves.toBeDefined()
+  })
+
+  it('lets the waiting photo itself be read again (its read is replaced)', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const first = await addReceipt(t, bill)
+    await addReceipt(t, bill)
+    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
+      receiptId: first.receiptId,
+    })
+    await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
+      receiptId: first.receiptId,
+    })
+    expect(await t.run((ctx) => ctx.db.get(waiting))).toBeNull()
   })
 })
 
@@ -673,11 +759,16 @@ describe('a read waiting for its check', () => {
     const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
       receiptId: first.receiptId,
     })
-    const failed = await bill.host.mutation(api.receiptScan.startScan, {
-      billId: bill.billId,
-      receiptId: second.receiptId,
-    })
-    await t.run((ctx) => ctx.db.patch(failed, { status: 'failed' }))
+    // A later failed read of photo 2 (from before startScan held it).
+    const failed = await t.run((ctx) =>
+      ctx.db.insert('receiptScans', {
+        billId: bill.billId,
+        receiptId: second.receiptId,
+        storageId: second.storageId,
+        status: 'failed',
+        createdAt: Date.now(),
+      }),
+    )
 
     expect(
       await bill.host.query(api.receiptScan.getLatestScan, {

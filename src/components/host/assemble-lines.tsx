@@ -307,18 +307,6 @@ export function ReceiptReadStatus({
             </Button>
           </GuidanceTarget>
         )
-      case 'readNext':
-        return (
-          <Button
-            key="readNext"
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={receiptScan.readNextQueued}
-          >
-            Прочети следващата
-          </Button>
-        )
       case 'dismiss':
         return (
           <Button

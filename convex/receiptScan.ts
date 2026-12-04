@@ -18,13 +18,17 @@ import { assertRateLimit } from './lib/rateLimit'
 import { touchBill } from './lib/touchBill'
 import { nextSortOrder } from '../shared/sort-order'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
-import { receiptsOfBill } from './lib/billReceipts'
+import { receiptsOfBill, receiptsWithWaitingReads } from './lib/billReceipts'
 import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
 import { receiptScanProblem } from '../shared/receipt-image'
-import { lineChangedSinceImport } from '../shared/receipt-scan-status'
+import {
+  checkFirstCopy,
+  lineChangedSinceImport,
+  readHeldBy,
+} from '../shared/receipt-scan-status'
 
 /** A scan still pending/processing after this long is treated as dead. */
 const SCAN_IN_FLIGHT_MS = 3 * 60 * 1000
@@ -67,6 +71,13 @@ export const startScan = mutation({
     if (receipt?.billId !== bill._id) {
       throw new ConvexError(BILL_RECEIPT_MESSAGES.notFound)
     }
+    // At most one read waits for its check per bill: another photo's read
+    // waiting holds this one (it would end as a second check).
+    const held = readHeldBy({
+      receipts: await receiptsWithWaitingReads(ctx, bill._id),
+      receiptId: receipt._id,
+    })
+    if (held) throw new ConvexError(checkFirstCopy(held.number))
 
     // A photo the scanner cannot read fails here, before it costs an OCR call
     // or counts against the quota: the phone reads every upload by itself.

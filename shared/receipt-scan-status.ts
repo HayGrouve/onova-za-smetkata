@@ -37,8 +37,17 @@ export interface ImportedLineState {
   quantity: number
 }
 
-/** The read this phone asked for, until it lands. */
-export type ScanRequest = { receiptId: string; mode: ScanImportMode } | null
+/**
+ * The read this phone asked for, until it lands. Only a photo unread when it
+ * was asked for may go in by itself: a read photo from before lines
+ * remembered their receipt can be read again to add, and its lines may
+ * already be on the bill.
+ */
+export type ScanRequest = {
+  receiptId: string
+  mode: ScanImportMode
+  receiptWasUnread: boolean
+} | null
 
 // ---------------------------------------------------------------------------
 // Lines changed since a read put them in
@@ -143,6 +152,7 @@ export function decideFinishedScan({
       : null
   if (
     mine &&
+    request.receiptWasUnread &&
     mode === 'add' &&
     duplicateOf === null &&
     isScanTrustworthy({
@@ -251,6 +261,35 @@ export function waitingReadOf<TScanId extends string>({
     : null
 }
 
+/** „Първо провери редовете на бележка 1.“: a read held by one waiting. */
+export function checkFirstCopy(receiptNumber: number | null): string {
+  return receiptNumber
+    ? `Първо провери редовете на бележка ${receiptNumber}.`
+    : 'Първо провери редовете на бележката.'
+}
+
+/**
+ * At most one read waits for its check per bill: while one does, no read of
+ * another photo starts (it would end as a second check, or drop the first).
+ * The photo holding a read of `receiptId`, numbered from 1 (oldest first),
+ * or null. The waiting photo's own read again replaces its read, as before.
+ * One rule for `startScan` and the phone.
+ */
+export function readHeldBy<TId extends string>({
+  receipts,
+  receiptId,
+}: {
+  receipts: ReadonlyArray<{ _id: TId; waitingScanId?: string }>
+  receiptId: string
+}): { receiptId: TId; number: number } | null {
+  const index = receipts.findIndex(
+    (r) => r.waitingScanId !== undefined && r._id !== receiptId,
+  )
+  return index === -1
+    ? null
+    : { receiptId: receipts[index]._id, number: index + 1 }
+}
+
 // ---------------------------------------------------------------------------
 // The queue of photos this phone uploaded
 
@@ -293,38 +332,6 @@ export function nextQueueStep({
   if (!isWaitingToRead(receipt)) return 'drop'
   if (busy) return 'busy'
   return 'read'
-}
-
-/**
- * „Прочети следващата“: the next queued photo still to read, past the ones
- * taken off or read meanwhile (a review that holds the queue is no reason
- * to read one twice). Null while busy or the photo is not listed yet; the
- * queue is what is left after it.
- */
-export function pickQueuedRead<TId extends string>({
-  queue,
-  receipts,
-  wasListed,
-  busy,
-}: {
-  queue: readonly TId[]
-  receipts: readonly ReceiptState[]
-  wasListed: (receiptId: string) => boolean
-  busy: boolean
-}): { read: TId | null; queue: TId[] } {
-  for (let i = 0; i < queue.length; i++) {
-    const step = nextQueueStep({
-      head: queue[i],
-      receipts,
-      wasListed,
-      busy,
-      held: false,
-    })
-    if (step === 'skip' || step === 'drop') continue
-    if (step === 'read') return { read: queue[i], queue: queue.slice(i + 1) }
-    return { read: null, queue: queue.slice(i) }
-  }
-  return { read: null, queue: [] }
 }
 
 /**
@@ -388,7 +395,6 @@ export interface UndoNote {
 
 export type StatusAction =
   | { kind: 'review' }
-  | { kind: 'readNext' }
   | { kind: 'dismiss' }
   | { kind: 'retake'; receiptId: string }
   | { kind: 'removePhoto'; receiptId: string }
@@ -451,8 +457,11 @@ export interface ReadStatusInput {
   /** Uploading, reading, or about to read the next photo. */
   reading: boolean
   readingReceiptId: string | null
-  /** A finished read waits for the Host's check. */
-  unreviewed: boolean
+  /**
+   * The photo whose finished read waits for the Host's check (closed): it
+   * holds every other read.
+   */
+  unreviewedReceiptId: string | null
   queuedReads: number
   failedRead: FailedRead | null
   undoNote: UndoNote | null
@@ -602,17 +611,20 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
       message: 'Махаме редовете…',
     }
   }
-  if (input.unreviewed) {
+  if (input.unreviewedReceiptId !== null) {
+    const waitingId = input.unreviewedReceiptId
+    // Other photos wait to be read: they go on once this one is checked.
+    const othersWait =
+      input.queuedReads > 0 ||
+      receipts.some((r) => r._id !== waitingId && isWaitingToRead(r))
     return {
       ...base,
       state: 'unreviewed',
       tone: 'muted',
-      message: 'Прочетохме бележката. Провери редовете, преди да ги добавим.',
-      actions: [
-        { kind: 'review' },
-        ...(input.queuedReads > 0 ? [{ kind: 'readNext' } as const] : []),
-        { kind: 'dismiss' },
-      ],
+      message: othersWait
+        ? checkFirstCopy(numberOf(waitingId))
+        : 'Прочетохме бележката. Провери редовете, преди да ги добавим.',
+      actions: [{ kind: 'review' }, { kind: 'dismiss' }],
     }
   }
   if (input.lostRetake) {

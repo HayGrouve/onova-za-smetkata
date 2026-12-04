@@ -20,6 +20,7 @@ import {
 import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
 import { cn } from '#/lib/utils.ts'
 import { receiptLinesGapCents } from '../../../shared/bill-receipts.ts'
+import { checkFirstCopy } from '../../../shared/receipt-scan-status.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -68,6 +69,9 @@ export function ReceiptStrip({
   onPickFromGallery: () => void
 }) {
   const count = receipts.length
+  // At most one read waits for its check: it holds a read of any other photo.
+  const waitingIndex = receipts.findIndex((r) => r._id === waitingReceiptId)
+  const holdingNumber = waitingIndex === -1 ? null : waitingIndex + 1
   const listRef = useRef<HTMLUListElement>(null)
 
   /** The removed tile took focus with it: hand it to the strip's first tile. */
@@ -95,6 +99,7 @@ export function ReceiptStrip({
         const gap = receiptLinesGapCents(receipt, lines)
         const off = gap !== null && gap !== 0
         const waiting = waitingReceiptId === receipt._id
+        const held = holdingNumber !== null && !waiting
         const failed = !imported && failedReceiptId === receipt._id
         const dismissed = !imported && receipt.dismissedAt !== undefined
         const position = `Бележка ${index + 1} от ${count}`
@@ -130,18 +135,20 @@ export function ReceiptStrip({
                     <p className="text-center text-[12px] text-ink-muted">
                       {waiting
                         ? `${position}. Прочетена, чака проверка.`
-                        : imported
-                          ? `${position}. Редовете от нея са добавени.`
-                          : failed
-                            ? `${position}. Не се прочете.`
-                            : dismissed
-                              ? `${position}. Редовете от нея не са добавени.`
-                              : `${position}. Още не е прочетена.`}
+                        : held
+                          ? `${position}. ${checkFirstCopy(holdingNumber)}`
+                          : imported
+                            ? `${position}. Редовете от нея са добавени.`
+                            : failed
+                              ? `${position}. Не се прочете.`
+                              : dismissed
+                                ? `${position}. Редовете от нея не са добавени.`
+                                : `${position}. Още не е прочетена.`}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
-                      {waiting ? (
-                        // Reading it again would spend a read and drop the
-                        // one waiting: check that one instead.
+                      {waiting || held ? (
+                        // Reading it (again) would spend a read and drop the
+                        // one waiting, or hold a second one: check that first.
                         <Button
                           type="button"
                           onClick={() => {

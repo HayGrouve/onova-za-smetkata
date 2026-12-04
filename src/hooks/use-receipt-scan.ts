@@ -36,14 +36,15 @@ import {
   decideFinishedScan,
   failedReadOf,
   nextQueueStep,
-  pickQueuedRead,
   planRetake,
   queueStepReads,
+  readHeldBy,
   readStatus,
   undoStillFits,
 } from '../../shared/receipt-scan-status.ts'
 import type {
   ScanImportMode,
+  ScanRequest,
   UndoNote,
 } from '../../shared/receipt-scan-status.ts'
 import { api } from '../../convex/_generated/api'
@@ -192,10 +193,9 @@ export function useReceiptScan({
    * The receipt and mode this phone asked to read, until its scan lands (and,
    * when it goes onto the bill by itself, until its lines are in).
    */
-  const requestRef = useRef<{
-    receiptId: Id<'billReceipts'>
-    mode: ScanImportMode
-  } | null>(null)
+  const requestRef = useRef<
+    (NonNullable<ScanRequest> & { receiptId: Id<'billReceipts'> }) | null
+  >(null)
   const latestScanRef = useRef(latestScan)
   latestScanRef.current = latestScan
 
@@ -470,7 +470,12 @@ export function useReceiptScan({
     // A second tap before the first scan lands must not start (and, once
     // refused, clear) the request that carries the Host's chosen mode.
     if (requestRef.current) return
-    const request = { receiptId, mode }
+    const request = {
+      receiptId,
+      mode,
+      receiptWasUnread:
+        receipts.find((r) => r._id === receiptId)?.importedAt === undefined,
+    }
     requestRef.current = request
     setRequestedReceiptId(receiptId)
     setScanRequested(true)
@@ -493,7 +498,8 @@ export function useReceiptScan({
     receiptId: Id<'billReceipts'>,
     { byHost = true }: { byHost?: boolean } = {},
   ) {
-    if (isOcrBusy) return
+    // At most one read waits for its check: another photo's holds this one.
+    if (isOcrBusy || readHeldBy({ receipts, receiptId }) !== null) return
     const receipt = receipts.find((r) => r._id === receiptId)
     if (!receipt) return
     if (byHost) settleUndo()
@@ -584,19 +590,6 @@ export function useReceiptScan({
       })
     }
     void scanReceipt(receiptId)
-  }
-
-  /** „Прочети следващата“ while a read waits for its check. */
-  function readNextQueued() {
-    const pick = pickQueuedRead({
-      queue: autoReadQueue,
-      receipts,
-      wasListed: (id) => listedIdsRef.current.has(id as Id<'billReceipts'>),
-      busy: isUploading || isScanning,
-    })
-    setAutoReadQueue(pick.queue)
-    // The queue going on, not a new action of the Host: the batch stays.
-    if (pick.read) void scanReceipt(pick.read, { byHost: false })
   }
 
   /** „Снимай пак“: a new photo takes the place of the one that failed. */
@@ -816,7 +809,6 @@ export function useReceiptScan({
     failedRead,
     retryRead,
     retakePhoto,
-    readNextQueued,
     unreviewedScan,
     /** What the status under the photos says and offers. */
     status: readStatus({
@@ -825,7 +817,7 @@ export function useReceiptScan({
       uploading: isUploading,
       reading: isReading,
       readingReceiptId,
-      unreviewed: unreviewedScan !== undefined,
+      unreviewedReceiptId: unreviewedScan?.receiptId ?? null,
       queuedReads: autoReadQueue.length,
       failedRead,
       undoNote,

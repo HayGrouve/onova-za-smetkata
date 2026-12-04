@@ -29,7 +29,7 @@ const SETTLED: ReadStatusInput = {
   uploading: false,
   reading: false,
   readingReceiptId: null,
-  unreviewed: false,
+  unreviewedReceiptId: null,
   queuedReads: 0,
   failedRead: null,
   undoNote: null,

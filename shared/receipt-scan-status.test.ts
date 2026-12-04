@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  checkFirstCopy,
   decideFailedScan,
   decideFinishedScan,
   failedReadOf,
   lineChangedSinceImport,
   nextQueueStep,
-  pickQueuedRead,
   planRetake,
   queueStepReads,
+  readHeldBy,
   readStatus,
   undoStillFits,
   waitingReadOf,
@@ -108,44 +109,60 @@ describe('decideFinishedScan', () => {
 
   type Row = [
     string,
-    { mine: boolean; mode: ScanImportMode; trusted: boolean; dup: boolean },
+    {
+      mine: boolean
+      wasUnread: boolean
+      mode: ScanImportMode
+      trusted: boolean
+      dup: boolean
+    },
     string,
   ]
   const rows: Row[] = []
   for (const mine of [true, false])
-    for (const mode of ['add', 'replace', 'replaceReceipt'] as const)
-      for (const trusted of [true, false])
-        for (const dup of [true, false]) {
-          const goesIn = mine && mode === 'add' && trusted && !dup
-          rows.push([
-            `${mine ? 'mine' : 'another phone'}, ${mode}, ${trusted ? 'trusted' : 'unsure'}, ${dup ? 'like receipt 1' : 'new'}`,
-            { mine, mode, trusted, dup },
-            goesIn ? 'import' : 'review',
-          ])
-        }
+    for (const wasUnread of mine ? [true, false] : [true])
+      for (const mode of ['add', 'replace', 'replaceReceipt'] as const)
+        for (const trusted of [true, false])
+          for (const dup of [true, false]) {
+            const goesIn =
+              mine && wasUnread && mode === 'add' && trusted && !dup
+            const asked = mine
+              ? `mine (photo ${wasUnread ? 'unread' : 'read'} when asked)`
+              : 'another phone'
+            rows.push([
+              `${asked}, ${mode}, ${trusted ? 'trusted' : 'unsure'}, ${dup ? 'like receipt 1' : 'new'}`,
+              { mine, wasUnread, mode, trusted, dup },
+              goesIn ? 'import' : 'review',
+            ])
+          }
 
-  it.each(rows)('%s → %s', (_, { mine, mode, trusted, dup }, action) => {
-    const decision = decideFinishedScan({
-      scan: {
-        receiptId: 'r2',
-        createdAt: 5,
-        items: trusted
-          ? THREE
-          : [...THREE.slice(0, 2), { ...THREE[2], confidence: 'low' }],
-        receiptTotalCents: 1000,
-      },
-      request: mine ? { receiptId: 'r2', mode } : null,
-      receipts: dup ? [held, unread] : [unread],
-      lines: dup ? heldLines : [],
-    })
-    expect(decision.action).toBe(action)
-    if (decision.action === 'review') {
-      // A read nobody here asked for adds to an unread receipt.
-      expect(decision.mode).toBe(mine ? mode : 'add')
-      const lookedLike = dup && (mine ? mode === 'add' : true)
-      expect(decision.duplicateOf).toBe(lookedLike ? 'r1' : null)
-    }
-  })
+  it.each(rows)(
+    '%s → %s',
+    (_, { mine, wasUnread, mode, trusted, dup }, action) => {
+      const decision = decideFinishedScan({
+        scan: {
+          receiptId: 'r2',
+          createdAt: 5,
+          items: trusted
+            ? THREE
+            : [...THREE.slice(0, 2), { ...THREE[2], confidence: 'low' }],
+          receiptTotalCents: 1000,
+        },
+        request: mine
+          ? { receiptId: 'r2', mode, receiptWasUnread: wasUnread }
+          : null,
+        receipts: dup ? [held, unread] : [unread],
+        lines: dup ? heldLines : [],
+      })
+      expect(decision.action).toBe(action)
+      if (decision.action === 'review') {
+        // A read nobody here asked for adds to an unread receipt.
+        expect(decision.mode).toBe(mine ? mode : 'add')
+        const lookedLike = dup && (mine ? mode === 'add' : true)
+        expect(decision.duplicateOf).toBe(lookedLike ? 'r1' : null)
+      }
+    },
+  )
 
   it('never puts in by itself a read started on another phone', () => {
     expect(
@@ -156,7 +173,7 @@ describe('decideFinishedScan', () => {
           items: THREE,
           receiptTotalCents: 1000,
         },
-        request: { receiptId: 'r9', mode: 'add' },
+        request: { receiptId: 'r9', mode: 'add', receiptWasUnread: true },
         receipts: [unread],
         lines: [],
       }),
@@ -199,7 +216,7 @@ describe('decideFailedScan', () => {
     expect(
       decideFailedScan({
         scanReceiptId: receiptId,
-        request: { receiptId: 'r1', mode: 'add' },
+        request: { receiptId: 'r1', mode: 'add', receiptWasUnread: true },
         receipts: [
           { _id: 'r1', ...extra },
           { _id: 'r2', importedAt: 1 },
@@ -356,68 +373,6 @@ describe('nextQueueStep', () => {
   )
 })
 
-describe('pickQueuedRead', () => {
-  const listed = new Set(['r1', 'r2', 'r3', 'gone'])
-  const wasListed = (id: string) => listed.has(id)
-  type Row = [
-    string,
-    string[],
-    ReceiptState[],
-    boolean,
-    string | null,
-    string[],
-  ]
-  const rows: Row[] = [
-    [
-      'reads the head when it is unread',
-      ['r1', 'r2'],
-      [{ _id: 'r1' }, { _id: 'r2' }],
-      false,
-      'r1',
-      ['r2'],
-    ],
-    [
-      'drops a head read meanwhile, reads the next',
-      ['r1', 'r2'],
-      [{ _id: 'r1', importedAt: 1 }, { _id: 'r2' }],
-      false,
-      'r2',
-      [],
-    ],
-    [
-      'skips a photo taken off the bill',
-      ['gone', 'r2'],
-      [{ _id: 'r2' }],
-      false,
-      'r2',
-      [],
-    ],
-    [
-      'reads nothing when every photo was read',
-      ['r1'],
-      [{ _id: 'r1', importedAt: 1 }],
-      false,
-      null,
-      [],
-    ],
-    [
-      'waits while something is read, keeping the queue',
-      ['r1', 'r2'],
-      [{ _id: 'r1' }, { _id: 'r2' }],
-      true,
-      null,
-      ['r1', 'r2'],
-    ],
-    ['waits for a photo not listed yet', ['new'], [], false, null, ['new']],
-  ]
-  it.each(rows)('%s', (_, queue, receipts, busy, read, rest) => {
-    expect(pickQueuedRead({ queue, receipts, wasListed, busy })).toEqual({
-      read,
-      queue: rest,
-    })
-  })
-})
-
 describe('planRetake', () => {
   const ten = Array.from({ length: 10 }, (_, i) => ({ _id: `r${i + 1}` }))
   type Row = [
@@ -492,6 +447,51 @@ describe('planRetake', () => {
   })
 })
 
+describe('readHeldBy', () => {
+  const waiting = { waitingScanId: 's1' }
+  type Row = [
+    string,
+    Array<{ _id: string; waitingScanId?: string }>,
+    string,
+    { receiptId: string; number: number } | null,
+  ]
+  const rows: Row[] = [
+    ['nothing waits', [{ _id: 'r1' }, { _id: 'r2' }], 'r2', null],
+    [
+      'photo 1 waits: photo 2 is held',
+      [{ _id: 'r1', ...waiting }, { _id: 'r2' }],
+      'r2',
+      { receiptId: 'r1', number: 1 },
+    ],
+    [
+      'photo 1 waits: photo 1 itself may be read again',
+      [{ _id: 'r1', ...waiting }, { _id: 'r2' }],
+      'r1',
+      null,
+    ],
+    [
+      'photo 3 waits: photo 1 (read before) is held',
+      [{ _id: 'r1' }, { _id: 'r2' }, { _id: 'r3', ...waiting }],
+      'r1',
+      { receiptId: 'r3', number: 3 },
+    ],
+    ['no photos', [], 'r1', null],
+  ]
+  it.each(rows)('%s', (_, receipts, receiptId, held) => {
+    expect(readHeldBy({ receipts, receiptId })).toEqual(held)
+  })
+
+  it('makes a second closed check impossible: photo 2 cannot be read', () => {
+    // Photo 1's read waits (closed); the list names it.
+    const receipts = [{ _id: 'r1', waitingScanId: 's1' }, { _id: 'r2' }]
+    const held = readHeldBy({ receipts, receiptId: 'r2' })
+    expect(held).toEqual({ receiptId: 'r1', number: 1 })
+    expect(checkFirstCopy(held?.number ?? null)).toBe(
+      'Първо провери редовете на бележка 1.',
+    )
+  })
+})
+
 // ---------------------------------------------------------------------------
 
 describe('readStatus', () => {
@@ -555,7 +555,7 @@ describe('readStatus', () => {
       uploading: false,
       reading: state === 'reading',
       readingReceiptId: state === 'reading' ? 'r1' : null,
-      unreviewed: state === 'unreviewed',
+      unreviewedReceiptId: state === 'unreviewed' ? 'r1' : null,
       queuedReads: 0,
       failedRead:
         state === 'failed'
@@ -632,7 +632,7 @@ describe('readStatus', () => {
       ],
       reading: true,
       undoing: true,
-      unreviewed: true,
+      unreviewedReceiptId: 'r1',
       lostRetake: true,
       failedRead: { receiptId: 'r2', message: 'x', kind: 'transient' as const },
       undoNote: { receiptIds: ['r2'], removed: 1, kept: 0 },
@@ -662,7 +662,7 @@ describe('readStatus', () => {
             : drop === 'lostRetake'
               ? { ...current, lostRetake: false }
               : drop === 'unreviewed'
-                ? { ...current, unreviewed: false }
+                ? { ...current, unreviewedReceiptId: null }
                 : drop === 'failedRead'
                   ? { ...current, failedRead: null }
                   : drop === 'undoNote'
@@ -813,7 +813,9 @@ describe('readStatus', () => {
       { short: false, noLines: false, typed: false },
       true,
     )
-    expect(readStatus({ ...settled, unreviewed: true }).showUndo).toBe(true)
+    expect(readStatus({ ...settled, unreviewedReceiptId: 'r1' }).showUndo).toBe(
+      true,
+    )
     expect(
       readStatus({
         ...settled,
@@ -895,6 +897,40 @@ describe('readStatus', () => {
     expect(status.hint).toBe('Редовете ѝ ще се добавят под другите.')
   })
 
+  it('says to check photo 1 first while other photos wait to be read', () => {
+    const base = input(
+      'settled',
+      { short: false, noLines: false, typed: false },
+      false,
+    )
+    const status = (patch: Partial<ReadStatusInput>) =>
+      readStatus({ ...base, unreviewedReceiptId: 'r1', ...patch }).message
+    // Alone, or with every other photo read or turned down: the plain ask.
+    expect(status({})).toBe(
+      'Прочетохме бележката. Провери редовете, преди да ги добавим.',
+    )
+    expect(
+      status({
+        receipts: [
+          { _id: 'r1' },
+          { _id: 'r2', importedAt: 1 },
+          { _id: 'r3', dismissedAt: 1 },
+        ],
+      }),
+    ).toBe('Прочетохме бележката. Провери редовете, преди да ги добавим.')
+    // Another photo unread, or queued here: it waits for this check.
+    expect(status({ receipts: [{ _id: 'r1' }, { _id: 'r2' }] })).toBe(
+      'Първо провери редовете на бележка 1.',
+    )
+    expect(
+      status({
+        receipts: [{ _id: 'r0', importedAt: 1 }, { _id: 'r1' }],
+        queuedReads: 1,
+      }),
+    ).toBe('Първо провери редовете на бележка 2.')
+    expect(checkFirstCopy(null)).toBe('Първо провери редовете на бележката.')
+  })
+
   it('offers the right buttons for each failure and for a read waiting', () => {
     const settled = input(
       'settled',
@@ -903,10 +939,10 @@ describe('readStatus', () => {
     )
     const kinds = (patch: Partial<ReadStatusInput>) =>
       readStatus({ ...settled, ...patch }).actions.map((a) => a.kind)
-    expect(kinds({ unreviewed: true })).toEqual(['review', 'dismiss'])
-    expect(kinds({ unreviewed: true, queuedReads: 1 })).toEqual([
+    expect(kinds({ unreviewedReceiptId: 'r1' })).toEqual(['review', 'dismiss'])
+    // No „Прочети следващата“: photos waiting to be read wait for the check.
+    expect(kinds({ unreviewedReceiptId: 'r1', queuedReads: 1 })).toEqual([
       'review',
-      'readNext',
       'dismiss',
     ])
     expect(

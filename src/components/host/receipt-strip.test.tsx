@@ -51,6 +51,20 @@ describe('ReceiptStrip viewer', () => {
     expect(onScan).not.toHaveBeenCalled()
   })
 
+  it('holds a read of another photo while one waits: check that one first', () => {
+    const { onReview, onScan } = renderStrip('r1')
+    fireEvent.click(screen.getByRole('button', { name: /^Бележка 2 от 2/ }))
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Бележка 2 от 2. Първо провери редовете на бележка 1.',
+    )
+    expect(screen.queryByRole('button', { name: /Прочети/ })).toBeNull()
+    // Taking the photo off still works.
+    expect(screen.getByRole('button', { name: 'Махни снимката' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Провери редовете' }))
+    expect(onReview).toHaveBeenCalledTimes(1)
+    expect(onScan).not.toHaveBeenCalled()
+  })
+
   it('says the same as a waiting read on a photo already read, read again', () => {
     renderStrip('r1')
     fireEvent.click(
