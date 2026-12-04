@@ -45,21 +45,3 @@ export function isScanTrustworthy(scan: {
   }
   return !scanTotalsDiffer(scanLinesTotalCents(items), receiptTotalCents)
 }
-
-/**
- * The review row to show first: the first line still in that is uncertain or
- * cannot be added as it stands. Null when every line looks right (a totals
- * mismatch alone is shown at the top of the review).
- */
-export function firstScanProblemIndex(
-  rows: ReadonlyArray<{
-    confidence: 'high' | 'low'
-    invalid: boolean
-    removed?: boolean
-  }>,
-): number | null {
-  const index = rows.findIndex(
-    (row) => !row.removed && (row.invalid || row.confidence === 'low'),
-  )
-  return index === -1 ? null : index
-}

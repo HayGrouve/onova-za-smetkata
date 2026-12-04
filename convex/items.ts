@@ -27,6 +27,10 @@ export const add = mutation({
       if (!receipt || receipt.billId !== args.billId) {
         throw new ConvexError('Бележката не е в тази сметка.')
       }
+      // Only a read receipt has a printed total for the line to make up.
+      if (receipt.importedAt === undefined) {
+        throw new ConvexError('Бележката още не е прочетена.')
+      }
     }
 
     const validated = validateItemAddArgs({

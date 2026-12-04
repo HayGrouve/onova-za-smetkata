@@ -65,6 +65,7 @@ describe('adding the line a receipt is missing', () => {
     const t = setupConvex()
     const bill = await seedBill(t, {})
     const receiptId = await receiptOn(t, bill)
+    await t.run((ctx) => ctx.db.patch(receiptId, { importedAt: Date.now() }))
     const itemId = await bill.host.mutation(api.items.add, {
       billId: bill.billId,
       name: 'Пърленка',
@@ -73,6 +74,20 @@ describe('adding the line a receipt is missing', () => {
     })
     const line = await t.run((ctx) => ctx.db.get(itemId))
     expect(line?.receiptId).toBe(receiptId)
+  })
+
+  it('refuses a receipt that has not been read yet', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {})
+    const receiptId = await receiptOn(t, bill)
+    await expect(
+      bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Пърленка',
+        unitPriceCents: 750,
+        receiptId,
+      }),
+    ).rejects.toThrow('Бележката още не е прочетена.')
   })
 
   it('refuses a receipt from another bill', async () => {

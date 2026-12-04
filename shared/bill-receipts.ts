@@ -14,20 +14,28 @@ export interface ReceiptState {
   importedAt?: number
   /** The total printed on the receipt, from the scan last imported. */
   receiptTotalCents?: number
+  /** Set when the Host turned its read down; cleared when it is read again. */
+  dismissedAt?: number
 }
 
 function isImported(receipt: ReceiptState): boolean {
   return receipt.importedAt !== undefined
 }
 
+/** Not read yet, and its read not turned down by the Host. */
+export function isWaitingToRead(receipt: ReceiptState): boolean {
+  return !isImported(receipt) && receipt.dismissedAt === undefined
+}
+
 /**
  * The receipt the main scan button reads: the oldest one whose lines are not
- * imported yet. Null once every receipt is imported (or there is none).
+ * imported yet, past any whose read the Host turned down. Null once every
+ * receipt is imported or turned down (or there is none).
  */
 export function nextReceiptToScan<T extends ReceiptState>(
   receipts: readonly T[],
 ): { receipt: T; othersImported: boolean } | null {
-  const receipt = receipts.find((r) => !isImported(r))
+  const receipt = receipts.find(isWaitingToRead)
   if (!receipt) return null
   return { receipt, othersImported: receipts.some(isImported) }
 }
@@ -257,7 +265,6 @@ export function sameReceiptAlreadyAdded(
     if (other._id === read.receiptId || !isImported(other)) continue
     if (other.receiptTotalCents !== read.receiptTotalCents) continue
     const held = lines.filter((line) => line.receiptId === other._id)
-    if (held.length < SAME_RECEIPT_MIN_LINES) continue
     const out = Math.max(read.items.length, held.length)
     if (matchingLineCount(read.items, held) >= SAME_RECEIPT_LINE_SHARE * out) {
       return other._id

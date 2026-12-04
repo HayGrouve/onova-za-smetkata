@@ -266,7 +266,11 @@ describe('failedReadOf', () => {
 // ---------------------------------------------------------------------------
 
 describe('nextQueueStep', () => {
-  const receipts = [{ _id: 'r1' }, { _id: 'r2', importedAt: 1 }]
+  const receipts = [
+    { _id: 'r1' },
+    { _id: 'r2', importedAt: 1 },
+    { _id: 'r3', dismissedAt: 1 },
+  ]
   type Row = [
     string,
     string | undefined,
@@ -284,6 +288,7 @@ describe('nextQueueStep', () => {
     ['next photo taken off the bill', 'r9', { listed: true }, 'skip', false],
     ['…even while held', 'r9', { listed: true, held: true }, 'skip', false],
     ['next photo read meanwhile', 'r2', {}, 'drop', false],
+    ['next photo’s read turned down meanwhile', 'r3', {}, 'drop', false],
   ]
   it.each(rows)(
     '%s → %s',
@@ -478,6 +483,7 @@ describe('readStatus', () => {
 
   const STATES = [
     'reading',
+    'undoing',
     'unreviewed',
     'failed',
     'undone',
@@ -510,12 +516,14 @@ describe('readStatus', () => {
             }
           : null,
       undoNote:
-        state === 'undone' ? { receiptId: 'r2', removed: 2, kept: 0 } : null,
+        state === 'undone' ? { receiptIds: ['r2'], removed: 2, kept: 0 } : null,
       importNote:
         state === 'imported'
-          ? { receiptId: 'r1', count: 1, mode: 'add' }
+          ? { receiptIds: ['r1'], count: 1, mode: 'add' }
           : null,
       canUndo,
+      undoing: state === 'undoing',
+      lostRetake: false,
     }
   }
   function expectedState(
@@ -545,8 +553,10 @@ describe('readStatus', () => {
   it.each(rows)('%s', (_, state, variant, canUndo) => {
     const status = readStatus(input(state, variant, canUndo))
     expect(status.state).toBe(expectedState(state, variant))
-    // „Отмени“ in every state but reading.
-    expect(status.showUndo).toBe(canUndo && state !== 'reading')
+    // „Отмени“ in every state but reading (and while it works).
+    expect(status.showUndo).toBe(
+      canUndo && state !== 'reading' && state !== 'undoing',
+    )
     // The add-missing buttons follow the badge, whatever the state, and
     // go while a typed line may be the missing one.
     expect(status.addMissing.map((a) => a.receiptId)).toEqual(
@@ -559,7 +569,7 @@ describe('readStatus', () => {
     )
   })
 
-  it('lets one state win: reading, check, failure, undo, unread, totals', () => {
+  it('lets one state win: reading, undoing, check, failures, undo, unread, totals', () => {
     const all = {
       ...input(
         'settled',
@@ -571,39 +581,52 @@ describe('readStatus', () => {
         { _id: 'r2' },
       ],
       reading: true,
+      undoing: true,
       unreviewed: true,
+      lostRetake: true,
       failedRead: { receiptId: 'r2', message: 'x', kind: 'transient' as const },
-      undoNote: { receiptId: 'r2', removed: 1, kept: 0 },
-      importNote: { receiptId: 'r1', count: 1, mode: 'add' as const },
+      undoNote: { receiptIds: ['r2'], removed: 1, kept: 0 },
+      importNote: { receiptIds: ['r1'], count: 1, mode: 'add' as const },
     }
-    const order: ReadStatusState[] = []
+    const order: string[] = []
     let current: ReadStatusInput = all
     for (const drop of [
       'reading',
+      'undoing',
       'unreviewed',
+      'lostRetake',
       'failedRead',
       'undoNote',
       'importNote',
       'unread',
     ] as const) {
-      order.push(readStatus(current).state)
+      const now = readStatus(current)
+      order.push(
+        now.actions.some((a) => a.kind === 'camera') ? 'lost' : now.state,
+      )
       current =
         drop === 'reading'
           ? { ...current, reading: false }
-          : drop === 'unreviewed'
-            ? { ...current, unreviewed: false }
-            : drop === 'failedRead'
-              ? { ...current, failedRead: null }
-              : drop === 'undoNote'
-                ? { ...current, undoNote: null }
-                : drop === 'importNote'
-                  ? { ...current, importNote: null }
-                  : { ...current, receipts: current.receipts.slice(0, 1) }
+          : drop === 'undoing'
+            ? { ...current, undoing: false }
+            : drop === 'lostRetake'
+              ? { ...current, lostRetake: false }
+              : drop === 'unreviewed'
+                ? { ...current, unreviewed: false }
+                : drop === 'failedRead'
+                  ? { ...current, failedRead: null }
+                  : drop === 'undoNote'
+                    ? { ...current, undoNote: null }
+                    : drop === 'importNote'
+                      ? { ...current, importNote: null }
+                      : { ...current, receipts: current.receipts.slice(0, 1) }
     }
     order.push(readStatus(current).state)
     expect(order).toEqual([
       'reading',
+      'undoing',
       'unreviewed',
+      'lost',
       'failed',
       'undone',
       'imported',
@@ -620,17 +643,18 @@ describe('readStatus', () => {
     )
     const added = readStatus({
       ...settled,
-      importNote: { receiptId: 'r1', count: 11, mode: 'add' },
+      importNote: { receiptIds: ['r1'], count: 11, mode: 'add' },
     })
     expect(added.message).toBe('11 реда добавени.')
     expect(added.showUndo).toBe(true)
+    expect(added.undoLabel).toBe('Отмени')
     expect(plain(added.hint)).toBe(
       'Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред?',
     )
     expect(
       readStatus({
         ...settled,
-        importNote: { count: 1, mode: 'add' },
+        importNote: { receiptIds: [undefined], count: 1, mode: 'add' },
       }).message,
     ).toBe('1 ред добавен.')
     const replaced = readStatus({
@@ -639,11 +663,98 @@ describe('readStatus', () => {
         { short: false, noLines: false, typed: false },
         false,
       ),
-      importNote: { count: 4, mode: 'replace' },
+      importNote: { receiptIds: [undefined], count: 4, mode: 'replace' },
     })
     expect(replaced.message).toBe('Редовете са заменени с 4 реда.')
     expect(replaced.hint).toBeNull()
     expect(replaced.showUndo).toBe(false)
+  })
+
+  it('names the photo the lines came from, or how many photos', () => {
+    const settled = input(
+      'settled',
+      { short: false, noLines: false, typed: false },
+      true,
+    )
+    const receipts = [
+      { _id: 'r1', importedAt: 1, receiptTotalCents: 1000 },
+      { _id: 'r2', importedAt: 2 },
+      { _id: 'r3', importedAt: 3 },
+    ]
+    const one = readStatus({
+      ...settled,
+      receipts,
+      importNote: { receiptIds: ['r2'], count: 2, mode: 'add' },
+    })
+    expect(one.message).toBe('2 реда от бележка 2 добавени.')
+    expect(one.undoLabel).toBe('Отмени бележка 2')
+    expect(
+      readStatus({
+        ...settled,
+        receipts,
+        importNote: { receiptIds: ['r3'], count: 1, mode: 'add' },
+      }).message,
+    ).toBe('1 ред от бележка 3 добавен.')
+    const two = readStatus({
+      ...settled,
+      receipts,
+      importNote: { receiptIds: ['r2', 'r3'], count: 11, mode: 'add' },
+    })
+    expect(two.message).toBe('11 реда от 2 бележки добавени.')
+    expect(two.undoLabel).toBe('Отмени')
+    expect(two.showUndo).toBe(true)
+  })
+
+  it('says „Отмени“ is at work, with no second tap', () => {
+    const status = readStatus({
+      ...input('settled', { short: false, noLines: false, typed: false }, true),
+      importNote: { receiptIds: ['r1'], count: 2, mode: 'add' },
+      undoing: true,
+    })
+    expect(status.state).toBe('undoing')
+    expect(status.tone).toBe('busy')
+    expect(status.message).toBe('Махаме редовете…')
+    expect(status.showUndo).toBe(false)
+  })
+
+  it('says plainly when a retake lost the old photo and the new one did not go up', () => {
+    const status = readStatus({
+      ...input(
+        'settled',
+        { short: false, noLines: false, typed: false },
+        false,
+      ),
+      lostRetake: true,
+    })
+    expect(status.state).toBe('failed')
+    expect(status.message).toBe(
+      'Старата снимка е махната, но новата не се качи. Снимай бележката пак.',
+    )
+    expect(status.actions).toEqual([{ kind: 'camera' }])
+  })
+
+  it('leaves photos whose read was turned down out of the unread ones', () => {
+    const settled = input(
+      'settled',
+      { short: false, noLines: false, typed: false },
+      false,
+    )
+    const withDismissed = (more: ReceiptState[]) =>
+      readStatus({ ...settled, receipts: [...settled.receipts, ...more] })
+    expect(
+      withDismissed([{ _id: 'r2', dismissedAt: 1 }, { _id: 'r3' }]).message,
+    ).toBe('Още една бележка не е прочетена.')
+    expect(withDismissed([{ _id: 'r2', dismissedAt: 1 }]).state).toBe('check')
+  })
+
+  it('undoes the lines of several photos at once', () => {
+    const status = readStatus({
+      ...input('undone', { short: false, noLines: false, typed: false }, false),
+      receipts: [{ _id: 'r1' }, { _id: 'r2', importedAt: 1 }, { _id: 'r3' }],
+      undoNote: { receiptIds: ['r2', 'r3'], removed: 5, kept: 0 },
+    })
+    expect(status.message).toBe('Редовете на 2 бележки са махнати.')
+    expect(status.actions).toEqual([{ kind: 'readAgain', receiptId: 'r3' }])
   })
 
   it('keeps „Отмени“ for photo 2 while photo 1 waits for its check or failed', () => {
@@ -711,7 +822,7 @@ describe('readStatus', () => {
               { _id: 'r1', importedAt: 1, receiptTotalCents: 1000 },
               { _id: 'r2', importedAt: 2, receiptTotalCents: 500 },
             ],
-      undoNote: { receiptId: 'r2', ...note },
+      undoNote: { receiptIds: ['r2'], ...note },
     })
     expect(status.message).toBe(message)
     expect(status.actions.map((a) => a.kind)).toEqual(actions)

@@ -595,6 +595,68 @@ describe('scanning one of several receipt photos', () => {
   })
 })
 
+describe('a read the Host turned down', () => {
+  it('leaves the photo unread but no longer waiting, until it is read again', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const receipt = await addReceipt(t, bill)
+    const scanId = await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+    })
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId })
+    const dismissed = await t.run((ctx) => ctx.db.get(receipt.receiptId))
+    expect(dismissed?.dismissedAt).toBeTypeOf('number')
+    expect(dismissed?.importedAt).toBeUndefined()
+
+    await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+    })
+    const again = await t.run((ctx) => ctx.db.get(receipt.receiptId))
+    expect(again?.dismissedAt).toBeUndefined()
+  })
+})
+
+describe('a read waiting for its check', () => {
+  it('stays findable after a later read of another receipt fails', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const first = await addReceipt(t, bill)
+    const second = await addReceipt(t, bill)
+    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
+      receiptId: first.receiptId,
+    })
+    const failed = await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
+      receiptId: second.receiptId,
+    })
+    await t.run((ctx) => ctx.db.patch(failed, { status: 'failed' }))
+
+    expect(
+      await bill.host.query(api.receiptScan.getLatestScan, {
+        billId: bill.billId,
+      }),
+    ).toMatchObject({ _id: failed })
+    expect(
+      await bill.host.query(api.receiptScan.getWaitingScan, {
+        billId: bill.billId,
+      }),
+    ).toMatchObject({ _id: waiting, receiptId: first.receiptId })
+  })
+
+  it('is gone once its lines are added', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const receipt = await addReceipt(t, bill)
+    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
+    expect(
+      await bill.host.query(api.receiptScan.getWaitingScan, {
+        billId: bill.billId,
+      }),
+    ).toBeNull()
+  })
+})
+
 describe("importing one receipt's lines", () => {
   it('adds the lines after the others and remembers the receipt and its total', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

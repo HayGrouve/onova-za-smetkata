@@ -64,6 +64,7 @@ export const listReceipts = query({
       createdAt: v.number(),
       importedAt: v.optional(v.number()),
       receiptTotalCents: v.optional(v.number()),
+      dismissedAt: v.optional(v.number()),
       url: v.union(v.string(), v.null()),
     }),
   ),
@@ -79,6 +80,9 @@ export const listReceipts = query({
           : {}),
         ...(receipt.receiptTotalCents !== undefined
           ? { receiptTotalCents: receipt.receiptTotalCents }
+          : {}),
+        ...(receipt.dismissedAt !== undefined
+          ? { dismissedAt: receipt.dismissedAt }
           : {}),
         url: await ctx.storage.getUrl(receipt.storageId),
       })),

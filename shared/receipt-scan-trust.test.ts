@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  firstScanProblemIndex,
   isScanTrustworthy,
   scanLinesTotalCents,
   scanTotalsDiffer,
@@ -79,41 +78,5 @@ describe('isScanTrustworthy', () => {
         receiptTotalCents: 500,
       }),
     ).toBe(false)
-  })
-})
-
-describe('firstScanProblemIndex', () => {
-  it('points at the first uncertain line', () => {
-    expect(
-      firstScanProblemIndex([
-        { confidence: 'high', invalid: false },
-        { confidence: 'low', invalid: false },
-        { confidence: 'low', invalid: false },
-      ]),
-    ).toBe(1)
-  })
-
-  it('points at a line that cannot be added as it stands', () => {
-    expect(
-      firstScanProblemIndex([
-        { confidence: 'high', invalid: false },
-        { confidence: 'high', invalid: true },
-      ]),
-    ).toBe(1)
-  })
-
-  it('skips lines the Host took out', () => {
-    expect(
-      firstScanProblemIndex([
-        { confidence: 'low', invalid: false, removed: true },
-        { confidence: 'high', invalid: false },
-      ]),
-    ).toBeNull()
-  })
-
-  it('is null when every line looks right', () => {
-    expect(
-      firstScanProblemIndex([{ confidence: 'high', invalid: false }]),
-    ).toBeNull()
   })
 })

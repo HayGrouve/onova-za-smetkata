@@ -288,6 +288,43 @@ describe('the scan review', () => {
     expect(screen.queryByText(/Въведи|Името/)).toBeNull()
   })
 
+  it('drops a line added here altogether when it is taken out', () => {
+    renderSheet()
+    fireEvent.click(screen.getByRole('button', { name: /^Добави ред за 3,00/ }))
+    expect(screen.getByRole('button', { name: 'Добави 4 реда' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Махни реда' }))
+    expect(screen.queryByRole('button', { name: /^Върни/ })).toBeNull()
+    expect(
+      screen.getByRole('list', { name: 'Прочетени редове' }).children,
+    ).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Добави 3 реда' })).toBeTruthy()
+  })
+
+  it('opens the list at its top, and „Сравни“ scrolls to its line', async () => {
+    const offsetTop = vi
+      .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        const rows = this.parentElement?.children
+        return rows ? Array.from(rows).indexOf(this) * 60 : 0
+      })
+    const frame = () =>
+      act(
+        () => new Promise<void>((done) => requestAnimationFrame(() => done())),
+      )
+    renderSheet({ receiptUrl: 'https://img/1' })
+    const list = screen.getByRole('list', { name: 'Прочетени редове' })
+    const scroller = list.parentElement as HTMLElement
+    await frame()
+    expect(scroller.scrollTop).toBe(0)
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Сравни „Бира“ \(3,00/ }),
+    )
+    await frame()
+    // „Бира“ is the second line.
+    expect(scroller.scrollTop).toBe(60)
+    offsetTop.mockRestore()
+  })
+
   it("shows a new line's name error only once the field is left", () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Добави ред' }))

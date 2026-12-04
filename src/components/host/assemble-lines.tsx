@@ -110,6 +110,7 @@ export function AssembleLines({
             lines={items}
             scanningReceiptId={receiptScan.scanningReceiptId}
             waitingReceiptId={receiptScan.waitingReceiptId}
+            failedReceiptId={receiptScan.failedReceiptId}
             busy={receiptScan.isOcrBusy}
             canAdd={receiptScan.canAddReceipt}
             onScan={(receiptId) => void receiptScan.scanReceipt(receiptId)}
@@ -269,7 +270,7 @@ interface AddLineFor {
  * one „+ Добави ред“ per short receipt, and „Отмени“ for the last trusted
  * import. The live region stays mounted; only its text changes.
  */
-function ReceiptReadStatus({
+export function ReceiptReadStatus({
   receiptScan,
   hasItems,
   guidanceFocus,
@@ -405,6 +406,19 @@ function ReceiptReadStatus({
             Прочети пак
           </Button>
         )
+      case 'camera':
+        return (
+          <Button
+            key="camera"
+            type="button"
+            size="sm"
+            variant={lead(index)}
+            onClick={receiptScan.openCamera}
+          >
+            <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            Снимай пак
+          </Button>
+        )
       case 'readUnread':
         return (
           <GuidanceTarget
@@ -510,7 +524,7 @@ function ReceiptReadStatus({
               }}
             >
               <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
-              Отмени
+              {status.undoLabel}
             </Button>
           ) : null}
         </div>

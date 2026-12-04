@@ -32,7 +32,6 @@ import {
   validateReceiptImportSelection,
 } from '../../../shared/receipt-import-schema.ts'
 import {
-  firstScanProblemIndex,
   scanLinesTotalCents,
   scanTotalsDiffer,
 } from '../../../shared/receipt-scan-trust.ts'
@@ -73,6 +72,8 @@ interface ReviewRow {
   confidence: 'high' | 'low'
   /** Taken out by the Host: not imported, can be put back. */
   removed: boolean
+  /** Added here, not read: taking it out drops it altogether. */
+  added?: boolean
   /** A new line's fields not left yet: their errors wait until then. */
   quiet?: readonly RowField[]
 }
@@ -83,6 +84,7 @@ const NEW_ROW: ReviewRow = {
   quantity: '1',
   confidence: 'high',
   removed: false,
+  added: true,
   quiet: ['name', 'price', 'quantity'],
 }
 
@@ -177,8 +179,8 @@ export function scanProblemLines({
 
 /**
  * The check for a scan the phone did not trust to add by itself: the
- * problems first, one line each, then the list opened on the first line to
- * check. One tap opens a line to fix or take out.
+ * problems first, one line each, then the list from its top („Сравни“
+ * scrolls to its line). One tap opens a line to fix or take out.
  */
 export function ReceiptScanReviewSheet({
   open,
@@ -209,7 +211,10 @@ export function ReceiptScanReviewSheet({
   const initializedScanIdRef = useRef<Id<'receiptScans'> | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef(new Map<number, HTMLElement>())
-  const [scrollTarget, setScrollTarget] = useState<number | null>(null)
+  /** A line to scroll to (a fresh object each time, to scroll again). */
+  const [scrollTarget, setScrollTarget] = useState<{ index: number } | null>(
+    null,
+  )
 
   const scanReady =
     scan && scan._id === scanId && scan.status === 'done' ? scan : undefined
@@ -225,30 +230,28 @@ export function ReceiptScanReviewSheet({
       confidence: item.confidence,
       removed: false,
     }))
-    const checked = initial.map((row) => ({
-      ...row,
-      invalid: !validateReceiptImportRow({
-        name: row.name,
-        priceInput: row.priceInput,
-        quantityInput: row.quantity,
-      }).ok,
-    }))
-    const first = firstScanProblemIndex(checked)
-    const firstInvalid = checked.findIndex((row) => row.invalid)
+    const firstInvalid = initial.findIndex(
+      (row) =>
+        !validateReceiptImportRow({
+          name: row.name,
+          priceInput: row.priceInput,
+          quantityInput: row.quantity,
+        }).ok,
+    )
     setRows(initial)
     setShowDuplicateLines(false)
     // A line that cannot go in opens ready to fix. A doubtful one stays
-    // closed: the box above names it once, with „Вярно е“.
+    // closed: the box above names it once, with „Вярно е“. The list opens
+    // at its top, in the receipt's order.
     setEditingIndex(firstInvalid === -1 ? null : firstInvalid)
-    setScrollTarget(first)
   }, [scanReady])
 
-  // Open on the first line to check, not on a list of fine ones above it.
+  // „Сравни“ or a new line: bring that line into view.
   useEffect(() => {
     if (scrollTarget === null) return
     const frame = requestAnimationFrame(() => {
       const list = listRef.current
-      const row = rowRefs.current.get(scrollTarget)
+      const row = rowRefs.current.get(scrollTarget.index)
       if (list && row) {
         list.scrollTop = row.offsetTop
       }
@@ -312,8 +315,23 @@ export function ReceiptScanReviewSheet({
           },
     ])
     editRow(index)
-    setScrollTarget(index)
+    setScrollTarget({ index })
     setFocusIndex(index)
+  }
+
+  /**
+   * „Махни реда“: a read line stays, struck through, to put back; a line
+   * added here goes altogether.
+   */
+  function removeRow(index: number) {
+    if (rows[index]?.added) {
+      setRows((prev) => prev.filter((_, i) => i !== index))
+      setEditingIndex(null)
+      setFocusIndex(null)
+      return
+    }
+    updateRow(index, { removed: true })
+    editRow(null)
   }
 
   const selectionInput = rows.map((row) => ({
@@ -557,6 +575,10 @@ export function ReceiptScanReviewSheet({
                           type="button"
                           className="text-left underline decoration-dotted underline-offset-4"
                           onClick={() => {
+                            const line = problem.confirmIndexes?.[0]
+                            if (line !== undefined) {
+                              setScrollTarget({ index: line })
+                            }
                             setPhotoCaption(problem.photoCaption ?? null)
                             setPhotoOpen(true)
                           }}
@@ -657,6 +679,7 @@ export function ReceiptScanReviewSheet({
                         onEdit={() => editRow(index)}
                         onDone={() => editRow(null)}
                         onChange={(patch) => updateRow(index, patch)}
+                        onRemove={() => removeRow(index)}
                       />
                     </li>
                   ))}
@@ -736,6 +759,7 @@ function ReviewRowView({
   onEdit,
   onDone,
   onChange,
+  onRemove,
 }: {
   row: ReviewRow
   index: number
@@ -747,6 +771,8 @@ function ReviewRowView({
   onEdit: () => void
   onDone: () => void
   onChange: (patch: Partial<ReviewRow>) => void
+  /** „Махни реда“. */
+  onRemove: () => void
 }) {
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -937,10 +963,7 @@ function ReviewRowView({
         variant="ghost"
         size="sm"
         className="min-h-11 self-start text-destructive"
-        onClick={() => {
-          onChange({ removed: true })
-          onDone()
-        }}
+        onClick={onRemove}
       >
         <Trash2Icon className="size-4" strokeWidth={1.75} aria-hidden />
         Махни реда

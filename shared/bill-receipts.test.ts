@@ -40,6 +40,14 @@ describe('nextReceiptToScan', () => {
   it('is nothing once every receipt is imported', () => {
     expect(nextReceiptToScan([imported('a'), imported('b')])).toBeNull()
   })
+
+  it('passes over a photo whose read the Host turned down', () => {
+    const dismissed = { _id: 'b', dismissedAt: 1 }
+    expect(
+      nextReceiptToScan([imported('a'), dismissed, unread('c')])?.receipt._id,
+    ).toBe('c')
+    expect(nextReceiptToScan([imported('a'), dismissed])).toBeNull()
+  })
 })
 
 describe('chooseReceiptScanStart', () => {

@@ -65,6 +65,21 @@ type Scan = NonNullable<
 
 const NO_RECEIPTS: BillReceipt[] = []
 
+/** One photo's lines a read put on the bill. */
+interface ImportPart {
+  receiptId: Id<'billReceipts'> | undefined
+  lines: ImportedLine[]
+}
+
+/**
+ * The lines reads put in since the Host's last own action. Added lines from
+ * photos read one after another stay together, so „Отмени“ takes back all.
+ */
+interface ImportBatch {
+  mode: ScanImportMode
+  parts: ImportPart[]
+}
+
 function overflowCopy(count: number): string {
   const left =
     count === 1 ? 'Една снимка не се събра.' : `${count} снимки не се събраха.`
@@ -98,6 +113,8 @@ export function useReceiptScan({
   const listedReceipts = useQuery(api.billReceipts.listReceipts, { billId })
   const receipts = listedReceipts ?? NO_RECEIPTS
   const latestScan = useQuery(api.receiptScan.getLatestScan, { billId })
+  /** A finished read still waiting for its check, though not the latest. */
+  const waitingScan = useQuery(api.receiptScan.getWaitingScan, { billId })
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const [isUploading, setIsUploading] = useState(false)
@@ -132,14 +149,19 @@ export function useReceiptScan({
   const [reviewDuplicateOf, setReviewDuplicateOf] =
     useState<Id<'billReceipts'> | null>(null)
   /**
-   * The last lines a read put in, said under the photos (with „Отмени“ for
-   * added ones) until the next action or until the Host touches them.
+   * The lines reads put in, said under the photos (with „Отмени“ for added
+   * ones) until the Host's next action or until the Host touches them.
    */
-  const [lastImport, setLastImport] = useState<{
-    lines: ImportedLine[]
-    receiptId: Id<'billReceipts'> | undefined
-    mode: ScanImportMode
-  } | null>(null)
+  const [lastImport, setLastImport] = useState<ImportBatch | null>(null)
+  /** „Отмени“ is taking lines off. */
+  const [undoing, setUndoing] = useState(false)
+  /** A retake removed the old photo, then the new one did not go up. */
+  const [lostRetake, setLostRetake] = useState(false)
+  /**
+   * Bumped by every action that makes the batch „Отмени“ works on stale: a
+   * failed undo puts its lines back only when nothing happened meanwhile.
+   */
+  const undoEraRef = useRef(0)
   /** How each scan's review was opened, so reopening keeps it. */
   const reviewsRef = useRef(
     new Map<
@@ -188,37 +210,77 @@ export function useReceiptScan({
     setAutoReadQueue([])
   }
 
-  /** The next action: what „Отмени“ offered or did is no longer current. */
+  /**
+   * The Host's own next action (a new photo, a read they start, a removal):
+   * what „Отмени“ offered or did is no longer current. Reads the queue
+   * starts by itself are not such an action.
+   */
   function settleUndo() {
+    undoEraRef.current++
     setLastImport(null)
     setUndoNote(null)
+    setLostRetake(false)
   }
 
-  /** „Отмени“: the status under the photos says what it did (no toast). */
-  async function undoAddedLines(
-    lines: ImportedLine[],
-    receiptId: Id<'billReceipts'> | undefined,
-  ) {
+  /**
+   * „Отмени“: takes off every photo's lines in the batch, and the status
+   * under the photos says it is at work, then what it did (no toast). What
+   * it could not take off stays offered.
+   */
+  async function undoAddedLines(batch: ImportBatch) {
+    const era = undoEraRef.current
     setLastImport(null)
+    setUndoNote(null)
+    setUndoing(true)
+    const done: ImportPart[] = []
+    let removed = 0
+    let kept = 0
     try {
-      const result = await undoImport({ billId, receiptId, lines })
-      setUndoNote({ receiptId, ...result })
+      for (const part of batch.parts) {
+        const result = await undoImport({
+          billId,
+          receiptId: part.receiptId,
+          lines: part.lines,
+        })
+        removed += result.removed
+        kept += result.kept
+        done.push(part)
+      }
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
+    } finally {
+      setUndoing(false)
+    }
+    if (era !== undoEraRef.current) return
+    const left = batch.parts.filter((part) => !done.includes(part))
+    if (left.length > 0) setLastImport({ mode: batch.mode, parts: left })
+    if (done.length > 0) {
+      setUndoNote({
+        receiptIds: done.map((part) => part.receiptId),
+        removed,
+        kept,
+      })
     }
   }
 
   /**
-   * Lines are in: the status under the photos says so (no toast). Only added
-   * lines can be taken back, with the one „Отмени“ there.
+   * Lines are in: the status under the photos says so (no toast). Added
+   * lines join the batch since the Host's last action, so the one „Отмени“
+   * there takes back every photo read in a row; replaced ones stand alone.
    */
   function announceImport(
     lines: ImportedLine[],
     mode: ScanImportMode,
     receiptId: Id<'billReceipts'> | undefined,
   ) {
+    undoEraRef.current++
     setUndoNote(null)
-    setLastImport({ lines, receiptId, mode })
+    const part = { receiptId, lines }
+    setLastImport((prev) =>
+      mode === 'add' && prev?.mode === 'add'
+        ? { mode, parts: [...prev.parts, part] }
+        : { mode, parts: [part] },
+    )
   }
 
   function openReview(
@@ -342,19 +404,20 @@ export function useReceiptScan({
     if (photoGone || scanGone) clearRequest()
   }, [latestScan, listedReceipts])
 
-  // The note and „Отмени“ go once the Host adds or edits a line on that receipt: the
-  // undo would no longer take the bill back to how it was.
+  // A photo's lines leave the note and „Отмени“ once the Host adds or edits
+  // a line on that receipt: the undo would no longer take the bill back to
+  // how it was. The other photos' lines stay.
   useEffect(() => {
     if (!lastImport) return
-    if (
-      !undoStillFits({
-        imported: lastImport.lines,
-        receiptId: lastImport.receiptId,
+    const parts = lastImport.parts.filter((part) =>
+      undoStillFits({
+        imported: part.lines,
+        receiptId: part.receiptId,
         lines: items,
-      })
-    ) {
-      setLastImport(null)
-    }
+      }),
+    )
+    if (parts.length === lastImport.parts.length) return
+    setLastImport(parts.length > 0 ? { ...lastImport, parts } : null)
   }, [items, lastImport])
 
   const isOcrBusy = isUploading || isScanning
@@ -365,7 +428,6 @@ export function useReceiptScan({
     if (requestRef.current) return
     const request = { receiptId, mode }
     requestRef.current = request
-    settleUndo()
     setRequestedReceiptId(receiptId)
     setScanRequested(true)
     void startScan({ billId, receiptId }).catch((error: unknown) => {
@@ -379,11 +441,18 @@ export function useReceiptScan({
     })
   }
 
-  /** Read one receipt: asks or confirms first when the bill calls for it. */
-  async function scanReceipt(receiptId: Id<'billReceipts'>) {
+  /**
+   * Read one receipt: asks or confirms first when the bill calls for it. A
+   * read the Host starts settles „Отмени“; one the queue starts does not.
+   */
+  async function scanReceipt(
+    receiptId: Id<'billReceipts'>,
+    { byHost = true }: { byHost?: boolean } = {},
+  ) {
     if (isOcrBusy) return
     const receipt = receipts.find((r) => r._id === receiptId)
     if (!receipt) return
+    if (byHost) settleUndo()
     const start = chooseReceiptScanStart({
       receipt,
       receipts,
@@ -411,10 +480,17 @@ export function useReceiptScan({
   const isUnread = (receiptId: string | undefined) =>
     receipts.some((r) => r._id === receiptId && r.importedAt === undefined)
 
-  /** A finished read whose review was closed without taking the lines in. */
-  const unreviewedScan =
-    completedScan && !reviewSheetOpen && isUnread(completedScan.receiptId)
+  /**
+   * A finished read whose review was closed without taking the lines in: the
+   * latest, else an earlier one a later read (failed or put in) sits over.
+   */
+  const waitingRead =
+    completedScan && isUnread(completedScan.receiptId)
       ? completedScan
+      : (waitingScan ?? undefined)
+  const unreviewedScan =
+    waitingRead && !reviewSheetOpen && isUnread(waitingRead.receiptId)
+      ? waitingRead
       : undefined
 
   const queueHead = autoReadQueue.at(0)
@@ -440,7 +516,7 @@ export function useReceiptScan({
       setAutoReadQueue((queue) => queue.slice(1))
     } else if (queueStep === 'read') {
       setAutoReadQueue((queue) => queue.slice(1))
-      void scanReceipt(queueHead)
+      void scanReceipt(queueHead, { byHost: false })
     }
   })
 
@@ -604,16 +680,22 @@ export function useReceiptScan({
       setAutoReadQueue((queue) => queue.filter((id) => id !== old))
       await removeReceipt({ receiptId: old })
     }
+    /** The old photo went to make room, and the new one is not in yet. */
+    let oldGone = false
     try {
       // One by one, so a failure keeps what already went up.
       for (const file of files.slice(0, plan.upload)) {
         const { blob, contentType } = await prepareReceiptImage(file)
         const uploadUrl = await generateUploadUrl({ billId })
         const storageId = await uploadReceiptPhoto(uploadUrl, blob, contentType)
-        if (removeFirst) await replaceOld()
+        // A full bill: upload, remove the old photo, add the new one.
+        if (removeFirst && toReplace) {
+          await replaceOld()
+          oldGone = true
+        }
         const receiptId = await addReceipt({ billId, storageId })
+        oldGone = false
         uploaded++
-        await replaceOld()
         // A file too small to read would only spend an OCR call.
         const problem = receiptScanProblem({
           size: blob.size,
@@ -621,10 +703,19 @@ export function useReceiptScan({
         })
         if (problem) tooSmall.set(receiptId, problem)
         else toRead.push(receiptId)
+        // Any other bill: upload, add the new photo, then remove the old one.
+        // The new one is queued already: a failed removal only keeps the old.
+        try {
+          await replaceOld()
+        } catch (error) {
+          toast.error(getConvexErrorMessage(error))
+        }
       }
     } catch (error) {
       failed = true
-      toast.error(getConvexErrorMessage(error))
+      // Said under the photos, with „Снимай пак“.
+      if (oldGone) setLostRetake(true)
+      else toast.error(getConvexErrorMessage(error))
     } finally {
       setIsUploading(false)
       input.value = ''
@@ -671,7 +762,7 @@ export function useReceiptScan({
     undoLastImport:
       lastImport?.mode === 'add'
         ? () => {
-            void undoAddedLines(lastImport.lines, lastImport.receiptId)
+            void undoAddedLines(lastImport)
           }
         : null,
     completedScan,
@@ -693,12 +784,19 @@ export function useReceiptScan({
       failedRead,
       undoNote,
       importNote: lastImport && {
-        receiptId: lastImport.receiptId,
-        count: lastImport.lines.length,
+        receiptIds: lastImport.parts.map((part) => part.receiptId),
+        count: lastImport.parts.reduce(
+          (sum, part) => sum + part.lines.length,
+          0,
+        ),
         mode: lastImport.mode,
       },
       canUndo: lastImport?.mode === 'add',
+      undoing,
+      lostRetake,
     }),
+    /** The photo whose read failed (⚠ on its tile). */
+    failedReceiptId: failedRead?.receiptId ?? null,
     /** The photo whose read waits for the Host's check („?“ on its tile). */
     waitingReceiptId: unreviewedScan?.receiptId ?? null,
     /** Photos waiting to be read by themselves. */

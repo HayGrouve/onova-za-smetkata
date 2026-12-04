@@ -7,6 +7,7 @@
 import {
   MAX_RECEIPTS_PER_BILL,
   importModeForUnrequestedScan,
+  isWaitingToRead,
   nextReceiptToScan,
   receiptsCheckTotal,
   sameReceiptAlreadyAdded,
@@ -234,7 +235,7 @@ export type QueueStep =
   | 'skip'
   /** A review, the add-or-replace question or a read waiting holds it. */
   | 'hold'
-  /** The next photo was read meanwhile: drop it, read nothing. */
+  /** The next photo was read or turned down meanwhile: drop it, read nothing. */
   | 'drop'
   /** Something is uploading or being read. */
   | 'busy'
@@ -261,7 +262,7 @@ export function nextQueueStep({
   if (!receipt && wasListed(head)) return 'skip'
   if (held) return 'hold'
   if (!receipt) return 'wait'
-  if (receipt.importedAt !== undefined) return 'drop'
+  if (!isWaitingToRead(receipt)) return 'drop'
   if (busy) return 'busy'
   return 'read'
 }
@@ -339,16 +340,20 @@ export function queueStepReads(step: QueueStep): boolean {
 // ---------------------------------------------------------------------------
 // The status under the photos
 
-/** Lines a read just put on the bill, said in the status until the next action. */
+/**
+ * Lines reads just put on the bill, said in the status until the Host's next
+ * action: added lines from several photos read in a row count together.
+ */
 export interface ImportNote {
-  receiptId?: string
+  /** The receipts they came from, in the order they went in. */
+  receiptIds: ReadonlyArray<string | undefined>
   count: number
   mode: ScanImportMode
 }
 
 /** What „Отмени“ did last, said in the status until the next action. */
 export interface UndoNote {
-  receiptId?: string
+  receiptIds: ReadonlyArray<string | undefined>
   removed: number
   kept: number
 }
@@ -362,10 +367,13 @@ export type StatusAction =
   | { kind: 'retry' }
   | { kind: 'readAgain'; receiptId: string }
   | { kind: 'readUnread'; othersImported: boolean }
+  /** Take a new photo (the old one went, the new one did not go up). */
+  | { kind: 'camera' }
 
 export type ReadStatusState =
   | 'reading'
   | 'unreviewed'
+  | 'undoing'
   | 'failed'
   | 'undone'
   | 'imported'
@@ -393,6 +401,8 @@ export interface ReadStatus {
   addMissing: AddMissing[]
   /** „Отмени“ for the last trusted import. */
   showUndo: boolean
+  /** „Отмени бележка 2“ when it takes back one numbered photo, else „Отмени“. */
+  undoLabel: string
   /** No lines and nothing being read: „Добави ред на ръка“. */
   manualLine: boolean
   /** Step 1's „Към хората“ steps back (outlined) while photos need you. */
@@ -418,6 +428,10 @@ export interface ReadStatusInput {
   importNote: ImportNote | null
   /** The last trusted import can still be taken back. */
   canUndo: boolean
+  /** „Отмени“ is taking the lines off. */
+  undoing: boolean
+  /** A retake removed the old photo, then the new one did not go up. */
+  lostRetake: boolean
 }
 
 /** „2 реда останаха: …“: what an undo did, in a sentence. */
@@ -429,6 +443,9 @@ export function undoNoteCopy(
     return 'Редовете вече не са в сметката.'
   }
   if (note.kept === 0) {
+    if (note.receiptIds.length > 1) {
+      return `Редовете на ${note.receiptIds.length} бележки са махнати.`
+    }
     return receiptNumber
       ? `Редовете на бележка ${receiptNumber} са махнати.`
       : 'Редовете на бележката са махнати.'
@@ -439,9 +456,10 @@ export function undoNoteCopy(
 
 /**
  * What the status under the photos says and offers. One state wins, in this
- * order: reading, a read waiting for its check, a failed read, what „Отмени“
- * just did, the lines a read just put in, a photo not read yet, then how the lines compare with the
- * printed totals. „Отмени“ shows in every state but reading, and the
+ * order: reading, „Отмени“ at work, a read waiting for its check, a failed
+ * read or retake, what „Отмени“ just did, the lines reads just put in, a
+ * photo not read yet, then how the lines compare with the printed totals.
+ * „Отмени“ shows in every state but reading (and while it works), and the
  * add-missing buttons follow the short receipts alone (as the tiles' badges
  * do), whatever the state.
  */
@@ -456,10 +474,23 @@ export function readStatus(input: ReadStatusInput): ReadStatus {
   }
 }
 
-/** „11 реда добавени.“, „Редовете са заменени с 1 ред.“ */
-function importNoteCopy(note: ImportNote): string {
+/**
+ * „11 реда добавени.“, „2 реда от бележка 2 добавени.“, „11 реда от 2
+ * бележки добавени.“, „Редовете са заменени с 1 ред.“
+ */
+function importNoteCopy(
+  note: ImportNote,
+  receiptNumber: number | null,
+): string {
   if (note.mode === 'add') {
-    return note.count === 1 ? '1 ред добавен.' : `${note.count} реда добавени.`
+    const lines = note.count === 1 ? '1 ред' : `${note.count} реда`
+    const added = note.count === 1 ? 'добавен' : 'добавени'
+    if (note.receiptIds.length > 1) {
+      return `${lines} от ${note.receiptIds.length} бележки ${added}.`
+    }
+    return receiptNumber
+      ? `${lines} от бележка ${receiptNumber} ${added}.`
+      : `${lines} ${added}.`
   }
   return note.count === 1
     ? 'Редовете са заменени с 1 ред.'
@@ -498,6 +529,8 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
     return receipts.length > 1 && index !== -1 ? index + 1 : null
   }
   const short = shortReceipts(receipts, lines)
+  const undoIds = input.importNote?.receiptIds ?? []
+  const undoNumber = undoIds.length === 1 ? numberOf(undoIds[0]) : null
   const base = {
     hint: null,
     actions: [] as StatusAction[],
@@ -506,7 +539,8 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
       missingCents,
       number: short.length > 1 ? numberOf(receiptId) : null,
     })),
-    showUndo: input.canUndo && !input.reading,
+    showUndo: input.canUndo && !input.reading && !input.undoing,
+    undoLabel: undoNumber ? `Отмени бележка ${undoNumber}` : 'Отмени',
     manualLine: lines.length === 0 && !input.reading,
   }
 
@@ -527,6 +561,14 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
           : 'Редовете ще се отпечатат тук.',
     }
   }
+  if (input.undoing) {
+    return {
+      ...base,
+      state: 'undoing',
+      tone: 'busy',
+      message: 'Махаме редовете…',
+    }
+  }
   if (input.unreviewed) {
     return {
       ...base,
@@ -538,6 +580,16 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
         ...(input.queuedReads > 0 ? [{ kind: 'readNext' } as const] : []),
         { kind: 'dismiss' },
       ],
+    }
+  }
+  if (input.lostRetake) {
+    return {
+      ...base,
+      state: 'failed',
+      tone: 'warn',
+      message:
+        'Старата снимка е махната, но новата не се качи. Снимай бележката пак.',
+      actions: [{ kind: 'camera' }],
     }
   }
   if (input.failedRead) {
@@ -558,16 +610,18 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
   }
   if (input.undoNote) {
     const note = input.undoNote
-    const receipt = receipts.find((r) => r._id === note.receiptId)
+    const receipt = receipts.find(
+      (r) => note.receiptIds.includes(r._id) && r.importedAt === undefined,
+    )
     return {
       ...base,
       state: 'undone',
       tone: 'muted',
-      message: undoNoteCopy(note, numberOf(note.receiptId)),
-      actions:
-        receipt && receipt.importedAt === undefined
-          ? [{ kind: 'readAgain', receiptId: receipt._id }]
-          : [],
+      message: undoNoteCopy(
+        note,
+        note.receiptIds.length === 1 ? numberOf(note.receiptIds[0]) : null,
+      ),
+      actions: receipt ? [{ kind: 'readAgain', receiptId: receipt._id }] : [],
     }
   }
   if (input.importNote) {
@@ -576,14 +630,14 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
       ...base,
       state: 'imported',
       tone: 'muted',
-      message: importNoteCopy(input.importNote),
+      message: importNoteCopy(input.importNote, undoNumber),
       // How they compare with the paper, when it is off.
       hint: check?.tone === 'warn' ? check.message : null,
     }
   }
   const next = nextReceiptToScan(receipts)
   if (next) {
-    const unread = receipts.filter((r) => r.importedAt === undefined).length
+    const unread = receipts.filter(isWaitingToRead).length
     return {
       ...base,
       state: 'unread',

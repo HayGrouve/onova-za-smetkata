@@ -30,6 +30,7 @@ export function ReceiptStrip({
   lines,
   scanningReceiptId,
   waitingReceiptId = null,
+  failedReceiptId = null,
   busy,
   canAdd,
   onScan,
@@ -47,6 +48,8 @@ export function ReceiptStrip({
   scanningReceiptId: string | null
   /** A read of this photo waits for the Host's check: a „?“ on its tile. */
   waitingReceiptId?: string | null
+  /** The read of this photo failed: a ⚠ on its tile. */
+  failedReceiptId?: string | null
   /** Uploading or reading: no receipt may change meanwhile. */
   busy: boolean
   canAdd: boolean
@@ -87,14 +90,20 @@ export function ReceiptStrip({
         const gap = receiptLinesGapCents(receipt, lines)
         const off = gap !== null && gap !== 0
         const waiting = waitingReceiptId === receipt._id
+        const failed = !imported && failedReceiptId === receipt._id
+        const dismissed = !imported && receipt.dismissedAt !== undefined
         const position = `Бележка ${index + 1} от ${count}`
         const label = waiting
           ? `${position}, прочетена, чака проверка`
-          : off
-            ? `${position}, сумата на редовете не съвпада`
-            : imported
-              ? `${position}, редовете са добавени`
-              : position
+          : failed
+            ? `${position}, не се прочете`
+            : off
+              ? `${position}, сумата на редовете не съвпада`
+              : imported
+                ? `${position}, редовете са добавени`
+                : dismissed
+                  ? `${position}, редовете не са добавени`
+                  : position
         return (
           <li key={receipt._id} className="relative shrink-0">
             <div
@@ -116,7 +125,11 @@ export function ReceiptStrip({
                     <p className="text-center text-[12px] text-ink-muted">
                       {imported
                         ? `${position}. Редовете от нея са добавени.`
-                        : `${position}. Още не е разпозната.`}
+                        : failed
+                          ? `${position}. Не се прочете.`
+                          : dismissed
+                            ? `${position}. Редовете от нея не са добавени.`
+                            : `${position}. Още не е разпозната.`}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                       <Button
@@ -163,7 +176,7 @@ export function ReceiptStrip({
               >
                 ?
               </span>
-            ) : off ? (
+            ) : off || failed ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-stamp text-white"
