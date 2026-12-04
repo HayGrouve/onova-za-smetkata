@@ -95,6 +95,8 @@ describe('adding the line a receipt is missing', () => {
     const bill = await seedBill(t, {})
     const other = await seedBill(t, {})
     const receiptId = await receiptOn(t, other)
+    // Read, so only the bill check can refuse it.
+    await t.run((ctx) => ctx.db.patch(receiptId, { importedAt: Date.now() }))
     await expect(
       bill.host.mutation(api.items.add, {
         billId: bill.billId,
@@ -102,6 +104,6 @@ describe('adding the line a receipt is missing', () => {
         unitPriceCents: 750,
         receiptId,
       }),
-    ).rejects.toThrow()
+    ).rejects.toThrow('Бележката не е в тази сметка.')
   })
 })

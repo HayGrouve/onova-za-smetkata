@@ -94,14 +94,14 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
     .click()
   const viewer = page.getByRole('dialog', { name: 'Бележка 2 от 3' })
   await expect(viewer.getByText('Още не е прочетена.')).toBeVisible()
-  await viewer.getByRole('button', { name: 'Премахни снимката' }).click()
+  await viewer.getByRole('button', { name: 'Махни снимката' }).click()
   const confirm = page.getByRole('alertdialog')
   await expect(confirm).toContainText('Редовете от нея остават в сметката.')
   await confirm.getByRole('button', { name: 'Отказ' }).click()
   await expect(confirm).toBeHidden()
   await expect(viewer).toBeVisible()
 
-  await viewer.getByRole('button', { name: 'Премахни снимката' }).click()
+  await viewer.getByRole('button', { name: 'Махни снимката' }).click()
   await confirm.getByRole('button', { name: 'Премахни снимката' }).click()
   await expect(viewer).toBeHidden()
   // The strip shows it gone; no toast.

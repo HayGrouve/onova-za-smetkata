@@ -615,6 +615,24 @@ describe('a read the Host turned down', () => {
     const again = await t.run((ctx) => ctx.db.get(receipt.receiptId))
     expect(again?.dismissedAt).toBeUndefined()
   })
+
+  it('is no longer turned down once lines from a later read go in', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const receipt = await addReceipt(t, bill)
+    const scanId = await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+    })
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId })
+    expect(
+      (await t.run((ctx) => ctx.db.get(receipt.receiptId)))?.dismissedAt,
+    ).toBeTypeOf('number')
+
+    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
+    const imported = await t.run((ctx) => ctx.db.get(receipt.receiptId))
+    expect(imported?.dismissedAt).toBeUndefined()
+    expect(imported?.importedAt).toBeTypeOf('number')
+  })
 })
 
 describe('„Не добавяй“ on a read again of a photo already read', () => {

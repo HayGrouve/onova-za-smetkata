@@ -162,8 +162,8 @@ export function useReceiptScan({
    */
   const undoEraRef = useRef(0)
   /**
-   * A read reopened here without having been opened before: its duplicate
-   * check waits for the read itself to load.
+   * A read reopened here: its duplicate check, against the receipts in by
+   * now, waits for the read itself to load.
    */
   const [duplicateCheckScanId, setDuplicateCheckScanId] =
     useState<Id<'receiptScans'> | null>(null)
@@ -393,8 +393,8 @@ export function useReceiptScan({
     }
   }, [latestScan, listedReceipts])
 
-  // A read reopened here for the first time: once it loads, check whether it
-  // repeats a receipt already in, as a read seen finishing here would be.
+  // A reopened read: once it loads, check whether it repeats a receipt
+  // already in, as a read seen finishing here would be.
   useEffect(() => {
     if (duplicateCheckScanId === null || duplicateCheckScan === undefined)
       return
@@ -843,22 +843,28 @@ export function useReceiptScan({
     }),
     /** The photo whose read failed (⚠ on its tile). */
     failedReceiptId: failedRead?.receiptId ?? null,
-    /** The photo whose read waits for the Host's check („?“ on its tile). */
-    waitingReceiptId: unreviewedScan?.receiptId ?? null,
+    /**
+     * The photo whose read waits for the Host's check („?“ on its tile), not
+     * while this phone's own request for it is still open (a trusted read
+     * going in by itself).
+     */
+    waitingReceiptId:
+      unreviewedScan?.receiptId !== undefined &&
+      unreviewedScan.receiptId !== requestedReceiptId
+        ? unreviewedScan.receiptId
+        : null,
     /** Photos waiting to be read by themselves. */
     queuedReads: autoReadQueue.length,
     reopenReview: () => {
       if (!unreviewedScan) return
-      // As it was opened, unless it was never opened here: then its
-      // duplicate check follows once the read loads.
+      // In the mode it was opened with here, if it was. Its duplicate check
+      // runs again once the read loads: a receipt that went in meanwhile
+      // (from another photo of it) may be the same one.
       const opened = reviewsRef.current.get(unreviewedScan._id)
-      if (opened) {
-        openReview(unreviewedScan, opened.mode, opened.duplicateOf)
-        return
-      }
       openReview(
         unreviewedScan,
-        importModeForUnrequestedScan(receipts, unreviewedScan.receiptId),
+        opened?.mode ??
+          importModeForUnrequestedScan(receipts, unreviewedScan.receiptId),
       )
       setDuplicateCheckScanId(unreviewedScan._id)
     },

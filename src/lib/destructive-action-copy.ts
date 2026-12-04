@@ -142,7 +142,7 @@ export function getReceiptRescanCopy(): ConfirmOptions {
     title: 'Ще замениш редовете от тази бележка',
     description:
       'Някои от тях вече са разпределени между хората. Новите редове ще ги заменят и отметките по тях ще се изтрият. Продължаваш ли?',
-    confirmLabel: 'Разпознай отново',
+    confirmLabel: 'Прочети отново',
   })
 }
 

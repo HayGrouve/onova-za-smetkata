@@ -1,4 +1,5 @@
 import { ConvexError, v } from 'convex/values'
+import type { Infer } from 'convex/values'
 import { internal } from './_generated/api'
 import {
   internalMutation,
@@ -201,6 +202,7 @@ export const importScannedItems = mutation({
     restaurantName: v.optional(v.string()),
     items: v.optional(v.array(editedItemValidator)),
   },
+  returns: v.object({ lines: v.array(importedLineValidator) }),
   handler: async (ctx, args) => {
     // The scan is consumed by its import: a second tap finds nothing, so the
     // same lines cannot be added twice.
@@ -256,12 +258,7 @@ export const importScannedItems = mutation({
       existing.filter((item) => !replacedIds.has(item._id)),
     )
 
-    const lines: Array<{
-      itemId: Id<'items'>
-      name: string
-      unitPriceCents: number
-      quantity: number
-    }> = []
+    const lines: Array<Infer<typeof importedLineValidator>> = []
     for (const [index, item] of validated.data.entries()) {
       const itemId = await ctx.db.insert('items', {
         billId: scan.billId,

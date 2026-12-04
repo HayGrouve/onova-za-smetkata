@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ReceiptStrip } from './receipt-strip.tsx'
+import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
+
+afterEach(cleanup)
+
+const receipts = [
+  { _id: 'r1', url: 'https://img/1', importedAt: 2, receiptTotalCents: 1300 },
+  { _id: 'r2', url: 'https://img/2' },
+] as unknown as BillReceipt[]
+
+function renderStrip(waitingReceiptId: string | null) {
+  const handlers = {
+    onScan: vi.fn(),
+    onReview: vi.fn(),
+    onRemove: vi.fn(() => Promise.resolve(false)),
+  }
+  render(
+    <ReceiptStrip
+      receipts={receipts}
+      lines={[]}
+      scanningReceiptId={null}
+      waitingReceiptId={waitingReceiptId}
+      busy={false}
+      canAdd
+      onTakePhoto={() => undefined}
+      onPickFromGallery={() => undefined}
+      {...handlers}
+    />,
+  )
+  return handlers
+}
+
+describe('ReceiptStrip viewer', () => {
+  it('offers the waiting read’s check, not a new read that would drop it', () => {
+    const { onReview, onScan } = renderStrip('r2')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Бележка 2 от 2, прочетена, чака проверка',
+      }),
+    )
+    const viewer = screen.getByRole('dialog')
+    expect(viewer.textContent).toContain(
+      'Бележка 2 от 2. Прочетена, чака проверка.',
+    )
+    expect(screen.queryByRole('button', { name: /Прочети/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Провери редовете' }))
+    expect(onReview).toHaveBeenCalledTimes(1)
+    expect(onScan).not.toHaveBeenCalled()
+  })
+
+  it('says the same as a waiting read on a photo already read, read again', () => {
+    renderStrip('r1')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Бележка 1 от 2, прочетена, чака проверка',
+      }),
+    )
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Бележка 1 от 2. Прочетена, чака проверка.',
+    )
+    expect(
+      screen.getByRole('button', { name: 'Провери редовете' }),
+    ).toBeTruthy()
+  })
+
+  it('reads an unread photo with „Прочети бележката“ and takes it off with „Махни снимката“', () => {
+    const { onScan, onRemove } = renderStrip(null)
+    fireEvent.click(screen.getByRole('button', { name: 'Бележка 2 от 2' }))
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Бележка 2 от 2. Още не е прочетена.',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Провери редовете' }),
+    ).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Махни снимката' }))
+    expect(onRemove).toHaveBeenCalledWith('r2', expect.any(Function))
+    fireEvent.click(screen.getByRole('button', { name: 'Прочети бележката' }))
+    expect(onScan).toHaveBeenCalledWith('r2')
+  })
+
+  it('reads an imported photo again with „Прочети отново“', () => {
+    renderStrip(null)
+    fireEvent.click(screen.getByRole('button', { name: /^Бележка 1 от 2, / }))
+    expect(screen.getByRole('button', { name: 'Прочети отново' })).toBeTruthy()
+  })
+})

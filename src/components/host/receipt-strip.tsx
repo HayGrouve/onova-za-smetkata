@@ -3,6 +3,7 @@ import {
   CameraIcon,
   CheckIcon,
   ImageIcon,
+  ListChecksIcon,
   PlusIcon,
   ScanLineIcon,
   Trash2Icon,
@@ -23,7 +24,8 @@ import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * The bill's receipt photos in a row, oldest first. Tap one to see it full
- * size, read it (again) or take it off the bill; the last tile adds another.
+ * size, read it (again), check its waiting read or take it off the bill; the
+ * last tile adds another.
  */
 export function ReceiptStrip({
   receipts,
@@ -34,6 +36,7 @@ export function ReceiptStrip({
   busy,
   canAdd,
   onScan,
+  onReview,
   onRemove,
   onTakePhoto,
   onPickFromGallery,
@@ -54,6 +57,8 @@ export function ReceiptStrip({
   busy: boolean
   canAdd: boolean
   onScan: (receiptId: Id<'billReceipts'>) => void
+  /** Opens the waiting read's check (the status's „Провери редовете“). */
+  onReview: () => void
   /** Confirms first, then calls `onConfirmed`; true once the photo is gone. */
   onRemove: (
     receiptId: Id<'billReceipts'>,
@@ -123,30 +128,51 @@ export function ReceiptStrip({
                 actions={(close) => (
                   <div className="flex flex-col gap-3">
                     <p className="text-center text-[12px] text-ink-muted">
-                      {imported
-                        ? `${position}. Редовете от нея са добавени.`
-                        : failed
-                          ? `${position}. Не се прочете.`
-                          : dismissed
-                            ? `${position}. Редовете от нея не са добавени.`
-                            : `${position}. Още не е прочетена.`}
+                      {waiting
+                        ? `${position}. Прочетена, чака проверка.`
+                        : imported
+                          ? `${position}. Редовете от нея са добавени.`
+                          : failed
+                            ? `${position}. Не се прочете.`
+                            : dismissed
+                              ? `${position}. Редовете от нея не са добавени.`
+                              : `${position}. Още не е прочетена.`}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
-                      <Button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          close()
-                          onScan(receipt._id)
-                        }}
-                      >
-                        <ScanLineIcon
-                          className="size-4"
-                          strokeWidth={1.75}
-                          aria-hidden
-                        />
-                        {imported ? 'Разпознай отново' : 'Разпознай бележката'}
-                      </Button>
+                      {waiting ? (
+                        // Reading it again would spend a read and drop the
+                        // one waiting: check that one instead.
+                        <Button
+                          type="button"
+                          onClick={() => {
+                            close()
+                            onReview()
+                          }}
+                        >
+                          <ListChecksIcon
+                            className="size-4"
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                          Провери редовете
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            close()
+                            onScan(receipt._id)
+                          }}
+                        >
+                          <ScanLineIcon
+                            className="size-4"
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                          {imported ? 'Прочети отново' : 'Прочети бележката'}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -162,7 +188,7 @@ export function ReceiptStrip({
                           strokeWidth={1.75}
                           aria-hidden
                         />
-                        Премахни снимката
+                        Махни снимката
                       </Button>
                     </div>
                   </div>

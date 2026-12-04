@@ -583,6 +583,84 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.reviewDuplicateNumber).toBe(1)
   })
 
+  it('checks a closed read again on reopen, once the same receipt went in from another photo', async () => {
+    const three: NonNullable<Scan['extractedItems']> = [
+      { name: 'Шопска', unitPriceCents: 700, quantity: 1, confidence: 'high' },
+      { name: 'Бира', unitPriceCents: 300, quantity: 2, confidence: 'high' },
+      { name: 'Хляб', unitPriceCents: 200, quantity: 1, confidence: 'high' },
+    ]
+    const blurry = doneScan(1, 1, {
+      receiptTotalCents: 1500,
+      extractedItems: three.map((line, i) =>
+        i === 0 ? { ...line, confidence: 'low' as const } : line,
+      ),
+    })
+    const hook = renderScan()
+    await upload(hook, 2)
+    // Photo 1 is blurry: its check opens with nothing like it on the bill.
+    await serve(hook, { latestScan: blurry })
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+    expect(hook.result.current.reviewDuplicateNumber).toBeNull()
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    // „Прочети следващата“: photo 2, the same receipt, is trusted and goes in.
+    act(() => hook.result.current.readNextQueued())
+    expect(startedFor()).toEqual(['r1', 'r2'])
+    await serve(hook, {
+      latestScan: doneScan(2, 2, {
+        receiptTotalCents: 1500,
+        extractedItems: three,
+      }),
+      scans: [blurry],
+    })
+    expect(mutations['receiptScan:importScannedItems']).toHaveBeenCalledWith(
+      expect.objectContaining({ scanId: 's2', mode: 'add' }),
+    )
+    await serve(hook, {
+      latestScan: blurry,
+      scans: [],
+      receipts: [
+        receipt(1),
+        receipt(2, { importedAt: 3, receiptTotalCents: 1500 }),
+      ],
+    })
+    billLines = three.map((line, i) => ({
+      _id: `i${i}`,
+      receiptId: rid(2),
+      name: line.name,
+      unitPriceCents: line.unitPriceCents,
+      quantity: line.quantity,
+    })) as never
+    hook.rerender()
+    // „Провери редовете“ on photo 1 now warns it is receipt 2 again.
+    expect(hook.result.current.unreviewedScan?._id).toBe('s1')
+    act(() => hook.result.current.reopenReview())
+    await serve(hook, {})
+    expect(hook.result.current.importMode).toBe('add')
+    expect(hook.result.current.reviewDuplicateNumber).toBe(2)
+  })
+
+  it('shows no „?“ on a photo while its own trusted read goes in', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    mutations['receiptScan:importScannedItems'].mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const hook = renderScan()
+    await upload(hook, 1)
+    await serve(hook, { latestScan: doneScan(1, 1) })
+    expect(mutations['receiptScan:importScannedItems']).toHaveBeenCalled()
+    // The list names the read until the import lands: no badge meanwhile.
+    expect(hook.result.current.waitingReceiptId).toBeNull()
+    await act(async () => {
+      finish({ lines: [] })
+      await Promise.resolve()
+    })
+    await imported(hook)
+    expect(hook.result.current.waitingReceiptId).toBeNull()
+  })
+
   it('leaves an old read of a photo read since alone', async () => {
     store.receipts = [receipt(1, { importedAt: 9, receiptTotalCents: 1300 })]
     const hook = renderScan()
