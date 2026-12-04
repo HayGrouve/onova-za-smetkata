@@ -272,7 +272,9 @@ function ReceiptReadStatus({
           />
           {receiptScan.isUploading
             ? 'Качваме снимката…'
-            : `Четем бележка${position(receiptScan.scanningReceiptId)}…`}
+            : position(receiptScan.scanningReceiptId)
+              ? `Четем бележка${position(receiptScan.scanningReceiptId)}…`
+              : 'Четем бележката…'}
         </p>
         <p className="mt-1 text-[12px] text-ink-muted">
           {hasItems

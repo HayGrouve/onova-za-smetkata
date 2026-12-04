@@ -183,6 +183,18 @@ export function ReceiptScanReviewSheet({
   const receiptTotalCents = scanReady?.receiptTotalCents
   const mismatch = scanTotalsDiffer(linesCents, receiptTotalCents)
   const nothingRead = scanReady !== undefined && rows.length === 0
+  const subtitle = [
+    receiptPosition && receiptPosition.count > 1
+      ? `Бележка ${receiptPosition.number} от ${receiptPosition.count}`
+      : null,
+    importMode === 'replaceReceipt'
+      ? 'Заменят досегашните редове от тази бележка.'
+      : importMode === 'replace'
+        ? 'Заменят всички редове на сметката.'
+        : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   async function handleCancel() {
     // Dismissing deletes the scan; nothing to lose when nothing was read.
@@ -260,6 +272,7 @@ export function ReceiptScanReviewSheet({
         side="bottom"
         showCloseButton={false}
         onOpenAutoFocus={focusContentInsteadOfField}
+        {...(subtitle ? {} : { 'aria-describedby': undefined })}
         className="mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-t-xl border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] shadow-lg"
       >
         <SheetClose className="absolute top-2 right-2 z-10 grid size-11 place-items-center rounded-full opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
@@ -269,21 +282,26 @@ export function ReceiptScanReviewSheet({
 
         <SheetHeader className="pb-2 text-center">
           <SheetTitle className="px-8 text-center">Провери редовете</SheetTitle>
-          <SheetDescription className="text-center text-sm text-muted-foreground">
-            {[
-              receiptPosition && receiptPosition.count > 1
-                ? `Бележка ${receiptPosition.number} от ${receiptPosition.count}`
-                : null,
-              importMode === 'replaceReceipt'
-                ? 'Заменят досегашните редове от тази бележка.'
-                : importMode === 'replace'
-                  ? 'Заменят всички редове на сметката.'
-                  : null,
-            ]
-              .filter(Boolean)
-              .join(' · ') || 'Прочетохме бележката. Виж какво не пасва.'}
-          </SheetDescription>
+          {subtitle ? (
+            <SheetDescription className="text-center text-sm text-muted-foreground">
+              {subtitle}
+            </SheetDescription>
+          ) : null}
         </SheetHeader>
+
+        {scanReady ? (
+          // Outside the list, so it stays in view while the list opens on
+          // the first line to check.
+          <div className="px-4 pb-3 empty:hidden">
+            <ScanProblems
+              nothingRead={nothingRead}
+              linesCents={linesCents}
+              receiptTotalCents={receiptTotalCents}
+              mismatch={mismatch}
+              lowCount={lowCount}
+            />
+          </div>
+        ) : null}
 
         <div
           ref={listRef}
@@ -297,16 +315,6 @@ export function ReceiptScanReviewSheet({
               <p className="text-sm text-muted-foreground">Зареждане…</p>
             </div>
           )}
-
-          {scanReady ? (
-            <ScanProblems
-              nothingRead={nothingRead}
-              linesCents={linesCents}
-              receiptTotalCents={receiptTotalCents}
-              mismatch={mismatch}
-              lowCount={lowCount}
-            />
-          ) : null}
 
           {rows.length > 0 ? (
             <ul aria-label="Прочетени редове" className="-mx-1 flex flex-col">
@@ -485,7 +493,7 @@ function ReviewRowView({
         <span className="flex items-baseline gap-1">
           {row.confidence === 'low' ? (
             <span
-              className="shrink-0 font-bold text-accent-foreground"
+              className="shrink-0 font-bold text-stamp"
               title="Несигурно разчетен"
             >
               ?

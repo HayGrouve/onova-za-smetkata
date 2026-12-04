@@ -325,7 +325,10 @@ export function useReceiptScan({
     setPreScanReceiptId(null)
     try {
       if (mode === 'replace' && assignments.length > 0) {
-        if (!(await confirm(getScanReplaceAllCopy()))) return
+        if (!(await confirm(getScanReplaceAllCopy()))) {
+          stopAutoReading()
+          return
+        }
       }
       beginScan(receiptId, mode)
     } finally {
