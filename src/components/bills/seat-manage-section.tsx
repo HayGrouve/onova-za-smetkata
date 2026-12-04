@@ -78,7 +78,7 @@ export function SeatManageSection({
     }
   }
 
-  // „ако си ти, кажи на домакина да освободи мястото“ leads here: the person is
+  // „помоли домакина да освободи мястото“ leads here: the person is
   // on another phone (a new browser, a dead battery) and wants the seat back.
   async function freeFromPhone() {
     if (!(await confirm(getSeatFreeCopy(label)))) return

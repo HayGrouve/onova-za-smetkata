@@ -39,6 +39,7 @@ import {
   checkTypedName,
   letterPrefill,
   nameHint,
+  takenElsewhereNote,
 } from '../../../shared/self-add-name.ts'
 import type { SameNameAnswer } from '../../../shared/self-add-name.ts'
 import { PERSON_NAME_MAX } from '../../../shared/validation/constants.ts'
@@ -204,8 +205,7 @@ export function GuestJoinView({
                 role="status"
                 className="mt-2 border-l-[3px] border-ink bg-paper-2 p-3 text-[12px] leading-relaxed"
               >
-                {labels[takenTapped] ?? ''} е на друг телефон; ако си ти, кажи
-                на домакина да освободи мястото.
+                {takenElsewhereNote(labels[takenTapped] ?? '')}
               </p>
             ) : null}
             {formOpen ? (

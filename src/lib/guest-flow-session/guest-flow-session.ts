@@ -272,7 +272,7 @@ function mergedAwayMessage(merged: MergedSeat): string {
   if (merged.intoHost) {
     return 'Домакинът те записа при себе си. Избери името си или добави ново.'
   }
-  return `Домакинът записа „${merged.fromName}“ като „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон; ако си ти, кажи на домакина да освободи мястото.`
+  return `Домакинът те записа като „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон. Ти си? Помоли домакина да освободи мястото.`
 }
 
 /** The bill as the phone sees it now, to carry Covered seats through merges. */
@@ -361,6 +361,21 @@ export function createGuestFlowSession(deps: {
 }) {
   const { billId, store, server } = deps
   const pending = deps.pending ?? memoryPendingAddStore()
+
+  /**
+   * A seat this phone just took becomes the one it remembers. A different
+   * seat saved meanwhile („Върни“ answering while the pick was on its way)
+   * is let go, so it does not stay on the bill held by nobody's screen.
+   */
+  function takeSeat(seat: StoredGuestSession) {
+    const before = store.read(billId)
+    if (before && before.sessionToken !== seat.sessionToken) {
+      server
+        .release({ billId, sessionToken: before.sessionToken })
+        .catch(() => {})
+    }
+    store.write(seat)
+  }
 
   /**
    * „Върни“ after „Не съм …“: the server brings back the same seat for the
@@ -542,7 +557,7 @@ export function createGuestFlowSession(deps: {
         return { to: 'picker', message: getConvexErrorMessage(error) }
       }
       if (!ownSeatAgain) {
-        store.write({ billId, participantId, sessionToken, shareToken })
+        takeSeat({ billId, participantId, sessionToken, shareToken })
       }
       return { to: 'claim' }
     },
@@ -574,7 +589,7 @@ export function createGuestFlowSession(deps: {
         return { to: 'picker', message: getConvexErrorMessage(error) }
       }
       pending.clear(billId)
-      store.write({ billId, participantId, sessionToken, shareToken })
+      takeSeat({ billId, participantId, sessionToken, shareToken })
       return { to: 'claim' }
     },
 

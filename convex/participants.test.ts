@@ -313,6 +313,34 @@ describe('the Host merges two seats of one person', () => {
     )
   })
 
+  it('a cover the Host freed from a phone is not handed back by a merge', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Дани'] })
+    const { Ани: ani, Боби: bobi, Дани: dani } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [bobi])
+    await bill.host.mutation(api.guestSessions.freeSeat, {
+      participantId: bobi,
+    })
+    await t.mutation(api.guestSessions.updateCoveredSeats, {
+      billId: bill.billId,
+      sessionToken: phone.sessionToken,
+      coveredParticipantIds: [dani],
+    })
+    await bill.host.mutation(api.participants.merge, {
+      fromId: dani,
+      intoId: bobi,
+    })
+    const session = await t.run((ctx) =>
+      ctx.db
+        .query('guestSessions')
+        .withIndex('by_billId', (q) => q.eq('billId', bill.billId))
+        .filter((q) => q.eq(q.field('sessionToken'), phone.sessionToken))
+        .first(),
+    )
+    expect(session?.participantId).toBe(ani)
+    expect(session?.coveredParticipantIds).toEqual([])
+  })
+
   it('a phone that slept on the kept seat never ends up covering its own seat', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()

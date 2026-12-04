@@ -131,6 +131,23 @@ export async function coversFreedByHost(
   )
 }
 
+/** The Host freed `seatId` from this token (as its own seat or a cover) lately. */
+export async function freedFromSeat(
+  bill: Pick<Doc<'bills'>, 'freedSessions'>,
+  sessionToken: string,
+  seatId: Id<'participants'>,
+  now: number,
+): Promise<boolean> {
+  if ((bill.freedSessions ?? []).length === 0) return false
+  const tokenHash = await hashSessionToken(sessionToken)
+  return (bill.freedSessions ?? []).some(
+    (entry) =>
+      entry.tokenHash === tokenHash &&
+      entry.seatId === seatId &&
+      now - entry.freedAt < FREED_SESSION_MS,
+  )
+}
+
 /** How many recent merges a bill remembers for phones that come back. */
 const SEAT_MERGES_KEPT = 20
 

@@ -311,7 +311,7 @@ describe('opening the join link again', () => {
     ).toEqual({
       to: 'picker',
       message:
-        'Домакинът записа „Ани“ като „Анна“, но „Анна“ е на друг телефон; ако си ти, кажи на домакина да освободи мястото.',
+        'Домакинът те записа като „Анна“, но „Анна“ е на друг телефон. Ти си? Помоли домакина да освободи мястото.',
       notice: true,
     })
     expect(store.current()).toBeNull()
@@ -659,6 +659,57 @@ describe('on the claim and pay pages', () => {
     expect(fake.released).toEqual(['ani-token', 'ani-token'])
   })
 
+  it('„Върни“ answering before a pick that was on its way: the pick stands, the seat that came back goes', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    fake.removeSeatOnRelease('Иван')
+    let claimAnswer: () => void = () => {}
+    const server: SeatServer = {
+      ...fake.server,
+      claim: (args) => {
+        fake.claims.push(args)
+        return new Promise<void>((resolve) => {
+          claimAnswer = resolve
+        })
+      },
+    }
+
+    const putBack = await takenOff(store, server)
+    const back = putBack()
+    const pick = flowWith(store, server).pickSeat(LINK, 'bobi')
+    // „Върни“ lands first and saves the seat it brought back…
+    expect(await back).toEqual({ to: 'claim' })
+    expect(store.current()?.participantId).toBe('back-ani-token')
+    // …then the pick lands.
+    claimAnswer()
+    expect(await pick).toEqual({ to: 'claim' })
+
+    expect(store.current()).toMatchObject({
+      participantId: 'bobi',
+      sessionToken: 'new-token',
+    })
+    // „Не съм Иван“, then the restored seat let go again.
+    expect(fake.released).toEqual(['ani-token', 'ani-token'])
+  })
+
+  it('adding a name after „Върни“ landed lets the restored seat go too', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    fake.removeSeatOnRelease('Иван')
+    const putBack = await takenOff(store, fake.server)
+    await putBack()
+    await flowWith(store, fake.server).addSelf(LINK, 'Мими')
+    expect(store.current()?.participantId).toBe('seat-of-new-token')
+    expect(fake.released).toEqual(['ani-token', 'ani-token'])
+  })
+
+  it('picking the same seat again keeps its session: nothing is let go', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const fake = fakeServer()
+    await flowWith(store, fake.server).pickSeat(LINK, 'ani')
+    expect(fake.released).toEqual([])
+  })
+
   it('„Върни“ sends the device id, which counts toward the add limit', async () => {
     const store = memoryStore(aniOnThisPhone)
     const fake = fakeServer()
@@ -893,7 +944,7 @@ describe('a seat the Host merged away', () => {
       to: 'join',
       shareToken: LINK,
       message:
-        'Домакинът записа „Ани“ като „Мария“, но „Мария“ е на друг телефон; ако си ти, кажи на домакина да освободи мястото.',
+        'Домакинът те записа като „Мария“, но „Мария“ е на друг телефон. Ти си? Помоли домакина да освободи мястото.',
       notice: true,
     })
     expect(store.current()).toBeNull()

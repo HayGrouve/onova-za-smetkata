@@ -6,6 +6,7 @@ import { sessionSeatIds } from '../../shared/guest-seat-selection'
 import { getOptionalAuthUserId } from './auth'
 import { isBillOwner } from './bill_ownership'
 import { onGuestSessionEnded } from './payRequest'
+import { freedFromSeat } from './seatHandoff'
 
 /** Session expires if no heartbeat within this window. */
 export const GUEST_SESSION_TTL_MS = 90_000
@@ -363,7 +364,7 @@ export async function dropSeatFromGuestSessions(
  */
 export async function moveSeatInGuestSessions(
   ctx: MutationCtx,
-  bill: Pick<Doc<'bills'>, '_id' | 'hostParticipantId'>,
+  bill: Pick<Doc<'bills'>, '_id' | 'hostParticipantId' | 'freedSessions'>,
   fromId: Id<'participants'>,
   intoId: Id<'participants'>,
   now: number,
@@ -401,7 +402,10 @@ export async function moveSeatInGuestSessions(
     if (
       !intoTaken &&
       session.participantId !== intoId &&
-      !next.includes(intoId)
+      !next.includes(intoId) &&
+      // The Host freed the kept seat from this phone: a merge does not hand
+      // it back.
+      !(await freedFromSeat(bill, session.sessionToken, intoId, now))
     ) {
       intoTaken = true
       next.push(intoId)

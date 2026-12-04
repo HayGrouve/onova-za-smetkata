@@ -1256,6 +1256,52 @@ describe('„Върни“ after „Не съм …“', () => {
     })
   })
 
+  /** A raw client: the same token takes a Host-made seat after „Не съм Иван“. */
+  async function sameTokenOn(
+    t: TestConvex,
+    bill: SeededBill,
+    sessionToken: string,
+    participantId: Id<'participants'>,
+    coveredParticipantIds: Id<'participants'>[] = [],
+  ) {
+    await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId,
+      sessionToken,
+      coveredParticipantIds,
+    })
+  }
+
+  it('a phone the Host freed from its own seat meanwhile gets nothing back', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await addedAndReleased(t)
+    await sameTokenOn(t, bill, ivan.sessionToken, bill.seats['Боби'])
+    await bill.host.mutation(api.guestSessions.freeSeat, {
+      participantId: bill.seats['Боби'],
+    })
+    await expect(restore(t, bill, ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.seatFreedByHost,
+    )
+  })
+
+  it('a cover the Host freed from this phone meanwhile does not come back', async () => {
+    const t = setupConvex()
+    // „Не съм Иван“ while covering Ани: „Върни“ would bring Ани back.
+    const { bill, ivan } = await addedAndReleased(t)
+    const ani = bill.seats['Ани']
+    // The same token sits on Боби covering Ани, the Host frees Ани from it,
+    // and it lets go of Боби.
+    await sameTokenOn(t, bill, ivan.sessionToken, bill.seats['Боби'], [ani])
+    await bill.host.mutation(api.guestSessions.freeSeat, { participantId: ani })
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+    const back = await restore(t, bill, ivan.sessionToken)
+    expect(back.coveredParticipantIds).toEqual([])
+  })
+
   it('a cover another phone took meanwhile stays with that phone', async () => {
     const t = setupConvex()
     const { bill, ivan } = await addedAndReleased(t)

@@ -151,6 +151,52 @@ async function assertClaimRateLimits(
 }
 
 /**
+ * A Self-added seat goes on the bill (`joinAsNew`, „Върни“): a valid name,
+ * room under the cap, then the add limits — last, so a refused name uses no
+ * try. The caller has already ruled out a seat with that name.
+ */
+async function insertSelfAddedSeat(
+  ctx: MutationCtx,
+  args: {
+    billId: Id<'bills'>
+    participants: Doc<'participants'>[]
+    name: string
+    sessionToken: string
+    deviceId: string | undefined
+  },
+): Promise<Id<'participants'>> {
+  const validated = validateParticipantAdd(
+    { name: args.name },
+    {
+      existingNames: args.participants.map((participant) => participant.name),
+      participantCount: args.participants.length,
+    },
+  )
+  if (!validated.ok) {
+    throw new ConvexError(validated.message)
+  }
+  // Only seats still on the bill count: „Не съм …“ gives the place back,
+  // so add-and-drop loops cannot lock a real table out.
+  const guestAdded = args.participants.filter((p) => p.addedByGuest).length
+  if (guestAdded >= GUEST_ADDED_SEATS_MAX) {
+    throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
+  }
+  await assertSelfAddRateLimits(
+    ctx,
+    args.billId,
+    args.sessionToken,
+    args.deviceId,
+  )
+  return await ctx.db.insert('participants', {
+    billId: args.billId,
+    name: capitalizeNameWords(validated.name),
+    sortOrder: nextSortOrder(args.participants),
+    addedByGuest: true,
+    creatorTokenHash: await hashSessionToken(args.sessionToken),
+  })
+}
+
+/**
  * New seats from phones: per phone, then per bill (fresh tokens dodge the
  * first, never the second).
  */
@@ -465,36 +511,12 @@ export const joinAsNew = mutation({
           : {}),
       })
     }
-    const validated = validateParticipantAdd(
-      { name: args.name },
-      {
-        existingNames: participants.map((participant) => participant.name),
-        participantCount: participants.length,
-      },
-    )
-    if (!validated.ok) {
-      throw new ConvexError(validated.message)
-    }
-    // Only seats still on the bill count: „Не съм …“ gives the place back,
-    // so add-and-drop loops cannot lock a real table out.
-    const guestAdded = participants.filter((p) => p.addedByGuest).length
-    if (guestAdded >= GUEST_ADDED_SEATS_MAX) {
-      throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
-    }
-    // Last, so a refused name does not use up a try.
-    await assertSelfAddRateLimits(
-      ctx,
-      args.billId,
-      args.sessionToken,
-      parsedDevice.deviceId,
-    )
-
-    const participantId = await ctx.db.insert('participants', {
+    const participantId = await insertSelfAddedSeat(ctx, {
       billId: args.billId,
-      name: capitalizeNameWords(validated.name),
-      sortOrder: nextSortOrder(participants),
-      addedByGuest: true,
-      creatorTokenHash: await hashSessionToken(args.sessionToken),
+      participants,
+      name: args.name,
+      sessionToken: args.sessionToken,
+      deviceId: parsedDevice.deviceId,
     })
     await endExpiredGuestSessions(ctx, args.billId, now)
     await openGuestSession(ctx, {
@@ -691,6 +713,8 @@ export const restoreSelf = mutation({
       throw new ConvexError(GUEST_FLOW_MESSAGES.restoreAddingOff)
     }
     const now = Date.now()
+    // A phone the Host freed from its own seat waits, „Върни“ or not.
+    await assertNotFreedByHost(bill, args.sessionToken, now)
     const tokenHash = await hashSessionToken(args.sessionToken)
     const released = findReleasedSeat(bill, tokenHash, now)
     if (!released) {
@@ -703,34 +727,12 @@ export const restoreSelf = mutation({
     if (findSeatNamed(participants, released.name)) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.nameOnBill)
     }
-    const validated = validateParticipantAdd(
-      { name: released.name },
-      {
-        existingNames: participants.map((participant) => participant.name),
-        participantCount: participants.length,
-      },
-    )
-    if (!validated.ok) {
-      throw new ConvexError(validated.message)
-    }
-    if (
-      participants.filter((p) => p.addedByGuest).length >= GUEST_ADDED_SEATS_MAX
-    ) {
-      throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
-    }
-    await assertSelfAddRateLimits(
-      ctx,
-      args.billId,
-      args.sessionToken,
-      parsedDevice.deviceId,
-    )
-
-    const participantId = await ctx.db.insert('participants', {
+    const participantId = await insertSelfAddedSeat(ctx, {
       billId: args.billId,
-      name: validated.name,
-      sortOrder: nextSortOrder(participants),
-      addedByGuest: true,
-      creatorTokenHash: tokenHash,
+      participants,
+      name: released.name,
+      sessionToken: args.sessionToken,
+      deviceId: parsedDevice.deviceId,
     })
     await endExpiredGuestSessions(ctx, args.billId, now)
     // Covers another phone took meanwhile, or that left the bill, stay out.

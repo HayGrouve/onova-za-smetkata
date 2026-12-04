@@ -152,19 +152,29 @@ const JOIN_NOTICE_KEY = 'onova-guest-join-notice'
 /** Older news is no longer about this visit. */
 const JOIN_NOTICE_MS = 30 * 60_000
 
-function readJoinNotice(billId: string): string | null {
+/** News for the join page, and the seat it is about when there is one. */
+export type JoinNotice = { message: string; seatId?: string }
+
+function readJoinNotice(billId: string): JoinNotice | null {
   if (!canUseSessionStorage()) return null
   try {
     const parsed = JSON.parse(
       sessionStorage.getItem(JOIN_NOTICE_KEY) ?? 'null',
-    ) as { billId?: unknown; message?: unknown; at?: unknown } | null
+    ) as {
+      billId?: unknown
+      message?: unknown
+      seatId?: unknown
+      at?: unknown
+    } | null
     if (
       parsed?.billId === billId &&
       typeof parsed.message === 'string' &&
       typeof parsed.at === 'number' &&
       Date.now() - parsed.at < JOIN_NOTICE_MS
     ) {
-      return parsed.message
+      return typeof parsed.seatId === 'string'
+        ? { message: parsed.message, seatId: parsed.seatId }
+        : { message: parsed.message }
     }
   } catch {
     // Storage blocked or garbled: no news.
@@ -179,12 +189,12 @@ function readJoinNotice(billId: string): string | null {
  */
 export const joinNoticeStore = {
   read: readJoinNotice,
-  write(billId: string, message: string): void {
+  write(billId: string, message: string, seatId?: string): void {
     if (!canUseSessionStorage()) return
     try {
       sessionStorage.setItem(
         JOIN_NOTICE_KEY,
-        JSON.stringify({ billId, message, at: Date.now() }),
+        JSON.stringify({ billId, message, seatId, at: Date.now() }),
       )
     } catch {
       // Storage full or blocked: the page still shows it while open.

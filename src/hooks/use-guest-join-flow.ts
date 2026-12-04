@@ -41,12 +41,12 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   const [joining, setJoining] = useState(false)
   /**
    * News about this phone's seat (a Host merge, a freed seat), shown above
-   * the names until the Guest picks one — a toast would be gone too soon.
+   * the names until the Guest picks one; a toast would be gone too soon.
    */
   const [notice, setNotice] = useState(() => joinNoticeStore.read(billId))
-  function showNotice(message: string) {
-    joinNoticeStore.write(billId, message)
-    setNotice(message)
+  function showNotice(message: string, seatId?: string) {
+    joinNoticeStore.write(billId, message, seatId)
+    setNotice(seatId === undefined ? { message } : { message, seatId })
   }
   function clearNotice() {
     joinNoticeStore.clear(billId)
@@ -69,21 +69,34 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     }
   }, [])
 
+  /** Bumped when the resume let go of the stored seat, so it counts as taken again. */
+  const [storeVersion, setStoreVersion] = useState(0)
   const storedSession = useMemo(
     () => localSeatStore.read(billId),
-    [billId, activeSeats],
+    [billId, activeSeats, storeVersion],
   )
   const taken = useMemo(
     () => takenSeats(activeSeats, storedSession?.participantId),
     [activeSeats, storedSession?.participantId],
   )
+  // The seat the Host freed is already on the other phone: say so, without
+  // asking this one to pick it again.
+  const shownNotice =
+    notice?.message === GUEST_FLOW_MESSAGES.seatFreedByHost &&
+    notice.seatId !== undefined &&
+    taken.has(notice.seatId)
+      ? GUEST_FLOW_MESSAGES.seatFreedByHostTaken
+      : (notice?.message ?? null)
   const gate: 'loading' | 'ready' =
     data === undefined || activeSeats === undefined || resuming
       ? 'loading'
       : 'ready'
 
-  /** True when the page is about to change: the join page keeps „Влизаме…“. */
-  function follow(outcome: FlowOutcome): boolean {
+  /**
+   * True when the page is about to change: the join page keeps „Влизаме…“.
+   * `seatId` is the seat a notice is about.
+   */
+  function follow(outcome: FlowOutcome, seatId?: string): boolean {
     if (outcome.to === 'claim') {
       if (outcome.message && outcome.notice) {
         toast(outcome.message, { duration: 10_000 })
@@ -99,7 +112,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       return true
     }
     if (outcome.message) {
-      if (outcome.notice) showNotice(outcome.message)
+      if (outcome.notice) showNotice(outcome.message, seatId)
       else toast.error(outcome.message)
     }
     return false
@@ -130,8 +143,12 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       })
       .then((outcome) => {
         if (unmountedRef.current) return
-        if (outcome) follow(outcome)
-        if (outcome?.to !== 'claim') setResuming(false)
+        if (outcome) follow(outcome, stored?.participantId)
+        if (outcome?.to !== 'claim') {
+          // A seat let go is someone else's now: count it as taken again.
+          setStoreVersion((version) => version + 1)
+          setResuming(false)
+        }
       })
   }, [data, activeSeats, flow, navigate, shareToken])
 
@@ -188,7 +205,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     gate,
     data,
     takenSeats: taken,
-    notice,
+    notice: shownNotice,
     joining,
     join,
     addSelf,

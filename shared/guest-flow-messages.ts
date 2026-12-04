@@ -32,6 +32,8 @@ export const GUEST_FLOW_MESSAGES = {
   /** The Host freed the seat for another phone; this one picks again. */
   seatFreedByHost:
     'Домакинът освободи мястото ти за друг телефон. Избери името си отново.',
+  /** The same news once the other phone has taken that seat: nothing to pick. */
+  seatFreedByHostTaken: 'Домакинът освободи мястото ти за друг телефон.',
   /** „Плащам и за…“ on a seat the Host just freed from this phone's covers. */
   coverFreedByHost: 'Домакинът освободи това място за друг телефон.',
   /** The Host cannot free a seat whose phone already sent its transfer. */

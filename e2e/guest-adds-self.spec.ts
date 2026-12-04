@@ -76,7 +76,7 @@ test('guests add themselves to a bill with no names, claim and pay; the Host see
     .getByRole('button', { name: new RegExp(`^${iva},`) })
     .click()
   await expect(second.page.getByRole('status')).toContainText(
-    `${iva} е на друг телефон; ако си ти`,
+    `${iva} вече е отворено другаде (друг телефон или браузър). Ти си?`,
   )
   await second.page.getByRole('textbox', { name: 'Твоето име' }).fill(pepi)
   await second.page.getByRole('button', { name: 'Влез' }).click()
@@ -127,7 +127,7 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   const other = await openJoinPage(browser, joinUrl)
   await typeOwnName(other.page, mimi)
   await expect(nameHint(other.page)).toHaveText(
-    `${mimi} вече е на друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: „${mimi}\u00a0К.“`,
+    `${mimi} вече е отворено другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото. Друг човек? Добави буква: „${mimi}\u00a0К.“`,
   )
   const otherField = other.page.getByRole('textbox', { name: 'Твоето име' })
   // The name stays, with room for the letter; „Влез“ waits for it.
@@ -244,7 +244,7 @@ test('„Ти ли си…?“ turns into „добави буква“ when ano
   await expectOnClaimPage(tapping.page)
 
   await expect(nameHint(typing.page)).toHaveText(
-    `${lili} току-що влезе от друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: „${lili}\u00a0К.“`,
+    `${lili} току-що се отвори другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото. Друг човек? Добави буква: „${lili}\u00a0К.“`,
     { timeout: 15_000 },
   )
   await expect(
@@ -278,7 +278,7 @@ test('a seat stuck on another phone: the Host frees it and the person takes it o
     .getByRole('button', { name: new RegExp(`^${dani},`) })
     .click()
   await expect(newPhone.page.getByRole('status')).toContainText(
-    'ако си ти, кажи на домакина да освободи мястото.',
+    'Върни се там или помоли домакина да освободи мястото.',
   )
 
   // The Host holds the seat and frees it.
@@ -299,7 +299,7 @@ test('a seat stuck on another phone: the Host frees it and the person takes it o
   ).toBeHidden({ timeout: 15_000 })
 
   // The new phone takes it; the old one hears why it left, above the names,
-  // until it picks a seat.
+  // until it picks a seat; not asked to pick its old seat, which is taken.
   await newPhone.page
     .getByRole('button', { name: dani, exact: true })
     .click({ timeout: 15_000 })
@@ -307,7 +307,10 @@ test('a seat stuck on another phone: the Host frees it and the person takes it o
   const freedNote = oldPhone.page
     .getByRole('status')
     .filter({ hasText: 'Домакинът освободи мястото ти за друг телефон.' })
-  await expect(freedNote).toBeVisible({ timeout: 60_000 })
+  await expect(freedNote).toHaveText(
+    'Домакинът освободи мястото ти за друг телефон.',
+    { timeout: 60_000 },
+  )
   await oldPhone.page.waitForTimeout(12_000)
   await expect(freedNote).toBeVisible()
 

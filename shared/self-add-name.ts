@@ -70,6 +70,14 @@ export function letterPrefill(name: string): string {
 }
 
 /**
+ * A seat open on another phone or browser: where to go back to, and whom to
+ * ask. Said on tapping the taken name and in the typed-name hint alike.
+ */
+export function takenElsewhereNote(name: string): string {
+  return `${displayName(name)} вече е отворено другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото.`
+}
+
+/**
  * What the join page says. The example keeps „Ани К.“ on one line (a no-break
  * space); the copy stays gender-neutral.
  */
@@ -83,13 +91,13 @@ export function nameHint(
     case 'on-bill':
       return `${shown} вече е на масата. Добави буква от фамилията, напр. ${example}`
     case 'other-phone':
-      return `${shown} вече е на друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: ${example}`
+      return `${takenElsewhereNote(name)} Друг човек? Добави буква: ${example}`
     case 'just-taken':
-      return `${shown} току-що влезе от друг телефон. Ти си? Докосни името си горе. Друг човек? Добави буква: ${example}`
+      return `${shown} току-що се отвори другаде (друг телефон или браузър). Ти си? Върни се там или помоли домакина да освободи мястото. Друг човек? Добави буква: ${example}`
     case 'removed':
       return `${shown} вече не е на масата. Натисни „Влез“, за да влезеш с това име.`
     case 'free-now':
       // The seat the name clashed with is free again (the Host freed it).
-      return `${shown} е свободно. Докосни го.`
+      return `Мястото на ${shown} е свободно. Докосни го.`
   }
 }
