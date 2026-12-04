@@ -49,21 +49,21 @@ Run these locally before merge when you touch guest/host browser flows. In CI, t
 
 ## Specs
 
-| File                                  | Journey                                                                                    |
-| ------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `bill-lifecycle.spec.ts`              | Host builds a bill, a guest pays by Revolut, Host paints and takes cash, finalizes         |
-| `guest-claim-by-count.spec.ts`        | Two phones tap the same receipt line at once — nobody ends up splitting                    |
-| `guest-share-unit.spec.ts`            | Sharing a Unit from the line's „⋯“ puts half on a friend right away                        |
-| `guest-covered-seat.spec.ts`          | One phone claims and pays for two seats; Host confirms both                                |
-| `guest-pay-for-other-release.spec.ts` | A pay-for-others pick frees the covered Guest when the payer's phone leaves                |
-| `guest-adds-self.spec.ts`             | No names typed: Guests add themselves and pay; duplicate name → „Ти ли си…“ / add a letter |
-| `combined-guest-payment.spec.ts`      | Host payment banner appears only after Revolut opens                                       |
-| `host-account-route.spec.ts`          | Avatar menu (only „Акаунт“, „Изход“), Изход, `/abonament`, `/user-profile` 308             |
-| `sign-in-bounce.spec.ts`              | Signed-out Започни, deep links, old `/login` links bounce to Clerk sign-in                 |
-| `not-found.spec.ts`                   | 404 page; `/privacy`, `/terms`, `/user-profile/*` answer 308                               |
-| `host-onboarding.spec.ts`             | Host replay hints; welcome dismiss                                                         |
-| `bill-receipts.spec.ts`               | Several receipt photos on one bill: multi-pick, remove (lines stay), 10-photo cap          |
-| `delete-my-data.spec.ts`              | Изтрий данните: Данни from the kebab, typed ИЗТРИЙ, bills gone, still signed in            |
+| File                                  | Journey                                                                                                                                                                             |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bill-lifecycle.spec.ts`              | Host builds a bill, a guest pays by Revolut, Host paints and takes cash, finalizes                                                                                                  |
+| `guest-claim-by-count.spec.ts`        | Two phones tap the same receipt line at once — nobody ends up splitting                                                                                                             |
+| `guest-share-unit.spec.ts`            | Sharing a Unit from the line's „⋯“ puts half on a friend right away                                                                                                                 |
+| `guest-covered-seat.spec.ts`          | One phone claims and pays for two seats; Host confirms both                                                                                                                         |
+| `guest-pay-for-other-release.spec.ts` | A pay-for-others pick frees the covered Guest when the payer's phone leaves                                                                                                         |
+| `guest-adds-self.spec.ts`             | No names typed: Guests add themselves and pay; duplicate name → „Ти ли си…“ / a letter; two phones typing at once and adding switched off keep the name; an offered seat taken live |
+| `combined-guest-payment.spec.ts`      | Host payment banner appears only after Revolut opens                                                                                                                                |
+| `host-account-route.spec.ts`          | Avatar menu (only „Акаунт“, „Изход“), Изход, `/abonament`, `/user-profile` 308                                                                                                      |
+| `sign-in-bounce.spec.ts`              | Signed-out Започни, deep links, old `/login` links bounce to Clerk sign-in                                                                                                          |
+| `not-found.spec.ts`                   | 404 page; `/privacy`, `/terms`, `/user-profile/*` answer 308                                                                                                                        |
+| `host-onboarding.spec.ts`             | Host replay hints; welcome dismiss                                                                                                                                                  |
+| `bill-receipts.spec.ts`               | Several receipt photos on one bill: multi-pick, remove (lines stay), 10-photo cap                                                                                                   |
+| `delete-my-data.spec.ts`              | Изтрий данните: Данни from the kebab, typed ИЗТРИЙ, bills gone, still signed in                                                                                                     |
 
 ## Common failures
 

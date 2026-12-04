@@ -9,6 +9,8 @@ import { cn } from '#/lib/utils.ts'
 export interface Seat {
   id: string
   label: string
+  /** The name as stored (the label may add a letter to tell names apart). */
+  name: string
   initials: string
   /** Index into the five seat hues (`--seat-0` … `--seat-4`). */
   hue: number
@@ -38,6 +40,7 @@ export function buildSeats(
     .map((participant, index) => ({
       id: participant._id,
       label: labels[participant._id] ?? participant.name,
+      name: participant.name,
       initials: initials[participant._id] ?? '?',
       hue: index % 5,
       isHost: participant._id === hostParticipantId,

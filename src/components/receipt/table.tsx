@@ -8,6 +8,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react'
+import { LONG_PRESS_MS } from '#/components/receipt/claim-line.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import type { Seat } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -37,6 +38,7 @@ export function toRailSeats(
     seat: seatOf(seat.id) ?? {
       id: seat.id,
       label: seat.name,
+      name: seat.name,
       initials: '?',
       hue: 0,
       isHost: false,
@@ -64,6 +66,7 @@ export function SeatsRail({
   onTable = true,
   markSelfAdded = false,
   seatAction = 'brush',
+  onSeatHold,
 }: {
   seats: RailSeat[]
   orientation?: 'row' | 'column'
@@ -82,8 +85,26 @@ export function SeatsRail({
   markSelfAdded?: boolean
   /** What tapping a seat does: pick it as the brush, or open it. */
   seatAction?: 'brush' | 'open'
+  /**
+   * Long-press (or the context-menu key / right click): open the seat while
+   * a tap stays the brush.
+   */
+  onSeatHold?: (id: string) => void
 }) {
   const column = orientation === 'column'
+  const press = useRef<{ timer?: number; fired: boolean }>({ fired: false })
+  function startHold(id: string) {
+    if (!onSeatHold) return
+    press.current.fired = false
+    window.clearTimeout(press.current.timer)
+    press.current.timer = window.setTimeout(() => {
+      press.current.fired = true
+      onSeatHold(id)
+    }, LONG_PRESS_MS)
+  }
+  function endHold() {
+    window.clearTimeout(press.current.timer)
+  }
   return (
     <div
       className={cn(
@@ -194,14 +215,32 @@ export function SeatsRail({
             key={seat.id}
             type="button"
             className={className}
-            onClick={() => onSeat(seat.id)}
+            onClick={() => {
+              // The press that just opened the seat is not also a tap.
+              if (press.current.fired) {
+                press.current.fired = false
+                return
+              }
+              onSeat(seat.id)
+            }}
+            onPointerDown={() => startHold(seat.id)}
+            onPointerUp={endHold}
+            onPointerLeave={endHold}
+            onPointerCancel={endHold}
+            onContextMenu={(event) => {
+              if (!onSeatHold) return
+              event.preventDefault()
+              endHold()
+              // A long-press on a phone already opened it via the timer.
+              if (!press.current.fired) onSeatHold(seat.id)
+            }}
             aria-pressed={seatAction === 'brush' ? brush : undefined}
             aria-label={
               seatAction === 'open'
-                ? `${seat.label}${selfAdded ? ', добави се сам' : ''}. ${presence}`
+                ? `${seat.label}${selfAdded ? ', влезе от линка' : ''}. ${presence}`
                 : brush
                   ? `Избран: ${seat.label}. Докосни, за да спреш`
-                  : `Избери ${seat.label}${selfAdded ? ', добави се сам' : ''}. ${presence}`
+                  : `Избери ${seat.label}${selfAdded ? ', влезе от линка' : ''}. ${presence}`
             }
           >
             {inner}

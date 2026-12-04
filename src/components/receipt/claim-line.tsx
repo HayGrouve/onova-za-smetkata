@@ -16,7 +16,7 @@ import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
  */
 export type LineMode = 'paint' | 'inspect' | 'claim' | 'readonly'
 
-const LONG_PRESS_MS = 480
+export const LONG_PRESS_MS = 480
 
 /** „Ани, Боби и още 3“: a whole table in one hint would push the line wide. */
 function sharedLabel(names: string[]) {

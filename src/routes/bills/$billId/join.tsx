@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { PlusIcon, XIcon } from 'lucide-react'
-import { useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { withReducedMotion } from '#/components/motion-root.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
@@ -75,10 +75,23 @@ function BillJoinContent({
   billId: Id<'bills'>
   shareToken: string
 }) {
-  const { gate, data, takenSeats, joining, join, addSelf } = useGuestJoinFlow(
-    billId,
-    shareToken,
-  )
+  const { gate, data, takenSeats, joining, join, addSelf, isOwnPendingName } =
+    useGuestJoinFlow(billId, shareToken)
+  /** „Няма ме“ is open. Stays open once shown, whatever the list does. */
+  const [addOpen, setAddOpen] = useState(false)
+  const joinableCount = data
+    ? joinableParticipants(data.participants, data.hostParticipantId).length
+    : 0
+  // Nobody to pick yet: ask for the name straight away. Latched, so the first
+  // Guest's seat appearing never takes the field from someone mid-name.
+  const nameFirst =
+    data !== undefined &&
+    data.bill.status !== 'final' &&
+    data.bill.guestsMayAdd &&
+    joinableCount === 0
+  useEffect(() => {
+    if (nameFirst) setAddOpen(true)
+  }, [nameFirst])
 
   if (gate === 'loading' || !data) {
     return <ReceiptLoading />
@@ -94,8 +107,9 @@ function BillJoinContent({
     : 'Домакинът'
   const isFinal = bill.status === 'final'
   const canAddSelf = !isFinal && bill.guestsMayAdd
-  // Nobody to pick yet: ask for the name straight away.
-  const nameFirst = canAddSelf && joinable.length === 0
+  // One field, mounted in one place: seats arriving or adding being switched
+  // off keep the Guest's half-typed name.
+  const formOpen = !isFinal && (addOpen || nameFirst)
   const groups = groupClaimItems(
     data.items.map((item) => ({
       id: item._id,
@@ -106,17 +120,6 @@ function BillJoinContent({
     })),
   )
   const membersByUnit = indexUnitMembers(data.assignments)
-  const addSelfForm = (
-    <AddSelfForm
-      participants={participants}
-      hostParticipantId={hostParticipantId}
-      labels={labels}
-      takenSeats={takenSeats}
-      joining={joining}
-      onAdd={addSelf}
-      onPick={(participantId) => void join(participantId)}
-    />
-  )
 
   return (
     <SeatsProvider
@@ -142,16 +145,11 @@ function BillJoinContent({
           <Rule />
           <section aria-labelledby="join-who">
             <h2 id="join-who" className="font-display text-[20px] font-bold">
-              {nameFirst ? 'Как се казваш?' : 'Кой си ти?'}
+              {formOpen && joinable.length === 0
+                ? 'Как се казваш?'
+                : 'Кой си ти?'}
             </h2>
-            {nameFirst ? (
-              <div className="mt-3">{addSelfForm}</div>
-            ) : joinable.length === 0 ? (
-              <p className="mt-3 text-[12px] leading-relaxed">
-                {hostName} още не е добавил хората на масата. Страницата ще се
-                обнови сама.
-              </p>
-            ) : (
+            {joinable.length > 0 ? (
               <ul className="mt-4 grid grid-cols-3 gap-2">
                 {joinable.map((participant) => (
                   <JoinSeatTile
@@ -169,13 +167,55 @@ function BillJoinContent({
                     onPick={() => void join(participant._id)}
                   />
                 ))}
-                {canAddSelf ? (
-                  <AddMeTile>{addSelfForm}</AddMeTile>
+                {formOpen ? null : canAddSelf ? (
+                  <li>
+                    <NotListedButton onClick={() => setAddOpen(true)} />
+                  </li>
                 ) : !isFinal ? (
                   <NotListedTile hostName={hostName} />
                 ) : null}
               </ul>
-            )}
+            ) : !formOpen && !isFinal ? (
+              <p className="mt-3 text-[12px] leading-relaxed">
+                {hostName} още не е добавил хората на масата. Страницата ще се
+                обнови сама.
+              </p>
+            ) : null}
+            {formOpen ? (
+              <div
+                className={cn(
+                  joinable.length > 0
+                    ? 'mt-2 border-l-[3px] border-ink bg-paper-2 p-3'
+                    : 'mt-3',
+                )}
+              >
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <AddSelfForm
+                      participants={participants}
+                      hostParticipantId={hostParticipantId}
+                      labels={labels}
+                      takenSeats={takenSeats}
+                      joining={joining}
+                      addingOff={!bill.guestsMayAdd}
+                      isOwnPendingName={isOwnPendingName}
+                      onAdd={addSelf}
+                      onPick={(participantId) => void join(participantId)}
+                    />
+                  </div>
+                  {joinable.length > 0 ? (
+                    <button
+                      type="button"
+                      aria-label="Затвори"
+                      className="grid size-11 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-paper"
+                      onClick={() => setAddOpen(false)}
+                    >
+                      <XIcon className="size-4" aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </section>
           {groups.length > 0 ? (
             <>
@@ -261,33 +301,6 @@ function JoinSeatTile({
   )
 }
 
-/** „Няма ме“: the last tile opens the name field in place. */
-function AddMeTile({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  if (open) {
-    return (
-      <li className="col-span-3 border-l-[3px] border-ink bg-paper-2 p-3">
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">{children}</div>
-          <button
-            type="button"
-            aria-label="Затвори"
-            className="grid size-11 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-paper"
-            onClick={() => setOpen(false)}
-          >
-            <XIcon className="size-4" aria-hidden />
-          </button>
-        </div>
-      </li>
-    )
-  }
-  return (
-    <li>
-      <NotListedButton onClick={() => setOpen(true)} />
-    </li>
-  )
-}
-
 function NotListedButton({ onClick }: { onClick: () => void }) {
   return (
     <button
@@ -306,7 +319,7 @@ function NotListedButton({ onClick }: { onClick: () => void }) {
 /**
  * The Guest types their name and goes straight to claiming. A name already on
  * the bill asks „Ти ли си Иван?“ when that seat is free; otherwise it asks for
- * a letter to tell them apart.
+ * a letter to tell them apart. Every tap ends in a page change or a message.
  */
 function AddSelfForm({
   participants,
@@ -314,6 +327,8 @@ function AddSelfForm({
   labels,
   takenSeats,
   joining,
+  addingOff,
+  isOwnPendingName,
   onAdd,
   onPick,
 }: {
@@ -322,6 +337,9 @@ function AddSelfForm({
   labels: Record<string, string>
   takenSeats: Map<string, string | null>
   joining: boolean
+  /** The Host switched adding off: keep the name, say why it cannot go in. */
+  addingOff: boolean
+  isOwnPendingName: (name: string) => boolean
   onAdd: (
     name: string,
   ) => Promise<{ sameName: Id<'participants'> | null } | null>
@@ -332,28 +350,48 @@ function AddSelfForm({
   const [error, setError] = useState<string | null>(null)
   const [offer, setOffer] = useState<Id<'participants'> | null>(null)
 
+  function askForLetter(message: string) {
+    setOffer(null)
+    setError(message)
+    window.requestAnimationFrame(() => inputRef.current?.focus())
+  }
+
+  // The offered seat went to another phone (or away) while the Guest looked.
+  const offerGone =
+    offer !== null &&
+    (takenSeats.has(offer) || !participants.some((p) => p._id === offer))
+  useEffect(() => {
+    if (!offer || !offerGone) return
+    askForLetter(justTakenHint(labels[offer] ?? displayName(name)))
+  }, [offer, offerGone])
+
   function sameName(seatId: Id<'participants'> | null, typed: string) {
     const free =
       seatId !== null && seatId !== hostParticipantId && !takenSeats.has(seatId)
     if (free) {
+      setError(null)
       setOffer(seatId)
       return
     }
-    setError(addLetterHint(typed))
-    inputRef.current?.focus()
+    askForLetter(addLetterHint(typed))
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (addingOff) {
+      setError(GUEST_FLOW_MESSAGES.guestsMayNotAdd)
+      return
+    }
     const parsed = parseParticipantName(name)
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Невалидно име')
       inputRef.current?.focus()
       return
     }
-    // The list is live, so most clashes are caught before asking the server.
+    // The list is live, so most clashes are caught before asking the server —
+    // except a seat this phone may have made already (its answer got lost).
     const onBill = findSeatNamed(participants, parsed.data)
-    if (onBill) {
+    if (onBill && !isOwnPendingName(parsed.data)) {
       sameName(onBill._id, parsed.data)
       return
     }
@@ -361,7 +399,7 @@ function AddSelfForm({
     if (result) sameName(result.sameName, parsed.data)
   }
 
-  if (offer) {
+  if (offer && !offerGone) {
     const label = labels[offer] ?? ''
     return (
       <div aria-live="polite">
@@ -377,11 +415,7 @@ function AddSelfForm({
           <Button
             type="button"
             variant="outline"
-            onClick={() => {
-              setOffer(null)
-              setError(addLetterHint(name.trim()))
-              window.requestAnimationFrame(() => inputRef.current?.focus())
-            }}
+            onClick={() => askForLetter(addLetterHint(name.trim()))}
           >
             Не
           </Button>
@@ -390,6 +424,7 @@ function AddSelfForm({
     )
   }
 
+  const shownError = addingOff ? GUEST_FLOW_MESSAGES.guestsMayNotAdd : error
   return (
     <form className="flex flex-col gap-1.5" onSubmit={(e) => void submit(e)}>
       <div className="flex gap-2">
@@ -408,29 +443,40 @@ function AddSelfForm({
           autoComplete="given-name"
           enterKeyHint="go"
           maxLength={PERSON_NAME_MAX}
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? 'add-self-error' : undefined}
+          aria-invalid={Boolean(shownError)}
+          aria-describedby={shownError ? 'add-self-error' : undefined}
           className="flex-1"
         />
-        <Button type="submit" disabled={joining || !name.trim()}>
+        <Button type="submit" disabled={joining || addingOff || !name.trim()}>
           Влез
         </Button>
       </div>
-      {error ? (
+      {shownError ? (
         <p
           id="add-self-error"
           role="alert"
           className="text-[12px] font-semibold text-destructive"
         >
-          {error}
+          {shownError}
         </p>
       ) : null}
     </form>
   )
 }
 
+/** A typed name echoed back starts with a capital: „ива“ → „Ива“. */
+function displayName(name: string): string {
+  const trimmed = name.trim()
+  return trimmed.charAt(0).toLocaleUpperCase('bg') + trimmed.slice(1)
+}
+
 function addLetterHint(name: string): string {
-  return `${name} вече е на масата. Добави буква: „${name} К.“`
+  const shown = displayName(name)
+  return `${shown} вече е на масата. Добави буква: „${shown} К.“`
+}
+
+function justTakenHint(label: string): string {
+  return `${label} току-що влезе от друг телефон. Добави буква: „${label} К.“`
 }
 
 /** Guests cannot add themselves; the list updates live once the host does. */

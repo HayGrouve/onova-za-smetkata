@@ -281,7 +281,7 @@ export function ParticipantList({
                     {participant.addedByGuest ? (
                       <LinkIcon
                         className="size-3.5 shrink-0 text-muted-foreground"
-                        aria-label="добави се сам"
+                        aria-label="влезе от линка"
                         role="img"
                       />
                     ) : null}

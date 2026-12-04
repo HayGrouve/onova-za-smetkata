@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
 import type { FormEvent } from 'react'
 import { toast } from 'sonner'
@@ -78,6 +78,8 @@ export interface GuestClaimViewProps {
   readOnly: boolean
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   activeSeats: ActiveSeats | undefined
+  /** This phone made its own seat (a Self-added seat). */
+  selfAdded: boolean
   onSwitchIdentity: () => void
 }
 
@@ -109,6 +111,7 @@ function GuestClaimTable({
   readOnly,
   pendingCover,
   activeSeats,
+  selfAdded,
   onSwitchIdentity,
 }: GuestClaimViewProps) {
   const navigate = useNavigate()
@@ -127,8 +130,14 @@ function GuestClaimTable({
   const [renaming, setRenaming] = useState(false)
   const ownSeat = data.participants.find((p) => p._id === participantId)
   const meName = ownSeat?.name ?? ''
-  // Only a seat this Guest added themselves; the Host's names stay as written.
-  const canRename = !readOnly && ownSeat?.addedByGuest === true
+  // Only a seat this phone made, and only before it holds anything; after
+  // that (and for the Host's names) the Host renames it.
+  const ownSeatUntouched =
+    !data.assignments.some((row) => row.participantId === participantId) &&
+    !data.myPayments.some((row) => row.participantId === participantId)
+  const canRename =
+    !readOnly && selfAdded && ownSeat?.addedByGuest === true && ownSeatUntouched
+  const markOwnRename = useHostRenameToast(meName)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
   const actions = useClaimActions({ seatId: actorId, sessionToken })
@@ -232,6 +241,8 @@ function GuestClaimTable({
   })
 
   const meLabel = labels[participantId] ?? 'Участник'
+  // „Ти си Мими К.“ — never two dots.
+  const meSentence = meLabel.endsWith('.') ? '' : '.'
 
   const slip = (
     <MySlip
@@ -315,12 +326,14 @@ function GuestClaimTable({
                   billId={billId}
                   sessionToken={sessionToken}
                   currentName={meName}
+                  onRenaming={markOwnRename}
                   onDone={() => setRenaming(false)}
                 />
               ) : (
                 <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
                   <span>
-                    Ти си <b className="text-ink">{meLabel}</b>.
+                    Ти си <b className="text-ink">{meLabel}</b>
+                    {meSentence}
                   </span>
                   {canRename ? (
                     <button
@@ -654,16 +667,42 @@ function MySlip({
   )
 }
 
+/**
+ * A change of this phone's seat name that it did not make is the Host's: say
+ * so once. Returns the mark to set just before the phone renames it itself
+ * (`true` while saving; `false` when the save failed).
+ */
+function useHostRenameToast(name: string): (saving: boolean) => void {
+  const previous = useRef(name)
+  const ownRenamePending = useRef(false)
+  useEffect(() => {
+    const before = previous.current
+    previous.current = name
+    if (!before || before === name) return
+    if (ownRenamePending.current) {
+      ownRenamePending.current = false
+      return
+    }
+    toast(`Домакинът смени името ти на ${name}.`, { duration: 8_000 })
+  }, [name])
+  return (saving) => {
+    ownRenamePending.current = saving
+  }
+}
+
 /** The Guest fixes the name of the seat they added themselves. */
 function RenameSelfForm({
   billId,
   sessionToken,
   currentName,
+  onRenaming,
   onDone,
 }: {
   billId: Id<'bills'>
   sessionToken: string
   currentName: string
+  /** Before saving (true) and on failure (false): not the Host's change. */
+  onRenaming: (saving: boolean) => void
   onDone: () => void
 }) {
   const renameSelf = useMutation(api.guestSessions.renameSelf)
@@ -675,9 +714,11 @@ function RenameSelfForm({
     event.preventDefault()
     setBusy(true)
     try {
+      onRenaming(true)
       await renameSelf({ billId, sessionToken, name })
       onDone()
     } catch (caught) {
+      onRenaming(false)
       setError(getConvexErrorMessage(caught))
     } finally {
       setBusy(false)

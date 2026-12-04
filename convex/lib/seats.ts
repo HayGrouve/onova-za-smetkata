@@ -3,7 +3,10 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { shouldClearHostParticipantId } from '../../shared/host-bill-participant'
 import { validateParticipantRename } from '../../shared/participant-schema'
-import { dropSeatFromGuestSessions } from './guestSession'
+import {
+  dropSeatFromGuestSessions,
+  moveSeatInGuestSessions,
+} from './guestSession'
 import { onSeatRemoved, onSeatsMerging } from './payRequest'
 import { touchBill } from './touchBill'
 
@@ -102,7 +105,37 @@ export async function mergeSeats(
     await ctx.db.patch(payment._id, { participantId: into._id })
   }
 
-  await dropSeatFromGuestSessions(ctx, bill._id, from._id)
+  await moveSeatInGuestSessions(ctx, bill._id, from._id, into._id, Date.now())
   await ctx.db.delete(from._id)
+  const seatMerges = [
+    ...(bill.seatMerges ?? []),
+    { fromId: from._id, fromName: from.name, intoId: into._id },
+  ].slice(-SEAT_MERGES_KEPT)
+  await ctx.db.patch(bill._id, { seatMerges })
   await touchBill(ctx, bill._id)
+}
+
+/** How many recent merges a bill remembers for phones that come back. */
+const SEAT_MERGES_KEPT = 20
+
+/**
+ * A Self-added seat remembers the phone that made it by a hash of its
+ * session token, so the seat list can be shown to every phone without
+ * handing out a token.
+ */
+export async function hashSessionToken(sessionToken: string): Promise<string> {
+  const bytes = new TextEncoder().encode(sessionToken)
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+/** This session token made this Self-added seat. */
+export async function isSeatCreator(
+  seat: Doc<'participants'>,
+  sessionToken: string,
+): Promise<boolean> {
+  if (!seat.addedByGuest || !seat.creatorTokenHash) return false
+  return seat.creatorTokenHash === (await hashSessionToken(sessionToken))
 }

@@ -8,6 +8,7 @@ import {
   createGuestSessionToken,
   getOrCreateGuestDeviceId,
   localSeatStore,
+  sessionPendingAddStore,
 } from './local-seat-store.ts'
 
 /** The Guest flow session for one bill, on this phone's storage and Convex. */
@@ -36,6 +37,7 @@ export function useGuestFlowSession(billId: Id<'bills'>): GuestFlowSession {
         },
         newSessionToken: createGuestSessionToken,
         deviceId: getOrCreateGuestDeviceId,
+        pending: sessionPendingAddStore,
       }),
     [billId, claim, joinAsNew, release],
   )

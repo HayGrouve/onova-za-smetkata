@@ -14,6 +14,34 @@ export type StoredGuestSession = {
   shareToken: string
   /** Covered seats — re-sent when the phone resumes its seat. */
   coveredParticipantIds?: string[]
+  /** This phone made the seat (a Self-added seat): it may fix the name. */
+  selfAdded?: true
+}
+
+/** A seat being added whose answer has not come back yet. */
+export type PendingAdd = { nameKey: string; sessionToken: string }
+
+/**
+ * Where the pending add's session token waits (sessionStorage in the app), so
+ * a reload after a dropped answer still sends the same token.
+ */
+export interface PendingAddStore {
+  read: (billId: string) => PendingAdd | null
+  write: (billId: string, pending: PendingAdd) => void
+  clear: (billId: string) => void
+}
+
+function memoryPendingAddStore(): PendingAddStore {
+  const saved = new Map<string, PendingAdd>()
+  return {
+    read: (billId) => saved.get(billId) ?? null,
+    write: (billId, pending) => {
+      saved.set(billId, pending)
+    },
+    clear: (billId) => {
+      saved.delete(billId)
+    },
+  }
 }
 
 /** Where this phone keeps its Guest session (localStorage in the app). */
@@ -181,6 +209,36 @@ export function takenSeats(
   return taken
 }
 
+export type SeatMerge = { fromId: string; fromName: string; intoId: string }
+
+/**
+ * The Host merged this phone's seat away: its old name and the seat it became
+ * (following later merges). Null when the seat was simply removed.
+ */
+export function seatMergedInto(
+  merges: SeatMerge[],
+  participantId: string,
+  participants: Array<{ _id: string }>,
+): { fromName: string; intoId: string } | null {
+  const latestFrom = (id: string) =>
+    [...merges].reverse().find((merge) => merge.fromId === id)
+  const first = latestFrom(participantId)
+  if (!first) return null
+  let intoId = first.intoId
+  // At most one hop per merge: a chain never loops forever.
+  for (const _hop of merges) {
+    const next = latestFrom(intoId)
+    if (!next) break
+    intoId = next.intoId
+  }
+  if (!participants.some((p) => p._id === intoId)) return null
+  return { fromName: first.fromName, intoId }
+}
+
+function seatMergedMessage(fromName: string, intoName: string): string {
+  return `Домакинът обедини „${fromName}“ с „${intoName}“. Ако не си ${intoName}, натисни „Няма ме“.`
+}
+
 /** Seats this phone handles, own seat first, that are still on the bill. */
 export function mySeatIds(
   data: { mySeatIds?: string[]; participants: Array<{ _id: string }> },
@@ -203,14 +261,15 @@ export function createGuestFlowSession(deps: {
   server: SeatServer
   newSessionToken: () => string
   deviceId: () => string
-}) {
-  const { billId, store, server } = deps
   /**
    * The session token of a seat being added. Trying the same name again after
    * a lost answer sends the same token, so the server returns the seat it
    * already made instead of refusing the name as taken.
    */
-  let pendingAdd: { nameKey: string; sessionToken: string } | null = null
+  pending?: PendingAddStore
+}) {
+  const { billId, store, server } = deps
+  const pending = deps.pending ?? memoryPendingAddStore()
 
   return {
     /**
@@ -297,11 +356,12 @@ export function createGuestFlowSession(deps: {
     /** The Guest is not on the list: add their seat by name and go claim. */
     async addSelf(shareToken: string, name: string): Promise<AddSelfOutcome> {
       const nameKey = participantNameKey(name)
+      const pendingAdd = pending.read(billId)
       const sessionToken =
         pendingAdd?.nameKey === nameKey
           ? pendingAdd.sessionToken
           : deps.newSessionToken()
-      pendingAdd = { nameKey, sessionToken }
+      pending.write(billId, { nameKey, sessionToken })
       let participantId: string
       try {
         ;({ participantId } = await server.joinAsNew({
@@ -314,14 +374,29 @@ export function createGuestFlowSession(deps: {
       } catch (error) {
         const sameName = sameNameRefusal(error)
         if (sameName) {
-          pendingAdd = null
+          pending.clear(billId)
           return { to: 'same-name', participantId: sameName.participantId }
         }
         return { to: 'picker', message: getConvexErrorMessage(error) }
       }
-      pendingAdd = null
-      store.write({ billId, participantId, sessionToken, shareToken })
+      pending.clear(billId)
+      store.write({
+        billId,
+        participantId,
+        sessionToken,
+        shareToken,
+        selfAdded: true,
+      })
       return { to: 'claim' }
+    },
+
+    /**
+     * This phone tried to add `name` and never heard back: a seat with that
+     * name may be its own, held by its pending token. The join page then asks
+     * the server again instead of calling the name taken.
+     */
+    isOwnPendingName(name: string): boolean {
+      return pending.read(billId)?.nameKey === participantNameKey(name)
     },
 
     /** The Covered seats changed on the claim page; resume with these. */
@@ -337,6 +412,7 @@ export function createGuestFlowSession(deps: {
     leaveClaimPage(
       reason: 'missing-link' | 'missing-session' | 'seat-removed',
       shareToken: string,
+      merged?: { fromName: string; intoName: string },
     ): FlowOutcome {
       if (reason === 'missing-link') return { to: 'join', shareToken: '' }
       if (reason === 'seat-removed') {
@@ -344,7 +420,9 @@ export function createGuestFlowSession(deps: {
         return {
           to: 'join',
           shareToken,
-          message: GUEST_FLOW_MESSAGES.seatRemoved,
+          message: merged
+            ? seatMergedMessage(merged.fromName, merged.intoName)
+            : GUEST_FLOW_MESSAGES.seatRemoved,
         }
       }
       return { to: 'join', shareToken }

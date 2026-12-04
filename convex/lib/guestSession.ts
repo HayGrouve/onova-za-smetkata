@@ -352,3 +352,42 @@ export async function dropSeatFromGuestSessions(
     }
   }
 }
+
+/**
+ * The Host merged seat `fromId` into `intoId`. The phone whose own seat was
+ * `fromId` lets go (it is told which seat it became). A phone covering
+ * `fromId` covers `intoId` instead — unless `intoId` is its own seat, or
+ * another live phone already holds or covers it; then the cover just goes.
+ */
+export async function moveSeatInGuestSessions(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  fromId: Id<'participants'>,
+  intoId: Id<'participants'>,
+  now: number,
+): Promise<void> {
+  const live = await liveSessionsForBill(ctx, billId, now)
+  for (const session of await sessionsForBill(ctx, billId)) {
+    if (session.participantId === fromId) {
+      await endGuestSession(ctx, session)
+      continue
+    }
+    const covered = session.coveredParticipantIds ?? []
+    if (!covered.includes(fromId)) continue
+    const intoHeldElsewhere = live.some(
+      (other) =>
+        other._id !== session._id &&
+        other.participantId !== fromId &&
+        sessionSeatIds(other).includes(intoId),
+    )
+    const next = covered.filter((id) => id !== fromId)
+    if (
+      session.participantId !== intoId &&
+      !next.includes(intoId) &&
+      !intoHeldElsewhere
+    ) {
+      next.push(intoId)
+    }
+    await ctx.db.patch(session._id, { coveredParticipantIds: next })
+  }
+}

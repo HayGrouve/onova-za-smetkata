@@ -12,6 +12,7 @@ import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
 import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
+import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
 
 /** The join page: resume this phone's seat, or let the Guest pick one. */
 export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
@@ -78,7 +79,10 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
 
   /** Take the Guest's own seat and open the claim page straight away. */
   async function join(participantId: Id<'participants'>) {
-    if (taken.has(participantId)) return
+    if (taken.has(participantId)) {
+      toast.error(GUEST_FLOW_MESSAGES.nameTaken)
+      return
+    }
     setJoining(true)
     try {
       follow(await flow.pickSeat(shareToken, participantId))
@@ -117,5 +121,6 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     joining,
     join,
     addSelf,
+    isOwnPendingName: flow.isOwnPendingName,
   }
 }

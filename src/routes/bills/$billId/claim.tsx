@@ -85,6 +85,7 @@ function GuestClaimContent({
       readOnly={readOnly}
       pendingCover={pendingCover ?? null}
       activeSeats={activeSeats}
+      selfAdded={storedSession.selfAdded === true}
       onSwitchIdentity={handleSwitchIdentity}
     />
   )

@@ -8,6 +8,7 @@ import { useGuestSessionHeartbeat } from '#/hooks/use-guest-session-heartbeat.ts
 import {
   claimPageGate,
   mySeatIds as resolveMySeatIds,
+  seatMergedInto,
 } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
@@ -48,7 +49,8 @@ export function useGuestBillSession(
   const follow = useCallback(
     (outcome: FlowOutcome) => {
       if (outcome.to !== 'join') return
-      if (outcome.message) toast.error(outcome.message)
+      // Long enough to read a merge note („Ако не си …“).
+      if (outcome.message) toast.error(outcome.message, { duration: 10_000 })
       void navigate({
         to: '/bills/$billId/join',
         params: { billId },
@@ -74,14 +76,35 @@ export function useGuestBillSession(
   })
   const leaveReason = gate.status === 'leave' ? gate.reason : null
 
-  useEffect(() => {
-    if (leaveReason) follow(flow.leaveClaimPage(leaveReason, shareToken))
-  }, [flow, follow, leaveReason, shareToken])
-
   const labels = useMemo(
     () => (data ? buildParticipantLabels(data.participants) : {}),
     [data],
   )
+
+  useEffect(() => {
+    if (!leaveReason) return
+    const merged =
+      leaveReason === 'seat-removed' && data && storedSession
+        ? seatMergedInto(
+            data.seatMerges,
+            storedSession.participantId,
+            data.participants,
+          )
+        : null
+    follow(
+      flow.leaveClaimPage(
+        leaveReason,
+        shareToken,
+        merged
+          ? {
+              fromName: merged.fromName,
+              intoName: labels[merged.intoId] ?? '',
+            }
+          : undefined,
+      ),
+    )
+    // Once per reason: the bill updating meanwhile must not toast again.
+  }, [flow, follow, leaveReason, shareToken])
 
   const participantId =
     gate.status === 'ready' ? (gate.participantId as Id<'participants'>) : null

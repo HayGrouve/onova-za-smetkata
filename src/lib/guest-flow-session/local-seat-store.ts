@@ -1,7 +1,13 @@
-import type { SeatStore, StoredGuestSession } from './guest-flow-session.ts'
+import type {
+  PendingAdd,
+  PendingAddStore,
+  SeatStore,
+  StoredGuestSession,
+} from './guest-flow-session.ts'
 
 const STORAGE_KEY = 'onova-guest-participant'
 const DEVICE_KEY = 'onova-guest-device'
+const PENDING_ADD_KEY = 'onova-guest-pending-add'
 
 function canUseLocalStorage(): boolean {
   try {
@@ -49,6 +55,7 @@ function readSession(): StoredGuestSession | null {
         sessionToken: parsed.sessionToken,
         shareToken: parsed.shareToken,
         ...(covered.length > 0 ? { coveredParticipantIds: covered } : {}),
+        ...(parsed.selfAdded === true ? { selfAdded: true as const } : {}),
       }
     }
     return null
@@ -97,4 +104,47 @@ export const localSeatStore: SeatStore = {
   read: getStoredGuestSession,
   write: setStoredGuestSession,
   clear: clearStoredGuestParticipant,
+}
+
+function readPendingAdd(billId: string): PendingAdd | null {
+  if (!canUseSessionStorage()) return null
+  try {
+    const parsed = JSON.parse(
+      sessionStorage.getItem(PENDING_ADD_KEY) ?? 'null',
+    ) as Partial<PendingAdd & { billId: string }> | null
+    if (
+      parsed?.billId === billId &&
+      typeof parsed.nameKey === 'string' &&
+      typeof parsed.sessionToken === 'string'
+    ) {
+      return { nameKey: parsed.nameKey, sessionToken: parsed.sessionToken }
+    }
+  } catch {
+    // Storage blocked or garbled: no pending add.
+  }
+  return null
+}
+
+/** The seat being added on this tab, kept across a reload (sessionStorage). */
+export const sessionPendingAddStore: PendingAddStore = {
+  read: readPendingAdd,
+  write: (billId, pending) => {
+    if (!canUseSessionStorage()) return
+    try {
+      sessionStorage.setItem(
+        PENDING_ADD_KEY,
+        JSON.stringify({ billId, ...pending }),
+      )
+    } catch {
+      // Storage full or blocked: the retry falls back to a new token.
+    }
+  },
+  clear: (billId) => {
+    if (!canUseSessionStorage()) return
+    try {
+      if (readPendingAdd(billId)) sessionStorage.removeItem(PENDING_ADD_KEY)
+    } catch {
+      // Nothing to clear.
+    }
+  },
 }

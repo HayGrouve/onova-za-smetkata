@@ -84,6 +84,19 @@ export default defineSchema({
      * yes: every bill allows it until the Host turns it off.
      */
     guestsMayAdd: v.optional(v.boolean()),
+    /**
+     * Recent Host merges, newest last: a phone whose seat was merged away is
+     * told which seat it became. Capped (see `lib/seats.ts`).
+     */
+    seatMerges: v.optional(
+      v.array(
+        v.object({
+          fromId: v.id('participants'),
+          fromName: v.string(),
+          intoId: v.id('participants'),
+        }),
+      ),
+    ),
     /** Participant seat for the Host; set at bill create. */
     hostParticipantId: v.optional(v.id('participants')),
     createdAt: v.number(),
@@ -116,6 +129,11 @@ export default defineSchema({
     sortOrder: v.number(),
     /** A Guest made this seat from the join link (a Self-added seat). */
     addedByGuest: v.optional(v.literal(true)),
+    /**
+     * SHA-256 of the session token that made a Self-added seat: only that
+     * phone may rename it or drop it with „Не съм …“. Never sent to phones.
+     */
+    creatorTokenHash: v.optional(v.string()),
   }).index('by_billId', ['billId']),
 
   items: defineTable({

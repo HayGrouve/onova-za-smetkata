@@ -7,6 +7,7 @@ import {
   ArrowRightIcon,
   ChevronDownIcon,
   LockIcon,
+  Share2Icon,
   SplitIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -58,6 +59,7 @@ import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
+import { shareLink } from '#/lib/share-link.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { cn } from '#/lib/utils.ts'
 import {
@@ -405,6 +407,10 @@ function HostBillTable({
       freeUnits={freeUnits}
       freeCents={freeCents}
       seatCount={participants.length}
+      waitingForGuests={participants.every(
+        (p) => p._id === bill.hostParticipantId,
+      )}
+      onShare={() => void shareJoinLink()}
       outstandingCents={receipt.outstandingCents}
       unpaid={slips.filter(
         (slip) => slip.status === 'owes' || slip.status === 'pending',
@@ -415,6 +421,18 @@ function HostBillTable({
         .map((error) => error.message)}
     />
   )
+
+  async function shareJoinLink() {
+    if (!joinUrl) return
+    if (onShareLink) {
+      await onShareLink(joinUrl)
+      return
+    }
+    const result = await shareLink({ url: joinUrl, title: 'Онова за сметката' })
+    if (result === 'shared') toast.success('Линкът е споделен')
+    else if (result === 'copied') toast.success('Линкът е копиран')
+    else if (result === 'failed') toast.error('Неуспешно споделяне')
+  }
 
   const brushable = activePhase === 'table'
   const toggleBrush = (id: string) =>
@@ -427,6 +445,8 @@ function HostBillTable({
       : activePhase === 'assemble'
         ? setDetailId
         : undefined
+  // На масата a long-press opens the seat (rename, merge, remove) instead.
+  const seatHold = brushable && !final ? setDetailId : undefined
 
   return (
     <>
@@ -459,6 +479,7 @@ function HostBillTable({
             brushId={brushable ? brushId : null}
             onSeat={seatTap}
             seatAction={brushable ? 'brush' : 'open'}
+            onSeatHold={seatHold}
             hint={brushable}
           />
           {activePhase !== 'assemble' ? <ActivityFeed events={events} /> : null}
@@ -481,6 +502,7 @@ function HostBillTable({
               brushId={brushable ? brushId : null}
               onSeat={seatTap}
               seatAction={brushable ? 'brush' : 'open'}
+              onSeatHold={seatHold}
               hint={brushable}
             />
           </div>
@@ -503,6 +525,7 @@ function HostBillTable({
                     brushId={brushable ? brushId : null}
                     onSeat={seatTap}
                     seatAction={brushable ? 'brush' : 'open'}
+                    onSeatHold={seatHold}
                     markSelfAdded
                     onAdd={
                       activePhase === 'assemble'
@@ -690,6 +713,7 @@ function TableColumn({
   brushId,
   onSeat,
   seatAction,
+  onSeatHold,
   hint,
 }: {
   seats: RailSeat[]
@@ -698,6 +722,7 @@ function TableColumn({
   brushId: string | null
   onSeat?: (id: string) => void
   seatAction: 'brush' | 'open'
+  onSeatHold?: (id: string) => void
   hint: boolean
 }) {
   return (
@@ -716,6 +741,7 @@ function TableColumn({
         brushId={brushId}
         onSeat={onSeat}
         seatAction={seatAction}
+        onSeatHold={onSeatHold}
         markSelfAdded
         label={
           onSeat
@@ -752,6 +778,8 @@ function PhaseActions({
   freeUnits,
   freeCents,
   seatCount,
+  waitingForGuests,
+  onShare,
   outstandingCents,
   unpaid,
   finalizeErrors,
@@ -765,6 +793,9 @@ function PhaseActions({
   freeUnits: number
   freeCents: number
   seatCount: number
+  /** Only the Host is seated: nobody has opened the link yet. */
+  waitingForGuests: boolean
+  onShare: () => void
   outstandingCents: number
   unpaid: HostSlipModel[]
   finalizeErrors: string[]
@@ -884,6 +915,16 @@ function PhaseActions({
         <Box tight>
           {undo ? (
             <UndoRow entry={undo} onDone={clearUndo} />
+          ) : waitingForGuests ? (
+            <div className="flex items-center gap-2 md:flex-wrap">
+              <span className="min-w-0 flex-1 text-[12px] leading-snug md:basis-36">
+                Чакаме гостите. Ще се появят тук, щом отворят линка.
+              </span>
+              <Button type="button" className="shrink-0" onClick={onShare}>
+                <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+                Сподели линка
+              </Button>
+            </div>
           ) : freeUnits > 0 ? (
             // One row in the phone dock; in the narrow side column from md
             // up, the button drops under the count instead of squeezing it.

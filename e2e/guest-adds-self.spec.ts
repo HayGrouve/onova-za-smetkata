@@ -145,3 +145,97 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   await other.context.close()
   await hostContext.close()
 })
+
+/** The Host's ⋮ toggle „Гостите могат да се добавят сами“. */
+async function setGuestsMayAdd(hostPage: Page, allowed: boolean) {
+  await hostPage.getByRole('button', { name: 'Настройки' }).click()
+  const item = hostPage.getByRole('menuitemcheckbox', {
+    name: 'Гостите могат да се добавят сами',
+  })
+  if ((await item.getAttribute('aria-checked')) !== String(allowed)) {
+    await item.click()
+  }
+  await hostPage.keyboard.press('Escape')
+}
+
+test('two phones typing on an empty join page: the first seat in, or adding switched off, never wipes the other name', async ({
+  browser,
+}) => {
+  const stamp = Date.now()
+  const iva = `Ива ${stamp}`
+  const pepi = `Пепи ${stamp}`
+
+  const { context: hostContext, page: hostPage } =
+    await openHostContext(browser)
+  await newBillWithLines(hostPage, stamp)
+  const joinUrl = await shareFromTable(hostPage)
+
+  const slow = await openJoinPage(browser, joinUrl)
+  const fast = await openJoinPage(browser, joinUrl)
+  const slowField = slow.page.getByRole('textbox', { name: 'Твоето име' })
+  await expect(slowField).toBeFocused()
+  await slowField.pressSequentially('Пе')
+
+  // The other phone gets in first: its seat appears as a tile on this one.
+  await typeOwnName(fast.page, iva)
+  await expectOnClaimPage(fast.page)
+  await expect(
+    slow.page.getByRole('button', { name: new RegExp(`^${iva},`) }),
+  ).toBeVisible({ timeout: 15_000 })
+  await expect(slowField).toHaveValue('Пе')
+  await expect(slowField).toBeFocused()
+
+  // The Host switches adding off mid-name: the name stays, the reason shows.
+  await setGuestsMayAdd(hostPage, false)
+  await expect(slow.page.getByRole('alert')).toHaveText(
+    'Домакинът спря добавянето. Помоли го да те добави.',
+    { timeout: 15_000 },
+  )
+  await expect(slowField).toHaveValue('Пе')
+  await expect(slow.page.getByRole('button', { name: 'Влез' })).toBeDisabled()
+
+  await setGuestsMayAdd(hostPage, true)
+  await expect(slow.page.getByRole('alert')).toHaveCount(0, {
+    timeout: 15_000,
+  })
+  await slowField.fill(pepi)
+  await slow.page.getByRole('button', { name: 'Влез' }).click()
+  await expectOnClaimPage(slow.page)
+
+  await slow.context.close()
+  await fast.context.close()
+  await hostContext.close()
+})
+
+test('„Ти ли си…?“ turns into „добави буква“ when another phone takes that seat first', async ({
+  browser,
+}) => {
+  const stamp = Date.now()
+  const lili = `Лили ${stamp}`
+
+  const { context: hostContext, page: hostPage } =
+    await openHostContext(browser)
+  await newBillWithLines(hostPage, stamp)
+  await addBillParticipants(hostPage, [lili])
+  const joinUrl = await shareFromTable(hostPage)
+
+  const typing = await openJoinPage(browser, joinUrl)
+  await typeOwnName(typing.page, lili)
+  await expect(typing.page.getByText(`Ти ли си ${lili}?`)).toBeVisible()
+
+  const tapping = await openJoinPage(browser, joinUrl)
+  await tapping.page.getByRole('button', { name: lili, exact: true }).click()
+  await expectOnClaimPage(tapping.page)
+
+  await expect(typing.page.getByRole('alert')).toHaveText(
+    `${lili} току-що влезе от друг телефон. Добави буква: „${lili} К.“`,
+    { timeout: 15_000 },
+  )
+  await expect(
+    typing.page.getByRole('textbox', { name: 'Твоето име' }),
+  ).toHaveValue(lili)
+
+  await typing.context.close()
+  await tapping.context.close()
+  await hostContext.close()
+})

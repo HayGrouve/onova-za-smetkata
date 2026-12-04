@@ -188,6 +188,68 @@ describe('the Host merges two seats of one person', () => {
     ).rejects.toThrow()
   })
 
+  it('the bill remembers the merge, so that phone is told which seat it became', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bill.seats['Ванката'],
+      intoId: bill.seats['Иван'],
+    })
+    const forGuest = await t.query(api.bills.getForGuest, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+    })
+    expect(forGuest.seatMerges).toEqual([
+      {
+        fromId: bill.seats['Ванката'],
+        fromName: 'Ванката',
+        intoId: bill.seats['Иван'],
+      },
+    ])
+  })
+
+  it('a phone covering the merged-away seat covers the kept seat instead', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Иван', 'Ванката', 'Ани'] })
+    const { Иван: ivan, Ванката: vanka, Ани: ani } = bill.seats
+    await joinAsGuest(t, bill, ani, [vanka])
+    await bill.host.mutation(api.participants.merge, {
+      fromId: vanka,
+      intoId: ivan,
+    })
+    expect(
+      await t.query(api.guestSessions.listActiveForBill, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        { participantId: ani },
+        { participantId: ivan, heldByParticipantId: ani },
+      ]),
+    )
+  })
+
+  it('the cover just goes when another phone already holds the kept seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Иван', 'Ванката', 'Ани'] })
+    const { Иван: ivan, Ванката: vanka, Ани: ani } = bill.seats
+    await joinAsGuest(t, bill, ani, [vanka])
+    await joinAsGuest(t, bill, ivan)
+    await bill.host.mutation(api.participants.merge, {
+      fromId: vanka,
+      intoId: ivan,
+    })
+    const active = await t.query(api.guestSessions.listActiveForBill, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+    })
+    expect(active).toHaveLength(2)
+    expect(active).toEqual(
+      expect.arrayContaining([{ participantId: ani }, { participantId: ivan }]),
+    )
+  })
+
   it('is refused while a Sent transfer pays for either seat', async () => {
     const t = setupConvex()
     const bill = await seedTwoSeats(t)

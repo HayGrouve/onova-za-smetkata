@@ -180,7 +180,12 @@ export const getForGuest = query({
     return {
       bill: toGuestVisibleBill(bill),
       hostParticipantId: bill.hostParticipantId,
-      participants,
+      // Which phone made a seat stays on the server.
+      participants: participants.map(
+        ({ creatorTokenHash: _creator, ...participant }) => participant,
+      ),
+      /** Recent Host merges, for a phone whose seat was merged away. */
+      seatMerges: bill.seatMerges ?? [],
       items,
       assignments,
       myPayments,

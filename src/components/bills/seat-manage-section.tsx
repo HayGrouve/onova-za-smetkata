@@ -16,6 +16,7 @@ import {
   getParticipantRemoveCopy,
   getSeatMergeCopy,
 } from '#/lib/destructive-action-copy.ts'
+import { findSeatNamed } from '../../../shared/participant-schema.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -36,12 +37,9 @@ export function SeatManageSection({
   const seatOf = useSeatLookup()
   const seats = useSeats()
   const seat = seatOf(participantId)
-  const rename = useMutation(api.participants.rename)
   const merge = useMutation(api.participants.merge)
   const remove = useMutation(api.participants.remove)
   const { confirm } = useConfirmAction()
-  const [draft, setDraft] = useState(name)
-  const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [merging, setMerging] = useState(false)
   const label = seat?.label ?? name
@@ -60,20 +58,6 @@ export function SeatManageSection({
     }
   }
 
-  async function submitRename(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setBusy(true)
-    try {
-      await rename({ participantId, name: draft })
-      setError(null)
-      toast.success('Името е сменено')
-    } catch (caught) {
-      setError(getConvexErrorMessage(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function mergeInto(intoId: string) {
     const into = seatOf(intoId)
     if (!into) return
@@ -82,7 +66,7 @@ export function SeatManageSection({
       merge({ fromId: participantId, intoId: intoId as Id<'participants'> }),
     )
     if (merged) {
-      toast.success(`${label} е слят с ${into.label}`)
+      toast.success(`${label} и ${into.label} вече са едно.`)
       onGone()
     }
   }
@@ -100,48 +84,18 @@ export function SeatManageSection({
       {seat?.addedByGuest ? (
         <p className="flex items-center gap-1.5 text-[12px] text-ink-muted">
           <LinkIcon className="size-3.5" aria-hidden />
-          Добави се сам от линка.
+          Влезе от линка.
         </p>
       ) : null}
-      <form
-        className="flex flex-col gap-1.5"
-        onSubmit={(e) => void submitRename(e)}
-      >
-        <label
-          htmlFor="seat-name"
-          className="text-[11px] text-muted-foreground"
-        >
-          Име
-        </label>
-        <div className="flex gap-2">
-          <Input
-            id="seat-name"
-            value={draft}
-            onChange={(event) => {
-              setDraft(event.target.value)
-              if (error) setError(null)
-            }}
-            autoComplete="off"
-            aria-invalid={Boolean(error)}
-            className="flex-1"
-          />
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={busy || !draft.trim() || draft.trim() === name}
-          >
-            Запази
-          </Button>
-        </div>
-        {error ? (
-          <p
-            role="alert"
-            className="text-[11px] font-semibold text-destructive"
-          >
-            {error}
-          </p>
-        ) : null}
-      </form>
+      {/* Keyed on the name: a Guest fixing it meanwhile resets the draft
+          instead of being overwritten by the old one. */}
+      <SeatRenameForm
+        key={name}
+        participantId={participantId}
+        name={name}
+        others={others}
+        onSameAs={() => setMerging(true)}
+      />
       {others.length > 0 ? (
         <div className="flex flex-col gap-2">
           {merging ? (
@@ -187,5 +141,101 @@ export function SeatManageSection({
         Премахни {label}
       </Button>
     </section>
+  )
+}
+
+/**
+ * The Host renames a seat. A name another seat has already asks whether they
+ * are the same person, and „Слей ги“ opens the merge picker.
+ */
+function SeatRenameForm({
+  participantId,
+  name,
+  others,
+  onSameAs,
+}: {
+  participantId: Id<'participants'>
+  name: string
+  others: Array<{ id: string; label: string; name: string }>
+  onSameAs: () => void
+}) {
+  const rename = useMutation(api.participants.rename)
+  const [draft, setDraft] = useState(name)
+  const [error, setError] = useState<string | null>(null)
+  const [sameAs, setSameAs] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const clash = findSeatNamed(
+      others.map((other) => ({ _id: other.id, name: other.name })),
+      draft,
+    )
+    if (clash) {
+      setSameAs(others.find((other) => other.id === clash._id)?.label ?? draft)
+      return
+    }
+    setBusy(true)
+    try {
+      await rename({ participantId, name: draft })
+      setError(null)
+      toast.success('Името е сменено')
+    } catch (caught) {
+      setError(getConvexErrorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="flex flex-col gap-1.5" onSubmit={(e) => void submit(e)}>
+      <label htmlFor="seat-name" className="text-[11px] text-muted-foreground">
+        Име
+      </label>
+      <div className="flex gap-2">
+        <Input
+          id="seat-name"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            setError(null)
+            setSameAs(null)
+          }}
+          autoComplete="off"
+          aria-invalid={Boolean(error ?? sameAs)}
+          className="flex-1"
+        />
+        <Button
+          type="submit"
+          variant="secondary"
+          disabled={busy || !draft.trim() || draft.trim() === name}
+        >
+          Запази
+        </Button>
+      </div>
+      {sameAs ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2">
+          <p className="text-[12px] font-semibold">
+            {sameAs} вече е на масата. Същият човек ли е?
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              setSameAs(null)
+              setDraft(name)
+              onSameAs()
+            }}
+          >
+            Слей ги
+          </Button>
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-[11px] font-semibold text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </form>
   )
 }

@@ -31,7 +31,12 @@ import {
 } from './lib/payRequest'
 import { assertRateLimit } from './lib/rateLimit'
 import { assertShareToken, billIdFromLink } from './lib/guestAccess'
-import { removeSeat, renameSeat } from './lib/seats'
+import {
+  hashSessionToken,
+  isSeatCreator,
+  removeSeat,
+  renameSeat,
+} from './lib/seats'
 import { touchBill } from './lib/touchBill'
 import {
   findSeatNamed,
@@ -315,7 +320,8 @@ export const joinAsNew = mutation({
     if (retried) {
       const seat = await ctx.db.get(retried.session.participantId)
       if (
-        seat?.addedByGuest &&
+        seat &&
+        (await isSeatCreator(seat, args.sessionToken)) &&
         participantNameKey(seat.name) === participantNameKey(args.name)
       ) {
         await touchGuestPresence(ctx, retried.session, now)
@@ -358,14 +364,16 @@ export const joinAsNew = mutation({
     if (!validated.ok) {
       throw new ConvexError(validated.message)
     }
+    // Only seats still on the bill count: „Не съм …“ gives the place back,
+    // so add-and-drop loops cannot lock a real table out.
     const guestAdded = participants.filter((p) => p.addedByGuest).length
     if (guestAdded >= GUEST_ADDED_SEATS_MAX) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
     }
-    // Last, so only seats really made count against the bill's burst cap.
+    // Per phone, last, so a refused name does not use up a try.
     await assertRateLimit(
       ctx,
-      `selfAdd:bill:${args.billId}`,
+      `selfAdd:actor:${buildClaimActorKey(args.sessionToken, parsedDevice.deviceId)}:bill:${args.billId}`,
       GUEST_ADD_RATE_MAX,
       GUEST_ADD_RATE_WINDOW_MS,
       GUEST_FLOW_MESSAGES.selfAddRateLimit,
@@ -376,6 +384,7 @@ export const joinAsNew = mutation({
       name: validated.name,
       sortOrder: nextSortOrder(participants),
       addedByGuest: true,
+      creatorTokenHash: await hashSessionToken(args.sessionToken),
     })
     await endExpiredGuestSessions(ctx, args.billId, now)
     await openGuestSession(ctx, {
@@ -390,7 +399,11 @@ export const joinAsNew = mutation({
   },
 })
 
-/** The Guest fixes the name of the seat they added themselves. */
+/**
+ * The Guest fixes the name of the seat they added themselves — only the phone
+ * that made it, and only before it holds Units, payments or a Pay request
+ * (after that the Host renames it).
+ */
 export const renameSelf = mutation({
   args: {
     billId: v.id('bills'),
@@ -402,8 +415,11 @@ export const renameSelf = mutation({
     assertBillDraft(bill)
     await assertRateLimit(ctx, `renameSelf:${args.sessionToken}`, 10, 60_000)
     const seat = await ctx.db.get(session.participantId)
-    if (!seat?.addedByGuest) {
+    if (!seat || !(await isSeatCreator(seat, args.sessionToken))) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.notSelfAdded)
+    }
+    if (!(await isUntouchedSeat(ctx, seat))) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.renameSelfTouched)
     }
     await renameSeat(ctx, seat, args.name)
   },
@@ -507,11 +523,13 @@ export const release = mutation({
       // Rate-limit only real sessions: unknown tokens must not grow buckets.
       await assertRateLimit(ctx, `release:${args.sessionToken}`, 20, 60_000)
       // „Не съм Иван“ right after adding „Иван“: an untouched Self-added seat
-      // goes with the phone instead of lingering on everyone's list.
+      // goes with the phone that made it instead of lingering on everyone's
+      // list. Another phone holding it only lets go.
       const seat = await ctx.db.get(guest.session.participantId)
       const dropSeat =
-        seat?.addedByGuest === true &&
+        seat !== null &&
         guest.bill.status === 'draft' &&
+        (await isSeatCreator(seat, args.sessionToken)) &&
         (await isUntouchedSeat(ctx, seat))
       await endGuestSession(ctx, guest.session)
       if (dropSeat) {

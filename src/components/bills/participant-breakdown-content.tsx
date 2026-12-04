@@ -60,7 +60,8 @@ export function ParticipantBreakdownContent({
 
   return (
     <div className="flex flex-col gap-3">
-      {showStatusBadge ? (
+      {/* Nothing owed is not „платено“: a new seat has simply taken nothing. */}
+      {showStatusBadge && shareView.totals.owedCents > 0 ? (
         <div className="flex items-center justify-end">
           <Badge variant="outline">{shareView.statusLabel}</Badge>
         </div>

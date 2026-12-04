@@ -3,11 +3,13 @@ import { GUEST_FLOW_MESSAGES } from '../../../shared/guest-flow-messages.ts'
 import {
   claimPageGate,
   createGuestFlowSession,
+  seatMergedInto,
   mySeatIds,
   sameActiveSeats,
   takenSeats,
 } from './guest-flow-session.ts'
 import type {
+  PendingAddStore,
   SeatServer,
   SeatStore,
   StoredGuestSession,
@@ -33,6 +35,20 @@ function memoryStore(initial: StoredGuestSession | null = null): SeatStore & {
       if (saved?.billId === billId) saved = null
     },
     current: () => saved,
+  }
+}
+
+/** The tab's pending add (sessionStorage in the app); shared by flows to model a reload. */
+function memoryPending(): PendingAddStore {
+  const saved = new Map<string, { nameKey: string; sessionToken: string }>()
+  return {
+    read: (billId) => saved.get(billId) ?? null,
+    write: (billId, pending) => {
+      saved.set(billId, pending)
+    },
+    clear: (billId) => {
+      saved.delete(billId)
+    },
   }
 }
 
@@ -66,6 +82,7 @@ function flowWith(
   store: SeatStore,
   server: SeatServer,
   newSessionToken: () => string = () => 'new-token',
+  pending?: PendingAddStore,
 ) {
   return createGuestFlowSession({
     billId: BILL,
@@ -73,6 +90,7 @@ function flowWith(
     server,
     newSessionToken,
     deviceId: () => 'device',
+    ...(pending ? { pending } : {}),
   })
 }
 
@@ -234,7 +252,40 @@ describe('adding yourself', () => {
       participantId: 'seat-of-new-token',
       sessionToken: 'new-token',
       shareToken: LINK,
+      selfAdded: true,
     })
+  })
+
+  it('the pending token survives a reload of the page, and the name counts as this phone’s', async () => {
+    const pending = memoryPending()
+    const { server, added } = fakeServer(new Error('network'))
+    const first = flowWith(memoryStore(), server, counter(), pending)
+    await first.addSelf(LINK, 'Мими')
+
+    // The page reloads: a new flow on the same tab storage.
+    const again = flowWith(memoryStore(), server, () => 'other', pending)
+    expect(again.isOwnPendingName('мими ')).toBe(true)
+    expect(again.isOwnPendingName('Ива')).toBe(false)
+    expect(await again.addSelf(LINK, 'Мими')).toEqual({ to: 'claim' })
+    expect(added.map((args) => args.sessionToken)).toEqual([
+      'token-1',
+      'token-1',
+    ])
+    expect(again.isOwnPendingName('Мими')).toBe(false)
+  })
+
+  it('a name someone else has clears the pending token', async () => {
+    const pending = memoryPending()
+    const { server } = fakeServer(
+      new Error('network'),
+      Object.assign(new Error('taken'), {
+        data: { message: GUEST_FLOW_MESSAGES.nameOnBill, participantId: 'm' },
+      }),
+    )
+    const flow = flowWith(memoryStore(), server, counter(), pending)
+    await flow.addSelf(LINK, 'Мими')
+    await flow.addSelf(LINK, 'Мими')
+    expect(flow.isOwnPendingName('Мими')).toBe(false)
   })
 
   it('after a dropped connection, trying the same name again reuses the session token', async () => {
@@ -447,5 +498,49 @@ describe('seats this phone handles', () => {
     expect(mySeatIds({ participants: data.participants }, 'ani')).toEqual([
       'ani',
     ])
+  })
+})
+
+describe('a seat the Host merged away', () => {
+  const participants = [
+    { _id: 'maria', name: 'Мария' },
+    { _id: 'ani', name: 'Ани' },
+  ]
+
+  it('names the seat it became, following later merges', () => {
+    const merges = [
+      { fromId: 'mimi', fromName: 'Мими', intoId: 'mari' },
+      { fromId: 'mari', fromName: 'Мари', intoId: 'maria' },
+    ]
+    expect(seatMergedInto(merges, 'mimi', participants)).toEqual({
+      fromName: 'Мими',
+      intoId: 'maria',
+    })
+  })
+
+  it('is nothing for a seat that was removed, or merged into one since removed', () => {
+    expect(seatMergedInto([], 'mimi', participants)).toBeNull()
+    expect(
+      seatMergedInto(
+        [{ fromId: 'mimi', fromName: 'Мими', intoId: 'gone' }],
+        'mimi',
+        participants,
+      ),
+    ).toBeNull()
+  })
+
+  it('leaving the claim page says who the seat became', () => {
+    const flow = flowWith(memoryStore(aniOnThisPhone), fakeServer().server)
+    expect(
+      flow.leaveClaimPage('seat-removed', LINK, {
+        fromName: 'Мими',
+        intoName: 'Мария',
+      }),
+    ).toEqual({
+      to: 'join',
+      shareToken: LINK,
+      message:
+        'Домакинът обедини „Мими“ с „Мария“. Ако не си Мария, натисни „Няма ме“.',
+    })
   })
 })
