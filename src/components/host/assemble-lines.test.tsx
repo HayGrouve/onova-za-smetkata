@@ -63,7 +63,7 @@ function renderStatus(
 afterEach(cleanup)
 
 describe('ReceiptReadStatus', () => {
-  it('keeps focus on the status after „Отмени“ takes its button away', () => {
+  it('keeps focus on the status after „Махни редовете“ takes its button away', () => {
     const undo = vi.fn()
     renderStatus(
       {

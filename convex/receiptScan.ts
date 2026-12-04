@@ -319,13 +319,13 @@ export const importScannedItems = mutation({
 
     await ctx.db.delete(scan._id)
     await touchBill(ctx, scan.billId)
-    // What went in, so „Отмени“ can tell a line the Host changed since.
+    // What went in, so „Махни редовете“ can tell a line the Host changed since.
     return { lines }
   },
 })
 
 /**
- * „Отмени“ on lines a scan added: take them off again and mark their receipt
+ * „Махни редовете“ on lines a scan added: take them off again and mark their receipt
  * unread. A line someone has taken a Unit of, or the Host has changed since,
  * stays (nobody's claim disappears behind their back); the result says how
  * many stayed. Lines already gone or on another bill are skipped, so a second

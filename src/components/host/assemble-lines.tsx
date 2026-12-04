@@ -267,7 +267,7 @@ interface AddLineFor {
 /**
  * Under the receipt photos: carries out `receiptScan.status` (decided in
  * `shared/receipt-scan-status.ts`): its message, the state's own buttons,
- * one „+ Добави ред“ per short receipt, and „Отмени“ for the last trusted
+ * one „+ Добави ред“ per short receipt, and „Махни редовете“ for the last trusted
  * import. The live region stays mounted; only its text changes.
  */
 export function ReceiptReadStatus({

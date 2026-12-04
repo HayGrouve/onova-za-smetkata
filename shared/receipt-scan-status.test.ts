@@ -10,6 +10,7 @@ import {
   queueStepReads,
   readStatus,
   undoStillFits,
+  waitingReadOf,
 } from './receipt-scan-status'
 import type {
   QueueStep,
@@ -264,6 +265,55 @@ describe('failedReadOf', () => {
 })
 
 // ---------------------------------------------------------------------------
+
+describe('waitingReadOf', () => {
+  const done = (id: string, receiptId: string, createdAt: number) => ({
+    _id: id,
+    status: 'done',
+    receiptId,
+    createdAt,
+  })
+  type Row = [string, ReceiptState, ReturnType<typeof done>[], string | null]
+  const rows: Row[] = [
+    [
+      'an unread photo’s finished read',
+      { _id: 'r1' },
+      [done('s1', 'r1', 5)],
+      's1',
+    ],
+    [
+      'a read photo read again since its import',
+      { _id: 'r1', importedAt: 2 },
+      [done('s1', 'r1', 5)],
+      's1',
+    ],
+    [
+      'an old read of a photo read since',
+      { _id: 'r1', importedAt: 9 },
+      [done('s1', 'r1', 5)],
+      null,
+    ],
+    [
+      'only the photo’s own read, the newest',
+      { _id: 'r1' },
+      [done('s3', 'r2', 7), done('s2', 'r1', 6), done('s1', 'r1', 5)],
+      's2',
+    ],
+    [
+      'a read still running or failed',
+      { _id: 'r1' },
+      [
+        { ...done('s2', 'r1', 6), status: 'processing' },
+        { ...done('s1', 'r1', 5), status: 'failed' },
+      ],
+      null,
+    ],
+    ['no read at all', { _id: 'r1' }, [], null],
+  ]
+  it.each(rows)('%s', (_, receipt, scans, waiting) => {
+    expect(waitingReadOf({ receipt, scans })).toBe(waiting)
+  })
+})
 
 describe('nextQueueStep', () => {
   const receipts = [
@@ -553,7 +603,7 @@ describe('readStatus', () => {
   it.each(rows)('%s', (_, state, variant, canUndo) => {
     const status = readStatus(input(state, variant, canUndo))
     expect(status.state).toBe(expectedState(state, variant))
-    // „Отмени“ in every state but reading (and while it works).
+    // „Махни редовете“ in every state but reading (and while it works).
     expect(status.showUndo).toBe(
       canUndo && state !== 'reading' && state !== 'undoing',
     )
@@ -705,7 +755,7 @@ describe('readStatus', () => {
     expect(two.showUndo).toBe(true)
   })
 
-  it('says „Отмени“ is at work, with no second tap', () => {
+  it('says „Махни редовете“ is at work, with no second tap', () => {
     const status = readStatus({
       ...input('settled', { short: false, noLines: false, typed: false }, true),
       importNote: { receiptIds: ['r1'], count: 2, mode: 'add' },
@@ -757,7 +807,7 @@ describe('readStatus', () => {
     expect(status.actions).toEqual([{ kind: 'readAgain', receiptId: 'r3' }])
   })
 
-  it('keeps „Отмени“ for photo 2 while photo 1 waits for its check or failed', () => {
+  it('keeps „Махни редовете“ for photo 2 while photo 1 waits for its check or failed', () => {
     const settled = input(
       'settled',
       { short: false, noLines: false, typed: false },
@@ -809,7 +859,7 @@ describe('readStatus', () => {
       [],
     ],
     [{ removed: 0, kept: 0 }, 'Редовете вече не са в сметката.', []],
-  ])('says what „Отмени“ did: %o', (note, message, actions) => {
+  ])('says what „Махни редовете“ did: %o', (note, message, actions) => {
     const status = readStatus({
       ...input('undone', { short: false, noLines: false, typed: false }, false),
       receipts:

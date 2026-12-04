@@ -617,6 +617,25 @@ describe('a read the Host turned down', () => {
   })
 })
 
+describe('„Не добавяй“ on a read again of a photo already read', () => {
+  it('drops the read and leaves the photo read, not dropped', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const receipt = await addReceipt(t, bill)
+    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
+    const before = await t.run((ctx) => ctx.db.get(receipt.receiptId))
+    vi.advanceTimersByTime(1000)
+    const again = await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+    })
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: again })
+    const after = await t.run((ctx) => ctx.db.get(receipt.receiptId))
+    expect(await t.run((ctx) => ctx.db.get(again))).toBeNull()
+    expect(after?.dismissedAt).toBeUndefined()
+    expect(after?.importedAt).toBe(before?.importedAt)
+  })
+})
+
 describe('a read waiting for its check', () => {
   async function waitingOf(bill: {
     host: ReturnType<TestConvex['withIdentity']>
@@ -650,15 +669,30 @@ describe('a read waiting for its check', () => {
     expect(await waitingOf(bill)).toEqual([waiting, null])
   })
 
-  it('is never named on a photo already read, even read again since', async () => {
+  it('is named on a photo already read when it was read again since', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const receipt = await addReceipt(t, bill)
     await importReceipt(t, bill, receipt, 'add', ['Шопска'])
-    // A read again, finished but not taken in.
-    await insertDoneScan(t, bill.billId, receipt.storageId, {
+    vi.advanceTimersByTime(1000)
+    const again = await insertDoneScan(t, bill.billId, receipt.storageId, {
       receiptId: receipt.receiptId,
     })
+    expect(await waitingOf(bill)).toEqual([again])
+  })
+
+  it('never names an old read, from before the photo’s last import', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const receipt = await addReceipt(t, bill)
+    const old = await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+    })
+    vi.advanceTimersByTime(1000)
+    await t.run((ctx) =>
+      ctx.db.patch(receipt.receiptId, { importedAt: Date.now() }),
+    )
+    expect(await t.run((ctx) => ctx.db.get(old))).not.toBeNull()
     expect(await waitingOf(bill)).toEqual([null])
   })
 

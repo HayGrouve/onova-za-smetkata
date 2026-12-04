@@ -55,7 +55,7 @@ export interface ReceiptScanReviewSheetProps {
   receiptUrl?: string | null
   /** The read looks like this receipt on the bill (its number), if any. */
   duplicateOfNumber?: number | null
-  /** The lines went in; the caller says so (with „Отмени“). */
+  /** The lines went in; the caller says so (with „Махни редовете“). */
   /** Lines are in: the status under the photos says so (no toast). */
   onImportSuccess: (lines: ImportedLine[]) => void
   /** Take the read photo off the bill (a receipt added twice). */

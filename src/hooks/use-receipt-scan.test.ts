@@ -5,6 +5,7 @@ import type { FunctionReference } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReceiptScan } from './use-receipt-scan.ts'
 import { RECEIPT_IMAGE_MESSAGES } from '../../shared/receipt-image.ts'
+import { waitingReadOf } from '../../shared/receipt-scan-status.ts'
 import type { Id } from '../../convex/_generated/dataModel'
 
 const billId = 'bill1' as Id<'bills'>
@@ -14,7 +15,6 @@ type Receipt = {
   url: string
   importedAt?: number
   receiptTotalCents?: number
-  waitingScanId?: Id<'receiptScans'>
 }
 
 type Scan = {
@@ -36,7 +36,43 @@ type Scan = {
 const store: {
   receipts: Receipt[] | undefined
   latestScan: Scan | null | undefined
-} = { receipts: [], latestScan: null }
+  /** Older scans of the bill, newest first, under the latest. */
+  scans: Scan[]
+} = { receipts: [], latestScan: null, scans: [] }
+
+/**
+ * The list as the server sends it: each photo names its read waiting for a
+ * check, by the same rule (kept the same object while nothing changed).
+ */
+let listCache: {
+  from: [Receipt[] | undefined, Scan | null | undefined, Scan[]]
+  value: Receipt[] | undefined
+} | null = null
+function listReceipts() {
+  const from = [store.receipts, store.latestScan, store.scans] as const
+  if (listCache && from.every((part, i) => part === listCache?.from[i])) {
+    return listCache.value
+  }
+  const scans = [
+    ...(store.latestScan ? [store.latestScan] : []),
+    ...store.scans,
+  ]
+  const value = store.receipts?.map((r) => {
+    const waiting = waitingReadOf({ receipt: r, scans })
+    return waiting ? { ...r, waitingScanId: waiting } : r
+  })
+  listCache = { from: [...from], value }
+  return value
+}
+
+function scanById(args: unknown) {
+  if (args === 'skip') return undefined
+  const { scanId } = args as { scanId: string }
+  return (
+    [store.latestScan, ...store.scans].find((scan) => scan?._id === scanId) ??
+    null
+  )
+}
 
 const mutations = {
   'files:generateUploadUrl': vi.fn(),
@@ -49,10 +85,12 @@ const mutations = {
 }
 
 vi.mock('convex/react', () => ({
-  useQuery: (fn: FunctionReference<'query'>) =>
+  useQuery: (fn: FunctionReference<'query'>, args: unknown) =>
     getFunctionName(fn) === 'billReceipts:listReceipts'
-      ? store.receipts
-      : store.latestScan,
+      ? listReceipts()
+      : getFunctionName(fn) === 'receiptScan:getScan'
+        ? scanById(args)
+        : store.latestScan,
   useMutation: (fn: FunctionReference<'mutation'>) =>
     mutations[getFunctionName(fn) as keyof typeof mutations],
 }))
@@ -197,6 +235,8 @@ const startedFor = () =>
 beforeEach(() => {
   store.receipts = []
   store.latestScan = null
+  store.scans = []
+  listCache = null
   for (const fn of Object.values(mutations)) fn.mockReset()
   mutations['files:generateUploadUrl'].mockResolvedValue('https://upload')
   mutations['billReceipts:removeReceipt'].mockResolvedValue(null)
@@ -252,7 +292,7 @@ describe('useReceiptScan', () => {
     expect(startedFor()).toEqual(['r1', 'r2'])
   })
 
-  it('puts a read it trusts straight on the bill, with one „Отмени“ under the photos', async () => {
+  it('puts a read it trusts straight on the bill, with one „Махни редовете“ under the photos', async () => {
     const hook = renderScan()
     await upload(hook, 1)
     await serve(hook, { latestScan: doneScan(1, 1) })
@@ -261,7 +301,7 @@ describe('useReceiptScan', () => {
       expect.objectContaining({ scanId: 's1', mode: 'add' }),
     )
     expect(hook.result.current.reviewSheetOpen).toBe(false)
-    // Said under the photos, with „Отмени“; no toast.
+    // Said under the photos, with „Махни редовете“; no toast.
     expect(toast.success).not.toHaveBeenCalled()
 
     await imported(hook)
@@ -292,7 +332,7 @@ describe('useReceiptScan', () => {
     ])
   })
 
-  it('keeps the trusted reads of a batch together under one „Отмени“', async () => {
+  it('keeps the trusted reads of a batch together under one „Махни редовете“', async () => {
     mutations['receiptScan:importScannedItems']
       .mockResolvedValueOnce({
         lines: [
@@ -449,10 +489,14 @@ describe('useReceiptScan', () => {
     expect(startedFor()).toEqual(['r1', 'r2', 'r3'])
     expect(hook.result.current.undoLastImport).not.toBeNull()
 
-    await serve(hook, { latestScan: doneScan(3, 3) })
+    // Photo 2's read still waits, under photo 3's.
+    await serve(hook, {
+      latestScan: doneScan(3, 3),
+      scans: [doneScan(2, 2, { receiptTotalCents: 1800 })],
+    })
     await serve(hook, {
       latestScan: null,
-      receipts: [read(1), receipt(2, { waitingScanId: sid(2) }), read(3)],
+      receipts: [read(1), receipt(2), read(3)],
     })
     await act(async () => {
       hook.result.current.undoLastImport?.()
@@ -473,6 +517,70 @@ describe('useReceiptScan', () => {
     act(() => hook.result.current.reopenReview())
     expect(hook.result.current.reviewSheetOpen).toBe(true)
     expect(hook.result.current.importMode).toBe('replaceReceipt')
+  })
+
+  it('keeps a closed read again of a photo already read reopenable after a later read fails', async () => {
+    store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
+    const hook = renderScan()
+    // Photo 1 read again after its import; the Host closes its review.
+    await serve(hook, { latestScan: doneScan(5, 1) })
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    expect(hook.result.current.unreviewedScan?._id).toBe('s5')
+    // Photo 2 goes up and waits; „Прочети следващата“ reads it, and fails.
+    await upload(hook, 1, 2)
+    expect(startedFor()).toEqual([])
+    act(() => hook.result.current.readNextQueued())
+    expect(startedFor()).toEqual(['r2'])
+    await serve(hook, {
+      latestScan: {
+        ...doneScan(6, 2),
+        status: 'failed',
+        extractedItems: undefined,
+        errorMessage: RECEIPT_IMAGE_MESSAGES.noLines,
+      },
+      scans: [doneScan(5, 1)],
+    })
+    expect(hook.result.current.status.state).toBe('unreviewed')
+    expect(hook.result.current.unreviewedScan?._id).toBe('s5')
+    expect(hook.result.current.waitingReceiptId).toBe('r1')
+    act(() => hook.result.current.reopenReview())
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+    expect(hook.result.current.activeScanId).toBe('s5')
+    expect(hook.result.current.importMode).toBe('replaceReceipt')
+  })
+
+  it('checks a reopened read never opened here against the receipts already in', async () => {
+    const three = [
+      { name: 'Шопска', unitPriceCents: 700, quantity: 1, confidence: 'high' },
+      { name: 'Бира', unitPriceCents: 300, quantity: 2, confidence: 'high' },
+      { name: 'Хляб', unitPriceCents: 200, quantity: 1, confidence: 'high' },
+    ] as const
+    const lines = three.map((line, i) => ({
+      _id: `i${i}`,
+      receiptId: rid(1),
+      name: line.name,
+      unitPriceCents: line.unitPriceCents,
+      quantity: line.quantity,
+    }))
+    store.receipts = [
+      receipt(1, { importedAt: 2, receiptTotalCents: 1500 }),
+      receipt(2),
+    ]
+    // Photo 2's read (started on another phone) waits under a later failure.
+    store.scans = [
+      doneScan(3, 2, { receiptTotalCents: 1500, extractedItems: [...three] }),
+    ]
+    store.latestScan = {
+      ...doneScan(4, 1),
+      status: 'failed',
+      extractedItems: undefined,
+    }
+    const hook = renderScan(lines as never)
+    expect(hook.result.current.unreviewedScan?._id).toBe('s3')
+    act(() => hook.result.current.reopenReview())
+    await serve(hook, {})
+    expect(hook.result.current.importMode).toBe('add')
+    expect(hook.result.current.reviewDuplicateNumber).toBe(1)
   })
 
   it('leaves an old read of a photo read since alone', async () => {
@@ -512,7 +620,7 @@ describe('useReceiptScan', () => {
     )
   })
 
-  it('says „Отмени“ is at work, and offers it again when it fails', async () => {
+  it('says „Махни редовете“ is at work, and offers it again when it fails', async () => {
     let fail: (error: Error) => void = () => undefined
     mutations['receiptScan:undoImport'].mockImplementation(
       () =>
@@ -541,8 +649,9 @@ describe('useReceiptScan', () => {
   })
 
   it('keeps an earlier read waiting for its check in view after a later one fails', async () => {
-    // The list names photo 1's read, waiting under the later failure.
-    store.receipts = [receipt(1, { waitingScanId: sid(1) }), receipt(2)]
+    // Photo 1's read waits, under the later failure.
+    store.receipts = [receipt(1), receipt(2)]
+    store.scans = [doneScan(1, 1)]
     const hook = renderScan()
     await serve(hook, {
       latestScan: {
@@ -557,7 +666,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.failedReceiptId).toBe('r2')
   })
 
-  it('says which lines „Отмени“ left because guests took them', async () => {
+  it('says which lines „Махни редовете“ left because guests took them', async () => {
     mutations['receiptScan:undoImport'].mockResolvedValue({
       removed: 0,
       kept: 2,
@@ -702,7 +811,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.queuedReads).toBe(1)
   })
 
-  describe('a read that replaces lines offers no „Отмени“', () => {
+  describe('a read that replaces lines offers no „Махни редовете“', () => {
     const replaced = [
       { itemId: 'i1', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
       { itemId: 'i2', name: 'Бира', unitPriceCents: 300, quantity: 2 },
@@ -1009,7 +1118,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.isReading).toBe(true)
   })
 
-  it('says so plainly when „Отмени“ finds nothing left to take off', async () => {
+  it('says so plainly when „Махни редовете“ finds nothing left to take off', async () => {
     mutations['receiptScan:undoImport'].mockResolvedValue({
       removed: 0,
       kept: 0,
@@ -1029,7 +1138,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.undoLastImport).toBeNull()
   })
 
-  describe('„Отмени“ goes once the Host touches that receipt', () => {
+  describe('„Махни редовете“ goes once the Host touches that receipt', () => {
     const importedLines = [
       {
         _id: 'i1',
@@ -1100,7 +1209,7 @@ describe('useReceiptScan', () => {
     })
   })
 
-  it('offers no „Отмени“ once the receipt is read again', async () => {
+  it('offers no „Махни редовете“ once the receipt is read again', async () => {
     const hook = renderScan()
     await upload(hook, 1)
     await serve(hook, { latestScan: doneScan(1, 1) })
@@ -1145,7 +1254,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.isReading).toBe(false)
   })
 
-  it('keeps „Отмени“ under the photos until the next action', async () => {
+  it('keeps „Махни редовете“ under the photos until the next action', async () => {
     const hook = renderScan()
     await upload(hook, 1)
     await serve(hook, { latestScan: doneScan(1, 1) })
@@ -1162,7 +1271,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.reviewSheetOpen).toBe(true)
   })
 
-  describe('„Отмени“ for photo 2 in every state but reading', () => {
+  describe('„Махни редовете“ for photo 2 in every state but reading', () => {
     it('while photo 1 waits for its check', async () => {
       const hook = renderScan()
       await upload(hook, 2)

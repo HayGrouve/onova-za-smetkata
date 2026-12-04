@@ -45,7 +45,7 @@ export type ScanRequest = { receiptId: string; mode: ScanImportMode } | null
 
 /**
  * Whether the Host (or anyone) changed a line since a read put it in: its
- * name, price or quantity differ, or it has a note now. „Отмени“ leaves such
+ * name, price or quantity differ, or it has a note now. „Махни редовете“ leaves such
  * a line, and goes away once one exists on that receipt.
  */
 export function lineChangedSinceImport(
@@ -61,7 +61,7 @@ export function lineChangedSinceImport(
 }
 
 /**
- * Whether „Отмени“ still takes the bill back to how it was: no line of that
+ * Whether „Махни редовете“ still takes the bill back to how it was: no line of that
  * receipt was added by hand or changed since the read put its lines in.
  */
 export function undoStillFits<TId extends string>({
@@ -223,6 +223,34 @@ export function failedReadOf<TId extends string>({
   return { receiptId: receipt._id, message, kind: scanFailureKind(message) }
 }
 
+/**
+ * The finished read of `receipt` still waiting for the Host's check, if any:
+ * its newest finished read, made while the photo was unread or after its
+ * last import (taking lines in consumes the read, so an older one is old
+ * news, not a check to do). One rule for the server's list and the phone.
+ * `scans` come newest first.
+ */
+export function waitingReadOf<TScanId extends string>({
+  receipt,
+  scans,
+}: {
+  receipt: ReceiptState
+  scans: ReadonlyArray<{
+    _id: TScanId
+    status: string
+    receiptId?: string
+    createdAt: number
+  }>
+}): TScanId | null {
+  const scan = scans.find(
+    (s) => s.status === 'done' && s.receiptId === receipt._id,
+  )
+  if (!scan) return null
+  return receipt.importedAt === undefined || receipt.importedAt < scan.createdAt
+    ? scan._id
+    : null
+}
+
 // ---------------------------------------------------------------------------
 // The queue of photos this phone uploaded
 
@@ -351,7 +379,7 @@ export interface ImportNote {
   mode: ScanImportMode
 }
 
-/** What „Отмени“ did last, said in the status until the next action. */
+/** What „Махни редовете“ did last, said in the status until the next action. */
 export interface UndoNote {
   receiptIds: ReadonlyArray<string | undefined>
   removed: number
@@ -399,7 +427,7 @@ export interface ReadStatus {
   actions: StatusAction[]
   /** One „+ Добави ред“ per receipt whose lines miss its total. */
   addMissing: AddMissing[]
-  /** „Отмени“ for the last trusted import. */
+  /** „Махни редовете“ for the last trusted import. */
   showUndo: boolean
   /**
    * „Махни редовете на бележка 2“ when it takes back one numbered photo,
@@ -431,7 +459,7 @@ export interface ReadStatusInput {
   importNote: ImportNote | null
   /** The last trusted import can still be taken back. */
   canUndo: boolean
-  /** „Отмени“ is taking the lines off. */
+  /** „Махни редовете“ is taking the lines off. */
   undoing: boolean
   /** A retake removed the old photo, then the new one did not go up. */
   lostRetake: boolean
@@ -459,10 +487,10 @@ export function undoNoteCopy(
 
 /**
  * What the status under the photos says and offers. One state wins, in this
- * order: reading, „Отмени“ at work, a read waiting for its check, a failed
- * read or retake, what „Отмени“ just did, the lines reads just put in, a
+ * order: reading, „Махни редовете“ at work, a read waiting for its check, a failed
+ * read or retake, what „Махни редовете“ just did, the lines reads just put in, a
  * photo not read yet, then how the lines compare with the printed totals.
- * „Отмени“ shows in every state but reading (and while it works), and the
+ * „Махни редовете“ shows in every state but reading (and while it works), and the
  * add-missing buttons follow the short receipts alone (as the tiles' badges
  * do), whatever the state.
  */

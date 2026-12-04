@@ -7,6 +7,11 @@ import { addBillReceipt, receiptsOfBill } from './lib/billReceipts'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { touchBill } from './lib/touchBill'
 import { MAX_RECEIPTS_PER_BILL } from '../shared/bill-receipts'
+import { waitingReadOf } from '../shared/receipt-scan-status'
+
+function waitingScanField(scanId: Id<'receiptScans'> | null) {
+  return scanId ? { waitingScanId: scanId } : {}
+}
 
 /** Attach one more receipt photo (a fresh upload) to a draft bill. */
 export const addReceipt = mutation({
@@ -58,9 +63,10 @@ export const removeReceipt = mutation({
 })
 
 /**
- * The bill's receipt photos, oldest first, for the Host. An unread photo
- * whose finished read waits for the Host's check names that read, even when
- * a later read of another photo is the latest scan (e.g. one that failed).
+ * The bill's receipt photos, oldest first, for the Host. A photo whose
+ * finished read waits for the Host's check (`waitingReadOf`: unread, or read
+ * again since its import) names that read, even when a later read of another
+ * photo is the latest scan (e.g. one that failed).
  */
 export const listReceipts = query({
   args: { billId: v.id('bills') },
@@ -84,11 +90,6 @@ export const listReceipts = query({
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .order('desc')
       .take(2 * MAX_RECEIPTS_PER_BILL)
-    const waiting = new Map<string, Id<'receiptScans'>>()
-    for (const scan of scans) {
-      if (scan.status !== 'done' || !scan.receiptId) continue
-      if (!waiting.has(scan.receiptId)) waiting.set(scan.receiptId, scan._id)
-    }
     return await Promise.all(
       receipts.map(async (receipt) => ({
         _id: receipt._id,
@@ -102,11 +103,7 @@ export const listReceipts = query({
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }
           : {}),
-        // Only unread photos: a photo read again after its import is offered
-        // from the latest scan, on the phone.
-        ...(receipt.importedAt === undefined && waiting.has(receipt._id)
-          ? { waitingScanId: waiting.get(receipt._id) }
-          : {}),
+        ...waitingScanField(waitingReadOf({ receipt, scans })),
         url: await ctx.storage.getUrl(receipt.storageId),
       })),
     )
