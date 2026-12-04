@@ -14,6 +14,7 @@ Use these consistently in code, UI copy, tests, and issues. Full glossary: **`GL
 | **Host profile** | Retired — no in-app `Профил` sheet | Reviving Username + usage as a product surface |
 | **Guest** | Non-host participant; money may be collected from them | Using "guest" for the host's participant seat |
 | **Participant** | Named seat on a bill (claims, tip, payment) | "member" |
+| **Self-added seat** | Guest seat made by the Guest on the join page („Няма ме“), `participants.addedByGuest`; Host can rename/merge/remove | "walk-in", "anonymous seat" |
 | **Share** | Participant's food + tip total | "owed" for host collection status |
 | **Unit** | One countable piece of a line item (`quantity` stacks units) | Treating qty > 1 as one indivisible pool |
 | **Take a Unit** | Put a seat alone on a free Unit (`takeUnit`); the default claim action | Joining someone else's Unit as the default tap |

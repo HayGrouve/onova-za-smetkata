@@ -2,15 +2,15 @@
 
 Shared language for how people and money show up on a bill.
 
-Bulgarian mobile web PWA: a **Host** creates a bill from a restaurant receipt, adds **Participants**, assigns **Units** of each item, and collects **Outstanding** amounts from **Guests** who join via share link.
+Bulgarian mobile web PWA: a **Host** creates a bill from a restaurant receipt, shares a join link, **Guests** add themselves (or pick a name the Host typed) and take **Units** of each item, the Host gives out the rest, and collects **Outstanding** amounts.
 
 ## Flows
 
-**Host journey** — sign in → create/open bill → add participants and items (manual or receipt OCR) → assign units → share join link → track guest payments → finalize bill (locks editing).
+**Host journey** — sign in → create/open bill → scan the receipt (or add lines by hand) → share the join link (typing names first is optional) → watch Guests add themselves and take Units → give out the leftovers → confirm payments → finalize bill (locks editing). Напътствия follow this order and never ask the Host to assign everything before sharing.
 
-**Guest journey** — open share link → pick own participant seat on join page („Кой си ти?“, one tap, straight to claiming) → tap lines on the Live receipt to take Units (share explicitly from the line's Units) → optionally add Covered seats from the Slip („Плащам и за...“) → tear the Slip off into the Pay step (e.g. Revolut) → host confirms the payment.
+**Guest journey** — open share link → pick own participant seat on join page („Кой си ти?“, one tap, straight to claiming) or, if the name is not there, tap „Няма ме“, type a name and „Влез“ (a **Self-added seat**; with no Guest seats yet the page asks „Как се казваш?“ straight away) → tap lines on the Live receipt to take Units (share explicitly from the line's Units) → optionally add Covered seats from the Slip („Плащам и за...“) → tear the Slip off into the Pay step (e.g. Revolut) → host confirms the payment.
 
-**Host bill phases** — the Host's bill is one Live receipt moving through three phases: **Сглобяване** (restaurant, lines from receipt scan or by hand, tip, who was at the table) → **На масата** (join link, guests claim live, the Host paints the rest with a Brush) → **Разплащане** (Slips, confirm payments, finalize). The `?step=1..4` editor steps remain underneath (steps 1 and 2 are both Сглобяване) because Напътствия count steps.
+**Host bill phases** — the Host's bill is one Live receipt moving through three phases: **Сглобяване** (restaurant, lines from receipt scan or by hand, tip, optionally who was at the table) → **На масата** (join link, guests claim live, the Host paints the rest with a Brush) → **Разплащане** (Slips, confirm payments, finalize). The `?step=1..4` editor steps remain underneath (steps 1 and 2 are both Сглобяване) because Напътствия count steps.
 
 **Quick bill journey** — „Бърза сметка“ on home opens the camera → the receipt is read while the Host sets „Колко сте?“ → check the lines, mark „За всички“ → pass the phone („Чий ред е?“): each person taps their seat, optionally types a name, takes Units → summary (leftovers „Раздели по равно“, tip, „Закръгли“) → send the amounts to the chat → close. No link, no Guests, no payments.
 
@@ -43,12 +43,16 @@ The Host's name on the Host account, typically from the identity provider, edite
 _Avoid_: username, Потребителско име, display name as a separate product field
 
 **Participant**:
-A named seat on a bill used for item claims, tip share, and payment tracking.
+A named seat on a bill used for item claims, tip share, and payment tracking. Made by the Host (typed names, groups, recent names) or by a Guest on the join page (**Self-added seat**); both kinds mix on one bill. On a draft the Host can rename, merge („Слей с друг човек“) or remove any Guest seat from its detail sheet.
 _Avoid_: guest (guest means a participant who joined without host auth), member
 
 **Guest**:
-A participant who is not the host; the people from whom money may still be collected.
+A participant who is not the host; the people from whom money may still be collected. A Guest either picks a seat the Host made or adds one themselves from the join link.
 _Avoid_: using “guest” for the host’s participant seat
+
+**Self-added seat**:
+A Guest seat made by the Guest on the join page („Няма ме“ → name → „Влез“) rather than by the Host. Stored as `participants.addedByGuest`; the Host sees a link mark on it in the rail. Allowed on draft bills unless the Host turns off „Гостите могат да се добавят сами“ in the ⋮ menu (`bills.guestsMayAdd === false`). A name already on the bill is not added twice: a free seat with that name asks „Ти ли си Иван?“, a taken one asks for a letter („Иван К.“). The Guest can fix its name („Поправи името“); „Не съм Иван“ deletes it only while it has no Units, payments or Pay request. It stays when the Guest session lapses. Limits: 30 per bill, 20 new per 10 minutes. Its names stay out of the Host's recent names (strangers' spellings and jokes). Server: `guestSessions.joinAsNew`, `renameSelf`; Host tools `participants.rename`, `participants.merge`, `bills.setGuestsMayAdd`.
+_Avoid_: guest-made participant, walk-in, anonymous seat
 
 **Share**:
 A participant’s calculated food + tip amount on the bill (what they consumed / were allocated).
@@ -123,7 +127,7 @@ Whether a bill is still being prepared (**draft**, product UI **Чернова**
 _Avoid_: completed, closed, settled (settled is about collection, not bill status)
 
 **Prepared bill**:
-A first-onboarding milestone: the bill has a restaurant name, at least one Guest, at least one validly priced item, and every item Unit is assigned. A prepared bill may still have **draft** Bill status. Predicates live in `shared/bill-readiness.ts` (`isPreparedBill`, `isAllocationReady`, step views).
+A first-onboarding milestone: the bill has a restaurant name, at least one validly priced item, and every item Unit is assigned. Guests are not required — they can add themselves after the link is shared. A prepared bill may still have **draft** Bill status. Predicates live in `shared/bill-readiness.ts` (`isPreparedBill`, `isAllocationReady`, step views).
 _Avoid_: duplicating readiness checks in routes or components; completed bill, final bill
 
 **Bill readiness**:
@@ -131,7 +135,7 @@ Layered views over one predicate set — Prepared bill milestone, editor step co
 _Avoid_: copy-pasted conditionals for restaurant / guests / priced items / unit coverage
 
 **Напътствия**:
-The contextual guidance a first-time Host receives while making their first bill (product UI `Спри напътствията`, `Помощ и напътствия`). Plural for the mode as a whole; singular (`напътствието`) for a single instruction. Orchestration module: `shared/guidance-controller.ts` (`computeGuidanceState`); DOM scroll/pop stays in `useGuidanceFocus`.
+The contextual guidance a first-time Host receives while making their first bill (product UI `Спри напътствията`, `Помощ и напътствия`). Order: scan → share the link → watch claims → give out the leftovers → confirm payments (`shared/host-onboarding.ts`). Plural for the mode as a whole; singular (`напътствието`) for a single instruction. Orchestration module: `shared/guidance-controller.ts` (`computeGuidanceState`); DOM scroll/pop stays in `useGuidanceFocus`.
 _Avoid_: съвети, помощник, тур, обучение (it is neither a standalone wizard nor a tour); duplicating `deriveHostOnboardingGuidance` at call sites
 
 **Guidance controller**:
@@ -147,7 +151,7 @@ Orchestration for the host bill editor — step clamp/redirect, metadata draft s
 _Avoid_: wiring OCR, guidance, and step completion ad hoc in the route file
 
 **Guest flow session**:
-A Guest phone's journey on one bill — resume its seat when the join link opens again, pick a seat, recover when the claim or pay page loses its Guest session, switch to another seat. It decides where the Guest goes next and what they are told; a lost seat and a passing failure (rate limit, dropped connection) are told apart so the phone only forgets a seat that is really gone. Module: `src/lib/guest-flow-session/`, with the phone's storage and the server calls as adapters; React seams: `useGuestJoinFlow`, `useGuestBillSession` (shared by the claim and pay pages).
+A Guest phone's journey on one bill — resume its seat when the join link opens again, pick a seat or add a Self-added seat (a retry with the same name reuses the same session token, so a double tap makes one seat), recover when the claim or pay page loses its Guest session, switch to another seat. It decides where the Guest goes next and what they are told; a lost seat and a passing failure (rate limit, dropped connection) are told apart so the phone only forgets a seat that is really gone. Module: `src/lib/guest-flow-session/`, with the phone's storage and the server calls as adapters; React seams: `useGuestJoinFlow`, `useGuestBillSession` (shared by the claim and pay pages).
 _Avoid_: duplicating redirect/resume logic in routes; conflating with the Guest session it keeps alive
 
 **Quick bill**:

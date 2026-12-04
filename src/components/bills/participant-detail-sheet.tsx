@@ -10,6 +10,7 @@ import {
 } from '#/components/ui/sheet.tsx'
 import { ParticipantBreakdownContent } from '#/components/bills/participant-breakdown-content.tsx'
 import { SeatManageSection } from '#/components/bills/seat-manage-section.tsx'
+import { focusContentInsteadOfField } from '#/lib/dialog-focus.ts'
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 export interface ParticipantDetailSheetProps {
@@ -49,6 +50,9 @@ export function ParticipantDetailSheet({
       <SheetContent
         side="bottom"
         className="mx-auto max-h-[85vh] max-w-lg rounded-t-xl"
+        onOpenAutoFocus={
+          manageName !== undefined ? focusContentInsteadOfField : undefined
+        }
       >
         <SheetHeader>
           <SheetTitle className="pr-8">{label}</SheetTitle>
