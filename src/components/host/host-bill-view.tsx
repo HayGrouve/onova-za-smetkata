@@ -443,7 +443,9 @@ function HostBillTable({
         className={cn(
           'mx-auto grid w-full max-w-[1180px] items-start gap-6 px-3 pt-3 sm:px-6',
           'md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[240px_minmax(0,460px)_300px] lg:justify-center lg:gap-10 lg:pt-8',
-          dockCollapsed ? 'pb-24' : 'pb-[240px] md:pb-24',
+          // Clear of the pinned dock however tall it grows, so the last
+          // control on the page scrolls into view above it.
+          'pb-[calc(var(--dock-height,240px)+24px)] md:pb-24',
         )}
       >
         <aside className="sticky top-20 hidden space-y-6 lg:block">

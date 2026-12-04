@@ -155,8 +155,8 @@ export function importModeForUnrequestedScan(
 
 /**
  * How far an imported receipt's own lines miss the total printed on it
- * (negative: lines are missing). Null when it is not imported or no total
- * was read.
+ * (negative: lines are missing). Null when it is not imported, no total
+ * was read, or a line on the bill belongs to no receipt.
  */
 export function receiptLinesGapCents(
   receipt: ReceiptState,
@@ -169,6 +169,9 @@ export function receiptLinesGapCents(
   if (!isImported(receipt) || receipt.receiptTotalCents === undefined) {
     return null
   }
+  // A line typed by hand belongs to no receipt and may be the missing one:
+  // no gap to show (or fill) until it is linked, as in receiptsCheckTotal.
+  if (lines.some((line) => line.receiptId === undefined)) return null
   let cents = 0
   for (const line of lines) {
     if (line.receiptId === receipt._id)

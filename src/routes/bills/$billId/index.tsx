@@ -338,10 +338,7 @@ function BillEditorContent({
                   label: 'Към хората',
                   onClick: () => goToStep(2, { resetScroll: false }),
                   ready: true,
-                  quiet:
-                    receiptScan.isReading ||
-                    receiptScan.failedRead !== null ||
-                    receiptScan.unreviewedScan !== undefined,
+                  quiet: receiptScan.status.quietDock,
                 }
               : {
                   label: 'Сложи я на масата',

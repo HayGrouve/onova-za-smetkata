@@ -197,7 +197,7 @@ export function ItemFormSheet({
               value={name}
               autoComplete="off"
               placeholder="Напр. Бира Загорка"
-              className="h-11"
+              className="h-11 focus-visible:border-ink focus-visible:shadow-[0_2px_0_0_var(--ink)]"
               aria-invalid={Boolean(fieldErrors.name)}
               aria-describedby={
                 fieldErrors.name ? 'item-name-error' : undefined

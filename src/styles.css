@@ -524,8 +524,8 @@ a {
     );
   }
 
-  /* The photo being read: a solid stamp outline that holds on a dark table. */
-  .dark .receipt-scan-image-active {
+  /* The photo being read: a solid stamp outline, in both themes. */
+  .receipt-scan-image-active {
     border-style: solid;
     border-color: var(--stamp);
   }
@@ -602,24 +602,7 @@ a {
     @keyframes receipt-scan-border-pulse {
       0%,
       100% {
-        border-color: color-mix(in oklab, var(--primary) 12%, var(--border));
-        box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 0%, transparent);
-      }
-      50% {
-        border-color: color-mix(in oklab, var(--primary) 35%, var(--border));
-        box-shadow: 0 0 0 3px
-          color-mix(in oklab, var(--primary) 10%, transparent);
-      }
-    }
-
-    .receipt-scan-image-active {
-      animation: receipt-scan-border-pulse 3s ease-in-out infinite;
-    }
-
-    @keyframes receipt-scan-border-pulse-dark {
-      0%,
-      100% {
-        border-color: color-mix(in oklab, var(--stamp) 75%, var(--on-table));
+        border-color: color-mix(in oklab, var(--stamp) 75%, var(--rule));
         box-shadow: 0 0 0 0 color-mix(in oklab, var(--stamp) 0%, transparent);
       }
       50% {
@@ -628,8 +611,8 @@ a {
       }
     }
 
-    .dark .receipt-scan-image-active {
-      animation-name: receipt-scan-border-pulse-dark;
+    .receipt-scan-image-active {
+      animation: receipt-scan-border-pulse 3s ease-in-out infinite;
     }
   }
 

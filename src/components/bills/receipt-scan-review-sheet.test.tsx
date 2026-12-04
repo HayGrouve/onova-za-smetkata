@@ -39,6 +39,7 @@ function renderSheet(
       onOpenChange={() => {}}
       importMode="add"
       scanId={scanId}
+      onImportSuccess={() => {}}
       {...props}
     />,
   )
@@ -73,7 +74,12 @@ describe('scanProblemLines', () => {
     receiptTotalCents: 1500,
     doubtful: [],
   }
-  const chicken = { name: 'Пиле на скара', unitPriceCents: 1290, quantity: 1 }
+  const chicken = {
+    index: 4,
+    name: 'Пиле на скара',
+    unitPriceCents: 1290,
+    quantity: 1,
+  }
   const texts = (input: Parameters<typeof scanProblemLines>[0]) =>
     scanProblemLines(input).map((problem) => plain(problem.text))
 
@@ -104,6 +110,16 @@ describe('scanProblemLines', () => {
     expect(texts({ ...base, doubtful: many })).toEqual([
       'Сравни 3 реда (?) със снимката.',
     ])
+  })
+
+  it('offers „Вярно е“ for the lines it names, or for all it counts', () => {
+    expect(
+      scanProblemLines({ ...base, doubtful: [chicken] })[0].confirmIndexes,
+    ).toEqual([4])
+    const many = [0, 1, 2].map((index) => ({ ...chicken, index }))
+    expect(
+      scanProblemLines({ ...base, doubtful: many })[0].confirmIndexes,
+    ).toEqual([0, 1, 2])
   })
 
   it('carries the read values for the full-size photo', () => {
@@ -157,18 +173,39 @@ describe('the scan review', () => {
 
   it('keeps the ? on a doubtful line while it is open, and labels the price per piece', () => {
     renderSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Промени Бира' }))
     const name = screen.getByLabelText('Наименование, ред 2')
     expect(name.parentElement?.textContent).toContain('?')
     expect(screen.getByText('Цена за бройка (€)')).toBeTruthy()
   })
 
-  it('opens the first uncertain line ready to fix', () => {
+  it('keeps a doubtful line closed: the box names it once', () => {
     renderSheet()
-    expect(screen.getByLabelText('Наименование, ред 2')).toHaveProperty(
-      'value',
-      'Бира',
-    )
-    expect(screen.getByRole('button', { name: 'Промени Шопска' })).toBeTruthy()
+    expect(screen.queryByLabelText('Наименование, ред 2')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Промени Бира' })).toBeTruthy()
+  })
+
+  it('opens a line that cannot go in as it is, ready to fix', () => {
+    scan = {
+      ...scan,
+      extractedItems: [
+        line('Шопска', 700, 'high'),
+        { name: '', unitPriceCents: 300, quantity: 1, confidence: 'high' },
+      ],
+    }
+    renderSheet()
+    expect(screen.getByLabelText('Наименование, ред 2')).toBeTruthy()
+  })
+
+  it('clears the „?“ with „Вярно е“, without editing', () => {
+    renderSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Вярно е, ред 2' }))
+    const box =
+      screen.queryByRole('list', { name: 'За проверка' })?.textContent ?? ''
+    expect(box).not.toContain('Бира')
+    expect(
+      screen.getByRole('button', { name: 'Промени Бира' }).textContent,
+    ).not.toContain('?')
   })
 
   it('shows each line as one control, with no checkboxes and no restaurant field', () => {
@@ -211,10 +248,16 @@ describe('the scan review', () => {
         exact: false,
       }),
     ).toBeTruthy()
-    // One line says it; no totals beside it.
+    // Under the title, with the lines folded away and no totals.
+    expect(
+      screen.getByRole('dialog').getAttribute('aria-describedby'),
+    ).toBeTruthy()
     expect(screen.queryByText('Редовете')).toBeNull()
     expect(screen.queryByText('На бележката')).toBeNull()
     expect(screen.queryByRole('list', { name: 'За проверка' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Прочетени редове' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Покажи редовете (3)' }))
+    expect(screen.getByRole('list', { name: 'Прочетени редове' })).toBeTruthy()
     const remove = screen.getByRole('button', { name: 'Махни снимката' })
     expect(remove.getAttribute('data-variant')).toBe('default')
     const again = screen.getByRole('button', { name: 'Добави ги пак' })
@@ -255,7 +298,7 @@ describe('the scan review', () => {
     expect(name.getAttribute('aria-invalid')).toBe('true')
   })
 
-  it('closes with a short note when its read goes away while open', () => {
+  it('closes, with no toast, when its read goes away while open', () => {
     const onOpenChange = vi.fn()
     const view = renderSheet({ onOpenChange })
     scan = null
@@ -265,22 +308,29 @@ describe('the scan review', () => {
         onOpenChange={onOpenChange}
         importMode="add"
         scanId={scanId}
+        onImportSuccess={() => {}}
       />,
     )
     expect(onOpenChange).toHaveBeenCalledWith(false)
-    expect(toast.info).toHaveBeenCalledWith(
-      'Тази бележка вече не чака проверка.',
-    )
+    expect(toast.info).not.toHaveBeenCalled()
   })
 
-  it('says nothing when its own import is what took the read away', async () => {
+  it('closes when its read is gone before it ever loaded', () => {
+    scan = null
+    const onOpenChange = vi.fn()
+    renderSheet({ onOpenChange })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('hands its own import on, also when the read goes first', async () => {
     let finish: (value: { lines: string[] }) => void = () => {}
     mutate = () =>
       new Promise((resolve) => {
         finish = resolve
       })
     const onOpenChange = vi.fn()
-    const view = renderSheet({ onOpenChange })
+    const onImportSuccess = vi.fn()
+    const view = renderSheet({ onOpenChange, onImportSuccess })
     fireEvent.click(screen.getByRole('button', { name: 'Добави 3 реда' }))
     // The import consumes the scan before the mutation returns.
     scan = null
@@ -290,6 +340,7 @@ describe('the scan review', () => {
         onOpenChange={onOpenChange}
         importMode="add"
         scanId={scanId}
+        onImportSuccess={onImportSuccess}
       />,
     )
     await act(async () => {
@@ -297,6 +348,7 @@ describe('the scan review', () => {
       await Promise.resolve()
     })
     expect(toast.info).not.toHaveBeenCalled()
+    expect(onImportSuccess).toHaveBeenCalledWith(['a', 'b', 'c'])
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 

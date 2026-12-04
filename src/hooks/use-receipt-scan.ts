@@ -15,7 +15,6 @@ import {
   getScanReplaceAllCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { prepareReceiptImage } from '#/lib/prepare-receipt-image.ts'
-import { showLinesAddedToast } from '#/lib/scan-lines-toast.ts'
 import { uploadReceiptPhoto } from '#/lib/upload-receipt-photo.ts'
 import {
   BILL_RECEIPT_MESSAGES,
@@ -36,6 +35,8 @@ import {
   decideFinishedScan,
   failedReadOf,
   nextQueueStep,
+  pickQueuedRead,
+  planRetake,
   queueStepReads,
   readStatus,
   undoStillFits,
@@ -112,6 +113,11 @@ export function useReceiptScan({
   >(() => new Map())
   /** What „Отмени“ did last, said under the photos until the next action. */
   const [undoNote, setUndoNote] = useState<UndoNote | null>(null)
+  /**
+   * A confirm about how to read is open: the queue holds, so no second
+   * question stacks and no photo is passed over meanwhile.
+   */
+  const [confirming, setConfirming] = useState(false)
   const [preScanReceiptId, setPreScanReceiptId] =
     useState<Id<'billReceipts'> | null>(null)
   const [importMode, setImportMode] = useState<ScanImportMode>('add')
@@ -125,10 +131,14 @@ export function useReceiptScan({
   /** The receipt on the bill the reviewed read looks like, if any. */
   const [reviewDuplicateOf, setReviewDuplicateOf] =
     useState<Id<'billReceipts'> | null>(null)
-  /** The last lines a read added, for „Отмени“ until the next action. */
+  /**
+   * The last lines a read put in, said under the photos (with „Отмени“ for
+   * added ones) until the next action or until the Host touches them.
+   */
   const [lastImport, setLastImport] = useState<{
     lines: ImportedLine[]
     receiptId: Id<'billReceipts'> | undefined
+    mode: ScanImportMode
   } | null>(null)
   /** How each scan's review was opened, so reopening keeps it. */
   const reviewsRef = useRef(
@@ -199,24 +209,16 @@ export function useReceiptScan({
   }
 
   /**
-   * A short toast once lines are in. Only added lines can be taken back, with
-   * the one „Отмени“ under the photos.
+   * Lines are in: the status under the photos says so (no toast). Only added
+   * lines can be taken back, with the one „Отмени“ there.
    */
   function announceImport(
     lines: ImportedLine[],
     mode: ScanImportMode,
     receiptId: Id<'billReceipts'> | undefined,
   ) {
-    if (mode === 'add') {
-      showLinesAddedToast(lines.length)
-      setLastImport({ lines, receiptId })
-    } else {
-      toast.success(
-        lines.length === 1
-          ? 'Редовете са заменени с 1 ред'
-          : `Редовете са заменени с ${lines.length} реда`,
-      )
-    }
+    setUndoNote(null)
+    setLastImport({ lines, receiptId, mode })
   }
 
   function openReview(
@@ -340,7 +342,7 @@ export function useReceiptScan({
     if (photoGone || scanGone) clearRequest()
   }, [latestScan, listedReceipts])
 
-  // „Отмени“ goes once the Host adds or edits a line on that receipt: the
+  // The note and „Отмени“ go once the Host adds or edits a line on that receipt: the
   // undo would no longer take the bill back to how it was.
   useEffect(() => {
     if (!lastImport) return
@@ -394,7 +396,12 @@ export function useReceiptScan({
       return
     }
     if (start.mode === 'replaceReceipt' && start.confirm) {
-      if (!(await confirm(getReceiptRescanCopy()))) return
+      setConfirming(true)
+      try {
+        if (!(await confirm(getReceiptRescanCopy()))) return
+      } finally {
+        setConfirming(false)
+      }
     }
     beginScan(receiptId, start.mode)
   }
@@ -416,7 +423,11 @@ export function useReceiptScan({
     receipts,
     wasListed: (id) => listedIdsRef.current.has(id as Id<'billReceipts'>),
     busy: isUploading || isScanning,
-    held: reviewSheetOpen || preScanDialogOpen || unreviewedScan !== undefined,
+    held:
+      reviewSheetOpen ||
+      preScanDialogOpen ||
+      confirming ||
+      unreviewedScan !== undefined,
   })
   /** The next photo is about to be read (no „not read“ flash meanwhile). */
   const readingNext = queueStepReads(queueStep)
@@ -456,10 +467,14 @@ export function useReceiptScan({
 
   /** „Прочети следващата“ while a read waits for its check. */
   function readNextQueued() {
-    const [next, ...rest] = autoReadQueue
-    if (!next) return
-    setAutoReadQueue(rest)
-    void scanReceipt(next)
+    const pick = pickQueuedRead({
+      queue: autoReadQueue,
+      receipts,
+      wasListed: (id) => listedIdsRef.current.has(id as Id<'billReceipts'>),
+      busy: isUploading || isScanning,
+    })
+    setAutoReadQueue(pick.queue)
+    if (pick.read) void scanReceipt(pick.read)
   }
 
   /** „Снимай пак“: a new photo takes the place of the one that failed. */
@@ -514,6 +529,7 @@ export function useReceiptScan({
     setPreScanReceiptId(null)
     try {
       if (mode === 'replace' && assignments.length > 0) {
+        setConfirming(true)
         if (!(await confirm(getScanReplaceAllCopy()))) {
           stopAutoReading()
           return
@@ -522,6 +538,7 @@ export function useReceiptScan({
       beginScan(receiptId, mode)
     } finally {
       choosingRef.current = false
+      setConfirming(false)
     }
   }
 
@@ -541,7 +558,7 @@ export function useReceiptScan({
     const wasLast = receipts.length === 1 && receipts[0]._id === receiptId
     try {
       await removeReceipt({ receiptId })
-      toast.success('Снимката е премахната')
+      // The strip shows it gone: no toast.
       if (wasLast) onLastReceiptRemoved?.()
       return true
     } catch (error) {
@@ -553,16 +570,14 @@ export function useReceiptScan({
   async function handleReceiptChange(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target
     const files = Array.from(input.files ?? [])
-    // Any pick settles a pending „Снимай пак“. Only a camera photo replaces
-    // the failed one, and only while it is still unread with no lines.
-    const retakeId = input === cameraInputRef.current ? retakeRef.current : null
+    // Any pick settles a pending „Снимай пак“.
+    const { replace: retake, removeFirst } = planRetake({
+      retakeId: retakeRef.current,
+      fromCamera: input === cameraInputRef.current,
+      receipts,
+      lines: items,
+    })
     retakeRef.current = null
-    const retake =
-      retakeId &&
-      receipts.some((r) => r._id === retakeId && r.importedAt === undefined) &&
-      !items.some((line) => line.receiptId === retakeId)
-        ? retakeId
-        : null
     if (files.length === 0) return
     settleUndo()
     const plan = planReceiptUploads(
@@ -580,10 +595,8 @@ export function useReceiptScan({
     const toRead: Id<'billReceipts'>[] = []
     const tooSmall = new Map<Id<'billReceipts'>, string>()
     // The failed photo has no lines: it goes without asking, once the new
-    // one is safely up. A full bill makes room just before it is added; any
-    // other bill adds it first.
+    // one is safely up.
     let toReplace = retake
-    const full = receipts.length >= MAX_RECEIPTS_PER_BILL
     const replaceOld = async () => {
       if (!toReplace) return
       const old = toReplace
@@ -597,7 +610,7 @@ export function useReceiptScan({
         const { blob, contentType } = await prepareReceiptImage(file)
         const uploadUrl = await generateUploadUrl({ billId })
         const storageId = await uploadReceiptPhoto(uploadUrl, blob, contentType)
-        if (full) await replaceOld()
+        if (removeFirst) await replaceOld()
         const receiptId = await addReceipt({ billId, storageId })
         uploaded++
         await replaceOld()
@@ -626,6 +639,11 @@ export function useReceiptScan({
   }
 
   const activeReceipt = receipts.find((r) => r._id === activeReceiptId)
+  const isReading = isOcrBusy || readingNext
+  /** The photo being read, or about to be. */
+  const readingReceiptId =
+    scanningReceiptId({ isScanning, requestedReceiptId, latestScan }) ??
+    (readingNext ? (queueHead ?? null) : null)
 
   return {
     galleryInputRef,
@@ -644,20 +662,18 @@ export function useReceiptScan({
     isScanning,
     isOcrBusy,
     /** Uploading, reading, or about to read the next photo. */
-    isReading: isOcrBusy || readingNext,
-    /** The photo being read, or about to be. */
-    readingReceiptId:
-      scanningReceiptId({ isScanning, requestedReceiptId, latestScan }) ??
-      (readingNext ? queueHead : null),
+    isReading,
+    readingReceiptId,
     openCamera,
     openGallery,
     dismissUnreviewed,
     /** „Отмени“ for the last added lines, until the next action. */
-    undoLastImport: lastImport
-      ? () => {
-          void undoAddedLines(lastImport.lines, lastImport.receiptId)
-        }
-      : null,
+    undoLastImport:
+      lastImport?.mode === 'add'
+        ? () => {
+            void undoAddedLines(lastImport.lines, lastImport.receiptId)
+          }
+        : null,
     completedScan,
     handleReceiptChange,
     failedRead,
@@ -665,21 +681,23 @@ export function useReceiptScan({
     retakePhoto,
     readNextQueued,
     unreviewedScan,
-    /** Receipts this phone took the added lines of back off. */
     /** What the status under the photos says and offers. */
     status: readStatus({
       receipts,
       lines: items,
       uploading: isUploading,
-      reading: isOcrBusy || readingNext,
-      readingReceiptId:
-        scanningReceiptId({ isScanning, requestedReceiptId, latestScan }) ??
-        (readingNext ? (queueHead ?? null) : null),
+      reading: isReading,
+      readingReceiptId,
       unreviewed: unreviewedScan !== undefined,
       queuedReads: autoReadQueue.length,
       failedRead,
       undoNote,
-      canUndo: lastImport !== null,
+      importNote: lastImport && {
+        receiptId: lastImport.receiptId,
+        count: lastImport.lines.length,
+        mode: lastImport.mode,
+      },
+      canUndo: lastImport?.mode === 'add',
     }),
     /** The photo whose read waits for the Host's check („?“ on its tile). */
     waitingReceiptId: unreviewedScan?.receiptId ?? null,
@@ -702,7 +720,7 @@ export function useReceiptScan({
       if (!receiptId) return
       void removeReceiptPhoto(receiptId, () => setReviewSheetOpen(false))
     },
-    /** Lines the review took in: the same toast, „Отмени“ included. */
+    /** Lines the review took in: said under the photos, „Отмени“ included. */
     handleReviewImported: (lines: ImportedLine[]) => {
       announceImport(lines, importMode, activeReceiptId)
     },

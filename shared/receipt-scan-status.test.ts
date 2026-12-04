@@ -5,6 +5,8 @@ import {
   failedReadOf,
   lineChangedSinceImport,
   nextQueueStep,
+  pickQueuedRead,
+  planRetake,
   queueStepReads,
   readStatus,
   undoStillFits,
@@ -15,6 +17,7 @@ import type {
   ReadStatusState,
   ScanImportMode,
 } from './receipt-scan-status'
+import type { ReceiptState } from './bill-receipts'
 import { RECEIPT_IMAGE_MESSAGES } from './receipt-image'
 import type { ScannedLine } from './receipt-scan-trust'
 
@@ -298,10 +301,150 @@ describe('nextQueueStep', () => {
   )
 })
 
+describe('pickQueuedRead', () => {
+  const listed = new Set(['r1', 'r2', 'r3', 'gone'])
+  const wasListed = (id: string) => listed.has(id)
+  type Row = [
+    string,
+    string[],
+    ReceiptState[],
+    boolean,
+    string | null,
+    string[],
+  ]
+  const rows: Row[] = [
+    [
+      'reads the head when it is unread',
+      ['r1', 'r2'],
+      [{ _id: 'r1' }, { _id: 'r2' }],
+      false,
+      'r1',
+      ['r2'],
+    ],
+    [
+      'drops a head read meanwhile, reads the next',
+      ['r1', 'r2'],
+      [{ _id: 'r1', importedAt: 1 }, { _id: 'r2' }],
+      false,
+      'r2',
+      [],
+    ],
+    [
+      'skips a photo taken off the bill',
+      ['gone', 'r2'],
+      [{ _id: 'r2' }],
+      false,
+      'r2',
+      [],
+    ],
+    [
+      'reads nothing when every photo was read',
+      ['r1'],
+      [{ _id: 'r1', importedAt: 1 }],
+      false,
+      null,
+      [],
+    ],
+    [
+      'waits while something is read, keeping the queue',
+      ['r1', 'r2'],
+      [{ _id: 'r1' }, { _id: 'r2' }],
+      true,
+      null,
+      ['r1', 'r2'],
+    ],
+    ['waits for a photo not listed yet', ['new'], [], false, null, ['new']],
+  ]
+  it.each(rows)('%s', (_, queue, receipts, busy, read, rest) => {
+    expect(pickQueuedRead({ queue, receipts, wasListed, busy })).toEqual({
+      read,
+      queue: rest,
+    })
+  })
+})
+
+describe('planRetake', () => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({ _id: `r${i + 1}` }))
+  type Row = [
+    string,
+    Parameters<typeof planRetake>[0],
+    { replace: string | null; removeFirst: boolean },
+  ]
+  const rows: Row[] = [
+    [
+      'a camera photo replaces the failed one, added first',
+      {
+        retakeId: 'r1',
+        fromCamera: true,
+        receipts: [{ _id: 'r1' }],
+        lines: [],
+      },
+      { replace: 'r1', removeFirst: false },
+    ],
+    [
+      'on a full bill the old one goes just before the new one is added',
+      { retakeId: 'r1', fromCamera: true, receipts: ten, lines: [] },
+      { replace: 'r1', removeFirst: true },
+    ],
+    [
+      'a gallery pick only adds',
+      { retakeId: 'r1', fromCamera: false, receipts: ten, lines: [] },
+      { replace: null, removeFirst: false },
+    ],
+    [
+      'no retake asked',
+      {
+        retakeId: null,
+        fromCamera: true,
+        receipts: [{ _id: 'r1' }],
+        lines: [],
+      },
+      { replace: null, removeFirst: false },
+    ],
+    [
+      'a photo read meanwhile stays',
+      {
+        retakeId: 'r1',
+        fromCamera: true,
+        receipts: [{ _id: 'r1', importedAt: 1 }],
+        lines: [],
+      },
+      { replace: null, removeFirst: false },
+    ],
+    [
+      'a photo with lines by now stays',
+      {
+        retakeId: 'r1',
+        fromCamera: true,
+        receipts: [{ _id: 'r1' }],
+        lines: [{ receiptId: 'r1' }],
+      },
+      { replace: null, removeFirst: false },
+    ],
+    [
+      'a photo taken off meanwhile is not replaced',
+      {
+        retakeId: 'r1',
+        fromCamera: true,
+        receipts: [{ _id: 'r2' }],
+        lines: [],
+      },
+      { replace: null, removeFirst: false },
+    ],
+  ]
+  it.each(rows)('%s', (_, input, expected) => {
+    expect(planRetake(input)).toEqual(expected)
+  })
+})
+
 // ---------------------------------------------------------------------------
 
 describe('readStatus', () => {
-  type Variant = { short: boolean; noLines: boolean }
+  /**
+   * typed: a line typed from the list (no receipt) is on the bill too; it
+   * may be the missing one, so nothing counts as short.
+   */
+  type Variant = { short: boolean; noLines: boolean; typed: boolean }
   /**
    * The receipt on the bill for each variant: short means its tile shows the
    * warning badge (its lines miss its printed total).
@@ -309,6 +452,7 @@ describe('readStatus', () => {
   function bill({
     short,
     noLines,
+    typed,
   }: Variant): Pick<ReadStatusInput, 'receipts' | 'lines'> {
     const line = (cents: number) => ({
       receiptId: 'r1',
@@ -325,9 +469,10 @@ describe('readStatus', () => {
         lines: [],
       }
     }
+    const own = short ? [line(700)] : [line(1000)]
     return {
       receipts: [{ _id: 'r1', importedAt: 1, receiptTotalCents: 1000 }],
-      lines: short ? [line(700)] : [line(1000)],
+      lines: typed ? [...own, { unitPriceCents: 300, quantity: 1 }] : own,
     }
   }
 
@@ -336,6 +481,7 @@ describe('readStatus', () => {
     'unreviewed',
     'failed',
     'undone',
+    'imported',
     'unread',
     'settled',
   ] as const
@@ -365,16 +511,22 @@ describe('readStatus', () => {
           : null,
       undoNote:
         state === 'undone' ? { receiptId: 'r2', removed: 2, kept: 0 } : null,
+      importNote:
+        state === 'imported'
+          ? { receiptId: 'r1', count: 1, mode: 'add' }
+          : null,
       canUndo,
     }
   }
   function expectedState(
     state: (typeof STATES)[number],
-    { noLines }: Variant,
+    { noLines, typed }: Variant,
   ): ReadStatusState {
     if (state !== 'settled') return state
-    // Settled fixtures read nothing new: lines ask for a check, none ask to start.
-    return noLines ? 'none' : 'check'
+    // Settled fixtures read nothing new: lines ask for a check, none ask to
+    // start; a typed line leaves the totals unchecked.
+    if (noLines) return 'none'
+    return typed ? 'added' : 'check'
   }
 
   const rows: Array<[string, (typeof STATES)[number], Variant, boolean]> = []
@@ -382,28 +534,38 @@ describe('readStatus', () => {
     for (const canUndo of [true, false])
       for (const short of [true, false])
         for (const noLines of [true, false])
-          rows.push([
-            `${state}${canUndo ? ' + undo' : ''}${short ? ' + short receipt' : ''}${noLines ? ' + no lines' : ''}`,
-            state,
-            { short, noLines },
-            canUndo,
-          ])
+          for (const typed of noLines ? [false] : [true, false])
+            rows.push([
+              `${state}${canUndo ? ' + undo' : ''}${short ? ' + short receipt' : ''}${noLines ? ' + no lines' : ''}${typed ? ' + typed line' : ''}`,
+              state,
+              { short, noLines, typed },
+              canUndo,
+            ])
 
   it.each(rows)('%s', (_, state, variant, canUndo) => {
     const status = readStatus(input(state, variant, canUndo))
     expect(status.state).toBe(expectedState(state, variant))
     // „Отмени“ in every state but reading.
     expect(status.showUndo).toBe(canUndo && state !== 'reading')
-    // The add-missing buttons follow the badge, whatever the state.
+    // The add-missing buttons follow the badge, whatever the state, and
+    // go while a typed line may be the missing one.
     expect(status.addMissing.map((a) => a.receiptId)).toEqual(
-      variant.short ? ['r1'] : [],
+      variant.short && !variant.typed ? ['r1'] : [],
     )
     expect(status.manualLine).toBe(variant.noLines && state !== 'reading')
+    // „Към хората“ steps back only while photos need the Host.
+    expect(status.quietDock).toBe(
+      state === 'reading' || state === 'unreviewed' || state === 'failed',
+    )
   })
 
   it('lets one state win: reading, check, failure, undo, unread, totals', () => {
     const all = {
-      ...input('settled', { short: false, noLines: false }, false),
+      ...input(
+        'settled',
+        { short: false, noLines: false, typed: false },
+        false,
+      ),
       receipts: [
         { _id: 'r1', importedAt: 1, receiptTotalCents: 1000 },
         { _id: 'r2' },
@@ -412,6 +574,7 @@ describe('readStatus', () => {
       unreviewed: true,
       failedRead: { receiptId: 'r2', message: 'x', kind: 'transient' as const },
       undoNote: { receiptId: 'r2', removed: 1, kept: 0 },
+      importNote: { receiptId: 'r1', count: 1, mode: 'add' as const },
     }
     const order: ReadStatusState[] = []
     let current: ReadStatusInput = all
@@ -420,6 +583,7 @@ describe('readStatus', () => {
       'unreviewed',
       'failedRead',
       'undoNote',
+      'importNote',
       'unread',
     ] as const) {
       order.push(readStatus(current).state)
@@ -432,7 +596,9 @@ describe('readStatus', () => {
               ? { ...current, failedRead: null }
               : drop === 'undoNote'
                 ? { ...current, undoNote: null }
-                : { ...current, receipts: current.receipts.slice(0, 1) }
+                : drop === 'importNote'
+                  ? { ...current, importNote: null }
+                  : { ...current, receipts: current.receipts.slice(0, 1) }
     }
     order.push(readStatus(current).state)
     expect(order).toEqual([
@@ -440,13 +606,52 @@ describe('readStatus', () => {
       'unreviewed',
       'failed',
       'undone',
+      'imported',
       'unread',
       'check',
     ])
   })
 
+  it('says what a read just put in, and how it compares when it is off', () => {
+    const settled = input(
+      'settled',
+      { short: true, noLines: false, typed: false },
+      true,
+    )
+    const added = readStatus({
+      ...settled,
+      importNote: { receiptId: 'r1', count: 11, mode: 'add' },
+    })
+    expect(added.message).toBe('11 реда добавени.')
+    expect(added.showUndo).toBe(true)
+    expect(plain(added.hint)).toBe(
+      'Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред?',
+    )
+    expect(
+      readStatus({
+        ...settled,
+        importNote: { count: 1, mode: 'add' },
+      }).message,
+    ).toBe('1 ред добавен.')
+    const replaced = readStatus({
+      ...input(
+        'settled',
+        { short: false, noLines: false, typed: false },
+        false,
+      ),
+      importNote: { count: 4, mode: 'replace' },
+    })
+    expect(replaced.message).toBe('Редовете са заменени с 4 реда.')
+    expect(replaced.hint).toBeNull()
+    expect(replaced.showUndo).toBe(false)
+  })
+
   it('keeps „Отмени“ for photo 2 while photo 1 waits for its check or failed', () => {
-    const settled = input('settled', { short: false, noLines: false }, true)
+    const settled = input(
+      'settled',
+      { short: false, noLines: false, typed: false },
+      true,
+    )
     expect(readStatus({ ...settled, unreviewed: true }).showUndo).toBe(true)
     expect(
       readStatus({
@@ -459,7 +664,11 @@ describe('readStatus', () => {
 
   it('offers one add-missing button per short receipt, numbered', () => {
     const status = readStatus({
-      ...input('settled', { short: false, noLines: false }, false),
+      ...input(
+        'settled',
+        { short: false, noLines: false, typed: false },
+        false,
+      ),
       receipts: [
         { _id: 'r1', importedAt: 1, receiptTotalCents: 1500 },
         { _id: 'r2', importedAt: 1, receiptTotalCents: 900 },
@@ -491,7 +700,7 @@ describe('readStatus', () => {
     [{ removed: 0, kept: 0 }, 'Редовете вече не са в сметката.', []],
   ])('says what „Отмени“ did: %o', (note, message, actions) => {
     const status = readStatus({
-      ...input('undone', { short: false, noLines: false }, false),
+      ...input('undone', { short: false, noLines: false, typed: false }, false),
       receipts:
         note.kept === 0 && note.removed > 0
           ? [
@@ -510,7 +719,11 @@ describe('readStatus', () => {
 
   it('names the photo being read and what happens to its lines', () => {
     const status = readStatus({
-      ...input('reading', { short: false, noLines: false }, false),
+      ...input(
+        'reading',
+        { short: false, noLines: false, typed: false },
+        false,
+      ),
       receipts: [
         { _id: 'r1', importedAt: 1, receiptTotalCents: 1000 },
         { _id: 'r2' },
@@ -522,7 +735,11 @@ describe('readStatus', () => {
   })
 
   it('offers the right buttons for each failure and for a read waiting', () => {
-    const settled = input('settled', { short: false, noLines: false }, false)
+    const settled = input(
+      'settled',
+      { short: false, noLines: false, typed: false },
+      false,
+    )
     const kinds = (patch: Partial<ReadStatusInput>) =>
       readStatus({ ...settled, ...patch }).actions.map((a) => a.kind)
     expect(kinds({ unreviewed: true })).toEqual(['review', 'dismiss'])
@@ -543,7 +760,7 @@ describe('readStatus', () => {
 
   it('says the lines are in when no printed total can be compared', () => {
     const status = readStatus({
-      ...input('settled', { short: false, noLines: false }, true),
+      ...input('settled', { short: false, noLines: false, typed: false }, true),
       receipts: [{ _id: 'r1', importedAt: 1 }],
     })
     expect(status.state).toBe('added')
@@ -553,14 +770,24 @@ describe('readStatus', () => {
   it('compares the lines with the printed totals', () => {
     expect(
       plain(
-        readStatus(input('settled', { short: true, noLines: false }, false))
-          .message,
+        readStatus(
+          input(
+            'settled',
+            { short: true, noLines: false, typed: false },
+            false,
+          ),
+        ).message,
       ),
     ).toBe('Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред?')
     expect(
       plain(
-        readStatus(input('settled', { short: false, noLines: false }, false))
-          .message,
+        readStatus(
+          input(
+            'settled',
+            { short: false, noLines: false, typed: false },
+            false,
+          ),
+        ).message,
       ),
     ).toBe('Редовете дават 10,00 €, колкото е и на бележката.')
   })

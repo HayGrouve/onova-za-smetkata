@@ -56,8 +56,11 @@ vi.mock('convex/react', () => ({
     mutations[getFunctionName(fn) as keyof typeof mutations],
 }))
 
+const confirmAction = vi.hoisted(() =>
+  vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)),
+)
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
-  useConfirmAction: () => ({ confirm: () => Promise.resolve(true) }),
+  useConfirmAction: () => ({ confirm: confirmAction }),
 }))
 
 vi.mock('#/components/subscription/subscription-provider.tsx', () => ({
@@ -113,13 +116,17 @@ function doneScan(n: number, receiptN: number, extra: Partial<Scan> = {}) {
 
 type Items = Parameters<typeof useReceiptScan>[0]['items']
 
+type Assignments = Parameters<typeof useReceiptScan>[0]['assignments']
+
 /** The bill's lines as the hook sees them; change and rerender. */
 let billLines: Items = []
+let billAssignments: Assignments = []
 
-function renderScan(items: Items = []) {
+function renderScan(items: Items = [], assignments: Assignments = []) {
   billLines = items
+  billAssignments = assignments
   return renderHook(() =>
-    useReceiptScan({ billId, items: billLines, assignments: [] }),
+    useReceiptScan({ billId, items: billLines, assignments: billAssignments }),
   )
 }
 
@@ -203,6 +210,8 @@ beforeEach(() => {
     removed: 2,
     kept: 0,
   })
+  confirmAction.mockReset()
+  confirmAction.mockImplementation(() => Promise.resolve(true))
   toast.success.mockReset()
   toast.error.mockReset()
   toast.warning.mockReset()
@@ -251,12 +260,13 @@ describe('useReceiptScan', () => {
       expect.objectContaining({ scanId: 's1', mode: 'add' }),
     )
     expect(hook.result.current.reviewSheetOpen).toBe(false)
-    // A short note with no button of its own.
-    expect(toast.success).toHaveBeenCalledWith('2 реда добавени', {
-      duration: 2500,
-    })
+    // Said under the photos, with „Отмени“; no toast.
+    expect(toast.success).not.toHaveBeenCalled()
 
     await imported(hook)
+    expect(hook.result.current.status.state).toBe('imported')
+    expect(hook.result.current.status.message).toBe('2 реда добавени.')
+    expect(hook.result.current.status.showUndo).toBe(true)
     await act(async () => {
       hook.result.current.undoLastImport?.()
       await Promise.resolve()
@@ -271,7 +281,7 @@ describe('useReceiptScan', () => {
     )
     // Said under the photos, not in a toast.
     await serve(hook, { receipts: [receipt(1)] })
-    expect(toast.success).toHaveBeenCalledTimes(1)
+    expect(toast.success).not.toHaveBeenCalled()
     expect(hook.result.current.status.state).toBe('undone')
     expect(hook.result.current.status.message).toBe(
       'Редовете на бележката са махнати.',
@@ -370,6 +380,112 @@ describe('useReceiptScan', () => {
 
     act(() => hook.result.current.readNextQueued())
     expect(startedFor()).toEqual(['r1', 'r2'])
+  })
+
+  it('„Прочети следващата“ passes over a photo read meanwhile, never reading it twice', async () => {
+    const hook = renderScan()
+    await upload(hook, 3)
+    await serve(hook, {
+      latestScan: doneScan(1, 1, { receiptTotalCents: 1800 }),
+    })
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    // Photo 2 is read on another phone while this one waits.
+    await serve(hook, {
+      receipts: [receipt(1), receipt(2, { importedAt: 3 }), receipt(3)],
+    })
+    act(() => hook.result.current.readNextQueued())
+    expect(startedFor()).toEqual(['r1', 'r3'])
+    expect(hook.result.current.queuedReads).toBe(0)
+  })
+
+  it('holds the queue while „Замени“ asks about guests’ claims: no second question, no photo passed over', async () => {
+    const typed = [
+      { _id: 'i0', name: 'Хляб', unitPriceCents: 200, quantity: 1 },
+    ] as unknown as Items
+    const claims = [
+      { _id: 'a0', itemId: 'i0', participantId: 'p1' },
+    ] as unknown as Assignments
+    let answer: (yes: boolean) => void = () => {}
+    confirmAction.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const hook = renderScan(typed, claims)
+    await upload(hook, 2)
+    // The bill has typed lines: the first photo asks add or replace.
+    expect(hook.result.current.preScanDialogOpen).toBe(true)
+    let choice: Promise<void> = Promise.resolve()
+    act(() => {
+      choice = hook.result.current.handlePreScanChoice('replace')
+    })
+    // The claims confirm is open: the queue must not move on to photo 2.
+    await act(async () => {
+      hook.rerender()
+      await Promise.resolve()
+    })
+    expect(hook.result.current.preScanDialogOpen).toBe(false)
+    expect(startedFor()).toEqual([])
+    expect(hook.result.current.queuedReads).toBe(1)
+    await act(async () => {
+      answer(true)
+      await choice
+    })
+    expect(startedFor()).toEqual(['r1'])
+    expect(hook.result.current.queuedReads).toBe(1)
+  })
+
+  describe('a read that replaces lines offers no „Отмени“', () => {
+    const replaced = [
+      { itemId: 'i1', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+      { itemId: 'i2', name: 'Бира', unitPriceCents: 300, quantity: 2 },
+    ]
+
+    it('replacing every line', async () => {
+      const typed = [
+        { _id: 'i0', name: 'Хляб', unitPriceCents: 200, quantity: 1 },
+      ] as unknown as Items
+      store.receipts = [receipt(1)]
+      const hook = renderScan(typed)
+      await act(async () => {
+        await hook.result.current.scanReceipt(rid(1))
+      })
+      await act(async () => {
+        await hook.result.current.handlePreScanChoice('replace')
+      })
+      await serve(hook, { latestScan: doneScan(1, 1) })
+      expect(hook.result.current.importMode).toBe('replace')
+      act(() => hook.result.current.handleReviewImported(replaced as never))
+      expect(hook.result.current.status.message).toBe(
+        'Редовете са заменени с 2 реда.',
+      )
+      expect(hook.result.current.status.showUndo).toBe(false)
+      expect(hook.result.current.undoLastImport).toBeNull()
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+
+    it("replacing one receipt's lines", async () => {
+      const own = [
+        {
+          _id: 'i5',
+          receiptId: rid(1),
+          name: 'Шопска',
+          unitPriceCents: 700,
+          quantity: 1,
+        },
+      ] as unknown as Items
+      store.receipts = [receipt(1, { importedAt: 1, receiptTotalCents: 1300 })]
+      const hook = renderScan(own)
+      await act(async () => {
+        await hook.result.current.scanReceipt(rid(1))
+      })
+      await serve(hook, { latestScan: doneScan(1, 1, { createdAt: 9 }) })
+      expect(hook.result.current.importMode).toBe('replaceReceipt')
+      act(() => hook.result.current.handleReviewImported(replaced as never))
+      expect(hook.result.current.status.showUndo).toBe(false)
+      expect(hook.result.current.undoLastImport).toBeNull()
+    })
   })
 
   it('skips a waiting photo taken off the bill instead of stalling', async () => {

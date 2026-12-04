@@ -278,12 +278,16 @@ describe('receiptLinesGapCents', () => {
     { receiptId: 'a', unitPriceCents: 700, quantity: 1 },
     { receiptId: 'a', unitPriceCents: 300, quantity: 2 },
     { receiptId: 'b', unitPriceCents: 999, quantity: 1 },
-    { unitPriceCents: 100, quantity: 1 },
   ]
 
   it("is how far a receipt's own lines miss its printed total", () => {
     expect(receiptLinesGapCents(imported('a', 1800), lines)).toBe(-500)
     expect(receiptLinesGapCents(imported('a', 1300), lines)).toBe(0)
+  })
+
+  it('is null while a line typed by hand belongs to no receipt (it may be the missing one)', () => {
+    const typed = [...lines, { unitPriceCents: 500, quantity: 1 }]
+    expect(receiptLinesGapCents(imported('a', 1800), typed)).toBeNull()
   })
 
   it('is null for a receipt not imported or with no printed total', () => {
@@ -309,6 +313,14 @@ describe('shortReceipts', () => {
       { receiptId: 'a', missingCents: 800 },
       { receiptId: 'c', missingCents: 300 },
     ])
+  })
+
+  it('lists none while a line belongs to no receipt, as the totals check does', () => {
+    // Receipt a is 8,00 € short; „Хляб 8,00“ typed from the list may be it.
+    const typed = [...lines, { unitPriceCents: 800, quantity: 1 }]
+    expect(
+      shortReceipts([imported('a', 1500), imported('c', 1200)], typed),
+    ).toEqual([])
   })
 
   it('skips receipts that are unread, over their total, or have no total', () => {
@@ -433,6 +445,16 @@ describe('sameReceiptAlreadyAdded', () => {
         { receiptId: 'b', receiptTotalCents: 1300, items: read.slice(0, 2) },
         [imported('a', 1300), unread('b')],
         two,
+      ),
+    ).toBeNull()
+  })
+
+  it('leaves a held receipt of only 2 lines alone, even against a read of 3', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1300, items: read },
+        [imported('a', 1300), unread('b')],
+        lines.slice(0, 2),
       ),
     ).toBeNull()
   })

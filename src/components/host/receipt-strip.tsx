@@ -99,8 +99,11 @@ export function ReceiptStrip({
           <li key={receipt._id} className="relative shrink-0">
             <div
               className={cn(
-                'w-20 overflow-hidden border-2 border-dashed border-rule',
-                scanning && 'receipt-scan-image-active',
+                'w-20 overflow-hidden border-2',
+                // Being read: a solid stamp outline instead of the dashes.
+                scanning
+                  ? 'receipt-scan-image-active'
+                  : 'border-dashed border-rule',
               )}
             >
               <ReceiptTapToFullscreen

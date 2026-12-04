@@ -8,7 +8,7 @@ import {
 } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Id } from './_generated/dataModel'
-import { extractedItemValidator } from './schema'
+import schema, { extractedItemValidator } from './schema'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
 import { restaurantNameSchema } from '../shared/validation/fields'
@@ -155,8 +155,15 @@ export const getLatestScan = query({
 })
 
 /** One scan of the bill, for its review (a later scan may be the latest). */
+const scanDocValidator = v.object({
+  ...schema.tables.receiptScans.validator.fields,
+  _id: v.id('receiptScans'),
+  _creationTime: v.number(),
+})
+
 export const getScan = query({
   args: { scanId: v.id('receiptScans') },
+  returns: v.union(v.null(), scanDocValidator),
   handler: async (ctx, args) => {
     const scan = await ctx.db.get(args.scanId)
     if (!scan) return null

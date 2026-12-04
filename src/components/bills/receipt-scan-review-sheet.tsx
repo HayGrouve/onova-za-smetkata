@@ -43,7 +43,7 @@ import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { focusContentInsteadOfField } from '#/lib/dialog-focus.ts'
 import type { ImportedLine, ScanImportMode } from '#/hooks/use-receipt-scan.ts'
-import { linesCopy, showLinesAddedToast } from '#/lib/scan-lines-toast.ts'
+import { linesCopy } from '#/lib/scan-lines-toast.ts'
 
 export interface ReceiptScanReviewSheetProps {
   open: boolean
@@ -57,7 +57,8 @@ export interface ReceiptScanReviewSheetProps {
   /** The read looks like this receipt on the bill (its number), if any. */
   duplicateOfNumber?: number | null
   /** The lines went in; the caller says so (with „Отмени“). */
-  onImportSuccess?: (lines: ImportedLine[]) => void
+  /** Lines are in: the status under the photos says so (no toast). */
+  onImportSuccess: (lines: ImportedLine[]) => void
   /** Take the read photo off the bill (a receipt added twice). */
   onRemovePhoto?: () => void
   scanReviewGuidance?: GuidanceFocusHandle
@@ -97,10 +98,14 @@ export interface ScanProblem {
   photoCaption?: string
   /** A reminder, not a problem: it does not hold the import. */
   quiet?: boolean
+  /** „Вярно е“: these lines were read right; their „?“ goes. */
+  confirmIndexes?: number[]
 }
 
 /** A line the read was unsure of, as it was read. */
 export interface DoubtfulLine {
+  /** Its place in the review's list. */
+  index: number
   name: string
   unitPriceCents: number
   quantity: number
@@ -156,12 +161,14 @@ export function scanProblemLines({
     problems.push({
       text: `Сравни ${doubtful.length} реда (?) със снимката.`,
       photoCaption: `Прочетохме: ${doubtful.map(readValues).join('; ')}`,
+      confirmIndexes: doubtful.map((line) => line.index),
     })
   } else {
     for (const line of doubtful) {
       problems.push({
         text: `Сравни „${line.name}“ (${formatEur(line.unitPriceCents * line.quantity)}) със снимката.`,
         photoCaption: `Прочетохме: ${readValues(line)}`,
+        confirmIndexes: [line.index],
       })
     }
   }
@@ -192,8 +199,8 @@ export function ReceiptScanReviewSheet({
   /** The one line open for editing. */
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  /** The import in flight consumes the scan: its going is no surprise. */
-  const submittingRef = useRef(false)
+  /** A duplicate's lines stay folded until asked for. */
+  const [showDuplicateLines, setShowDuplicateLines] = useState(false)
   /** A new line whose name takes focus, selected, once it renders. */
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
   /** The photo full size, and what was read for a doubtful line under it. */
@@ -218,19 +225,21 @@ export function ReceiptScanReviewSheet({
       confidence: item.confidence,
       removed: false,
     }))
-    const first = firstScanProblemIndex(
-      initial.map((row) => ({
-        ...row,
-        invalid: !validateReceiptImportRow({
-          name: row.name,
-          priceInput: row.priceInput,
-          quantityInput: row.quantity,
-        }).ok,
-      })),
-    )
+    const checked = initial.map((row) => ({
+      ...row,
+      invalid: !validateReceiptImportRow({
+        name: row.name,
+        priceInput: row.priceInput,
+        quantityInput: row.quantity,
+      }).ok,
+    }))
+    const first = firstScanProblemIndex(checked)
+    const firstInvalid = checked.findIndex((row) => row.invalid)
     setRows(initial)
-    // The first line to check opens ready to fix.
-    setEditingIndex(first)
+    setShowDuplicateLines(false)
+    // A line that cannot go in opens ready to fix. A doubtful one stays
+    // closed: the box above names it once, with „Вярно е“.
+    setEditingIndex(firstInvalid === -1 ? null : firstInvalid)
     setScrollTarget(first)
   }, [scanReady])
 
@@ -256,14 +265,21 @@ export function ReceiptScanReviewSheet({
     }
   }, [open])
 
-  // The read went away while open (taken in or its photo removed on another
-  // phone): nothing is left to check here.
+  // No read to check (taken in, dismissed or its photo removed, here or on
+  // another phone, even before it first loaded): close. The status under
+  // the photos says where things stand; no toast.
   useEffect(() => {
-    if (!open || scan !== null) return
-    if (initializedScanIdRef.current !== scanId || submittingRef.current) return
-    onOpenChange(false)
-    toast.info('Тази бележка вече не чака проверка.')
-  }, [open, scan, scanId, onOpenChange])
+    if (open && scan === null) onOpenChange(false)
+  }, [open, scan, onOpenChange])
+
+  /** „Вярно е“: read right after all; the „?“ goes without editing. */
+  function confirmRows(indexes: readonly number[]) {
+    setRows((prev) =>
+      prev.map((r, i) =>
+        indexes.includes(i) ? { ...r, confidence: 'high' as const } : r,
+      ),
+    )
+  }
 
   function updateRow(index: number, patch: Partial<ReviewRow>) {
     setRows((prev) =>
@@ -322,7 +338,7 @@ export function ReceiptScanReviewSheet({
   const linesCents = scanLinesTotalCents(keptLines)
   const receiptTotalCents = scanReady?.receiptTotalCents
   const nothingRead = scanReady !== undefined && rows.length === 0
-  // A duplicate says one thing, in the footer; the rest is noise.
+  // A duplicate says one thing, under the title; the rest is noise.
   const problems =
     scanReady && duplicateOfNumber === null
       ? scanProblemLines({
@@ -338,6 +354,7 @@ export function ReceiptScanReviewSheet({
             })
             return [
               {
+                index,
                 name: row.name.trim() || `ред ${index + 1}`,
                 unitPriceCents: valid.ok ? valid.data.unitPriceCents : 0,
                 quantity: valid.ok ? valid.data.quantity : 1,
@@ -375,7 +392,6 @@ export function ReceiptScanReviewSheet({
     if (!importSelection.ok || importSelection.data.length === 0) return
 
     setIsSubmitting(true)
-    submittingRef.current = true
     try {
       // The import consumes the scan.
       const { lines } = await importScannedItems({
@@ -389,14 +405,12 @@ export function ReceiptScanReviewSheet({
           quantity: item.quantity,
         })),
       })
-      if (onImportSuccess) onImportSuccess(lines)
-      else showLinesAddedToast(lines.length)
+      onImportSuccess(lines)
       onOpenChange(false)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
       setIsSubmitting(false)
-      submittingRef.current = false
     }
   }
 
@@ -442,7 +456,9 @@ export function ReceiptScanReviewSheet({
         side="bottom"
         showCloseButton={false}
         onOpenAutoFocus={focusContentInsteadOfField}
-        {...(subtitle ? {} : { 'aria-describedby': undefined })}
+        {...(subtitle || duplicateOfNumber !== null
+          ? {}
+          : { 'aria-describedby': undefined })}
         className="mx-auto flex max-h-[85dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-t-xl border-t bg-background p-0 pb-[env(safe-area-inset-bottom)] shadow-lg"
       >
         <SheetClose className="absolute top-2 right-2 z-10 grid size-11 place-items-center rounded-full opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
@@ -481,7 +497,23 @@ export function ReceiptScanReviewSheet({
             <SheetTitle className="whitespace-nowrap">
               Провери редовете
             </SheetTitle>
-            {subtitle ? (
+            {duplicateOfNumber !== null ? (
+              <SheetDescription className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug font-semibold text-foreground">
+                <AlertTriangleIcon
+                  className="mt-0.5 size-3.5 shrink-0 text-stamp"
+                  strokeWidth={2}
+                  aria-hidden
+                />
+                <span>
+                  Същата сума и редове като бележка {duplicateOfNumber}.
+                  {subtitle ? (
+                    <span className="block font-normal text-muted-foreground">
+                      {subtitle}
+                    </span>
+                  ) : null}
+                </span>
+              </SheetDescription>
+            ) : subtitle ? (
               <SheetDescription className="text-sm text-muted-foreground">
                 {subtitle}
               </SheetDescription>
@@ -518,21 +550,41 @@ export function ReceiptScanReviewSheet({
                         aria-hidden
                       />
                     )}
-                    {problem.photoCaption && receiptUrl ? (
-                      // Opens the photo, with what was read under it.
-                      <button
+                    <span className="min-w-0 flex-1">
+                      {problem.photoCaption && receiptUrl ? (
+                        // Opens the photo, with what was read under it.
+                        <button
+                          type="button"
+                          className="text-left underline decoration-dotted underline-offset-4"
+                          onClick={() => {
+                            setPhotoCaption(problem.photoCaption ?? null)
+                            setPhotoOpen(true)
+                          }}
+                        >
+                          {problem.text}
+                        </button>
+                      ) : (
+                        problem.text
+                      )}
+                    </span>
+                    {problem.confirmIndexes ? (
+                      <Button
                         type="button"
-                        className="text-left underline decoration-dotted underline-offset-4"
-                        onClick={() => {
-                          setPhotoCaption(problem.photoCaption ?? null)
-                          setPhotoOpen(true)
-                        }}
+                        variant="outline"
+                        size="sm"
+                        className="-my-1 min-h-11 shrink-0"
+                        aria-label={
+                          problem.confirmIndexes.length === 1
+                            ? `Вярно е, ред ${problem.confirmIndexes[0] + 1}`
+                            : `Вярно е, всички ${problem.confirmIndexes.length} реда`
+                        }
+                        onClick={() =>
+                          confirmRows(problem.confirmIndexes ?? [])
+                        }
                       >
-                        {problem.text}
-                      </button>
-                    ) : (
-                      problem.text
-                    )}
+                        Вярно е
+                      </Button>
+                    ) : null}
                   </p>
                   {problem.addCents !== undefined ? (
                     <Button
@@ -567,6 +619,16 @@ export function ReceiptScanReviewSheet({
             <div className="flex flex-1 items-center justify-center py-10">
               <p className="text-sm text-muted-foreground">Зареждане…</p>
             </div>
+          ) : duplicateOfNumber !== null && !showDuplicateLines ? (
+            // Folded: the lines are the same as on the receipt named above.
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11 justify-start self-stretch px-1 font-semibold text-ink underline decoration-dotted underline-offset-4"
+              onClick={() => setShowDuplicateLines(true)}
+            >
+              Покажи редовете ({rows.length})
+            </Button>
           ) : (
             <>
               {rows.length > 0 ? (
@@ -615,16 +677,7 @@ export function ReceiptScanReviewSheet({
 
         {scanReady && (
           <SheetFooter className="mt-0 gap-3 border-t">
-            {duplicateOfNumber !== null ? (
-              <p className="flex items-start gap-2 text-[13px] leading-snug font-semibold">
-                <AlertTriangleIcon
-                  className="mt-0.5 size-3.5 shrink-0 text-stamp"
-                  strokeWidth={2}
-                  aria-hidden
-                />
-                Същата сума и редове като бележка {duplicateOfNumber}.
-              </p>
-            ) : (
+            {duplicateOfNumber !== null ? null : (
               <div className="flex flex-col gap-1 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Редовете</span>
@@ -818,7 +871,7 @@ function ReviewRowView({
           autoComplete="off"
           placeholder="Наименование"
           aria-label={`Наименование, ред ${index + 1}`}
-          className="h-10"
+          className="h-10 focus-visible:border-ink focus-visible:shadow-[0_2px_0_0_var(--ink)]"
           aria-invalid={Boolean(errors?.name)}
           aria-describedby={errors?.name ? errorId('name') : undefined}
         />

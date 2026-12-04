@@ -104,8 +104,9 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
   await viewer.getByRole('button', { name: 'Премахни снимката' }).click()
   await confirm.getByRole('button', { name: 'Премахни снимката' }).click()
   await expect(viewer).toBeHidden()
-  await expect(page.getByText('Снимката е премахната')).toBeVisible()
+  // The strip shows it gone; no toast.
   await expect(thumbnails(page, 2)).toHaveCount(2)
+  await expect(page.getByText('Снимката е премахната')).toHaveCount(0)
   await expectBillItemVisible(page, 'Бира')
 
   // „Махни снимката“ under the failed photo takes it off, after a confirm.

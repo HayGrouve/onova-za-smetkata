@@ -5,6 +5,7 @@
  * component only carry them out.
  */
 import {
+  MAX_RECEIPTS_PER_BILL,
   importModeForUnrequestedScan,
   nextReceiptToScan,
   receiptsCheckTotal,
@@ -266,6 +267,68 @@ export function nextQueueStep({
 }
 
 /**
+ * „Прочети следващата“: the next queued photo still to read, past the ones
+ * taken off or read meanwhile (a review that holds the queue is no reason
+ * to read one twice). Null while busy or the photo is not listed yet; the
+ * queue is what is left after it.
+ */
+export function pickQueuedRead<TId extends string>({
+  queue,
+  receipts,
+  wasListed,
+  busy,
+}: {
+  queue: readonly TId[]
+  receipts: readonly ReceiptState[]
+  wasListed: (receiptId: string) => boolean
+  busy: boolean
+}): { read: TId | null; queue: TId[] } {
+  for (let i = 0; i < queue.length; i++) {
+    const step = nextQueueStep({
+      head: queue[i],
+      receipts,
+      wasListed,
+      busy,
+      held: false,
+    })
+    if (step === 'skip' || step === 'drop') continue
+    if (step === 'read') return { read: queue[i], queue: queue.slice(i + 1) }
+    return { read: null, queue: queue.slice(i) }
+  }
+  return { read: null, queue: [] }
+}
+
+/**
+ * „Снимай пак“ meets the next pick. Only a camera photo replaces the failed
+ * one, and only while that one is still on the bill, unread and with no
+ * lines. A full bill makes room just before the new photo is added (after it
+ * is up); any other bill adds it first, then lets the old one go.
+ */
+export function planRetake<TId extends string>({
+  retakeId,
+  fromCamera,
+  receipts,
+  lines,
+}: {
+  retakeId: TId | null
+  fromCamera: boolean
+  receipts: readonly ReceiptState[]
+  lines: ReadonlyArray<{ receiptId?: string }>
+}): { replace: TId | null; removeFirst: boolean } {
+  const replace =
+    fromCamera &&
+    retakeId !== null &&
+    receipts.some((r) => r._id === retakeId && r.importedAt === undefined) &&
+    !lines.some((line) => line.receiptId === retakeId)
+      ? retakeId
+      : null
+  return {
+    replace,
+    removeFirst: replace !== null && receipts.length >= MAX_RECEIPTS_PER_BILL,
+  }
+}
+
+/**
  * The queue is about to read (or reading) its next photo: counted as reading
  * so the status does not flash „not read“ for a frame.
  */
@@ -275,6 +338,13 @@ export function queueStepReads(step: QueueStep): boolean {
 
 // ---------------------------------------------------------------------------
 // The status under the photos
+
+/** Lines a read just put on the bill, said in the status until the next action. */
+export interface ImportNote {
+  receiptId?: string
+  count: number
+  mode: ScanImportMode
+}
 
 /** What „Отмени“ did last, said in the status until the next action. */
 export interface UndoNote {
@@ -298,6 +368,7 @@ export type ReadStatusState =
   | 'unreviewed'
   | 'failed'
   | 'undone'
+  | 'imported'
   | 'unread'
   | 'check'
   | 'added'
@@ -324,6 +395,8 @@ export interface ReadStatus {
   showUndo: boolean
   /** No lines and nothing being read: „Добави ред на ръка“. */
   manualLine: boolean
+  /** Step 1's „Към хората“ steps back (outlined) while photos need you. */
+  quietDock: boolean
 }
 
 export interface ReadStatusInput {
@@ -342,6 +415,7 @@ export interface ReadStatusInput {
   queuedReads: number
   failedRead: FailedRead | null
   undoNote: UndoNote | null
+  importNote: ImportNote | null
   /** The last trusted import can still be taken back. */
   canUndo: boolean
 }
@@ -366,12 +440,58 @@ export function undoNoteCopy(
 /**
  * What the status under the photos says and offers. One state wins, in this
  * order: reading, a read waiting for its check, a failed read, what „Отмени“
- * just did, a photo not read yet, then how the lines compare with the
+ * just did, the lines a read just put in, a photo not read yet, then how the lines compare with the
  * printed totals. „Отмени“ shows in every state but reading, and the
  * add-missing buttons follow the short receipts alone (as the tiles' badges
  * do), whatever the state.
  */
 export function readStatus(input: ReadStatusInput): ReadStatus {
+  const status = readStatusOnly(input)
+  return {
+    ...status,
+    quietDock:
+      status.state === 'reading' ||
+      status.state === 'unreviewed' ||
+      status.state === 'failed',
+  }
+}
+
+/** „11 реда добавени.“, „Редовете са заменени с 1 ред.“ */
+function importNoteCopy(note: ImportNote): string {
+  if (note.mode === 'add') {
+    return note.count === 1 ? '1 ред добавен.' : `${note.count} реда добавени.`
+  }
+  return note.count === 1
+    ? 'Редовете са заменени с 1 ред.'
+    : `Редовете са заменени с ${note.count} реда.`
+}
+
+/** How the lines compare with the printed totals, when they can be compared. */
+function totalsCheck(
+  receipts: ReadStatusInput['receipts'],
+  lines: ReadStatusInput['lines'],
+): { tone: 'ok' | 'warn'; message: string } | null {
+  const checkTotal = receiptsCheckTotal(receipts, lines)
+  if (!checkTotal) return null
+  const linesCents = lines.reduce(
+    (sum, line) => sum + line.unitPriceCents * line.quantity,
+    0,
+  )
+  const diff = linesCents - checkTotal.totalCents
+  const onPaper =
+    checkTotal.receiptCount === 1 ? 'на бележката' : 'на бележките'
+  return {
+    tone: diff === 0 ? 'ok' : 'warn',
+    message:
+      diff === 0
+        ? `Редовете дават ${formatEur(linesCents)}, колкото е и ${onPaper}.`
+        : diff < 0
+          ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред?`
+          : `Редовете са с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред?`,
+  }
+}
+
+function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
   const { receipts, lines } = input
   const numberOf = (receiptId: string | null | undefined) => {
     const index = receipts.findIndex((r) => r._id === receiptId)
@@ -450,6 +570,17 @@ export function readStatus(input: ReadStatusInput): ReadStatus {
           : [],
     }
   }
+  if (input.importNote) {
+    const check = totalsCheck(receipts, lines)
+    return {
+      ...base,
+      state: 'imported',
+      tone: 'muted',
+      message: importNoteCopy(input.importNote),
+      // How they compare with the paper, when it is off.
+      hint: check?.tone === 'warn' ? check.message : null,
+    }
+  }
   const next = nextReceiptToScan(receipts)
   if (next) {
     const unread = receipts.filter((r) => r.importedAt === undefined).length
@@ -468,26 +599,9 @@ export function readStatus(input: ReadStatusInput): ReadStatus {
   if (receipts.length === 0 || lines.length === 0) {
     return { ...base, state: 'none', tone: 'muted', message: null }
   }
-  const checkTotal = receiptsCheckTotal(receipts, lines)
-  if (checkTotal) {
-    const linesCents = lines.reduce(
-      (sum, line) => sum + line.unitPriceCents * line.quantity,
-      0,
-    )
-    const diff = linesCents - checkTotal.totalCents
-    const onPaper =
-      checkTotal.receiptCount === 1 ? 'на бележката' : 'на бележките'
-    return {
-      ...base,
-      state: 'check',
-      tone: diff === 0 ? 'ok' : 'warn',
-      message:
-        diff === 0
-          ? `Редовете дават ${formatEur(linesCents)}, колкото е и ${onPaper}.`
-          : diff < 0
-            ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред?`
-            : `Редовете са с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред?`,
-    }
+  const check = totalsCheck(receipts, lines)
+  if (check) {
+    return { ...base, state: 'check', ...check }
   }
   return {
     ...base,
