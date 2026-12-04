@@ -60,6 +60,7 @@ describe('toBillCalculationSnapshot', () => {
         { itemId: 'i1', participantId: 'p2', unitIndex: 1 },
       ],
       tipCents: 100,
+      hostParticipantId: 'p1',
     })
   })
 

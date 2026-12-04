@@ -73,6 +73,7 @@ export function toBillCalculationSnapshot(
       items: breakdownItems,
       assignments,
       tipCents,
+      hostParticipantId: context.hostParticipantId,
     },
   }
 }

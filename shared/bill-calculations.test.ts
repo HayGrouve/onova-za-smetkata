@@ -131,29 +131,123 @@ describe('calculateBillTotals', () => {
     expect(totals.byParticipant.p2.owedCents).toBe(1100)
   })
 
-  it("splits a shared Unit's tip like its price, cent remainders to earlier seats", () => {
+  it('gives equal eaters equal tips; the Host takes the leftover cents', () => {
+    // 4 people, 21,85 € food each, 10 % tip of 87,40 €: 2,185 € each exactly.
+    const seats = ['h', 'a', 'b', 'c']
     const totals = calculateBillTotals({
-      participants: [
-        { id: 'p1', sortOrder: 1 },
-        { id: 'p2', sortOrder: 0 },
-      ],
-      items: [{ id: 'i1', unitPriceCents: 1000, quantity: 1 }],
-      assignments: [
-        { itemId: 'i1', participantId: 'p1', unitIndex: 0 },
-        { itemId: 'i1', participantId: 'p2', unitIndex: 0 },
-      ],
+      participants: seats.map((id, sortOrder) => ({ id, sortOrder })),
+      items: [{ id: 'i1', unitPriceCents: 2185, quantity: 4 }],
+      assignments: seats.map((participantId, unitIndex) => ({
+        itemId: 'i1',
+        participantId,
+        unitIndex,
+      })),
       payments: [],
-      tipCents: 101,
+      tipCents: 874,
+      hostParticipantId: 'h',
     })
-    expect(totals.byParticipant.p2.owedCents).toBe(500 + 51)
-    expect(totals.byParticipant.p1.owedCents).toBe(500 + 50)
+    for (const id of ['a', 'b', 'c']) {
+      expect(totals.byParticipant[id].owedCents).toBe(2185 + 219)
+    }
+    expect(totals.byParticipant.h.owedCents).toBe(2185 + 874 - 3 * 219)
   })
 
-  it("keeps a seat's tip when other seats join, claim or pay", () => {
-    const base: BillCalculationInput = {
+  it("keeps Guests' tips equal while they claim beers one by one", () => {
+    // „Бира 3,20 × 8“, tip 1,75 €; two Guests take a beer each in turn.
+    const tipOf = (aUnits: number, bUnits: number) => {
+      const assignments = [
+        ...Array.from({ length: aUnits }, (_, i) => ({
+          itemId: 'beer',
+          participantId: 'a',
+          unitIndex: i,
+        })),
+        ...Array.from({ length: bUnits }, (_, i) => ({
+          itemId: 'beer',
+          participantId: 'b',
+          unitIndex: 4 + i,
+        })),
+      ]
+      const totals = calculateBillTotals({
+        participants: [
+          { id: 'h', sortOrder: 0 },
+          { id: 'a', sortOrder: 1 },
+          { id: 'b', sortOrder: 2 },
+        ],
+        items: [{ id: 'beer', unitPriceCents: 320, quantity: 8 }],
+        assignments,
+        payments: [],
+        tipCents: 175,
+        hostParticipantId: 'h',
+      })
+      return {
+        a: totals.byParticipant.a.owedCents - aUnits * 320,
+        b: totals.byParticipant.b.owedCents - bUnits * 320,
+      }
+    }
+    for (let n = 1; n <= 4; n++) {
+      const even = tipOf(n, n)
+      expect(even.a).toBe(even.b)
+      // A's tip does not move when B claims.
+      expect(tipOf(n, n - 1).a).toBe(even.a)
+    }
+    expect(tipOf(4, 4)).toEqual({ a: 88, b: 88 })
+  })
+
+  it('never gives the Host a tip below 0', () => {
+    // Two Guests round up to 0,88 € each on a 1,75 € tip; the Host ate nothing.
+    const totals = calculateBillTotals({
+      participants: [
+        { id: 'h', sortOrder: 0 },
+        { id: 'a', sortOrder: 1 },
+        { id: 'b', sortOrder: 2 },
+      ],
+      items: [{ id: 'beer', unitPriceCents: 320, quantity: 8 }],
+      assignments: Array.from({ length: 8 }, (_, unitIndex) => ({
+        itemId: 'beer',
+        participantId: unitIndex < 4 ? 'a' : 'b',
+        unitIndex,
+      })),
+      payments: [],
+      tipCents: 175,
+      hostParticipantId: 'h',
+    })
+    expect(totals.byParticipant.h.owedCents).toBe(0)
+    expect(totals.byParticipant.a.owedCents).toBe(1280 + 88)
+  })
+
+  it('with no Host seat gives the leftover cents to the largest remainders', () => {
+    const totals = calculateBillTotals({
       participants: [
         { id: 'p1', sortOrder: 0 },
         { id: 'p2', sortOrder: 1 },
+        { id: 'p3', sortOrder: 2 },
+      ],
+      items: [
+        { id: 'i1', unitPriceCents: 1000, quantity: 1 },
+        { id: 'i2', unitPriceCents: 1000, quantity: 1 },
+        { id: 'i3', unitPriceCents: 1010, quantity: 1 },
+      ],
+      assignments: [
+        { itemId: 'i1', participantId: 'p1', unitIndex: 0 },
+        { itemId: 'i2', participantId: 'p2', unitIndex: 0 },
+        { itemId: 'i3', participantId: 'p3', unitIndex: 0 },
+      ],
+      payments: [],
+      tipCents: 100,
+    })
+    // Exact: 33,22 / 33,22 / 33,55 cents. Floors make 99; the spare cent
+    // goes to the largest remainder, p3.
+    expect(totals.byParticipant.p1.owedCents).toBe(1000 + 33)
+    expect(totals.byParticipant.p2.owedCents).toBe(1000 + 33)
+    expect(totals.byParticipant.p3.owedCents).toBe(1010 + 34)
+  })
+
+  it("keeps a Guest's tip when other seats join, claim or pay", () => {
+    const base: BillCalculationInput = {
+      participants: [
+        { id: 'h', sortOrder: 0 },
+        { id: 'p1', sortOrder: 1 },
+        { id: 'p2', sortOrder: 2 },
       ],
       items: [
         { id: 'i1', unitPriceCents: 1234, quantity: 1 },
@@ -162,15 +256,17 @@ describe('calculateBillTotals', () => {
       assignments: [{ itemId: 'i1', participantId: 'p1', unitIndex: 0 }],
       payments: [],
       tipCents: 357,
+      hostParticipantId: 'h',
     }
     const before = calculateBillTotals(base).byParticipant.p1.owedCents
     const after = calculateBillTotals({
       ...base,
-      participants: [...base.participants, { id: 'p3', sortOrder: 2 }],
+      participants: [...base.participants, { id: 'p3', sortOrder: 3 }],
       assignments: [
         ...base.assignments,
         { itemId: 'i2', participantId: 'p2', unitIndex: 0 },
         { itemId: 'i2', participantId: 'p3', unitIndex: 1 },
+        { itemId: 'i2', participantId: 'h', unitIndex: 2 },
       ],
       payments: [{ participantId: 'p2', amountCents: 500 }],
     }).byParticipant.p1.owedCents
@@ -593,12 +689,41 @@ describe('bill invariants', () => {
     )
   })
 
-  it('Shares are the claimed Units plus at most the tip, never more', () => {
+  /** Guest seats: everyone but the Host, or everyone when there is none. */
+  function guestIds(input: BillCalculationInput) {
+    return input.participants
+      .map((p) => p.id)
+      .filter((id) => id !== input.hostParticipantId)
+  }
+
+  /** Most the Guests' rounded tips can overshoot the tip by (Host keeps it). */
+  function maxOvershoot(input: BillCalculationInput) {
+    return input.hostParticipantId ? Math.floor(guestIds(input).length / 2) : 0
+  }
+
+  function seatFood(input: BillCalculationInput, id: string) {
+    const breakdownInput: BillBreakdownInput = {
+      ...input,
+      items: input.items.map((item) => ({ ...item, name: item.id })),
+    }
+    return calculateParticipantBreakdown(breakdownInput, id).itemsSubtotalCents
+  }
+
+  function seatTip(input: BillCalculationInput, id: string) {
+    return (
+      calculateBillTotals(input).byParticipant[id].owedCents -
+      seatFood(input, id)
+    )
+  }
+
+  it('Shares are the claimed Units plus the tip, never more than a cent or two over', () => {
     fc.assert(
       fc.property(arbitraryBill, (input) => {
         const tipShared = sumOwed(input) - claimedCents(input)
         expect(tipShared).toBeGreaterThanOrEqual(0)
-        expect(tipShared).toBeLessThanOrEqual(input.tipCents ?? 0)
+        expect(tipShared).toBeLessThanOrEqual(
+          (input.tipCents ?? 0) + maxOvershoot(input),
+        )
       }),
     )
   })
@@ -621,52 +746,98 @@ describe('bill invariants', () => {
         }
         // With no food at all the tip has nothing to ride on.
         const food = claimedCents(fullyClaimed)
-        expect(sumOwed(fullyClaimed)).toBe(
-          food > 0 ? calculateBillTotals(fullyClaimed).billTotalCents : 0,
-        )
+        if (food === 0) {
+          expect(sumOwed(fullyClaimed)).toBe(0)
+          return
+        }
+        const over =
+          sumOwed(fullyClaimed) -
+          calculateBillTotals(fullyClaimed).billTotalCents
+        expect(over).toBeGreaterThanOrEqual(0)
+        expect(over).toBeLessThanOrEqual(maxOvershoot(fullyClaimed))
+        // Only a Host left with no tip can be short of the overshoot.
+        if (over > 0 && fullyClaimed.hostParticipantId) {
+          expect(seatTip(fullyClaimed, fullyClaimed.hostParticipantId)).toBe(0)
+        }
       }),
     )
   })
 
-  it("a seat's tip is its food ÷ bill food × tip, within a cent or two per Unit", () => {
+  it("a Guest's tip is within a cent of its food × tip ÷ bill food", () => {
     fc.assert(
       fc.property(arbitraryBill, (input) => {
-        const breakdownInput: BillBreakdownInput = {
-          ...input,
-          items: input.items.map((item) => ({ ...item, name: item.id })),
-        }
-        const foodCents = input.items.reduce(
+        const billFood = input.items.reduce(
           (sum, item) => sum + item.unitPriceCents * item.quantity,
           0,
         )
-        for (const { id } of input.participants) {
-          const breakdown = calculateParticipantBreakdown(breakdownInput, id)
-          const unitsOn = input.assignments.filter(
-            (a) => a.participantId === id,
-          ).length
-          if (unitsOn === 0 || foodCents === 0) {
-            expect(breakdown.tipCents).toBe(0)
-            continue
-          }
-          // The seat's food before cent rounding: each Unit's price ÷ its seats.
-          const exactFood = input.assignments
-            .filter((a) => a.participantId === id)
-            .reduce((sum, a) => {
-              const item = input.items.find((i) => i.id === a.itemId)
-              const seats = new Set(
-                input.assignments
-                  .filter(
-                    (b) => b.itemId === a.itemId && b.unitIndex === a.unitIndex,
-                  )
-                  .map((b) => b.participantId),
-              ).size
-              return sum + (item?.unitPriceCents ?? 0) / seats
-            }, 0)
-          const exact = (exactFood * (input.tipCents ?? 0)) / foodCents
-          expect(Math.abs(breakdown.tipCents - exact)).toBeLessThanOrEqual(
-            2 * unitsOn,
-          )
+        const tip = input.tipCents ?? 0
+        for (const id of guestIds(input)) {
+          const food = seatFood(input, id)
+          const exact = billFood > 0 ? (food * tip) / billFood : 0
+          expect(Math.abs(seatTip(input, id) - exact)).toBeLessThanOrEqual(1)
+          if (food === 0) expect(seatTip(input, id)).toBe(0)
         }
+        if (input.hostParticipantId) {
+          expect(
+            seatTip(input, input.hostParticipantId),
+          ).toBeGreaterThanOrEqual(0)
+        }
+      }),
+    )
+  })
+
+  it('with a Host, Guests with equal food pay equal tip', () => {
+    fc.assert(
+      fc.property(arbitraryBill, (input) => {
+        if (!input.hostParticipantId) return
+        const byFood = new Map<number, number>()
+        for (const id of guestIds(input)) {
+          const food = seatFood(input, id)
+          const tip = seatTip(input, id)
+          const seen = byFood.get(food)
+          if (seen === undefined) byFood.set(food, tip)
+          else expect(tip).toBe(seen)
+        }
+      }),
+    )
+  })
+
+  it("with a Host, a Guest's tip never moves when others join or claim", () => {
+    fc.assert(
+      fc.property(arbitraryBill, fc.nat(), (input, pick) => {
+        if (!input.hostParticipantId) return
+        const guests = guestIds(input)
+        if (guests.length === 0) return
+        const watched = guests[pick % guests.length]
+        const before = seatTip(input, watched)
+        // A late seat joins and takes every Unit the watched seat is not on.
+        const late = { id: 'late', sortOrder: -1 }
+        const lateClaims = input.items.flatMap((item) =>
+          Array.from({ length: item.quantity }, (_, unitIndex) => unitIndex)
+            .filter(
+              (unitIndex) =>
+                !input.assignments.some(
+                  (a) =>
+                    a.itemId === item.id &&
+                    a.unitIndex === unitIndex &&
+                    a.participantId === watched,
+                ),
+            )
+            .map((unitIndex) => ({
+              itemId: item.id,
+              unitIndex,
+              participantId: late.id,
+            })),
+        )
+        const after = seatTip(
+          {
+            ...input,
+            participants: [...input.participants, late],
+            assignments: [...input.assignments, ...lateClaims],
+          },
+          watched,
+        )
+        expect(after).toBe(before)
       }),
     )
   })

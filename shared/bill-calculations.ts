@@ -97,110 +97,163 @@ function applyAlwaysPaidHostCollection(
   }
 }
 
-function unitTipKey(itemId: string, unitIndex: number): string {
-  return `${itemId}:${unitIndex}`
+/** Round half up of a × b ÷ c, exact for any cents (c > 0). */
+function roundedProportion(a: number, b: number, c: number): number {
+  const big = (2n * BigInt(a) * BigInt(b) + BigInt(c)) / (2n * BigInt(c))
+  return Number(big)
 }
 
 /**
- * Tip share: every Unit carries part of the tip in proportion to its price,
- * so a seat's tip is its food ÷ bill food × tip and a seat with no food owes
- * none. Cumulative rounding over the bill's Units (in item id order, the same
- * on every phone) makes the Units' tips add up to the tip exactly; a Unit's
- * tip is then split among its seats like its price. A seat's tip depends only
- * on the bill and its own Units, so it never moves when others join or claim.
+ * The tip that rides on some food: round(food × tip ÷ bill food), where bill
+ * food is every line, claimed or not. A Guest seat's tip and the tip carried
+ * by unclaimed food (in Outstanding, in „Раздели поравно“) both use it.
  */
-function allocateTipToUnits(
-  items: ItemInput[],
+export function tipForFoodCents(
+  foodCents: number,
+  billFoodCents: number,
   tipCents: number,
-): Map<string, number> {
-  const byUnit = new Map<string, number>()
-  const foodCents = items.reduce((sum, item) => sum + lineTotalCents(item), 0)
-  if (tipCents <= 0 || foodCents <= 0) return byUnit
-
-  const food = BigInt(foodCents)
-  const tip = BigInt(tipCents)
-  // Round half up: floor((2·running·tip + food) / (2·food)).
-  const roundedShare = (running: bigint) =>
-    Number((2n * running * tip + food) / (2n * food))
-
-  const ordered = [...items].sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-  )
-  let running = 0n
-  let allocated = 0
-  for (const item of ordered) {
-    for (let unitIndex = 0; unitIndex < item.quantity; unitIndex++) {
-      running += BigInt(item.unitPriceCents)
-      const upToHere = roundedShare(running)
-      byUnit.set(unitTipKey(item.id, unitIndex), upToHere - allocated)
-      allocated = upToHere
-    }
-  }
-  return byUnit
+): number {
+  if (foodCents <= 0 || billFoodCents <= 0 || tipCents <= 0) return 0
+  return roundedProportion(foodCents, tipCents, billFoodCents)
 }
 
-/** Each seat's part of one Unit: its price and the tip it carries. */
-function unitPortions(
+/** Each seat's part of one Unit's price. */
+function unitFoodPortions(
   item: ItemInput,
   unitIndex: number,
   itemAssignments: AssignmentInput[],
   participants: ParticipantInput[],
-  tipByUnit: Map<string, number>,
-): Array<{ id: string; foodCents: number; tipCents: number }> {
+): Array<{ id: string; cents: number }> {
   const assigneeIds = itemAssignments
     .filter((assignment) => assignment.unitIndex === unitIndex)
     .map((assignment) => assignment.participantId)
   if (assigneeIds.length === 0) return []
-
-  const food = splitUnitShareAmongAssignees(
+  return splitUnitShareAmongAssignees(
     item.unitPriceCents,
     assigneeIds,
     participants,
   )
-  const tip = splitUnitShareAmongAssignees(
-    tipByUnit.get(unitTipKey(item.id, unitIndex)) ?? 0,
-    assigneeIds,
-    participants,
-  )
-  return food.map((portion, index) => ({
-    id: portion.id,
-    foodCents: portion.cents,
-    tipCents: tip[index]?.cents ?? 0,
-  }))
 }
 
-export function calculateBillTotals(input: BillCalculationInput): BillTotals {
-  const owedByParticipant: Record<string, number> = {}
-  for (const p of input.participants) {
-    owedByParticipant[p.id] = 0
-  }
+export interface SeatTipInput {
+  participants: ParticipantInput[]
+  items: ItemInput[]
+  assignments: AssignmentInput[]
+  tipCents?: number
+  hostParticipantId?: string
+}
 
-  const tipCents = input.tipCents ?? 0
-  const tipByUnit = allocateTipToUnits(input.items, tipCents)
-  let billTotalCents = Math.max(0, tipCents)
-
+/** Food each seat is on, to the cent. */
+function seatFoodCents(input: SeatTipInput): Map<string, number> {
+  const foodById = new Map<string, number>()
+  for (const p of input.participants) foodById.set(p.id, 0)
   for (const item of input.items) {
-    billTotalCents += lineTotalCents(item)
-
     const itemAssignments = input.assignments.filter(
       (a) => a.itemId === item.id,
     )
-
+    if (itemAssignments.length === 0) continue
     for (let unitIndex = 0; unitIndex < item.quantity; unitIndex++) {
-      for (const portion of unitPortions(
+      for (const portion of unitFoodPortions(
         item,
         unitIndex,
         itemAssignments,
         input.participants,
-        tipByUnit,
       )) {
-        owedByParticipant[portion.id] =
-          (owedByParticipant[portion.id] ?? 0) +
-          portion.foodCents +
-          portion.tipCents
+        foodById.set(
+          portion.id,
+          (foodById.get(portion.id) ?? 0) + portion.cents,
+        )
       }
     }
   }
+  return foodById
+}
+
+/**
+ * Tip share. A Guest seat's tip is round(its food × tip ÷ bill food): it
+ * depends only on that seat's food and the bill, so it never moves when
+ * other seats join, claim or pay, and equal food means equal tip. Unclaimed
+ * food carries its own rounded tip the same way. The Host seat takes what is
+ * left, so a fully claimed bill adds up to the tip exactly; it never goes
+ * below 0, so when the Host ate (nearly) nothing the Guests' rounded tips can
+ * come to a cent or two more than the tip and the Host keeps those cents.
+ * With no Host seat (Quick bill) seats get their floor and the leftover cents
+ * go to the largest remainders, so the seats add up to the tip exactly.
+ */
+export function tipBySeat(input: SeatTipInput): Map<string, number> {
+  const foodById = seatFoodCents(input)
+  const tips = new Map<string, number>()
+  for (const p of input.participants) tips.set(p.id, 0)
+
+  const tipCents = input.tipCents ?? 0
+  const billFood = input.items.reduce(
+    (sum, item) => sum + lineTotalCents(item),
+    0,
+  )
+  if (tipCents <= 0 || billFood <= 0) return tips
+
+  let claimedFood = 0
+  for (const cents of foodById.values()) claimedFood += cents
+  const unclaimedTip = tipForFoodCents(
+    billFood - claimedFood,
+    billFood,
+    tipCents,
+  )
+
+  const hostId = input.participants.some(
+    (p) => p.id === input.hostParticipantId,
+  )
+    ? input.hostParticipantId
+    : undefined
+
+  if (hostId !== undefined) {
+    let guestTips = 0
+    for (const p of input.participants) {
+      if (p.id === hostId) continue
+      const tip = tipForFoodCents(foodById.get(p.id) ?? 0, billFood, tipCents)
+      tips.set(p.id, tip)
+      guestTips += tip
+    }
+    tips.set(hostId, Math.max(0, tipCents - guestTips - unclaimedTip))
+    return tips
+  }
+
+  // Largest remainder over the seats, after unclaimed food takes its tip.
+  const food = BigInt(billFood)
+  const tip = BigInt(tipCents)
+  const ranked = [...input.participants]
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))
+    .map((p, order) => {
+      const scaled = BigInt(foodById.get(p.id) ?? 0) * tip
+      return { id: p.id, order, floor: scaled / food, rest: scaled % food }
+    })
+  let leftover = BigInt(tipCents - unclaimedTip)
+  for (const seat of ranked) leftover -= seat.floor
+  const byRest = [...ranked]
+    .filter((seat) => seat.rest > 0n)
+    .sort((a, b) =>
+      a.rest === b.rest ? a.order - b.order : a.rest > b.rest ? -1 : 1,
+    )
+  for (const seat of ranked) tips.set(seat.id, Number(seat.floor))
+  for (const seat of byRest) {
+    if (leftover <= 0n) break
+    tips.set(seat.id, (tips.get(seat.id) ?? 0) + 1)
+    leftover -= 1n
+  }
+  return tips
+}
+
+export function calculateBillTotals(input: BillCalculationInput): BillTotals {
+  const tipCents = input.tipCents ?? 0
+  const foodById = seatFoodCents(input)
+  const tips = tipBySeat(input)
+  const owedByParticipant: Record<string, number> = {}
+  for (const p of input.participants) {
+    owedByParticipant[p.id] = (foodById.get(p.id) ?? 0) + (tips.get(p.id) ?? 0)
+  }
+  const billTotalCents =
+    Math.max(0, tipCents) +
+    input.items.reduce((sum, item) => sum + lineTotalCents(item), 0)
 
   const paidByParticipant: Record<string, number> = {}
   for (const p of input.participants) {
@@ -239,6 +292,8 @@ export interface BillBreakdownInput {
   items: ItemBreakdownInput[]
   assignments: AssignmentInput[]
   tipCents?: number
+  /** The Host seat takes the tip's leftover cents (see tipBySeat). */
+  hostParticipantId?: string
 }
 
 export type ParticipantBreakdownLine =
@@ -270,8 +325,8 @@ export function calculateParticipantBreakdown(
 ): ParticipantBreakdown {
   const lines: ParticipantBreakdownLine[] = []
   let itemsSubtotalCents = 0
-  let tipCents = 0
-  const tipByUnit = allocateTipToUnits(input.items, input.tipCents ?? 0)
+  const tipCents =
+    (input.tipCents ?? 0) > 0 ? (tipBySeat(input).get(participantId) ?? 0) : 0
 
   for (const item of input.items) {
     const itemAssignments = input.assignments.filter(
@@ -286,17 +341,15 @@ export function calculateParticipantBreakdown(
     const sharedParticipantIdSet = new Set<string>()
 
     for (const unitIndex of myUnitIndexes) {
-      const portions = unitPortions(
+      const portions = unitFoodPortions(
         item,
         unitIndex,
         itemAssignments,
         input.participants,
-        tipByUnit,
       )
       const portion = portions.find((p) => p.id === participantId)
       if (!portion) continue
-      amountCents += portion.foodCents
-      tipCents += portion.tipCents
+      amountCents += portion.cents
 
       if (portions.length > 1) {
         for (const { id } of portions) {
