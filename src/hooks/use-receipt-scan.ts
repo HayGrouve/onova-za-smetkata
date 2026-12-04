@@ -113,8 +113,6 @@ export function useReceiptScan({
   const listedReceipts = useQuery(api.billReceipts.listReceipts, { billId })
   const receipts = listedReceipts ?? NO_RECEIPTS
   const latestScan = useQuery(api.receiptScan.getLatestScan, { billId })
-  /** A finished read still waiting for its check, though not the latest. */
-  const waitingScan = useQuery(api.receiptScan.getWaitingScan, { billId })
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const [isUploading, setIsUploading] = useState(false)
@@ -484,10 +482,15 @@ export function useReceiptScan({
    * A finished read whose review was closed without taking the lines in: the
    * latest, else an earlier one a later read (failed or put in) sits over.
    */
-  const waitingRead =
+  const waitingPhoto = receipts.find(
+    (r) => r.waitingScanId !== undefined && r.importedAt === undefined,
+  )
+  const waitingRead: Pick<Scan, '_id' | 'receiptId'> | undefined =
     completedScan && isUnread(completedScan.receiptId)
       ? completedScan
-      : (waitingScan ?? undefined)
+      : waitingPhoto?.waitingScanId
+        ? { _id: waitingPhoto.waitingScanId, receiptId: waitingPhoto._id }
+        : undefined
   const unreviewedScan =
     waitingRead && !reviewSheetOpen && isUnread(waitingRead.receiptId)
       ? waitingRead

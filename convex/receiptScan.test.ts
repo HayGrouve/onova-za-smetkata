@@ -618,7 +618,17 @@ describe('a read the Host turned down', () => {
 })
 
 describe('a read waiting for its check', () => {
-  it('stays findable after a later read of another receipt fails', async () => {
+  async function waitingOf(bill: {
+    host: ReturnType<TestConvex['withIdentity']>
+    billId: Id<'bills'>
+  }) {
+    const receipts = await bill.host.query(api.billReceipts.listReceipts, {
+      billId: bill.billId,
+    })
+    return receipts.map((receipt) => receipt.waitingScanId ?? null)
+  }
+
+  it('stays named on its photo after a later read of another one fails', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const first = await addReceipt(t, bill)
@@ -637,11 +647,7 @@ describe('a read waiting for its check', () => {
         billId: bill.billId,
       }),
     ).toMatchObject({ _id: failed })
-    expect(
-      await bill.host.query(api.receiptScan.getWaitingScan, {
-        billId: bill.billId,
-      }),
-    ).toMatchObject({ _id: waiting, receiptId: first.receiptId })
+    expect(await waitingOf(bill)).toEqual([waiting, null])
   })
 
   it('is gone once its lines are added', async () => {
@@ -649,11 +655,7 @@ describe('a read waiting for its check', () => {
     const bill = await seedBill(t)
     const receipt = await addReceipt(t, bill)
     await importReceipt(t, bill, receipt, 'add', ['Шопска'])
-    expect(
-      await bill.host.query(api.receiptScan.getWaitingScan, {
-        billId: bill.billId,
-      }),
-    ).toBeNull()
+    expect(await waitingOf(bill)).toEqual([null])
   })
 })
 

@@ -14,6 +14,7 @@ type Receipt = {
   url: string
   importedAt?: number
   receiptTotalCents?: number
+  waitingScanId?: Id<'receiptScans'>
 }
 
 type Scan = {
@@ -35,9 +36,7 @@ type Scan = {
 const store: {
   receipts: Receipt[] | undefined
   latestScan: Scan | null | undefined
-  /** An earlier finished read still waiting for its check. */
-  waitingScan: Scan | null | undefined
-} = { receipts: [], latestScan: null, waitingScan: null }
+} = { receipts: [], latestScan: null }
 
 const mutations = {
   'files:generateUploadUrl': vi.fn(),
@@ -53,9 +52,7 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: FunctionReference<'query'>) =>
     getFunctionName(fn) === 'billReceipts:listReceipts'
       ? store.receipts
-      : getFunctionName(fn) === 'receiptScan:getWaitingScan'
-        ? store.waitingScan
-        : store.latestScan,
+      : store.latestScan,
   useMutation: (fn: FunctionReference<'mutation'>) =>
     mutations[getFunctionName(fn) as keyof typeof mutations],
 }))
@@ -200,7 +197,6 @@ const startedFor = () =>
 beforeEach(() => {
   store.receipts = []
   store.latestScan = null
-  store.waitingScan = null
   for (const fn of Object.values(mutations)) fn.mockReset()
   mutations['files:generateUploadUrl'].mockResolvedValue('https://upload')
   mutations['billReceipts:removeReceipt'].mockResolvedValue(null)
@@ -396,8 +392,8 @@ describe('useReceiptScan', () => {
   })
 
   it('keeps an earlier read waiting for its check in view after a later one fails', async () => {
-    store.receipts = [receipt(1), receipt(2)]
-    store.waitingScan = doneScan(1, 1)
+    // The list names photo 1's read, waiting under the later failure.
+    store.receipts = [receipt(1, { waitingScanId: sid(1) }), receipt(2)]
     const hook = renderScan()
     await serve(hook, {
       latestScan: {

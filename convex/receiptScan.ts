@@ -164,31 +164,6 @@ const scanDocValidator = v.object({
   _creationTime: v.number(),
 })
 
-/**
- * The newest finished read still waiting for the Host's check (its photo
- * unread and not dropped), even when a later read of another photo is the
- * latest scan, e.g. one that failed. A bill keeps one scan per receipt, so
- * this reads at most a handful of rows.
- */
-export const getWaitingScan = query({
-  args: { billId: v.id('bills') },
-  returns: v.union(v.null(), scanDocValidator),
-  handler: async (ctx, args) => {
-    await requireBillOwner(ctx, args.billId)
-    const scans = await ctx.db
-      .query('receiptScans')
-      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
-      .order('desc')
-      .take(2 * MAX_RECEIPTS_PER_BILL)
-    for (const scan of scans) {
-      if (scan.status !== 'done' || !scan.receiptId) continue
-      const receipt = await ctx.db.get(scan.receiptId)
-      if (receipt && receipt.importedAt === undefined) return scan
-    }
-    return null
-  },
-})
-
 /** One scan of the bill, for its review (a later scan may be the latest). */
 export const getScan = query({
   args: { scanId: v.id('receiptScans') },

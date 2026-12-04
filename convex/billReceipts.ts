@@ -1,10 +1,12 @@
 import { v } from 'convex/values'
 import { mutation, query } from './_generated/server'
+import type { Id } from './_generated/dataModel'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
 import { addBillReceipt, receiptsOfBill } from './lib/billReceipts'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { touchBill } from './lib/touchBill'
+import { MAX_RECEIPTS_PER_BILL } from '../shared/bill-receipts'
 
 /** Attach one more receipt photo (a fresh upload) to a draft bill. */
 export const addReceipt = mutation({
@@ -55,7 +57,11 @@ export const removeReceipt = mutation({
   },
 })
 
-/** The bill's receipt photos, oldest first, for the Host. */
+/**
+ * The bill's receipt photos, oldest first, for the Host. An unread photo
+ * whose finished read waits for the Host's check names that read, even when
+ * a later read of another photo is the latest scan (e.g. one that failed).
+ */
 export const listReceipts = query({
   args: { billId: v.id('bills') },
   returns: v.array(
@@ -65,12 +71,24 @@ export const listReceipts = query({
       importedAt: v.optional(v.number()),
       receiptTotalCents: v.optional(v.number()),
       dismissedAt: v.optional(v.number()),
+      waitingScanId: v.optional(v.id('receiptScans')),
       url: v.union(v.string(), v.null()),
     }),
   ),
   handler: async (ctx, args) => {
     await requireBillOwner(ctx, args.billId)
     const receipts = await receiptsOfBill(ctx, args.billId)
+    // A bill keeps one scan per receipt, so this reads a handful of rows.
+    const scans = await ctx.db
+      .query('receiptScans')
+      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
+      .order('desc')
+      .take(2 * MAX_RECEIPTS_PER_BILL)
+    const waiting = new Map<string, Id<'receiptScans'>>()
+    for (const scan of scans) {
+      if (scan.status !== 'done' || !scan.receiptId) continue
+      if (!waiting.has(scan.receiptId)) waiting.set(scan.receiptId, scan._id)
+    }
     return await Promise.all(
       receipts.map(async (receipt) => ({
         _id: receipt._id,
@@ -83,6 +101,9 @@ export const listReceipts = query({
           : {}),
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }
+          : {}),
+        ...(receipt.importedAt === undefined && waiting.has(receipt._id)
+          ? { waitingScanId: waiting.get(receipt._id) }
           : {}),
         url: await ctx.storage.getUrl(receipt.storageId),
       })),
