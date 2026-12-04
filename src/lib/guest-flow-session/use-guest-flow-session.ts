@@ -16,7 +16,6 @@ export function useGuestFlowSession(billId: Id<'bills'>): GuestFlowSession {
   const claim = useMutation(api.guestSessions.claim)
   const joinAsNew = useMutation(api.guestSessions.joinAsNew)
   const release = useMutation(api.guestSessions.release)
-  const restoreSelf = useMutation(api.guestSessions.restoreSelf)
   return useMemo(
     () =>
       createGuestFlowSession({
@@ -35,13 +34,11 @@ export function useGuestFlowSession(billId: Id<'bills'>): GuestFlowSession {
             joinAsNew({ ...args, billId: args.billId as Id<'bills'> }),
           release: (args) =>
             release({ ...args, billId: args.billId as Id<'bills'> }),
-          restoreSelf: (args) =>
-            restoreSelf({ ...args, billId: args.billId as Id<'bills'> }),
         },
         newSessionToken: createGuestSessionToken,
         deviceId: getOrCreateGuestDeviceId,
         pending: sessionPendingAddStore,
       }),
-    [billId, claim, joinAsNew, release, restoreSelf],
+    [billId, claim, joinAsNew, release],
   )
 }

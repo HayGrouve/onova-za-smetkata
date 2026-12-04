@@ -18,7 +18,6 @@ import {
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
-import { SEAT_REMOVED_TOAST_ID } from '#/hooks/use-guest-bill-session.ts'
 
 /** The join page: resume this phone's seat, or let the Guest pick one. */
 export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
@@ -161,9 +160,6 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       toast.error(GUEST_FLOW_MESSAGES.nameTaken)
       return
     }
-    // A seat chosen: „Върни“ for the one given up no longer applies, nor —
-    // once the seat is taken — news about the old one.
-    toast.dismiss(SEAT_REMOVED_TOAST_ID)
     setJoining(true)
     let leaving = false
     try {
@@ -182,7 +178,6 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   async function addSelf(
     name: string,
   ): Promise<{ sameName: Id<'participants'> | null } | null> {
-    toast.dismiss(SEAT_REMOVED_TOAST_ID)
     setJoining(true)
     let leaving = false
     try {

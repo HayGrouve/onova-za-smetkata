@@ -313,22 +313,47 @@ describe('the Host merges two seats of one person', () => {
     )
   })
 
-  it('a cover the Host freed from a phone is not handed back by a merge', async () => {
+  it('a merge is a fresh decision: what the Host freed from either seat no longer holds a phone back', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Дани'] })
     const { Ани: ani, Боби: bobi, Дани: dani } = bill.seats
+    const phone = await joinAsGuest(t, bill, ani, [dani])
+    await bill.host.mutation(api.guestSessions.freeSeat, {
+      participantId: dani,
+    })
+    const cover = () =>
+      t.mutation(api.guestSessions.updateCoveredSeats, {
+        billId: bill.billId,
+        sessionToken: phone.sessionToken,
+        coveredParticipantIds: [dani],
+      })
+    await expect(cover()).rejects.toThrow(GUEST_FLOW_MESSAGES.coverFreedByHost)
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bobi,
+      intoId: dani,
+    })
+    await cover()
+  })
+
+  it('a phone whose freed cover is merged into its own seat stays on it when it comes back', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    const { Ани: ani, Боби: bobi } = bill.seats
     const phone = await joinAsGuest(t, bill, ani, [bobi])
     await bill.host.mutation(api.guestSessions.freeSeat, {
       participantId: bobi,
     })
-    await t.mutation(api.guestSessions.updateCoveredSeats, {
-      billId: bill.billId,
-      sessionToken: phone.sessionToken,
-      coveredParticipantIds: [dani],
-    })
     await bill.host.mutation(api.participants.merge, {
-      fromId: dani,
-      intoId: bobi,
+      fromId: bobi,
+      intoId: ani,
+    })
+    // The phone opens the link again.
+    await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: ani,
+      sessionToken: phone.sessionToken,
+      coveredParticipantIds: [],
     })
     const session = await t.run((ctx) =>
       ctx.db
@@ -338,59 +363,6 @@ describe('the Host merges two seats of one person', () => {
         .first(),
     )
     expect(session?.participantId).toBe(ani)
-    expect(session?.coveredParticipantIds).toEqual([])
-  })
-
-  it('a phone the Host freed from the kept seat lets go on a merge, and may not take it back', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
-    const { Ани: ani, Боби: bobi } = bill.seats
-    const phone = await joinAsGuest(t, bill, ani, [bobi])
-    await bill.host.mutation(api.guestSessions.freeSeat, {
-      participantId: bobi,
-    })
-    await bill.host.mutation(api.participants.merge, {
-      fromId: ani,
-      intoId: bobi,
-    })
-    const sessions = await t.run((ctx) =>
-      ctx.db
-        .query('guestSessions')
-        .withIndex('by_billId', (q) => q.eq('billId', bill.billId))
-        .filter((q) => q.eq(q.field('sessionToken'), phone.sessionToken))
-        .collect(),
-    )
-    expect(sessions).toEqual([])
-    // Coming back to the link, it follows the merge and is refused.
-    await expect(
-      t.mutation(api.guestSessions.claim, {
-        billId: bill.billId,
-        shareToken: bill.shareToken,
-        participantId: bobi,
-        sessionToken: phone.sessionToken,
-      }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.seatFreedByHost)
-  })
-
-  it('a seat freed from a phone stays freed from it once merged into another', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Дани'] })
-    const { Ани: ani, Боби: bobi, Дани: dani } = bill.seats
-    const phone = await joinAsGuest(t, bill, ani, [bobi])
-    await bill.host.mutation(api.guestSessions.freeSeat, {
-      participantId: bobi,
-    })
-    await bill.host.mutation(api.participants.merge, {
-      fromId: bobi,
-      intoId: dani,
-    })
-    await expect(
-      t.mutation(api.guestSessions.updateCoveredSeats, {
-        billId: bill.billId,
-        sessionToken: phone.sessionToken,
-        coveredParticipantIds: [dani],
-      }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.coverFreedByHost)
   })
 
   it('a phone that slept on the kept seat never ends up covering its own seat', async () => {

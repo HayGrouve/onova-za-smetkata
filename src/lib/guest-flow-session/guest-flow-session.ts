@@ -47,12 +47,6 @@ export interface SeatStore {
   read: (billId: string) => StoredGuestSession | null
   write: (session: StoredGuestSession) => void
   clear: (billId: string) => void
-  /**
-   * Counts the picks and adds started on this bill, at tap time, so a late
-   * „Върни“ can tell that the Guest chose another seat meanwhile.
-   */
-  choices: (billId: string) => number
-  startChoice: (billId: string) => void
 }
 
 /** The server calls the Guest journey makes (Convex in the app). */
@@ -74,18 +68,8 @@ export interface SeatServer {
     sessionToken: string
     deviceId: string
   }) => Promise<{ participantId: string }>
-  /** Let go of the seat; `removedName` when „Не съм …“ took it off the bill. */
-  release: (args: {
-    billId: string
-    sessionToken: string
-  }) => Promise<{ removedName: string | null }>
-  /** „Върни“: the seat „Не съм …“ just took off the bill, back on this phone. */
-  restoreSelf: (args: {
-    billId: string
-    shareToken: string
-    sessionToken: string
-    deviceId: string
-  }) => Promise<{ participantId: string; coveredParticipantIds: string[] }>
+  /** Let go of the seat (an untouched Self-added one leaves the bill). */
+  release: (args: { billId: string; sessionToken: string }) => Promise<unknown>
 }
 
 /**
@@ -336,6 +320,19 @@ function coversAfterMerge(
   return kept.length > 0 ? kept : undefined
 }
 
+/**
+ * „Не съм …“ takes this phone's seat off the bill (the page asks first): a
+ * seat it made and that holds nothing yet, while the Host lets Guests add
+ * themselves. The server also keeps a seat another phone covers; then the
+ * question was one too many, never one too few.
+ */
+export function releaseRemovesSeat(data: {
+  mayRenameSelf: boolean
+  bill: { guestsMayAdd: boolean }
+}): boolean {
+  return data.mayRenameSelf && data.bill.guestsMayAdd
+}
+
 /** Seats this phone handles, own seat first, that are still on the bill. */
 export function mySeatIds(
   data: { mySeatIds?: string[]; participants: Array<{ _id: string }> },
@@ -367,48 +364,6 @@ export function createGuestFlowSession(deps: {
 }) {
   const { billId, store, server } = deps
   const pending = deps.pending ?? memoryPendingAddStore()
-
-  /**
-   * „Върни“ after „Не съм …“: the server brings back the same seat for the
-   * same session token (rights and the Covered seats nobody took meanwhile),
-   * within a short window. Too late, or the name taken: back to the picker.
-   */
-  async function putSeatBack(
-    session: StoredGuestSession,
-  ): Promise<FlowOutcome | null> {
-    // The Guest picked or added a seat meanwhile: that choice stands.
-    if (store.read(billId) !== null) return null
-    const choicesAtTap = store.choices(billId)
-    try {
-      const restored = await server.restoreSelf({
-        billId,
-        shareToken: session.shareToken,
-        sessionToken: session.sessionToken,
-        deviceId: deps.deviceId(),
-      })
-      if (store.choices(billId) !== choicesAtTap) {
-        // A pick or add started after „Върни“ was tapped, whichever answers
-        // first: that choice stands, and the seat that came back goes again.
-        // Nothing saved, nowhere to go.
-        server
-          .release({ billId, sessionToken: session.sessionToken })
-          .catch(() => {})
-        return null
-      }
-      store.write({
-        billId,
-        participantId: restored.participantId,
-        sessionToken: session.sessionToken,
-        shareToken: session.shareToken,
-        ...(restored.coveredParticipantIds.length > 0
-          ? { coveredParticipantIds: restored.coveredParticipantIds }
-          : {}),
-      })
-      return { to: 'claim' }
-    } catch (error) {
-      return { to: 'picker', message: getConvexErrorMessage(error) }
-    }
-  }
 
   return {
     /**
@@ -529,7 +484,6 @@ export function createGuestFlowSession(deps: {
       shareToken: string,
       participantId: string,
     ): Promise<FlowOutcome> {
-      store.startChoice(billId)
       const stored = store.read(billId)
       const ownSeatAgain =
         stored !== null &&
@@ -558,7 +512,6 @@ export function createGuestFlowSession(deps: {
 
     /** The Guest is not on the list: add their seat by name and go claim. */
     async addSelf(shareToken: string, name: string): Promise<AddSelfOutcome> {
-      store.startChoice(billId)
       const nameKey = participantNameKey(name)
       const pendingAdd = pending.read(billId)
       const sessionToken =
@@ -670,26 +623,11 @@ export function createGuestFlowSession(deps: {
       return { to: 'join', shareToken }
     },
 
-    /**
-     * „Не съм …“: give the seat back and pick again. When that took the
-     * phone's own untouched seat off the bill, `onSeatRemoved` hears its
-     * name, so the page can offer to put it back.
-     */
-    switchIdentity(
-      session: StoredGuestSession,
-      onSeatRemoved?: (
-        name: string,
-        putBack: () => Promise<FlowOutcome | null>,
-      ) => void,
-    ): FlowOutcome {
+    /** „Не съм …“: give the seat back and pick again. */
+    switchIdentity(session: StoredGuestSession): FlowOutcome {
       // Best effort: the phone may be offline; the TTL frees the seat anyway.
       server
         .release({ billId, sessionToken: session.sessionToken })
-        .then(({ removedName }) => {
-          if (removedName !== null) {
-            onSeatRemoved?.(removedName, () => putSeatBack(session))
-          }
-        })
         .catch(() => undefined)
       store.clear(billId)
       return { to: 'join', shareToken: session.shareToken }

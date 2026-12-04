@@ -27,7 +27,6 @@ function memoryStore(initial: StoredGuestSession | null = null): SeatStore & {
   current: () => StoredGuestSession | null
 } {
   let saved = initial
-  let choices = 0
   return {
     read: (billId) => (saved?.billId === billId ? saved : null),
     write: (session) => {
@@ -35,10 +34,6 @@ function memoryStore(initial: StoredGuestSession | null = null): SeatStore & {
     },
     clear: (billId) => {
       if (saved?.billId === billId) saved = null
-    },
-    choices: () => choices,
-    startChoice: () => {
-      choices += 1
     },
     current: () => saved,
   }
@@ -78,37 +73,10 @@ function fakeServer(...answers: Array<Error | 'ok'>) {
     },
     release: (args) => {
       released.push(args.sessionToken)
-      return Promise.resolve({ removedName: removedOnRelease })
-    },
-    restoreSelf: (args) => {
-      restored.push(args.sessionToken)
-      const answer = answers.shift() ?? 'ok'
-      return answer === 'ok'
-        ? Promise.resolve({
-            participantId: `back-${args.sessionToken}`,
-            coveredParticipantIds: coversOnRestore,
-          })
-        : Promise.reject(answer)
+      return Promise.resolve({ removedName: null })
     },
   }
-  let removedOnRelease: string | null = null
-  let coversOnRestore: string[] = []
-  const restored: string[] = []
-  return {
-    server,
-    claims,
-    added,
-    released,
-    restored,
-    /** „Върни“ brings these Covered seats back too. */
-    restoreCovers: (covers: string[]) => {
-      coversOnRestore = covers
-    },
-    /** „Не съм …“ takes the seat off the bill, with this name. */
-    removeSeatOnRelease: (name: string) => {
-      removedOnRelease = name
-    },
-  }
+  return { server, claims, added, released }
 }
 
 function flowWith(
@@ -578,204 +546,12 @@ describe('on the claim and pay pages', () => {
     expect(store.current()).toBeNull()
   })
 
-  it('„Не съм Иван“ that took the seat off the bill says so, to offer it back', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const { server, removeSeatOnRelease } = fakeServer()
-    removeSeatOnRelease('Иван')
-    const removed = vi.fn()
-
-    flowWith(store, server).switchIdentity(store.current()!, removed)
-    await vi.waitFor(() =>
-      expect(removed).toHaveBeenCalledWith('Иван', expect.any(Function)),
-    )
-  })
-
-  /** „Не съм Иван“ took the seat off; resolves with „Върни“. */
-  async function takenOff(
-    store: ReturnType<typeof memoryStore>,
-    server: SeatServer,
-  ) {
-    let putBack: (() => Promise<unknown>) | undefined
-    flowWith(store, server).switchIdentity(store.current()!, (_name, back) => {
-      putBack = back
-    })
-    await vi.waitFor(() => expect(putBack).toBeDefined())
-    return putBack!
-  }
-
-  it('„Върни“ brings the same seat back to this phone, with its Covered seats', async () => {
-    const store = memoryStore({
-      ...aniOnThisPhone,
-      coveredParticipantIds: ['bobi'],
-    })
-    const fake = fakeServer()
-    fake.removeSeatOnRelease('Иван')
-    fake.restoreCovers(['bobi'])
-
-    const putBack = await takenOff(store, fake.server)
-    expect(store.current()).toBeNull()
-
-    expect(await putBack()).toEqual({ to: 'claim' })
-    // The same session token: the server knows the phone that made the seat.
-    expect(fake.restored).toEqual(['ani-token'])
-    expect(fake.added).toEqual([])
-    expect(store.current()).toEqual({
-      billId: BILL,
-      participantId: 'back-ani-token',
-      sessionToken: 'ani-token',
-      shareToken: LINK,
-      coveredParticipantIds: ['bobi'],
-    })
-  })
-
-  it('„Върни“ after picking another seat leaves that choice alone', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const fake = fakeServer()
-    fake.removeSeatOnRelease('Иван')
-
-    const putBack = await takenOff(store, fake.server)
-    await flowWith(store, fake.server).pickSeat(LINK, 'bobi')
-
-    expect(await putBack()).toBeNull()
-    expect(fake.restored).toEqual([])
-    expect(store.current()?.participantId).toBe('bobi')
-  })
-
-  it('a seat picked while „Върни“ is on its way stands; the seat that came back goes', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const fake = fakeServer()
-    fake.removeSeatOnRelease('Иван')
-    let answer: (seat: {
-      participantId: string
-      coveredParticipantIds: string[]
-    }) => void = () => {}
-    const server: SeatServer = {
-      ...fake.server,
-      restoreSelf: (args) => {
-        fake.restored.push(args.sessionToken)
-        return new Promise((resolve) => {
-          answer = resolve
-        })
-      },
-    }
-
-    const putBack = await takenOff(store, server)
-    const back = putBack()
-    await flowWith(store, server).pickSeat(LINK, 'bobi')
-    answer({ participantId: 'back-ani-token', coveredParticipantIds: [] })
-
-    expect(await back).toBeNull()
-    expect(store.current()?.participantId).toBe('bobi')
-    // „Не съм Иван“, then the late „Върни“ undone.
-    expect(fake.released).toEqual(['ani-token', 'ani-token'])
-  })
-
-  it('„Върни“ answering before a pick tapped after it: nothing saved, the pick stands, the seat that came back goes', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const fake = fakeServer()
-    fake.removeSeatOnRelease('Иван')
-    let claimAnswer: () => void = () => {}
-    const server: SeatServer = {
-      ...fake.server,
-      claim: (args) => {
-        fake.claims.push(args)
-        return new Promise<void>((resolve) => {
-          claimAnswer = resolve
-        })
-      },
-    }
-
-    const putBack = await takenOff(store, server)
-    const back = putBack()
-    const pick = flowWith(store, server).pickSeat(LINK, 'bobi')
-    // „Върни“ lands first: it neither saves the seat nor opens the claim page.
-    expect(await back).toBeNull()
-    expect(store.current()).toBeNull()
-    claimAnswer()
-    expect(await pick).toEqual({ to: 'claim' })
-
-    expect(store.current()).toMatchObject({
-      participantId: 'bobi',
-      sessionToken: 'new-token',
-    })
-    // „Не съм Иван“, then the restored seat let go again.
-    expect(fake.released).toEqual(['ani-token', 'ani-token'])
-  })
-
-  it('a name added while „Върни“ is on its way stands too', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const fake = fakeServer()
-    fake.removeSeatOnRelease('Иван')
-    let answer: (seat: {
-      participantId: string
-      coveredParticipantIds: string[]
-    }) => void = () => {}
-    const server: SeatServer = {
-      ...fake.server,
-      restoreSelf: () =>
-        new Promise((resolve) => {
-          answer = resolve
-        }),
-    }
-    const putBack = await takenOff(store, server)
-    const back = putBack()
-    await flowWith(store, server).addSelf(LINK, 'Мими')
-    answer({ participantId: 'back-ani-token', coveredParticipantIds: [] })
-
-    expect(await back).toBeNull()
-    expect(store.current()?.participantId).toBe('seat-of-new-token')
-    expect(fake.released).toEqual(['ani-token', 'ani-token'])
-  })
-
-  it('„Върни“ sends the device id, which counts toward the add limit', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const fake = fakeServer()
-    fake.removeSeatOnRelease('Иван')
-    const seen: Array<Parameters<SeatServer['restoreSelf']>[0]> = []
-    const server: SeatServer = {
-      ...fake.server,
-      restoreSelf: (args) => {
-        seen.push(args)
-        return fake.server.restoreSelf(args)
-      },
-    }
-    const putBack = await takenOff(store, server)
-    await putBack()
-    expect(seen[0]?.deviceId).toBe('device')
-  })
-
-  it('„Върни“ too late, or with the name taken meanwhile, says why and stays on the picker', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const fake = fakeServer(refusal(GUEST_FLOW_MESSAGES.seatNotRestorable))
-    fake.removeSeatOnRelease('Иван')
-
-    const putBack = await takenOff(store, fake.server)
-
-    expect(await putBack()).toEqual({
-      to: 'picker',
-      message: GUEST_FLOW_MESSAGES.seatNotRestorable,
-    })
-    expect(store.current()).toBeNull()
-  })
-
-  it('„Не съм Ани“ that only let go of the seat offers nothing back', async () => {
-    const store = memoryStore(aniOnThisPhone)
-    const { server, released } = fakeServer()
-    const removed = vi.fn()
-
-    flowWith(store, server).switchIdentity(aniOnThisPhone, removed)
-    await vi.waitFor(() => expect(released).toHaveLength(1))
-    await Promise.resolve()
-    expect(removed).not.toHaveBeenCalled()
-  })
-
   it('a failed release still lets the Guest pick again', () => {
     const store = memoryStore(aniOnThisPhone)
     const server: SeatServer = {
       claim: vi.fn(),
       joinAsNew: vi.fn(),
       release: () => Promise.reject(new Error('offline')),
-      restoreSelf: vi.fn(),
     }
 
     expect(flowWith(store, server).switchIdentity(aniOnThisPhone).to).toBe(

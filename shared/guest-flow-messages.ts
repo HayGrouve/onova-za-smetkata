@@ -26,9 +26,6 @@ export const GUEST_FLOW_MESSAGES = {
     'Твърде много нови имена на тази маса. Опитай след малко.',
   selfAddFull: 'Масата е пълна. Помоли домакина да те добави.',
   notSelfAdded: 'Можеш да поправиш само име, въведено от този телефон.',
-  seatNotRestorable: 'Мястото вече не може да се върне. Добави се отново.',
-  /** „Върни“ after the Host switched adding off: the Host's switch wins. */
-  restoreAddingOff: 'Домакинът спря добавянето. Избери името си от списъка.',
   /** The Host freed the seat for another phone; this one picks again. */
   seatFreedByHost:
     'Домакинът освободи мястото ти за друг телефон. Избери името си отново.',

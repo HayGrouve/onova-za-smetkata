@@ -6,68 +6,14 @@ import { hashSessionToken } from './sessionTokenHash'
 
 /**
  * What the bill remembers when a seat changes hands outside a normal pick:
- * „Не съм …“ that can be undone („Върни“), seats the Host freed for another
- * phone („Освободи мястото“), and the merges a phone may be told about.
- * Never sent to a browser except through `mergesOfSeats`.
+ * seats the Host freed for another phone („Освободи мястото“), and the
+ * merges a phone may be told about. Never sent to a browser except through
+ * `mergesOfSeats`.
  */
-
-/** How long „Върни“ can put a seat back after „Не съм …“. */
-export const SEAT_RESTORE_WINDOW_MS = 2 * 60_000
-const RELEASED_SEATS_KEPT = 10
 
 /** How long a phone whose seat the Host freed may not take it back alone. */
 export const FREED_SESSION_MS = 10 * 60_000
 const FREED_SESSIONS_KEPT = 20
-
-type ReleasedSeat = NonNullable<Doc<'bills'>['releasedSeats']>[number]
-
-/** „Не съм Иван“ took a Self-added seat off the bill: keep it for „Върни“. */
-export async function rememberReleasedSeat(
-  ctx: MutationCtx,
-  bill: Doc<'bills'>,
-  released: ReleasedSeat,
-): Promise<void> {
-  const releasedSeats = [
-    ...(bill.releasedSeats ?? []).filter(
-      (entry) =>
-        released.releasedAt - entry.releasedAt < SEAT_RESTORE_WINDOW_MS,
-    ),
-    released,
-  ].slice(-RELEASED_SEATS_KEPT)
-  await ctx.db.patch(bill._id, { releasedSeats })
-}
-
-/** The newest seat this token let go of, while „Върни“ may still bring it back. */
-export function findReleasedSeat(
-  bill: Doc<'bills'>,
-  tokenHash: string,
-  now: number,
-): ReleasedSeat | null {
-  return (
-    [...(bill.releasedSeats ?? [])]
-      .reverse()
-      .find(
-        (entry) =>
-          entry.creatorTokenHash === tokenHash &&
-          now - entry.releasedAt < SEAT_RESTORE_WINDOW_MS,
-      ) ?? null
-  )
-}
-
-/** „Върни“ used it: it works once (by token and moment, not by object). */
-export async function forgetReleasedSeat(
-  ctx: MutationCtx,
-  bill: Doc<'bills'>,
-  released: Pick<ReleasedSeat, 'creatorTokenHash' | 'releasedAt'>,
-): Promise<void> {
-  await ctx.db.patch(bill._id, {
-    releasedSeats: (bill.releasedSeats ?? []).filter(
-      (entry) =>
-        entry.creatorTokenHash !== released.creatorTokenHash ||
-        entry.releasedAt !== released.releasedAt,
-    ),
-  })
-}
 
 /**
  * One phone the Host freed a seat from: its own seat (`covered` unset — the
@@ -138,25 +84,21 @@ export async function assertNotFreedByHost(
 }
 
 /**
- * The Host merged `fromId` into `intoId`: a seat freed from a phone stays
- * freed from it under its new name. Returns the bill as it is now.
+ * The Host merged two seats: a fresh decision about both, so what was freed
+ * from them no longer holds any phone back.
  */
-export async function moveFreedSeat<
-  TBill extends Pick<Doc<'bills'>, '_id' | 'freedSessions'>,
->(
+export async function forgetFreedSeats(
   ctx: MutationCtx,
-  bill: TBill,
-  fromId: Id<'participants'>,
-  intoId: Id<'participants'>,
-): Promise<TBill> {
-  if (!bill.freedSessions?.some((entry) => entry.seatId === fromId)) {
-    return bill
-  }
-  const freedSessions = bill.freedSessions.map((entry) =>
-    entry.seatId === fromId ? { ...entry, seatId: intoId } : entry,
+  bill: Pick<Doc<'bills'>, '_id' | 'freedSessions'>,
+  seatIds: Id<'participants'>[],
+): Promise<void> {
+  const entries = bill.freedSessions ?? []
+  const kept = entries.filter(
+    (entry) => entry.seatId === undefined || !seatIds.includes(entry.seatId),
   )
-  await ctx.db.patch(bill._id, { freedSessions })
-  return { ...bill, freedSessions }
+  if (kept.length < entries.length) {
+    await ctx.db.patch(bill._id, { freedSessions: kept })
+  }
 }
 
 /** How many recent merges a bill remembers for phones that come back. */

@@ -12,7 +12,7 @@ import {
   onSeatsMerging,
   seatHasPendingPayRequest,
 } from './payRequest'
-import { moveFreedSeat, rememberMerge } from './seatHandoff'
+import { forgetFreedSeats, rememberMerge } from './seatHandoff'
 import { hashSessionToken } from './sessionTokenHash'
 import { touchBill } from './touchBill'
 
@@ -130,8 +130,8 @@ export async function mergeSeats(
     await ctx.db.patch(payment._id, { participantId: into._id })
   }
 
-  const billNow = await moveFreedSeat(ctx, bill, from._id, into._id)
-  await moveSeatInGuestSessions(ctx, billNow, from._id, into._id, Date.now())
+  await forgetFreedSeats(ctx, bill, [from._id, into._id])
+  await moveSeatInGuestSessions(ctx, bill, from._id, into._id, Date.now())
   await endCreatorRights(ctx, into)
   await ctx.db.delete(from._id)
   await rememberMerge(ctx, bill, {

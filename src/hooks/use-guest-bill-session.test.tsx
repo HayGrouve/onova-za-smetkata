@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
 import { useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
@@ -14,6 +14,10 @@ vi.mock('convex/react', () => ({ useQuery: vi.fn() }))
 const navigate = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
+const confirm = vi.hoisted(() => vi.fn())
+vi.mock('#/components/confirm-action-provider.tsx', () => ({
+  useConfirmAction: () => ({ confirm }),
+}))
 vi.mock('#/hooks/use-guest-session-heartbeat.ts', () => ({
   useGuestSessionHeartbeat: vi.fn(),
 }))
@@ -26,7 +30,7 @@ const flow = {
   }),
   sessionLost: vi.fn(() => ({ to: 'picker', message: '' })),
   leaveClaimPage: vi.fn(() => ({ to: 'picker', message: '' })),
-  switchIdentity: vi.fn(),
+  switchIdentity: vi.fn(() => ({ to: 'join', shareToken: 'link' })),
 }
 vi.mock('#/lib/guest-flow-session/use-guest-flow-session.ts', () => ({
   useGuestFlowSession: () => flow,
@@ -37,7 +41,8 @@ const BILL = 'bill-1'
 /** What the server says about the bill: the phone covers `covers`. */
 function billFromServer(covers: string[]) {
   return {
-    bill: { status: 'draft' },
+    bill: { status: 'draft', guestsMayAdd: true },
+    mayRenameSelf: false,
     participants: [
       { _id: 'ani', name: 'Ани', sortOrder: 1 },
       { _id: 'bobi', name: 'Боби', sortOrder: 2 },
@@ -77,6 +82,8 @@ beforeEach(() => {
 afterEach(() => {
   flow.rememberCoveredSeats.mockClear()
   flow.leaveClaimPage.mockClear()
+  flow.switchIdentity.mockClear()
+  confirm.mockReset()
   navigate.mockClear()
 })
 
@@ -146,5 +153,53 @@ describe('a claim page whose seat leaves the bill', () => {
     expect(navigate).not.toHaveBeenCalled()
     expect(localSeatStore.read(BILL)?.participantId).toBe('bobi')
     expect(view.result.current.participantId).toBe('bobi')
+  })
+})
+
+describe('„Не съм Ани“', () => {
+  it('asks first when the seat would leave the bill; „Остави“ keeps it', async () => {
+    bill = { ...billFromServer([]), mayRenameSelf: true }
+    confirm.mockResolvedValue(false)
+    const { result } = renderSession()
+    await act(() => result.current.handleSwitchIdentity())
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Не си Ани?',
+        description: 'Мястото ще бъде махнато и ще избереш отново.',
+        confirmLabel: 'Да, махни го',
+        cancelLabel: 'Остави',
+      }),
+    )
+    expect(flow.switchIdentity).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('„Да, махни го“ lets go and goes to pick again', async () => {
+    bill = { ...billFromServer([]), mayRenameSelf: true }
+    confirm.mockResolvedValue(true)
+    const { result } = renderSession()
+    await act(() => result.current.handleSwitchIdentity())
+    expect(flow.switchIdentity).toHaveBeenCalledTimes(1)
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/bills/$billId/join' }),
+    )
+  })
+
+  it('just lets go, without asking, when the seat stays on the bill', async () => {
+    for (const next of [
+      billFromServer([]),
+      {
+        ...billFromServer([]),
+        mayRenameSelf: true,
+        bill: { status: 'draft', guestsMayAdd: false },
+      },
+    ]) {
+      bill = next
+      const { result, unmount } = renderSession()
+      await act(() => result.current.handleSwitchIdentity())
+      unmount()
+    }
+    expect(confirm).not.toHaveBeenCalled()
+    expect(flow.switchIdentity).toHaveBeenCalledTimes(2)
   })
 })

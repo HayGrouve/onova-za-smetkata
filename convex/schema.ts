@@ -115,21 +115,6 @@ export default defineSchema({
         }),
       ),
     ),
-    /**
-     * Self-added seats „Не съм …“ just took off the bill, newest last: the
-     * phone that made one may put it back for a short while („Върни“).
-     * Pruned on every release (see `lib/seatHandoff.ts`).
-     */
-    releasedSeats: v.optional(
-      v.array(
-        v.object({
-          creatorTokenHash: v.string(),
-          name: v.string(),
-          coveredParticipantIds: v.array(v.id('participants')),
-          releasedAt: v.number(),
-        }),
-      ),
-    ),
     /** Participant seat for the Host; set at bill create. */
     hostParticipantId: v.optional(v.id('participants')),
     createdAt: v.number(),

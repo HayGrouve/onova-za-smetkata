@@ -73,6 +73,16 @@ export function getParticipantRemoveCopy(name: string): ConfirmOptions {
   })
 }
 
+/** „Не съм Ани“ on a seat that then leaves the bill. */
+export function getNotMeCopy(name: string): ConfirmOptions {
+  return withDefaults({
+    title: `Не си ${name}?`,
+    description: 'Мястото ще бъде махнато и ще избереш отново.',
+    confirmLabel: 'Да, махни го',
+    cancelLabel: 'Остави',
+  })
+}
+
 /** „Освободи мястото“: the phone holding the seat lets go of it. */
 export function getSeatFreeCopy(name: string): ConfirmOptions {
   return withDefaults({

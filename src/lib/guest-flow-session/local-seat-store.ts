@@ -98,21 +98,11 @@ function clearStoredGuestParticipant(billId: string): void {
   }
 }
 
-/**
- * Picks and adds started per bill. In memory: „Върни“ and the pick it races
- * run in one tab, and a reload ends the race.
- */
-const choicesStarted = new Map<string, number>()
-
 /** One Guest session per browser, kept in localStorage across visits. */
 export const localSeatStore: SeatStore = {
   read: getStoredGuestSession,
   write: setStoredGuestSession,
   clear: clearStoredGuestParticipant,
-  choices: (billId) => choicesStarted.get(billId) ?? 0,
-  startChoice: (billId) => {
-    choicesStarted.set(billId, (choicesStarted.get(billId) ?? 0) + 1)
-  },
 }
 
 function readPendingAdd(billId: string): PendingAdd | null {

@@ -30,5 +30,8 @@ export const GUEST_ADD_RATE_WINDOW_MS = 10 * 60_000
  * script with fresh tokens cannot dodge. Roomy enough for a whole table
  * joining at once. Only seats actually made count.
  */
+/** `joinAsNew` retries of one session token (cheap: no claim limits). */
+export const GUEST_JOIN_RETRY_RATE_MAX = 30
+export const GUEST_JOIN_RETRY_RATE_WINDOW_MS = 60_000
 export const GUEST_ADD_BILL_RATE_MAX = 25
 export const GUEST_ADD_BILL_RATE_WINDOW_MS = 5 * 60_000

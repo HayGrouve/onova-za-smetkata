@@ -4,10 +4,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
+import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { useGuestSessionHeartbeat } from '#/hooks/use-guest-session-heartbeat.ts'
+import { getNotMeCopy } from '#/lib/destructive-action-copy.ts'
 import {
   claimPageGate,
   mySeatIds as resolveMySeatIds,
+  releaseRemovesSeat,
   seatMergedInto,
 } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts'
@@ -17,9 +20,6 @@ import {
 } from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
-
-/** „Махнахме те от масата.“ with „Върни“: the join page dismisses it on a pick. */
-export const SEAT_REMOVED_TOAST_ID = 'seat-removed-undo'
 
 /**
  * Guest flow session for the claim and pay pages: loads the bill for the stored
@@ -31,6 +31,7 @@ export function useGuestBillSession(
 ) {
   const navigate = useNavigate()
   const flow = useGuestFlowSession(billId)
+  const { confirm } = useConfirmAction()
 
   /**
    * Bumped whenever this page writes the stored session: the flow moving the
@@ -170,38 +171,19 @@ export function useGuestBillSession(
     [data, participantId],
   )
 
-  function handleSwitchIdentity() {
-    if (gate.status !== 'ready') return
-    follow(
-      flow.switchIdentity(gate.session, (_name, putBack) => {
-        // „Не съм Иван“ took the phone's own seat off the bill: a mistap is
-        // one tap from undone (the server keeps it for a short while).
-        toast('Махнахме те от масата.', {
-          id: SEAT_REMOVED_TOAST_ID,
-          duration: 8_000,
-          action: {
-            label: 'Върни',
-            onClick: () =>
-              void putBack().then((outcome) => {
-                if (outcome) goBackToSeat(outcome)
-              }),
-          },
-        })
-      }),
-    )
-  }
-
-  function goBackToSeat(outcome: FlowOutcome) {
-    if (outcome.to === 'claim') {
-      void navigate({
-        to: '/bills/$billId/claim',
-        params: { billId },
-        search: { t: shareToken },
-        replace: true,
-      })
-    } else if (outcome.to === 'picker') {
-      toast.error(outcome.message)
+  /**
+   * „Не съм Иван“. When that takes the seat off the bill, the page asks
+   * first; otherwise the phone just lets go.
+   */
+  async function handleSwitchIdentity() {
+    if (gate.status !== 'ready' || !data) return
+    if (
+      releaseRemovesSeat(data) &&
+      !(await confirm(getNotMeCopy(labels[gate.participantId] ?? '')))
+    ) {
+      return
     }
+    follow(flow.switchIdentity(gate.session))
   }
 
   return {
