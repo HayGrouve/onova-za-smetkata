@@ -23,6 +23,11 @@ export interface ReceiptTapToFullscreenProps {
   actions?: (close: () => void) => ReactNode
   /** Extra content inside the thumbnail button (a badge, a caption). */
   children?: ReactNode
+  /** Open the viewer from elsewhere too (controlled). */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** A line under the full-size photo (e.g. what was read for a line). */
+  caption?: ReactNode
 }
 
 export function ReceiptTapToFullscreen({
@@ -34,8 +39,16 @@ export function ReceiptTapToFullscreen({
   className,
   actions,
   children,
+  open: openProp,
+  onOpenChange,
+  caption,
 }: ReceiptTapToFullscreenProps) {
-  const [open, setOpen] = useState(false)
+  const [openState, setOpenState] = useState(false)
+  const open = openProp ?? openState
+  const setOpen = (next: boolean) => {
+    setOpenState(next)
+    onOpenChange?.(next)
+  }
 
   return (
     <>
@@ -83,6 +96,12 @@ export function ReceiptTapToFullscreen({
           className="max-h-[90vh] max-w-[calc(100%-2rem)] overflow-y-auto border-0 bg-transparent p-0 shadow-none sm:max-w-lg"
         >
           <DialogTitle className="sr-only">{label ?? alt}</DialogTitle>
+          {/* Above the photo, so it shows before the photo fills the screen. */}
+          {caption ? (
+            <div className="rounded-lg bg-background p-3 text-[13px] leading-snug font-semibold">
+              {caption}
+            </div>
+          ) : null}
           <div className="relative">
             {receiptUrl ? (
               <img
@@ -90,7 +109,7 @@ export function ReceiptTapToFullscreen({
                 alt={alt}
                 className={cn(
                   'w-full rounded-lg object-contain',
-                  actions ? 'max-h-[70vh]' : 'max-h-[90vh]',
+                  actions || caption ? 'max-h-[70vh]' : 'max-h-[90vh]',
                 )}
               />
             ) : (

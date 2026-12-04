@@ -10,20 +10,6 @@ export function linesAddedCopy(count: number): string {
   return count === 1 ? '1 ред добавен' : `${count} реда добавени`
 }
 
-/** What „Отмени“ did: took the lines off, or left some that are in use. */
-export function linesUndoneCopy(result: {
-  removed: number
-  kept: number
-}): string {
-  if (result.removed === 0 && result.kept === 0) {
-    return 'Редовете вече не са в сметката.'
-  }
-  if (result.kept === 0) return 'Редовете са махнати'
-  const kept =
-    result.kept === 1 ? '1 ред остана' : `${result.kept} реда останаха`
-  return `${kept}: вече са взети или променени.`
-}
-
 /**
  * The toast after lines go onto the bill: a short note, gone before it gets
  * in the way. „Отмени“ lives under the photos, not here.

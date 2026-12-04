@@ -235,7 +235,6 @@ function BillEditorContent({
         items={items}
         receiptScan={receiptScan}
         receiptUploaded={receiptUploaded}
-        itemsSubtotalCents={derived.itemsSubtotalCents}
         guidanceFocus={guidanceFocus}
       />
       <Rule />

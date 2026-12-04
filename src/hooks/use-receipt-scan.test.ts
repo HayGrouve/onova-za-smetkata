@@ -72,9 +72,10 @@ vi.mock('#/lib/prepare-receipt-image.ts', () => ({
     }),
 }))
 
-vi.mock('#/lib/upload-receipt-photo.ts', () => ({
-  uploadReceiptPhoto: () => Promise.resolve('storage1'),
-}))
+const uploadReceiptPhoto = vi.hoisted(() =>
+  vi.fn(() => Promise.resolve('storage1')),
+)
+vi.mock('#/lib/upload-receipt-photo.ts', () => ({ uploadReceiptPhoto }))
 
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
@@ -172,6 +173,14 @@ async function serve(hook: Hook, patch: Partial<typeof store>) {
   })
 }
 
+/** The trusted read went in: its scan is consumed, its receipt read. */
+async function imported(hook: Hook, n = 1) {
+  await serve(hook, {
+    latestScan: null,
+    receipts: [receipt(n, { importedAt: 2, receiptTotalCents: 1300 })],
+  })
+}
+
 const startedFor = () =>
   mutations['receiptScan:startScan'].mock.calls.map(
     (call) => (call[0] as { receiptId: string }).receiptId,
@@ -247,6 +256,7 @@ describe('useReceiptScan', () => {
       duration: 2500,
     })
 
+    await imported(hook)
     await act(async () => {
       hook.result.current.undoLastImport?.()
       await Promise.resolve()
@@ -259,7 +269,16 @@ describe('useReceiptScan', () => {
         ]),
       }),
     )
-    expect(hook.result.current.undoneReceiptIds.has(rid(1))).toBe(true)
+    // Said under the photos, not in a toast.
+    await serve(hook, { receipts: [receipt(1)] })
+    expect(toast.success).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.status.state).toBe('undone')
+    expect(hook.result.current.status.message).toBe(
+      'Редовете на бележката са махнати.',
+    )
+    expect(hook.result.current.status.actions).toEqual([
+      { kind: 'readAgain', receiptId: 'r1' },
+    ])
   })
 
   it('says which lines „Отмени“ left because guests took them', async () => {
@@ -270,14 +289,15 @@ describe('useReceiptScan', () => {
     const hook = renderScan()
     await upload(hook, 1)
     await serve(hook, { latestScan: doneScan(1, 1) })
+    await imported(hook)
     await act(async () => {
       hook.result.current.undoLastImport?.()
       await Promise.resolve()
     })
-    expect(toast.warning).toHaveBeenCalledWith(
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(hook.result.current.status.message).toBe(
       '2 реда останаха: вече са взети или променени.',
     )
-    expect(hook.result.current.undoneReceiptIds.size).toBe(0)
   })
 
   it('opens the check for a read it does not trust', async () => {
@@ -421,6 +441,25 @@ describe('useReceiptScan', () => {
       expect(toast.error).toHaveBeenCalled()
     })
 
+    it('on a full bill: uploads first, then makes room, then adds', async () => {
+      store.receipts = Array.from({ length: 10 }, (_, i) => receipt(i + 1))
+      const hook = renderScan()
+      const camera = cameraInput(hook)
+      act(() => hook.result.current.retakePhoto(rid(1)))
+      uploadReceiptPhoto.mockClear()
+      await upload(hook, 1, 11, camera)
+      const [uploaded] = uploadReceiptPhoto.mock.invocationCallOrder
+      const [removed] =
+        mutations['billReceipts:removeReceipt'].mock.invocationCallOrder
+      const [added] =
+        mutations['billReceipts:addReceipt'].mock.invocationCallOrder
+      expect(mutations['billReceipts:removeReceipt']).toHaveBeenCalledWith({
+        receiptId: 'r1',
+      })
+      expect(uploaded).toBeLessThan(removed)
+      expect(removed).toBeLessThan(added)
+    })
+
     it('keeps the photo when the camera is closed without one', async () => {
       const hook = renderScan()
       const camera = cameraInput(hook)
@@ -558,17 +597,20 @@ describe('useReceiptScan', () => {
     const hook = renderScan()
     await upload(hook, 1)
     await serve(hook, { latestScan: doneScan(1, 1) })
+    await imported(hook)
     await act(async () => {
       hook.result.current.undoLastImport?.()
       await Promise.resolve()
     })
-    expect(toast.info).toHaveBeenCalledWith('Редовете вече не са в сметката.')
-    expect(hook.result.current.undoneReceiptIds.size).toBe(0)
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(hook.result.current.status.message).toBe(
+      'Редовете вече не са в сметката.',
+    )
     expect(hook.result.current.undoLastImport).toBeNull()
   })
 
   describe('„Отмени“ goes once the Host touches that receipt', () => {
-    const imported = [
+    const importedLines = [
       {
         _id: 'i1',
         receiptId: rid(1),
@@ -589,7 +631,7 @@ describe('useReceiptScan', () => {
       const hook = renderScan()
       await upload(hook, 1)
       await serve(hook, { latestScan: doneScan(1, 1) })
-      billLines = imported as unknown as Items
+      billLines = importedLines as unknown as Items
       hook.rerender()
       expect(hook.result.current.undoLastImport).not.toBeNull()
       return hook
@@ -598,7 +640,7 @@ describe('useReceiptScan', () => {
     it('when a line is added to it by hand', async () => {
       const hook = await importedBill()
       billLines = [
-        ...imported,
+        ...importedLines,
         {
           _id: 'i3',
           receiptId: rid(1),
@@ -614,8 +656,8 @@ describe('useReceiptScan', () => {
     it('when one of its lines is edited', async () => {
       const hook = await importedBill()
       billLines = [
-        { ...imported[0], note: 'без лук' },
-        imported[1],
+        { ...importedLines[0], note: 'без лук' },
+        importedLines[1],
       ] as unknown as Items
       hook.rerender()
       expect(hook.result.current.undoLastImport).toBeNull()
@@ -624,7 +666,7 @@ describe('useReceiptScan', () => {
     it('not when a line goes onto another receipt', async () => {
       const hook = await importedBill()
       billLines = [
-        ...imported,
+        ...importedLines,
         {
           _id: 'i9',
           receiptId: rid(5),
@@ -690,5 +732,60 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.undoLastImport).not.toBeNull()
     await upload(hook, 1, 2)
     expect(hook.result.current.undoLastImport).toBeNull()
+  })
+
+  it('never puts in by itself a read started on another phone', async () => {
+    store.receipts = [receipt(1)]
+    const hook = renderScan()
+    await serve(hook, { latestScan: doneScan(1, 1) })
+    expect(mutations['receiptScan:importScannedItems']).not.toHaveBeenCalled()
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+  })
+
+  describe('„Отмени“ for photo 2 in every state but reading', () => {
+    it('while photo 1 waits for its check', async () => {
+      const hook = renderScan()
+      await upload(hook, 2)
+      await serve(hook, {
+        latestScan: doneScan(1, 1, { receiptTotalCents: 1800 }),
+      })
+      act(() => hook.result.current.setReviewSheetOpen(false))
+      act(() => hook.result.current.readNextQueued())
+      await serve(hook, { latestScan: doneScan(2, 2) })
+      // Photo 2 went in; photo 1's read is the latest again.
+      await serve(hook, {
+        latestScan: doneScan(1, 1, { receiptTotalCents: 1800 }),
+        receipts: [
+          receipt(1),
+          receipt(2, { importedAt: 3, receiptTotalCents: 1300 }),
+        ],
+      })
+      expect(hook.result.current.status.state).toBe('unreviewed')
+      expect(hook.result.current.status.showUndo).toBe(true)
+      expect(hook.result.current.undoLastImport).not.toBeNull()
+    })
+
+    it('after photo 1 failed', async () => {
+      const hook = renderScan()
+      await upload(hook, 1)
+      const failed = {
+        ...doneScan(1, 1),
+        status: 'failed' as const,
+        extractedItems: undefined,
+        errorMessage: RECEIPT_IMAGE_MESSAGES.noLines,
+      }
+      await serve(hook, { latestScan: failed })
+      await upload(hook, 1, 2)
+      await serve(hook, { latestScan: doneScan(2, 2) })
+      await serve(hook, {
+        latestScan: failed,
+        receipts: [
+          receipt(1),
+          receipt(2, { importedAt: 3, receiptTotalCents: 1300 }),
+        ],
+      })
+      expect(hook.result.current.status.state).toBe('failed')
+      expect(hook.result.current.status.showUndo).toBe(true)
+    })
   })
 })

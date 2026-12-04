@@ -2,6 +2,7 @@ import { useMutation, useQuery } from 'convex/react'
 import {
   AlertTriangleIcon,
   Loader2Icon,
+  PencilIcon,
   PlusIcon,
   Trash2Icon,
   Undo2Icon,
@@ -92,26 +93,39 @@ export interface ScanProblem {
   text: string
   /** „+ Добави ред за …“: a new line with this price. */
   addCents?: number
+  /** Tap opens the photo full size, with this under it (what was read). */
+  photoCaption?: string
+  /** A reminder, not a problem: it does not hold the import. */
+  quiet?: boolean
+}
+
+/** A line the read was unsure of, as it was read. */
+export interface DoubtfulLine {
+  name: string
+  unitPriceCents: number
+  quantity: number
+}
+
+function readValues(line: DoubtfulLine): string {
+  return `${line.name}: ${line.quantity} × ${formatEur(line.unitPriceCents)} = ${formatEur(line.unitPriceCents * line.quantity)}`
 }
 
 /** One short sentence per thing to check, most likely cause first. */
 export function scanProblemLines({
-  duplicateOfNumber,
   nothingRead,
   linesCents,
   receiptTotalCents,
-  lowNames,
+  doubtful,
+  unnamedCents = [],
 }: {
-  duplicateOfNumber: number | null
   nothingRead: boolean
   linesCents: number
   receiptTotalCents: number | undefined
-  lowNames: string[]
+  doubtful: DoubtfulLine[]
+  /** Lines still named „Пропуснат ред“, by what each costs. */
+  unnamedCents?: number[]
 }): ScanProblem[] {
   const problems: ScanProblem[] = []
-  if (duplicateOfNumber !== null) {
-    problems.push({ text: `Прилича на бележка ${duplicateOfNumber}.` })
-  }
   if (nothingRead) {
     problems.push({ text: 'Не намерихме редове. Добави ги на ръка.' })
     return problems
@@ -131,13 +145,24 @@ export function scanProblemLines({
         : { text: `${formatEur(diff)} в повече: има ли излишен ред?` },
     )
   }
-  if (lowNames.length > 2) {
+  // A quiet reminder; it does not hold the import.
+  for (const cents of unnamedCents) {
     problems.push({
-      text: `Сравни ${lowNames.length} реда (?) със снимката.`,
+      text: `Как се казва редът за ${formatEur(cents)}?`,
+      quiet: true,
+    })
+  }
+  if (doubtful.length > 2) {
+    problems.push({
+      text: `Сравни ${doubtful.length} реда (?) със снимката.`,
+      photoCaption: `Прочетохме: ${doubtful.map(readValues).join('; ')}`,
     })
   } else {
-    for (const name of lowNames) {
-      problems.push({ text: `Сравни „${name}“ със снимката.` })
+    for (const line of doubtful) {
+      problems.push({
+        text: `Сравни „${line.name}“ (${formatEur(line.unitPriceCents * line.quantity)}) със снимката.`,
+        photoCaption: `Прочетохме: ${readValues(line)}`,
+      })
     }
   }
   return problems
@@ -171,6 +196,9 @@ export function ReceiptScanReviewSheet({
   const submittingRef = useRef(false)
   /** A new line whose name takes focus, selected, once it renders. */
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
+  /** The photo full size, and what was read for a doubtful line under it. */
+  const [photoOpen, setPhotoOpen] = useState(false)
+  const [photoCaption, setPhotoCaption] = useState<string | null>(null)
   const initializedScanIdRef = useRef<Id<'receiptScans'> | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef(new Map<number, HTMLElement>())
@@ -294,19 +322,41 @@ export function ReceiptScanReviewSheet({
   const linesCents = scanLinesTotalCents(keptLines)
   const receiptTotalCents = scanReady?.receiptTotalCents
   const nothingRead = scanReady !== undefined && rows.length === 0
-  const problems = scanReady
-    ? scanProblemLines({
-        duplicateOfNumber,
-        nothingRead,
-        linesCents,
-        receiptTotalCents,
-        lowNames: rows.flatMap((row, index) =>
-          !row.removed && row.confidence === 'low'
-            ? [row.name.trim() || `ред ${index + 1}`]
-            : [],
-        ),
-      })
-    : []
+  // A duplicate says one thing, in the footer; the rest is noise.
+  const problems =
+    scanReady && duplicateOfNumber === null
+      ? scanProblemLines({
+          nothingRead,
+          linesCents,
+          receiptTotalCents,
+          doubtful: rows.flatMap((row, index) => {
+            if (row.removed || row.confidence !== 'low') return []
+            const valid = validateReceiptImportRow({
+              name: row.name,
+              priceInput: row.priceInput,
+              quantityInput: row.quantity,
+            })
+            return [
+              {
+                name: row.name.trim() || `ред ${index + 1}`,
+                unitPriceCents: valid.ok ? valid.data.unitPriceCents : 0,
+                quantity: valid.ok ? valid.data.quantity : 1,
+              },
+            ]
+          }),
+          unnamedCents: rows.flatMap((row) => {
+            if (row.removed || row.name.trim() !== MISSING_LINE_NAME) return []
+            const valid = validateReceiptImportRow({
+              name: row.name,
+              priceInput: row.priceInput,
+              quantityInput: row.quantity,
+            })
+            return valid.ok
+              ? [valid.data.unitPriceCents * valid.data.quantity]
+              : []
+          }),
+        })
+      : []
   const subtitle = [
     receiptPosition && receiptPosition.count > 1
       ? `Бележка ${receiptPosition.number} от ${receiptPosition.count}`
@@ -405,6 +455,12 @@ export function ReceiptScanReviewSheet({
             receiptUrl={receiptUrl}
             label="Виж снимката"
             showHint={false}
+            open={photoOpen}
+            onOpenChange={(next) => {
+              setPhotoOpen(next)
+              if (!next) setPhotoCaption(null)
+            }}
+            caption={photoCaption}
             className="w-[76px] shrink-0"
             thumbnailClassName="mx-auto block h-[88px] w-16 rounded-sm object-cover object-top"
           >
@@ -422,7 +478,9 @@ export function ReceiptScanReviewSheet({
             </span>
           </ReceiptTapToFullscreen>
           <div className="min-w-0">
-            <SheetTitle>Провери редовете</SheetTitle>
+            <SheetTitle className="whitespace-nowrap">
+              Провери редовете
+            </SheetTitle>
             {subtitle ? (
               <SheetDescription className="text-sm text-muted-foreground">
                 {subtitle}
@@ -441,13 +499,40 @@ export function ReceiptScanReviewSheet({
             >
               {problems.map((problem) => (
                 <li key={problem.text} className="list-none">
-                  <p className="flex items-start gap-2">
-                    <AlertTriangleIcon
-                      className="mt-0.5 size-3.5 shrink-0 text-stamp"
-                      strokeWidth={2}
-                      aria-hidden
-                    />
-                    {problem.text}
+                  <p
+                    className={cn(
+                      'flex items-start gap-2',
+                      problem.quiet && 'font-medium text-ink-muted',
+                    )}
+                  >
+                    {problem.quiet ? (
+                      <PencilIcon
+                        className="mt-0.5 size-3.5 shrink-0"
+                        strokeWidth={2}
+                        aria-hidden
+                      />
+                    ) : (
+                      <AlertTriangleIcon
+                        className="mt-0.5 size-3.5 shrink-0 text-stamp"
+                        strokeWidth={2}
+                        aria-hidden
+                      />
+                    )}
+                    {problem.photoCaption && receiptUrl ? (
+                      // Opens the photo, with what was read under it.
+                      <button
+                        type="button"
+                        className="text-left underline decoration-dotted underline-offset-4"
+                        onClick={() => {
+                          setPhotoCaption(problem.photoCaption ?? null)
+                          setPhotoOpen(true)
+                        }}
+                      >
+                        {problem.text}
+                      </button>
+                    ) : (
+                      problem.text
+                    )}
                   </p>
                   {problem.addCents !== undefined ? (
                     <Button
@@ -530,22 +615,33 @@ export function ReceiptScanReviewSheet({
 
         {scanReady && (
           <SheetFooter className="mt-0 gap-3 border-t">
-            <div className="flex flex-col gap-1 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Редовете</span>
-                <span className="money font-medium">
-                  {formatEur(linesCents)}
-                </span>
-              </div>
-              {receiptTotalCents !== undefined && (
+            {duplicateOfNumber !== null ? (
+              <p className="flex items-start gap-2 text-[13px] leading-snug font-semibold">
+                <AlertTriangleIcon
+                  className="mt-0.5 size-3.5 shrink-0 text-stamp"
+                  strokeWidth={2}
+                  aria-hidden
+                />
+                Същата сума и редове като бележка {duplicateOfNumber}.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1 text-sm">
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">На бележката</span>
+                  <span className="text-muted-foreground">Редовете</span>
                   <span className="money font-medium">
-                    {formatEur(receiptTotalCents)}
+                    {formatEur(linesCents)}
                   </span>
                 </div>
-              )}
-            </div>
+                {receiptTotalCents !== undefined && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">На бележката</span>
+                    <span className="money font-medium">
+                      {formatEur(receiptTotalCents)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className={cn('flex gap-2', duplicateFirst && 'flex-col')}>
               {duplicateFirst ? (
                 <Button
@@ -702,26 +798,45 @@ function ReviewRowView({
         row.confidence === 'low' && 'bg-accent/50',
       )}
     >
-      <Input
-        ref={nameRef}
-        value={row.name}
-        onChange={(e) => onChange({ name: e.target.value })}
-        onBlur={leave('name')}
-        onKeyDown={doneOnEnter}
-        name={`items.${index}.name`}
-        autoComplete="off"
-        placeholder="Наименование"
-        aria-label={`Наименование, ред ${index + 1}`}
-        className="h-10"
-        aria-invalid={Boolean(errors?.name)}
-        aria-describedby={errors?.name ? errorId('name') : undefined}
-      />
+      <div className="flex items-center gap-2">
+        {row.confidence === 'low' ? (
+          // Stays while the row is open: this is the line to compare.
+          <span
+            className="w-3 shrink-0 text-center font-bold text-stamp"
+            title="Под въпрос"
+          >
+            ?
+          </span>
+        ) : null}
+        <Input
+          ref={nameRef}
+          value={row.name}
+          onChange={(e) => onChange({ name: e.target.value })}
+          onBlur={leave('name')}
+          onKeyDown={doneOnEnter}
+          name={`items.${index}.name`}
+          autoComplete="off"
+          placeholder="Наименование"
+          aria-label={`Наименование, ред ${index + 1}`}
+          className="h-10"
+          aria-invalid={Boolean(errors?.name)}
+          aria-describedby={errors?.name ? errorId('name') : undefined}
+        />
+      </div>
       {errors?.name ? (
         <p id={errorId('name')} className="text-xs text-destructive">
           {errors.name}
         </p>
       ) : null}
-      <div className="flex items-center gap-2">
+      <div
+        className="flex gap-2 text-[11px] font-semibold text-ink-muted"
+        aria-hidden
+      >
+        <span className="flex-1">Цена за бройка (€)</span>
+        <span className="invisible">×</span>
+        <span className="w-16">Бройки</span>
+      </div>
+      <div className="-mt-1 flex items-center gap-2">
         <Input
           value={row.priceInput}
           onChange={(e) => onChange({ priceInput: e.target.value })}
@@ -731,7 +846,7 @@ function ReviewRowView({
           autoComplete="off"
           inputMode="decimal"
           placeholder="12,50…"
-          aria-label={`Цена (€), ред ${index + 1}`}
+          aria-label={`Цена за бройка (€), ред ${index + 1}`}
           className="h-10 flex-1"
           aria-invalid={Boolean(errors?.price)}
           aria-describedby={errors?.price ? errorId('price') : undefined}

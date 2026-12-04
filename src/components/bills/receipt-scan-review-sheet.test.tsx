@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ReceiptScanReviewSheet,
@@ -11,10 +11,11 @@ import { toast } from 'sonner'
 const scanId = 'scan1' as Id<'receiptScans'>
 const billId = 'bill1' as Id<'bills'>
 let scan: Record<string, unknown> | null
+let mutate: () => Promise<unknown>
 
 vi.mock('convex/react', () => ({
   useQuery: () => scan,
-  useMutation: () => vi.fn().mockResolvedValue({ lines: [] }),
+  useMutation: () => () => mutate(),
 }))
 
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
@@ -50,6 +51,8 @@ const plain = (text: string | null | undefined) =>
   (text ?? '').replace(/\s/g, ' ')
 
 beforeEach(() => {
+  vi.mocked(toast.info).mockClear()
+  mutate = () => Promise.resolve({ lines: [] })
   scan = {
     _id: scanId,
     billId,
@@ -65,12 +68,12 @@ beforeEach(() => {
 
 describe('scanProblemLines', () => {
   const base = {
-    duplicateOfNumber: null,
     nothingRead: false,
     linesCents: 1500,
     receiptTotalCents: 1500,
-    lowNames: [],
+    doubtful: [],
   }
+  const chicken = { name: 'Пиле на скара', unitPriceCents: 1290, quantity: 1 }
   const texts = (input: Parameters<typeof scanProblemLines>[0]) =>
     scanProblemLines(input).map((problem) => plain(problem.text))
 
@@ -93,19 +96,33 @@ describe('scanProblemLines', () => {
     ])
   })
 
-  it('names up to two uncertain lines, then counts them', () => {
-    expect(texts({ ...base, lowNames: ['Пиле на скара'] })).toEqual([
-      'Сравни „Пиле на скара“ със снимката.',
+  it('names up to two uncertain lines with what was read, then counts them', () => {
+    expect(texts({ ...base, doubtful: [chicken] })).toEqual([
+      'Сравни „Пиле на скара“ (12,90 €) със снимката.',
     ])
-    expect(texts({ ...base, lowNames: ['А', 'Б', 'В'] })).toEqual([
+    const many = [chicken, { ...chicken, name: 'Б' }, { ...chicken, name: 'В' }]
+    expect(texts({ ...base, doubtful: many })).toEqual([
       'Сравни 3 реда (?) със снимката.',
     ])
   })
 
-  it('puts a receipt already on the bill first, by its number', () => {
-    expect(texts({ ...base, duplicateOfNumber: 1, linesCents: 1000 })[0]).toBe(
-      'Прилича на бележка 1.',
+  it('carries the read values for the full-size photo', () => {
+    const [problem] = scanProblemLines({
+      ...base,
+      doubtful: [{ ...chicken, quantity: 2 }],
+    })
+    expect(plain(problem.photoCaption)).toBe(
+      'Прочетохме: Пиле на скара: 2 × 12,90 € = 25,80 €',
     )
+  })
+
+  it('asks for the name of a line added for a missing sum, without holding the import', () => {
+    expect(texts({ ...base, unnamedCents: [750] })).toEqual([
+      'Как се казва редът за 7,50 €?',
+    ])
+    const [reminder] = scanProblemLines({ ...base, unnamedCents: [750] })
+    expect(reminder.quiet).toBe(true)
+    expect(reminder).not.toHaveProperty('addCents')
   })
 
   it('asks for a check when there is no printed total', () => {
@@ -122,7 +139,27 @@ describe('the scan review', () => {
     expect(plain(box.textContent)).toContain(
       'Липсват 3,00 €: има ли пропуснат ред?',
     )
-    expect(plain(box.textContent)).toContain('Сравни „Бира“ със снимката.')
+    expect(plain(box.textContent)).toContain(
+      'Сравни „Бира“ (3,00 €) със снимката.',
+    )
+  })
+
+  it('opens the photo full size from a doubtful line, with what was read under it', () => {
+    renderSheet({ receiptUrl: 'https://img/1' })
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Сравни „Бира“ \(3,00/ }),
+    )
+    const viewer = screen.getByRole('dialog', { name: /снимка/i })
+    expect(plain(viewer.textContent)).toContain(
+      'Прочетохме: Бира: 1 × 3,00 € = 3,00 €',
+    )
+  })
+
+  it('keeps the ? on a doubtful line while it is open, and labels the price per piece', () => {
+    renderSheet()
+    const name = screen.getByLabelText('Наименование, ред 2')
+    expect(name.parentElement?.textContent).toContain('?')
+    expect(screen.getByText('Цена за бройка (€)')).toBeTruthy()
   })
 
   it('opens the first uncertain line ready to fix', () => {
@@ -157,7 +194,7 @@ describe('the scan review', () => {
     fireEvent.change(screen.getByLabelText('Наименование, ред 4'), {
       target: { value: 'Вода' },
     })
-    fireEvent.change(screen.getByLabelText('Цена (€), ред 4'), {
+    fireEvent.change(screen.getByLabelText('Цена за бройка (€), ред 4'), {
       target: { value: '3' },
     })
     expect(screen.getByRole('button', { name: 'Добави 4 реда' })).toBeTruthy()
@@ -169,7 +206,15 @@ describe('the scan review', () => {
   it('leads with taking the photo off when it looks like a receipt already in', () => {
     const onRemovePhoto = vi.fn()
     renderSheet({ duplicateOfNumber: 1, onRemovePhoto })
-    expect(screen.getByText('Прилича на бележка 1.')).toBeTruthy()
+    expect(
+      screen.getByText('Същата сума и редове като бележка 1.', {
+        exact: false,
+      }),
+    ).toBeTruthy()
+    // One line says it; no totals beside it.
+    expect(screen.queryByText('Редовете')).toBeNull()
+    expect(screen.queryByText('На бележката')).toBeNull()
+    expect(screen.queryByRole('list', { name: 'За проверка' })).toBeNull()
     const remove = screen.getByRole('button', { name: 'Махни снимката' })
     expect(remove.getAttribute('data-variant')).toBe('default')
     const again = screen.getByRole('button', { name: 'Добави ги пак' })
@@ -186,13 +231,14 @@ describe('the scan review', () => {
     expect(document.activeElement).toBe(name)
     expect(name).toHaveProperty('selectionStart', 0)
     expect(name).toHaveProperty('selectionEnd', 'Пропуснат ред'.length)
-    expect(screen.getByLabelText('Цена (€), ред 4')).toHaveProperty(
+    expect(screen.getByLabelText('Цена за бройка (€), ред 4')).toHaveProperty(
       'value',
       '3,00',
     )
-    expect(
-      screen.queryByRole('list', { name: 'За проверка' })?.textContent ?? '',
-    ).not.toContain('Липсват')
+    const box =
+      screen.queryByRole('list', { name: 'За проверка' })?.textContent ?? ''
+    expect(box).not.toContain('Липсват')
+    expect(plain(box)).toContain('Как се казва редът за 3,00 €?')
     expect(
       screen.getByRole('button', { name: 'Добави 4 реда' }),
     ).toHaveProperty('disabled', false)
@@ -225,6 +271,33 @@ describe('the scan review', () => {
     expect(toast.info).toHaveBeenCalledWith(
       'Тази бележка вече не чака проверка.',
     )
+  })
+
+  it('says nothing when its own import is what took the read away', async () => {
+    let finish: (value: { lines: string[] }) => void = () => {}
+    mutate = () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    const onOpenChange = vi.fn()
+    const view = renderSheet({ onOpenChange })
+    fireEvent.click(screen.getByRole('button', { name: 'Добави 3 реда' }))
+    // The import consumes the scan before the mutation returns.
+    scan = null
+    view.rerender(
+      <ReceiptScanReviewSheet
+        open
+        onOpenChange={onOpenChange}
+        importMode="add"
+        scanId={scanId}
+      />,
+    )
+    await act(async () => {
+      finish({ lines: ['a', 'b', 'c'] })
+      await Promise.resolve()
+    })
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it('shows the unit price with the euro formatter', () => {

@@ -29,6 +29,7 @@ export function ReceiptStrip({
   receipts,
   lines,
   scanningReceiptId,
+  waitingReceiptId = null,
   busy,
   canAdd,
   onScan,
@@ -44,6 +45,8 @@ export function ReceiptStrip({
     quantity: number
   }>
   scanningReceiptId: string | null
+  /** A read of this photo waits for the Host's check: a „?“ on its tile. */
+  waitingReceiptId?: string | null
   /** Uploading or reading: no receipt may change meanwhile. */
   busy: boolean
   canAdd: boolean
@@ -83,12 +86,15 @@ export function ReceiptStrip({
         const scanning = scanningReceiptId === receipt._id
         const gap = receiptLinesGapCents(receipt, lines)
         const off = gap !== null && gap !== 0
+        const waiting = waitingReceiptId === receipt._id
         const position = `Бележка ${index + 1} от ${count}`
-        const label = off
-          ? `${position}, сумата на редовете не съвпада`
-          : imported
-            ? `${position}, редовете са добавени`
-            : position
+        const label = waiting
+          ? `${position}, прочетена, чака проверка`
+          : off
+            ? `${position}, сумата на редовете не съвпада`
+            : imported
+              ? `${position}, редовете са добавени`
+              : position
         return (
           <li key={receipt._id} className="relative shrink-0">
             <div
@@ -147,7 +153,14 @@ export function ReceiptStrip({
                 )}
               />
             </div>
-            {off ? (
+            {waiting ? (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-ink text-[12px] leading-none font-bold text-paper"
+              >
+                ?
+              </span>
+            ) : off ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-stamp text-white"

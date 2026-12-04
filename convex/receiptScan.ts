@@ -23,6 +23,7 @@ import {
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
 import { receiptScanProblem } from '../shared/receipt-image'
+import { lineChangedSinceImport } from '../shared/receipt-scan-status'
 
 /** A scan still pending/processing after this long is treated as dead. */
 const SCAN_IN_FLIGHT_MS = 3 * 60 * 1000
@@ -338,13 +339,7 @@ export const undoImport = mutation({
         .query('itemAssignments')
         .withIndex('by_itemId', (q) => q.eq('itemId', item._id))
         .first()
-      // A read puts lines in without a note: one added since is a change.
-      const changed =
-        item.name !== line.name ||
-        item.unitPriceCents !== line.unitPriceCents ||
-        item.quantity !== line.quantity ||
-        Boolean(item.note)
-      if (claimed || changed) {
+      if (claimed || lineChangedSinceImport(item, line)) {
         kept++
         continue
       }
