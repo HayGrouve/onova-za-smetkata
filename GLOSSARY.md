@@ -51,7 +51,7 @@ A participant who is not the host; the people from whom money may still be colle
 _Avoid_: using “guest” for the host’s participant seat
 
 **Share**:
-A participant’s calculated food + tip amount on the bill (what they consumed / were allocated).
+A participant’s calculated food + tip amount on the bill (what they consumed / were allocated). The tip part is their **Tip share**.
 _Avoid_: owed (when talking about the host’s collection status — the host has a share but is not outstanding)
 
 **Unit**:
@@ -87,7 +87,7 @@ The guest's torn-off Slip (`/bills/$billId/pay`): the amount first, „Какв�
 _Avoid_: the old pull-up claim drawer
 
 **Pay request**:
-One Guest phone's request to pay its own Share plus its Covered seats and any other Guests it picked. A **Reservation** holds the other Guests' seats before anything is sent (it lapses when the phone leaves); once Revolut opens or the IBAN is copied it is **Sent** („Чака“) and priced from the bill as it stands, until the Host confirms it (payments recorded) or rejects it. A phone has at most one pending Pay request; a Guest whose Share someone else's request covers cannot pay it again. Module: `convex/lib/payRequest.ts`.
+One Guest phone's request to pay its own Share plus its Covered seats and any other Guests it picked. A **Reservation** holds the other Guests' seats before anything is sent (it lapses when the phone leaves); once Revolut opens or the IBAN is copied it is **Sent** („Чака“) and priced from the bill as it stands, until the Host confirms it (the sent amounts are recorded, even if a Share shrank — see **Overpaid**) or rejects it. A **rejected** Pay request („Не виждам превода“) records nothing; the phone that sent it shows „<Host> не вижда превода ти. Провери в Revolut, преди да пратиш пак.“ on its claim and pay pages until it is closed, once (`combinedPayments.getRejectedForGuest`; private to that phone, and it follows the seat to the phone's next Guest session). A phone has at most one pending Pay request; a Guest whose Share someone else's request covers cannot pay it again. Module: `convex/lib/payRequest.ts`.
 _Avoid_: combined payment (also covers paying alone), transfer (the money itself), billing (Host Pro)
 
 **Receipt photo**:
@@ -103,7 +103,7 @@ On На масата the Host picks a seat in the seats rail as the brush; each 
 _Avoid_: assign mode
 
 **Slip**:
-One person's tear-off part of the Live receipt: their running Share, and on the Host side a stamp — „Чака“ (a Sent Pay request pays for the seat) or „Платено“. One rule decides a seat's state on every phone; a Guest phone only sees its own Sent transfer. The Guest's own Slip is pinned to the bottom of the claim page and tears off into the Pay step.
+One person's tear-off part of the Live receipt: their running Share, and on the Host side a stamp — „Чака“ (a Sent Pay request pays for the seat) or „Платено“ (with „Надплати X €“ when **Overpaid**). One rule decides a seat's state on every phone; a Guest phone only sees its own Sent transfer. The Guest's own Slip is pinned to the bottom of the claim page and tears off into the Pay step.
 _Avoid_: card, row (for a person's payment state)
 
 **Unit index**:
@@ -114,9 +114,21 @@ _Avoid_: one-based indexing in storage; overloading “unit” to mean the whole
 How a single unit's price (in cents) is split among the participants assigned to that unit. Assignees are ordered by participant `sortOrder`; cent remainders go to earlier seats in that order. Claim previews and final totals must use the same rule.
 _Avoid_: lexicographic sort on participant IDs; splitting the whole line total when the model is per-unit
 
+**Tip share**:
+A seat's part of the bill's tip: its food ÷ the bill's food × the tip (product UI „според консумацията“), so a seat with no food owes no tip. Every Unit carries tip in proportion to its price — cumulative rounding over the bill's Units makes them add up to the tip exactly — and a Unit's tip is split among its seats by **Unit share allocation**. A seat's tip depends only on the bill and its own Units, so it never moves when someone else joins, claims or pays. One rule for every bill and the Quick bill (`shared/bill-calculations.ts`).
+_Avoid_: tip split equally per head; „1/N“ labels for the tip
+
 **Outstanding**:
 Money still to collect from guests toward their shares. The host never has outstanding.
 _Avoid_: unpaid balance for the host
+
+**Overpaid**:
+A seat paid more than its Share (product UI „Надплати X €“), e.g. a Sent transfer the Host confirmed after the Share shrank — confirm always records what the Guest sent, so a transfer never gets stuck. An Overpaid seat counts as paid (it never blocks finalize). The Host's Slip shows „Надплати X €. Върни ги на <name>.“: the money goes back to whoever sent the seat's latest payment — the seat itself, or the Guest whose Pay request covered it (`payments.paidByParticipantId`). A Guest phone sees only the overpay that goes back to it, summed on its own Slip and Pay step. Cash the Host records by hand stays capped at what the seat owes. Module: `buildSeatLedger` in `shared/live-receipt.ts`.
+_Avoid_: negative balance or Outstanding for this; refund (no money moves through the app)
+
+**Even split**:
+„Раздели поравно“ on На масата: the free Units go to every seat that has not paid anything and has no Sent transfer, so the split never adds debt to someone who already paid (everyone, if that leaves nobody). The Host's confirm names who shares and who is left out („Мария вече плати и не влиза“); the server refuses if its own set differs. Module: `shared/even-split.ts`.
+_Avoid_: splitting among everyone at the table regardless of payments
 
 **Bill status**:
 Whether a bill is still being prepared (**draft**, product UI **Чернова** / chip **Чернови**) or locked after the host finishes it (**final**, product chip **Приключени**).

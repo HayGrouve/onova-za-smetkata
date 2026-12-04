@@ -170,6 +170,9 @@ export const getForGuest = query({
         ownRequest && isAwaitingHostConfirmation(ownRequest)
           ? [ownRequest]
           : [],
+      // Overpay only shows on the phone it goes back to.
+      payments,
+      overpayVisibleTo: mySeatIds,
     })
     const participantBalances = participants.map((p) => ({
       participantId: p._id,

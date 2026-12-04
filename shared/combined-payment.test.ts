@@ -5,7 +5,6 @@ import { COMBINED_PAYMENT_MESSAGES } from './combined-payment-messages'
 import {
   participantRemainingCents,
   pricePayRequest,
-  validateCombinedPaymentConfirm,
   isAwaitingHostConfirmation,
   holdsCoveredSeats,
   isSoloPaymentRequest,
@@ -148,66 +147,6 @@ describe('pricePayRequest', () => {
         )
       }),
     )
-  })
-})
-
-describe('validateCombinedPaymentConfirm', () => {
-  it('accepts when snapshotted amounts fit remaining (legacy single covered)', () => {
-    const result = validateCombinedPaymentConfirm(
-      {
-        payerAmountCents: 1250,
-        coveredAmountsByParticipant: { p2: 920 },
-      },
-      {
-        payerRemainingCents: 1250,
-        coveredRemainingsByParticipant: { p2: 920 },
-      },
-    )
-    expect(result.ok).toBe(true)
-  })
-
-  it('rejects when covered already paid', () => {
-    const result = validateCombinedPaymentConfirm(
-      {
-        payerAmountCents: 1250,
-        coveredAmountsByParticipant: { p2: 920 },
-      },
-      {
-        payerRemainingCents: 1250,
-        coveredRemainingsByParticipant: { p2: 0 },
-      },
-    )
-    expect(result.ok).toBe(false)
-  })
-})
-
-describe('validateCombinedPaymentConfirm (multi-cover)', () => {
-  it('accepts per-participant snapshotted amounts', () => {
-    const result = validateCombinedPaymentConfirm(
-      {
-        payerAmountCents: 850,
-        coveredAmountsByParticipant: { p2: 1200, p3: 650 },
-      },
-      {
-        payerRemainingCents: 850,
-        coveredRemainingsByParticipant: { p2: 1200, p3: 650 },
-      },
-    )
-    expect(result.ok).toBe(true)
-  })
-
-  it('rejects when one covered already paid', () => {
-    const result = validateCombinedPaymentConfirm(
-      {
-        payerAmountCents: 850,
-        coveredAmountsByParticipant: { p2: 1200, p3: 650 },
-      },
-      {
-        payerRemainingCents: 850,
-        coveredRemainingsByParticipant: { p2: 1200, p3: 0 },
-      },
-    )
-    expect(result.ok).toBe(false)
   })
 })
 

@@ -59,12 +59,15 @@ import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
+import { getEvenSplitCopy } from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   calculateBillTotals,
   validateBillForFinalize,
 } from '../../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
+import { evenSplitSeats } from '../../../shared/even-split.ts'
+import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
 import {
   buildLiveReceipt,
@@ -192,6 +195,7 @@ function HostBillTable({
         seatMoney: buildSeatLedger({
           totals,
           sentRequests: pendingRequests ?? [],
+          payments,
         }),
         joinedSeatIds: activeIds,
       }),
@@ -202,6 +206,7 @@ function HostBillTable({
       bill,
       totals,
       pendingRequests,
+      payments,
       activeIds,
     ],
   )
@@ -213,6 +218,16 @@ function HostBillTable({
     status: seat.status,
     totals: totals.byParticipant[seat.id],
     units: seat.unitCount,
+    overpaid:
+      seat.overpaidCents > 0
+        ? {
+            cents: seat.overpaidCents,
+            returnToLabel:
+              seat.returnToId && seat.returnToId !== seat.id
+                ? (labels[seat.returnToId] ?? null)
+                : null,
+          }
+        : null,
     pending: seat.sent
       ? {
           requestId: seat.sent.requestId as Id<'combinedPaymentRequests'>,
@@ -401,7 +416,12 @@ function HostBillTable({
       clearUndo={clearUndo}
       freeUnits={freeUnits}
       freeCents={freeCents}
-      seatCount={participants.length}
+      split={evenSplitSeats({
+        participants: receipt.seatOrder,
+        payments,
+        sentRequests: pendingRequests ?? [],
+      })}
+      labels={labels}
       outstandingCents={receipt.outstandingCents}
       unpaid={slips.filter(
         (slip) => slip.status === 'owes' || slip.status === 'pending',
@@ -720,7 +740,8 @@ function PhaseActions({
   clearUndo,
   freeUnits,
   freeCents,
-  seatCount,
+  split,
+  labels,
   outstandingCents,
   unpaid,
   finalizeErrors,
@@ -733,7 +754,9 @@ function PhaseActions({
   clearUndo: () => void
   freeUnits: number
   freeCents: number
-  seatCount: number
+  /** Who „Раздели поравно“ splits among, and who is left out. */
+  split: EvenSplitSeats
+  labels: Record<string, string>
   outstandingCents: number
   unpaid: HostSlipModel[]
   finalizeErrors: string[]
@@ -806,16 +829,28 @@ function PhaseActions({
   }
 
   async function splitRest() {
-    const confirmed = await confirm({
-      title: 'Раздели неразпределеното поравно?',
-      description: `Свободните бройки (${freeUnits} бр., ${formatEur(freeCents)}) се делят поравно между всички ${seatCount} на масата. Вече отбелязаните бройки остават както са.`,
-      confirmLabel: 'Раздели поравно',
-      variant: 'default',
-    })
+    const name = (id: string) => labels[id] ?? 'Участник'
+    const left = (reason: 'paid' | 'sent') =>
+      split.excluded
+        .filter((seat) => seat.reason === reason)
+        .map((seat) => name(seat.id))
+    const confirmed = await confirm(
+      getEvenSplitCopy({
+        freeUnits,
+        freeAmount: formatEur(freeCents),
+        includedNames: split.includedIds.map(name),
+        paidNames: left('paid'),
+        sentNames: left('sent'),
+      }),
+    )
     if (!confirmed) return
     setBusy(true)
     try {
-      await assignAll({ billId, mode: 'unassigned_only' })
+      await assignAll({
+        billId,
+        mode: 'unassigned_only',
+        participantIds: split.includedIds as Id<'participants'>[],
+      })
       toast.success('Неразпределеното е разделено поравно')
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
@@ -873,7 +908,7 @@ function PhaseActions({
                 type="button"
                 variant="outline"
                 className="shrink-0"
-                disabled={busy || seatCount === 0}
+                disabled={busy || split.includedIds.length === 0}
                 onClick={() => void splitRest()}
               >
                 <SplitIcon className="size-4" strokeWidth={1.75} aria-hidden />

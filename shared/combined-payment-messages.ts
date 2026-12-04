@@ -5,10 +5,9 @@ export const COMBINED_PAYMENT_MESSAGES = {
   coveredPendingExists: 'Вече има чакащо плащане за този участник.',
   requestNotFound: 'Заявката не е намерена.',
   requestNotPending: 'Заявката вече е обработена.',
-  coveredPaidBeforeConfirm: 'Дялът на {name} вече е платен.',
-  /** Shown to the Host: the Share shrank after the guest sent the money. */
-  payerOverRemaining:
-    'Дялът се промени след превода и сумата вече не съвпада. Отбележи полученото ръчно и натисни „Не виждам превода“.',
+  /** Shown once on the Guest phone whose Sent transfer the Host rejected. */
+  transferRejected:
+    '{host} не вижда превода ти. Провери в Revolut, преди да пратиш пак.',
   statusPending: 'Чака потвърждение от домакина',
   payForLabel: 'Плати и за',
   combinedTotalLabel: 'Общо за плащане',

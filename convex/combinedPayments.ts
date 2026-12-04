@@ -5,12 +5,14 @@ import { findGuest, requireGuest } from './lib/guestSession'
 import {
   cancelPayRequest,
   confirmPayRequest,
+  dismissPayRequestRejection,
   payRequestCovering,
   pendingPayRequestOf,
   rejectPayRequest,
   reservePayRequest,
   sendPayRequest,
   sentPayRequestsForBill,
+  unseenRejectionOf,
 } from './lib/payRequest'
 import { getCoveredAmountsFromRequest } from '../shared/combined-payment'
 
@@ -28,6 +30,43 @@ export const getPendingForGuest = query({
     const guest = await findGuest(ctx, args)
     if (!guest) return null
     return await pendingPayRequestOf(ctx, guest.session)
+  },
+})
+
+/** The Host rejected this phone's last transfer and the phone was not told yet. */
+export const getRejectedForGuest = query({
+  args: {
+    billId: v.id('bills'),
+    sessionToken: v.string(),
+  },
+  returns: v.union(
+    v.object({
+      requestId: v.id('combinedPaymentRequests'),
+      totalCents: v.number(),
+    }),
+    v.null(),
+  ),
+  handler: async (ctx, args) => {
+    const guest = await findGuest(ctx, args)
+    if (!guest) return null
+    const rejected = await unseenRejectionOf(ctx, guest.session)
+    return rejected
+      ? { requestId: rejected._id, totalCents: rejected.totalCents }
+      : null
+  },
+})
+
+export const dismissRejection = mutation({
+  args: {
+    billId: v.id('bills'),
+    sessionToken: v.string(),
+    requestId: v.id('combinedPaymentRequests'),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const guest = await requireGuest(ctx, args)
+    await dismissPayRequestRejection(ctx, guest, args.requestId)
+    return null
   },
 })
 

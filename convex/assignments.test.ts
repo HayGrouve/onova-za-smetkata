@@ -302,6 +302,7 @@ describe('Host bulk assignment', () => {
     await bill.host.mutation(api.assignments.assignAll, {
       billId: bill.billId,
       mode: 'unassigned_only',
+      participantIds: [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
     })
 
     expect((await unitMembers(t, beer)).get(0)).toEqual([bill.seats['Ани']])
@@ -323,6 +324,7 @@ describe('Host bulk assignment', () => {
     await bill.host.mutation(api.assignments.assignAll, {
       billId: bill.billId,
       mode: 'unassigned_only',
+      participantIds: [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
     })
 
     const units = await unitMembers(t, beer)
@@ -333,5 +335,68 @@ describe('Host bulk assignment', () => {
       bill.seats['Ани'],
       bill.seats['Боби'],
     ])
+  })
+
+  it('„Раздели поравно“ leaves out seats that paid or sent a transfer', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      guests: ['Ани', 'Боби', 'Мария'],
+      items: [
+        { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+        { name: 'Хляб', unitPriceCents: 300, quantity: 1 },
+      ],
+    })
+    const [beer, bread] = bill.itemIds
+    await hostTakesUnits(bill, beer, [bill.seats['Мария'], bill.seats['Ани']])
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Мария'],
+      amountCents: 300,
+    })
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [],
+    })
+
+    await bill.host.mutation(api.assignments.assignAll, {
+      billId: bill.billId,
+      mode: 'unassigned_only',
+      participantIds: [bill.hostSeat, bill.seats['Боби']],
+    })
+
+    expect((await unitMembers(t, bread)).get(0)).toEqual([
+      bill.hostSeat,
+      bill.seats['Боби'],
+    ])
+  })
+
+  it("refuses a split whose people differ from the server's", async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      items: [{ name: 'Хляб', unitPriceCents: 300, quantity: 2 }],
+    })
+    const [bread] = bill.itemIds
+    await hostTakesUnits(bill, bread, [bill.seats['Ани']])
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 300,
+    })
+    // The dialog was opened before Ани paid; now the set is different.
+    for (const participantIds of [
+      undefined,
+      [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
+    ]) {
+      await expect(
+        bill.host.mutation(api.assignments.assignAll, {
+          billId: bill.billId,
+          mode: 'unassigned_only',
+          ...(participantIds ? { participantIds } : {}),
+        }),
+      ).rejects.toThrow(CLAIM_MESSAGES.splitSeatsChanged)
+    }
+    expect((await unitMembers(t, bread)).get(1)).toBeUndefined()
   })
 })

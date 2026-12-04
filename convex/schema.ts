@@ -189,6 +189,8 @@ export default defineSchema({
     amountCents: v.number(),
     note: v.optional(v.string()),
     paidAt: v.number(),
+    /** Who sent it, when a confirmed Pay request paid for this seat. */
+    paidByParticipantId: v.optional(v.id('participants')),
   })
     .index('by_billId', ['billId'])
     .index('by_participantId', ['participantId']),
@@ -212,6 +214,8 @@ export default defineSchema({
     createdAt: v.number(),
     transferInitiatedAt: v.optional(v.number()),
     resolvedAt: v.optional(v.number()),
+    /** The phone dismissed „<Host> не вижда превода ти“ for this rejected request. */
+    rejectionSeenAt: v.optional(v.number()),
   })
     .index('by_billId_status', ['billId', 'status'])
     .index('by_guestSessionId', ['guestSessionId']),

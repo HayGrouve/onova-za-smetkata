@@ -1,7 +1,7 @@
 import { AnimatePresence } from 'motion/react'
 import { useMutation } from 'convex/react'
 import { useState } from 'react'
-import { BanknoteIcon, BellIcon, CheckIcon } from 'lucide-react'
+import { BanknoteIcon, BellIcon, CheckIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Perforation } from '#/components/receipt/paper.tsx'
 import { SeatAvatar } from '#/components/receipt/seats.tsx'
@@ -25,6 +25,8 @@ export interface HostSlipModel {
   status: SeatStatus
   totals: ParticipantTotals
   units: number
+  /** Paid above the Share: how much, and who to give it back to (null: the seat). */
+  overpaid: { cents: number; returnToLabel: string | null } | null
   /** Awaiting the Host: the request and what it covers. */
   pending: {
     requestId: Id<'combinedPaymentRequests'>
@@ -226,6 +228,24 @@ export function HostSlip({
           </AnimatePresence>
         </div>
       </div>
+      {slip.overpaid && status !== 'pending' ? (
+        <p
+          className="mt-1.5 flex items-start gap-1.5 text-[12px] leading-snug font-semibold text-stamp"
+          data-testid="slip-overpaid"
+        >
+          <Undo2Icon
+            className="mt-px size-3.5 shrink-0"
+            strokeWidth={2}
+            aria-hidden
+          />
+          <span>
+            Надплати {formatEur(slip.overpaid.cents)}.{' '}
+            <span className="font-normal">
+              Върни ги на {slip.overpaid.returnToLabel ?? seat.label}.
+            </span>
+          </span>
+        </p>
+      ) : null}
       {actions ? (
         <div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>
       ) : null}

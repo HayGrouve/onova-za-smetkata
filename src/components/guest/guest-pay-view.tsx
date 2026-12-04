@@ -10,6 +10,10 @@ import {
   SendIcon,
 } from 'lucide-react'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
+import {
+  OverpaidNote,
+  TransferRejectedNotice,
+} from '#/components/guest/guest-money-notes.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { Perforation } from '#/components/receipt/paper.tsx'
 import { SeatsProvider } from '#/components/receipt/seats.tsx'
@@ -94,8 +98,13 @@ export function GuestPayView({
     (sum, id) => sum + payment.remainingOf(id),
     0,
   )
-  const nothingClaimed = owed === 0
-  const settled = owed > 0 && remaining === 0
+  // The server shows this phone only the overpay that goes back to it.
+  const overpaidCents = receipt.seats.reduce(
+    (sum, seat) => sum + seat.overpaidCents,
+    0,
+  )
+  const nothingClaimed = owed === 0 && overpaidCents === 0
+  const settled = remaining === 0 && (owed > 0 || overpaidCents > 0)
   const pending = payment.transferInitiated
   const seatNames = mySeatIds.map((id) =>
     id === payerId ? 'теб' : (labels[id] ?? 'Участник'),
@@ -139,6 +148,15 @@ export function GuestPayView({
           Обратно към бележката
         </Button>
 
+        {!readOnly ? (
+          <div className="mb-4 empty:hidden">
+            <TransferRejectedNotice
+              billId={billId}
+              sessionToken={sessionToken}
+              hostName={hostName}
+            />
+          </div>
+        ) : null}
         {pendingCover ? (
           <div className="mb-4">
             <CombinedCoverNotice
@@ -177,7 +195,11 @@ export function GuestPayView({
                 className="font-display text-[48px] leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]"
                 data-testid="pay-total"
               >
-                {formatEur(settled || readOnly ? owed : payment.amountCents)}
+                {formatEur(
+                  settled || readOnly
+                    ? owed + overpaidCents
+                    : payment.amountCents,
+                )}
               </p>
               {!readOnly &&
               !settled &&
@@ -300,10 +322,19 @@ export function GuestPayView({
 
             {settled ? (
               <div className="space-y-3 text-[12px]">
-                <p className="leading-relaxed">
-                  {hostName} потвърди плащането. Сметката ти е чиста, можеш да
-                  затвориш страницата.
-                </p>
+                {overpaidCents > 0 ? (
+                  <>
+                    <p className="leading-relaxed">
+                      {hostName} потвърди плащането.
+                    </p>
+                    <OverpaidNote cents={overpaidCents} hostName={hostName} />
+                  </>
+                ) : (
+                  <p className="leading-relaxed">
+                    {hostName} потвърди плащането. Сметката ти е чиста, можеш да
+                    затвориш страницата.
+                  </p>
+                )}
                 <Button
                   type="button"
                   variant="outline"

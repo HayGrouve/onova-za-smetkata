@@ -1,3 +1,5 @@
+import { joinLabels } from '#/lib/participant-labels.ts'
+
 /** The confirm button stays disabled until the field reads exactly `expected`. */
 export type TypedConfirmation = {
   label: string
@@ -175,5 +177,53 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
       'Това не може да се отмени. Сметките, групите и настройките ти за плащане се изтриват завинаги.',
     confirmLabel: DELETE_MY_DATA_COPY.button,
     typedConfirmation: { label: 'Напиши ИЗТРИЙ', expected: 'ИЗТРИЙ' },
+  })
+}
+
+/**
+ * „Раздели поравно“: who shares the free Units, and who is left out because
+ * they already paid or sent a transfer („Мария вече плати и не влиза“).
+ */
+export function getEvenSplitCopy({
+  freeUnits = 0,
+  freeAmount = '',
+  includedNames = [],
+  paidNames = [],
+  sentNames = [],
+}: {
+  freeUnits?: number
+  freeAmount?: string
+  includedNames?: string[]
+  paidNames?: string[]
+  sentNames?: string[]
+}): ConfirmOptions {
+  const who =
+    includedNames.length === 1
+      ? `Всичко отива при ${includedNames[0]}.`
+      : `Делят се поравно между ${joinLabels(includedNames)}.`
+  const left: string[] = []
+  if (paidNames.length > 0) {
+    left.push(
+      paidNames.length === 1
+        ? `${paidNames[0]} вече плати и не влиза.`
+        : `${joinLabels(paidNames)} вече платиха и не влизат.`,
+    )
+  }
+  if (sentNames.length > 0) {
+    left.push(
+      sentNames.length === 1
+        ? `${sentNames[0]} прати превод и не влиза.`
+        : `${joinLabels(sentNames)} пратиха превод и не влизат.`,
+    )
+  }
+  return withDefaults({
+    title: 'Раздели неразпределеното поравно?',
+    description: [
+      `Свободните бройки: ${freeUnits} бр., ${freeAmount}. ${who}`,
+      ...left,
+      'Вече отбелязаните бройки остават както са.',
+    ].join(' '),
+    confirmLabel: 'Раздели поравно',
+    variant: 'default',
   })
 }

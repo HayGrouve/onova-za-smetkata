@@ -11,6 +11,7 @@ import {
   setupConvex,
 } from './test.setup'
 import type { TestConvex } from './test.setup'
+import type { Id } from './_generated/dataModel'
 
 /** Ани, Боби and Вики each have one €3 Бира. */
 async function seedClaimedBill(t: TestConvex) {
@@ -207,7 +208,7 @@ describe('paying for others', () => {
     }
   })
 
-  it('confirm refuses when the covered Guest paid in the meantime', async () => {
+  it('confirm records what was sent even if the covered Guest paid meanwhile', async () => {
     const t = setupConvex()
     const bill = await seedClaimedBill(t)
     const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
@@ -227,13 +228,80 @@ describe('paying for others', () => {
       amountCents: 300,
     })
 
-    await expect(
-      bill.host.mutation(api.combinedPayments.confirm, {
-        billId: bill.billId,
-        requestId,
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+
+    expect(await paymentsFor(t, bill.seats['Ани'])).toEqual([
+      expect.objectContaining({ amountCents: 300 }),
+    ])
+    // Боби paid twice: the second 3,00 € came from Ани's transfer.
+    expect(await paymentsFor(t, bill.seats['Боби'])).toEqual([
+      expect.objectContaining({ amountCents: 300 }),
+      expect.objectContaining({
+        amountCents: 300,
+        paidByParticipantId: bill.seats['Ани'],
       }),
-    ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.coveredAlreadyPaid)
-    expect(await paymentsFor(t, bill.seats['Ани'])).toEqual([])
+    ])
+  })
+})
+
+describe('a transfer the Share shrank under', () => {
+  it('confirm records the amount the Guest sent, so the seat is overpaid', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: ani.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    // The Host gives Ани's beer to Боби after Ани sent 3,00 €.
+    await bill.host.mutation(api.assignments.leaveUnit, {
+      itemId: bill.itemIds[0],
+      unitIndex: 0,
+      participantId: bill.seats['Ани'],
+    })
+    await bill.host.mutation(api.assignments.joinUnit, {
+      itemId: bill.itemIds[0],
+      unitIndex: 0,
+      participantId: bill.seats['Боби'],
+    })
+
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+
+    expect(await paymentsFor(t, bill.seats['Ани'])).toEqual([
+      expect.objectContaining({ amountCents: 300 }),
+    ])
+    const guestView = await t.query(api.bills.getForGuest, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      sessionToken: ani.sessionToken,
+    })
+    expect(
+      guestView.participantBalances.find(
+        (row) => row.participantId === bill.seats['Ани'],
+      ),
+    ).toMatchObject({ remainingCents: 0, overpaidCents: 300 })
+  })
+
+  it('cash by hand is still capped at what the seat owes', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    await expect(
+      bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: bill.seats['Ани'],
+        amountCents: 301,
+      }),
+    ).rejects.toThrow()
   })
 })
 
@@ -392,6 +460,98 @@ describe('when a seat leaves the bill', () => {
         billId: bill.billId,
       }),
     ).toEqual([expect.objectContaining({ _id: covering.requestId })])
+  })
+})
+
+describe('a rejected transfer', () => {
+  async function sentAndRejected(t: TestConvex) {
+    const bill = await seedClaimedBill(t)
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: ani.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    await bill.host.mutation(api.combinedPayments.reject, {
+      billId: bill.billId,
+      requestId,
+    })
+    return { bill, ani, requestId }
+  }
+  const rejectedFor = (
+    t: TestConvex,
+    bill: { billId: Id<'bills'> },
+    sessionToken: string,
+  ) =>
+    t.query(api.combinedPayments.getRejectedForGuest, {
+      billId: bill.billId,
+      sessionToken,
+    })
+
+  it('tells the phone that sent it, until it is dismissed', async () => {
+    const t = setupConvex()
+    const { bill, ani, requestId } = await sentAndRejected(t)
+
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toEqual({
+      requestId,
+      totalCents: 300,
+    })
+    await t.mutation(api.combinedPayments.dismissRejection, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      requestId,
+    })
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+  })
+
+  it('stays private to that phone', async () => {
+    const t = setupConvex()
+    const { bill, requestId } = await sentAndRejected(t)
+    const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
+
+    expect(await rejectedFor(t, bill, bobi.sessionToken)).toBeNull()
+    await expect(
+      t.mutation(api.combinedPayments.dismissRejection, {
+        billId: bill.billId,
+        sessionToken: bobi.sessionToken,
+        requestId,
+      }),
+    ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.requestNotFound)
+  })
+
+  it('is forgotten once the phone sends a new transfer', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await sentAndRejected(t)
+    await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [],
+    })
+    expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+  })
+
+  it("follows the seat to the phone's next session", async () => {
+    const t = setupConvex()
+    const { bill, ani, requestId } = await sentAndRejected(t)
+    // The phone sat in Revolut past its session; it comes back anew.
+    await t.run(async (ctx) => {
+      const session = await ctx.db
+        .query('guestSessions')
+        .withIndex('by_sessionToken', (q) =>
+          q.eq('sessionToken', ani.sessionToken),
+        )
+        .unique()
+      if (session) await ctx.db.delete(session._id)
+    })
+    const back = await joinAsGuest(t, bill, bill.seats['Ани'])
+
+    expect(await rejectedFor(t, bill, back.sessionToken)).toEqual({
+      requestId,
+      totalCents: 300,
+    })
   })
 })
 

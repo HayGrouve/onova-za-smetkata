@@ -200,3 +200,94 @@ describe('seatStatus', () => {
     expect(seatStatus({ isHost: false, money: undefined })).toBe('empty')
   })
 })
+
+describe('overpaid seats', () => {
+  // Ани's Share is 3,00 beer + 4,00 half salad = 7,00 €.
+  it('shows what a seat paid above its Share and counts it as paid', () => {
+    const totals = totalsWith([{ participantId: 'ani', amountCents: 900 }])
+    const ledger = buildSeatLedger({
+      totals,
+      sentRequests: [],
+      payments: [{ participantId: 'ani', amountCents: 900, paidAt: 1 }],
+    })
+    expect(ledger.ani).toMatchObject({
+      remainingCents: 0,
+      overpaidCents: 200,
+      returnToId: 'ani',
+    })
+    expect(seatStatus({ isHost: false, money: ledger.ani })).toBe('paid')
+    expect(ledger.bobi.overpaidCents).toBe(0)
+  })
+
+  it("gives a covered seat's overpay back to whoever sent the transfer", () => {
+    const payments = [
+      { participantId: 'bobi', amountCents: 300, paidAt: 1 },
+      {
+        participantId: 'bobi',
+        amountCents: 400,
+        paidAt: 2,
+        paidByParticipantId: 'ani',
+      },
+    ]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+    })
+    expect(ledger.bobi).toMatchObject({
+      overpaidCents: 300,
+      returnToId: 'ani',
+    })
+  })
+
+  it('counts a seat with no Share left but money paid as paid', () => {
+    const payments = [{ participantId: 'bobi', amountCents: 400, paidAt: 1 }]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(
+        payments,
+        bill.assignments.filter((a) => a.participantId !== 'bobi'),
+      ),
+      sentRequests: [],
+      payments,
+    })
+    expect(ledger.bobi.overpaidCents).toBe(400)
+    expect(seatStatus({ isHost: false, money: ledger.bobi })).toBe('paid')
+  })
+
+  it('shows a Guest phone only the overpay it is owed', () => {
+    const payments = [
+      { participantId: 'ani', amountCents: 900, paidAt: 1 },
+      {
+        participantId: 'bobi',
+        amountCents: 600,
+        paidAt: 2,
+        paidByParticipantId: 'ani',
+      },
+    ]
+    const asBobi = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      overpayVisibleTo: ['bobi'],
+    })
+    expect(asBobi.ani.overpaidCents).toBe(0)
+    expect(asBobi.bobi.overpaidCents).toBe(0)
+    const asAni = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      overpayVisibleTo: ['ani'],
+    })
+    expect(asAni.ani.overpaidCents + asAni.bobi.overpaidCents).toBe(400)
+  })
+
+  it('never makes the Host overpaid', () => {
+    const payments = [{ participantId: 'host', amountCents: 5000, paidAt: 1 }]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+    })
+    expect(ledger.host.overpaidCents).toBe(0)
+  })
+})

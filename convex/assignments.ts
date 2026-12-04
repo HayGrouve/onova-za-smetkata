@@ -15,6 +15,8 @@ import {
   planTakeUnit,
 } from '../shared/unit-claim-plan'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import { evenSplitSeats, isSameSeatSet } from '../shared/even-split'
+import { sentPayRequestsForBill } from './lib/payRequest'
 
 /** Most identical lines a Claim group can span in one call. */
 const CLAIM_GROUP_ITEMS_MAX = 50
@@ -39,6 +41,33 @@ async function getSortedParticipantIds(
   return [...participantIds].sort(
     (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0),
   )
+}
+
+/**
+ * Who an even split goes to: seats that have not paid and have no Sent
+ * transfer (`shared/even-split.ts`), in table order.
+ */
+async function evenSplitParticipantIds(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+): Promise<Id<'participants'>[]> {
+  const participants = await ctx.db
+    .query('participants')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .collect()
+  const payments = await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .collect()
+  const { includedIds } = evenSplitSeats({
+    participants: participants.map((p) => ({
+      id: p._id,
+      sortOrder: p.sortOrder,
+    })),
+    payments,
+    sentRequests: await sentPayRequestsForBill(ctx, billId),
+  })
+  return includedIds as Id<'participants'>[]
 }
 
 async function deleteItemAssignments(ctx: MutationCtx, itemId: Id<'items'>) {
@@ -464,47 +493,45 @@ export const assignEven = mutation({
     const bill = await requireBillOwner(ctx, item.billId)
     assertBillDraft(bill)
 
-    const participants = await ctx.db
-      .query('participants')
-      .withIndex('by_billId', (q) => q.eq('billId', item.billId))
-      .collect()
-    const participantIds = participants
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((participant) => participant._id)
-
+    const participantIds = await evenSplitParticipantIds(ctx, item.billId)
     await applyEvenSplitToItem(ctx, item, participantIds)
     await touchBill(ctx, item.billId)
   },
 })
 
+/**
+ * „Раздели поравно“. `participantIds` is who the Host's dialog said would
+ * share — it must match the server's set (seats that have not paid and have
+ * no Sent transfer), so a payment landing meanwhile never adds debt unseen.
+ */
 export const assignAll = mutation({
   args: {
     billId: v.id('bills'),
     mode: v.union(v.literal('all_items'), v.literal('unassigned_only')),
+    participantIds: v.optional(v.array(v.id('participants'))),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     assertBillDraft(bill)
-    const participants = await ctx.db
-      .query('participants')
-      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
-      .collect()
+    const participantIds = await evenSplitParticipantIds(ctx, args.billId)
+    if (
+      !args.participantIds ||
+      !isSameSeatSet(args.participantIds, participantIds)
+    ) {
+      throw new ConvexError(CLAIM_MESSAGES.splitSeatsChanged)
+    }
     const items = await ctx.db
       .query('items')
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .collect()
-
-    const participantIds = participants
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((participant) => participant._id)
 
     for (const item of items) {
       if (args.mode === 'all_items') {
         await applyEvenSplitToItem(ctx, item, participantIds)
         continue
       }
-      // „Раздели неразпределеното поравно“: only free Units get everyone;
-      // Units someone already took stay exactly as they are.
+      // „Раздели неразпределеното поравно“: only free Units get the split's
+      // seats; Units someone already took stay exactly as they are.
       const existing = await ctx.db
         .query('itemAssignments')
         .withIndex('by_itemId', (q) => q.eq('itemId', item._id))

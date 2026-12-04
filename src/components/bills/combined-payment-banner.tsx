@@ -95,7 +95,7 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     const confirmed = await confirmAction({
       title: 'Не виждаш превода?',
       description:
-        'Гостът ще види, че плащането не е потвърдено, и може да опита отново.',
+        'Гостът ще види, че не виждаш превода, и ще провери, преди да прати пак.',
       confirmLabel: COMBINED_PAYMENT_MESSAGES.reject,
     })
     if (!confirmed) return
