@@ -193,6 +193,30 @@ describe('calculateBillTotals', () => {
     expect(tipOf(4, 4)).toEqual({ a: 88, b: 88 })
   })
 
+  it('puts a tip on a bill with no priced food on the Host seat', () => {
+    const input: BillCalculationInput = {
+      participants: [
+        { id: 'h', sortOrder: 0 },
+        { id: 'a', sortOrder: 1 },
+      ],
+      items: [{ id: 'free', unitPriceCents: 0, quantity: 1 }],
+      assignments: [{ itemId: 'free', participantId: 'a', unitIndex: 0 }],
+      payments: [],
+      tipCents: 300,
+      hostParticipantId: 'h',
+    }
+    const totals = calculateBillTotals(input)
+    expect(totals.billTotalCents).toBe(300)
+    expect(totals.byParticipant.h.owedCents).toBe(300)
+    expect(totals.byParticipant.a.owedCents).toBe(0)
+    expect(
+      calculateParticipantBreakdown(
+        { ...input, items: [{ ...input.items[0], name: 'Вода' }] },
+        'h',
+      ).tipCents,
+    ).toBe(300)
+  })
+
   it('never gives the Host a tip below 0', () => {
     // Two Guests round up to 0,88 € each on a 1,75 € tip; the Host ate nothing.
     const totals = calculateBillTotals({
@@ -744,10 +768,12 @@ describe('bill invariants', () => {
             })),
           ),
         }
-        // With no food at all the tip has nothing to ride on.
+        // With no food at all only the Host carries the tip.
         const food = claimedCents(fullyClaimed)
         if (food === 0) {
-          expect(sumOwed(fullyClaimed)).toBe(0)
+          expect(sumOwed(fullyClaimed)).toBe(
+            fullyClaimed.hostParticipantId ? (fullyClaimed.tipCents ?? 0) : 0,
+          )
           return
         }
         const over =

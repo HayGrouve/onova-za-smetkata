@@ -70,6 +70,7 @@ import {
 } from '../../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
+import { giveBackFirstText } from '../../../shared/overpay.ts'
 import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
 import {
@@ -786,6 +787,15 @@ function PhaseActions({
   finalizeErrors: string[]
 }) {
   const navigate = useNavigate()
+  const giveBack =
+    moneyBack.length > 0
+      ? giveBackFirstText(
+          moneyBack.map((back) => ({
+            name: back.toLabel,
+            amount: formatEur(back.cents),
+          })),
+        )
+      : null
   const assignAll = useMutation(api.assignments.assignAll)
   const finalizeBill = useMutation(api.bills.finalize)
   const { confirm } = useConfirmAction()
@@ -862,7 +872,8 @@ function PhaseActions({
     const confirmed = await confirm(
       getEvenSplitCopy({
         freeUnits,
-        freeAmount: formatEur(freeWithTipCents),
+        foodAmount: formatEur(freeCents),
+        withTipAmount: formatEur(freeWithTipCents),
         eachAmount: formatEur(
           Math.round(freeWithTipCents / Math.max(1, split.includedIds.length)),
         ),
@@ -870,6 +881,10 @@ function PhaseActions({
         paidNames: left('paid'),
         sentNames: left('sent'),
         everyonePaid: split.everyonePaid,
+        onlyHostLeft:
+          split.excluded.length > 0 &&
+          split.includedIds.length === 1 &&
+          split.includedIds[0] === hostId,
       }),
     )
     if (!confirmed) return
@@ -977,7 +992,12 @@ function PhaseActions({
             </div>
             <Button
               type="button"
-              disabled={busy || finalizeErrors.length > 0 || unpaid.length > 0}
+              disabled={
+                busy ||
+                finalizeErrors.length > 0 ||
+                unpaid.length > 0 ||
+                giveBack !== null
+              }
               onClick={() => void finalize()}
             >
               Приключи
@@ -987,15 +1007,14 @@ function PhaseActions({
           unpaid.length > 0 ||
           moneyBack.length > 0 ? (
             <ul className="mt-1 space-y-0.5 pb-1 text-[11px] leading-snug text-on-table-muted">
-              {moneyBack.map((back) => (
+              {giveBack ? (
                 <li
-                  key={`back-${back.toId}`}
                   className="font-semibold text-on-table"
                   data-testid="settle-money-back"
                 >
-                  Върни {formatEur(back.cents)} на {back.toLabel}.
+                  {giveBack}
                 </li>
-              ))}
+              ) : null}
               {finalizeErrors.map((error) => (
                 <li key={error}>{error}</li>
               ))}

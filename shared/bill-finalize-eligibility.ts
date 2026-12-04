@@ -5,18 +5,25 @@ import {
 import type { ValidationError } from './bill-calculations'
 import { isHostParticipant } from './host-bill-participant'
 import type { BillCalculationSnapshot } from './bill-calculation-snapshot'
+import { giveBackFirstText, moneyStillToGiveBack } from './overpay'
+import type { PaymentRecord } from './overpay'
 
 export interface BillFinalizeEligibilityInput {
   restaurantName: string
   snapshot: BillCalculationSnapshot
-  participants: Array<{ _id: string }>
+  participants: Array<{ _id: string; name?: string }>
   hostParticipantId?: string
+  /** Payment rows as stored, for overpay still to give back. */
+  payments?: readonly PaymentRecord[]
+  formatAmount?: (cents: number) => string
 }
 
 export interface BillFinalizeEligibility {
   validationErrors: ValidationError[]
   finalizeValidationPasses: boolean
   unpaidCount: number
+  /** „Първо върни 1,50 € на Ани.“ while overpay is open; finalize waits. */
+  giveBackText: string | null
 }
 
 export function getBillFinalizeEligibility(
@@ -34,9 +41,27 @@ export function getBillFinalizeEligibility(
       totals.byParticipant[participant._id].status !== 'paid',
   ).length
 
+  const toGiveBack = moneyStillToGiveBack({
+    totals,
+    payments: input.payments ?? [],
+    hostParticipantId: input.hostParticipantId,
+  })
+  const names = new Map(input.participants.map((p) => [p._id, p.name]))
+  const format = input.formatAmount ?? ((cents: number) => `${cents}`)
+  const giveBackText =
+    toGiveBack.length > 0
+      ? giveBackFirstText(
+          toGiveBack.map((back) => ({
+            name: names.get(back.toId) ?? 'участника',
+            amount: format(back.cents),
+          })),
+        )
+      : null
+
   return {
     validationErrors,
     finalizeValidationPasses: validationErrors.length === 0,
     unpaidCount,
+    giveBackText,
   }
 }

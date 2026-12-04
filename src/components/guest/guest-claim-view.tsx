@@ -142,7 +142,10 @@ function GuestClaimTable({
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const transferSent = mySeatIds.some((id) => receipt.seat(id)?.sent)
   // The server shows this phone only the overpay that goes back to it.
-  const { overpaidCents, returnedCents } = moneyBackForPhone(receipt.seats)
+  const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
+    receipt.seats,
+    participantId,
+  )
   const hostName = data.hostParticipantId
     ? (labels[data.hostParticipantId] ?? 'Домакинът')
     : 'Домакинът'
@@ -246,6 +249,7 @@ function GuestClaimTable({
       seatOf={receipt.seat}
       pending={transferSent}
       overpaidCents={overpaidCents}
+      overpaid={overpaid}
       returnedCents={returnedCents}
       hostName={hostName}
       readOnly={readOnly}
@@ -452,6 +456,7 @@ function MySlip({
   seatOf: moneyOf,
   pending,
   overpaidCents,
+  overpaid,
   returnedCents,
   hostName,
   readOnly,
@@ -471,6 +476,8 @@ function MySlip({
   pending: boolean
   /** Paid above the Share; the Host owes it back to this phone. */
   overpaidCents: number
+  /** The same, per seat it was paid on. */
+  overpaid: ReadonlyArray<{ cents: number; forName: string | null }>
   /** Overpay the Host already gave back to this phone. */
   returnedCents: number
   hostName: string
@@ -609,7 +616,7 @@ function MySlip({
             </div>
           </div>
           {overpaidCents > 0 ? (
-            <OverpaidNote cents={overpaidCents} hostName={hostName} />
+            <OverpaidNote items={overpaid} hostName={hostName} />
           ) : null}
           {returnedCents > 0 ? (
             <ReturnedNote cents={returnedCents} hostName={hostName} />

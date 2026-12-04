@@ -101,7 +101,10 @@ export function GuestPayView({
     0,
   )
   // The server shows this phone only the overpay that goes back to it.
-  const { overpaidCents, returnedCents } = moneyBackForPhone(receipt.seats)
+  const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
+    receipt.seats,
+    payerId,
+  )
   const moneyMoved = overpaidCents > 0 || returnedCents > 0
   const nothingClaimed = owed === 0 && !moneyMoved
   const settled = remaining === 0 && (owed > 0 || moneyMoved)
@@ -197,8 +200,9 @@ export function GuestPayView({
               >
                 {formatEur(
                   settled
-                    ? // What this phone actually sent, for itself and others.
-                      Math.max(data.sentByMeCents, owed)
+                    ? // What this phone paid, for itself and others, after
+                      // what the Host gave back.
+                      Math.max(data.sentByMeCents - returnedCents, owed)
                     : readOnly
                       ? owed
                       : payment.amountCents,
@@ -331,10 +335,14 @@ export function GuestPayView({
                       {hostName} потвърди плащането.
                     </p>
                     {overpaidCents > 0 ? (
-                      <OverpaidNote cents={overpaidCents} hostName={hostName} />
+                      <OverpaidNote items={overpaid} hostName={hostName} />
                     ) : null}
                     {returnedCents > 0 ? (
-                      <ReturnedNote cents={returnedCents} hostName={hostName} />
+                      <ReturnedNote
+                        cents={returnedCents}
+                        sentCents={data.sentByMeCents}
+                        hostName={hostName}
+                      />
                     ) : null}
                   </>
                 ) : (

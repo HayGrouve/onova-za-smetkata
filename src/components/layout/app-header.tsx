@@ -21,6 +21,8 @@ import {
   isGuestRouteContext,
   resolveAppHeaderRouteContext,
 } from '../../../shared/app-header-route-context.ts'
+import { formatEur } from '#/lib/format-currency.ts'
+import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { getBillFinalizeEligibility } from '../../../shared/bill-finalize-eligibility.ts'
 import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
 import { api } from '../../../convex/_generated/api'
@@ -201,6 +203,7 @@ export function AppHeader() {
       return {
         finalizeValidationPasses: false,
         unpaidCount: 0,
+        giveBackText: null,
       }
     }
     const snapshot = toBillCalculationSnapshot(
@@ -218,8 +221,12 @@ export function AppHeader() {
     return getBillFinalizeEligibility({
       restaurantName: bill.bill.restaurantName,
       snapshot,
-      participants: bill.participants,
+      participants: Object.entries(
+        buildParticipantLabels(bill.participants),
+      ).map(([_id, name]) => ({ _id, name })),
       hostParticipantId: bill.bill.hostParticipantId,
+      payments: bill.payments,
+      formatAmount: formatEur,
     })
   }, [bill, showHostActions])
 
@@ -238,6 +245,7 @@ export function AppHeader() {
     billId,
     billData: bill,
     unpaidCount: billMenuEligibility.unpaidCount,
+    giveBackText: billMenuEligibility.giveBackText,
   })
 
   const billMenuEnabled =

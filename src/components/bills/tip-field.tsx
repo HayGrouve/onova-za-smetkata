@@ -155,6 +155,9 @@ export function TipField({
         onChange={(e) => handleCustomChange(e.target.value)}
         placeholder="0,00"
         className="h-11"
+        // No priced lines: nobody ate anything a tip could follow. A tip set
+        // earlier stays editable so it can be cleared (it is the Host's).
+        disabled={!showTipPresets && noTip}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'tip-error' : undefined}
       />
@@ -163,14 +166,16 @@ export function TipField({
           {error}
         </p>
       ) : !showTipPresets ? (
-        <p className="text-xs text-muted-foreground">
-          Добави артикули за да изчислиш бакшиш.
+        <p className="text-xs text-muted-foreground" data-testid="tip-disabled">
+          {noTip
+            ? 'Бакшишът идва след първия ред с цена.'
+            : 'Няма редове с цена, затова бакшишът е за теб.'}
         </p>
       ) : (
         <>
           {noTip ? (
             <p className="text-xs" data-testid="tip-none">
-              Без бакшиш. Избери, ако искаш.
+              Без бакшиш. Докосни процент, ако искаш.
             </p>
           ) : null}
           <p className="text-xs text-muted-foreground">

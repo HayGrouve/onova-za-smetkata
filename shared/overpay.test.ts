@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { seatOverpay, sentBySeats } from './overpay'
+import { giveBackFirstText, seatOverpay, sentBySeats } from './overpay'
 import type { PaymentRecord } from './overpay'
 
 const cash = (cents: number, paidAt: number): PaymentRecord => ({
@@ -97,5 +97,26 @@ describe('sentBySeats', () => {
       },
     ]
     expect(sentBySeats(payments, ['me'])).toBe(700)
+  })
+})
+
+describe('giveBackFirstText', () => {
+  it('names one, two or three people', () => {
+    expect(giveBackFirstText([{ name: 'Ани', amount: '1,50 €' }])).toBe(
+      'Първо върни 1,50 € на Ани.',
+    )
+    expect(
+      giveBackFirstText([
+        { name: 'Ани', amount: '1,50 €' },
+        { name: 'Боби', amount: '3,30 €' },
+      ]),
+    ).toBe('Първо върни 1,50 € на Ани и 3,30 € на Боби.')
+    expect(
+      giveBackFirstText([
+        { name: 'Ани', amount: '1 €' },
+        { name: 'Боби', amount: '2 €' },
+        { name: 'Вики', amount: '3 €' },
+      ]),
+    ).toBe('Първо върни 1 € на Ани, 2 € на Боби и 3 € на Вики.')
   })
 })

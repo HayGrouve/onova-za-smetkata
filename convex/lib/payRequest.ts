@@ -167,6 +167,25 @@ export async function unseenRejectionOf(
   ) {
     return null
   }
+  // „…плати пак“ is wrong once the seat paid another way: nothing left to
+  // pay, or a payment landed on it after the rejection (cash, a cover).
+  const payer = latestSent.payerParticipantId
+  const paidSince = await ctx.db
+    .query('payments')
+    .withIndex('by_participantId', (q) => q.eq('participantId', payer))
+    .collect()
+  const rejectedAt = latestSent.resolvedAt ?? latestSent.createdAt
+  if (
+    paidSince.some(
+      (payment) => payment.amountCents > 0 && payment.paidAt > rejectedAt,
+    )
+  ) {
+    return null
+  }
+  const bill = await ctx.db.get(latestSent.billId)
+  if (!bill) return null
+  const totals = await loadBillTotals(ctx, bill)
+  if (participantRemainingCents(totals, payer) <= 0) return null
   return latestSent
 }
 
@@ -541,25 +560,13 @@ export async function onSeatClaimed(
     .query('combinedPaymentRequests')
     .withIndex('by_billId_status', (q) => q.eq('billId', args.billId))
     .collect()
-  const seatRequests = onBill.filter(
-    (request) => request.payerParticipantId === args.participantId,
-  )
-  // Only the seat's newest Sent request may still owe the phone a rejection
-  // notice: a transfer sent since makes an old rejection stale. A Reservation
-  // that was never sent does not count.
-  const newestSent = seatRequests
-    .filter((request) => request.transferInitiatedAt != null)
-    .reduce<PayRequest | null>(
-      (latest, request) =>
-        !latest || request.createdAt > latest.createdAt ? request : latest,
-      null,
-    )
-  for (const request of seatRequests) {
+  for (const request of onBill) {
+    if (request.payerParticipantId !== args.participantId) continue
+    // Sending again marks older rejections seen, so an unseen one is the
+    // seat's latest transfer.
     const carries =
       request.status === 'pending' ||
-      (request.status === 'rejected' &&
-        request.rejectionSeenAt == null &&
-        request._id === newestSent?._id)
+      (request.status === 'rejected' && request.rejectionSeenAt == null)
     if (!carries) continue
     if (request.guestSessionId === args.sessionId) continue
     if ((await ctx.db.get(request.guestSessionId)) !== null) continue

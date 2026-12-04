@@ -79,7 +79,7 @@ describe('the quick bill message', () => {
     const unassigned = lines.find((line) => line.endsWith(formatEur(150)))
     expect(unassigned).toBeDefined()
     // The rounded line adds up what people hand over (4,00 + 9,00) and only that.
-    const rounded = lines.find((line) => line.endsWith(formatEur(1300)))
+    const rounded = lines.find((line) => line.includes(formatEur(1300)))
     expect(rounded).toBeDefined()
     expect(rounded).not.toBe(unassigned)
     expect(lines.filter((line) => line.includes(formatEur(150)))).toEqual([
@@ -116,8 +116,16 @@ describe('the quick bill message', () => {
     const tail = formatQuickBillShareText(bill, summary).split('\n').slice(-3)
     expect(tail).toEqual([
       `Общо: ${formatEur(summary.totalCents)}`,
-      `Никой не е взел: ${formatEur(165)} (с бакшиша)`,
-      `Дават общо, закръглено: ${formatEur(summary.amountsTotalCents)}`,
+      `Ничии бройки: ${formatEur(165)} (с бакшиша)`,
+      `Събирате общо: ${formatEur(summary.amountsTotalCents)} (закръглено)`,
     ])
+  })
+
+  it('leaves out „Събирате общо“ when it is the same as the total', () => {
+    let bill = tableOfThree()
+    bill = take(bill, 'l3', 's3')
+    const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
+    expect(text).not.toContain('Събирате общо')
+    expect(text).not.toContain('Ничии бройки')
   })
 })

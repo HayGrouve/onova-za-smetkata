@@ -1,3 +1,5 @@
+import type { BillTotals } from './bill-calculations'
+
 /**
  * Overpaid: a seat paid more than its Share — e.g. a transfer the Host
  * confirmed after the Share shrank. The money goes back to whoever sent it,
@@ -112,4 +114,38 @@ export function sentBySeats(
         seatIds.includes(senderOf(payment)),
     )
     .reduce((sum, payment) => sum + payment.amountCents, 0)
+}
+
+/**
+ * Overpay still to give back across the bill, summed per person. Finalize
+ * waits for it, like a Sent transfer: after finalize nobody could record it.
+ */
+export function moneyStillToGiveBack(input: {
+  totals: BillTotals
+  payments: readonly PaymentRecord[]
+  hostParticipantId?: string
+}): MoneyBack[] {
+  const byPerson: MoneyBack[] = []
+  for (const [seatId, seat] of Object.entries(input.totals.byParticipant)) {
+    if (seatId === input.hostParticipantId) continue
+    const { open } = seatOverpay({
+      seatId,
+      owedCents: seat.owedCents,
+      payments: input.payments,
+    })
+    for (const back of open) addTo(byPerson, back.toId, back.cents)
+  }
+  return byPerson
+}
+
+/** „Първо върни 1,50 € на Ани и 3,30 € на Боби.“ */
+export function giveBackFirstText(
+  lines: ReadonlyArray<{ name: string; amount: string }>,
+): string {
+  const parts = lines.map((line) => `${line.amount} на ${line.name}`)
+  const joined =
+    parts.length <= 1
+      ? (parts[0] ?? '')
+      : `${parts.slice(0, -1).join(', ')} и ${parts.at(-1)}`
+  return `Първо върни ${joined}.`
 }

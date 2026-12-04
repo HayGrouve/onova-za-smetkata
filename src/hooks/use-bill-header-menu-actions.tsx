@@ -65,12 +65,15 @@ export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
   unpaidCount: number
+  /** „Първо върни …“ while overpay is open; finalize waits for it. */
+  giveBackText?: string | null
 }
 
 export function useBillHeaderMenuActions({
   billId,
   billData,
   unpaidCount,
+  giveBackText = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
   const { confirm } = useConfirmAction()
@@ -279,6 +282,11 @@ export function useBillHeaderMenuActions({
                   ) : (
                     <p>Всички участници са платили.</p>
                   )}
+                  {giveBackText ? (
+                    <p className="font-medium text-foreground">
+                      {giveBackText}
+                    </p>
+                  ) : null}
                   <p>
                     След приключване бележката се заключва: гостите не могат да
                     променят артикулите, а плащанията не могат да се отменят или
@@ -298,7 +306,12 @@ export function useBillHeaderMenuActions({
               </Button>
               <Button
                 onClick={() => void handleFinalize()}
-                disabled={isFinalizing || unpaidCount > 0 || isDeleting}
+                disabled={
+                  isFinalizing ||
+                  unpaidCount > 0 ||
+                  giveBackText !== null ||
+                  isDeleting
+                }
               >
                 <CheckCircleIcon className={ICON.button} aria-hidden />
                 {isFinalizing ? 'Приключване...' : 'Приключи'}

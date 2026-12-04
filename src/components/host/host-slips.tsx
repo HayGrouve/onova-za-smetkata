@@ -355,7 +355,7 @@ export function HostSlip({
                 aria-hidden
               />
               <span>
-                Върна {formatEur(line.cents)} на {line.toLabel}.
+                Върнати {formatEur(line.cents)} на {line.toLabel}.
               </span>
             </li>
           ))}

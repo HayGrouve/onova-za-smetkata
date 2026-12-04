@@ -193,60 +193,74 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
  * they already paid or sent a transfer („Мария вече плати и не влиза“).
  */
 /**
- * „Раздели поравно“ confirm. Amounts include the tip the free Units carry;
- * names are as the Host reads them, so the Host's own seat is „теб“.
+ * „Раздели поравно“ confirm. The food amount matches the bar behind it; the
+ * tip the free Units carry is added in brackets. Names are as the Host reads
+ * them, so the Host's own seat is „теб“.
  */
 export function getEvenSplitCopy({
   freeUnits = 0,
-  freeAmount = '',
+  foodAmount = '',
+  withTipAmount = '',
   eachAmount = '',
   includedNames = [],
   paidNames = [],
   sentNames = [],
   everyonePaid = false,
+  onlyHostLeft = false,
 }: {
   freeUnits?: number
-  /** Free Units' price plus the tip they carry. */
-  freeAmount?: string
-  /** Roughly what each included seat gets. */
+  /** Free Units' price, as the bar shows it. */
+  foodAmount?: string
+  /** The same plus the tip they carry; omitted when it is the same. */
+  withTipAmount?: string
+  /** Roughly what each included seat gets, tip included. */
   eachAmount?: string
   includedNames?: string[]
   paidNames?: string[]
   sentNames?: string[]
+  /** No Host seat and everyone paid: everyone shares and owes more. */
   everyonePaid?: boolean
+  /** Every Guest paid: the free Units stay with the Host. */
+  onlyHostLeft?: boolean
 }): ConfirmOptions {
+  const money =
+    withTipAmount && withTipAmount !== foodAmount
+      ? `за ${foodAmount} (${withTipAmount} с бакшиша)`
+      : `за ${foodAmount}`
   const units =
     freeUnits === 1
-      ? `1 свободна бройка (${freeAmount})`
-      : `${freeUnits} свободни бройки (${freeAmount})`
-  const who =
-    includedNames.length === 1
-      ? `${units} ${freeUnits === 1 ? 'отива' : 'отиват'} при ${includedNames[0]}.`
-      : `${units} ${freeUnits === 1 ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, по около ${eachAmount}.`
-  const left: string[] = []
-  if (everyonePaid) left.push('Всички вече платиха, така че ще дължат още.')
-  if (paidNames.length > 0) {
-    left.push(
-      paidNames.length === 1
-        ? `${paidNames[0]} вече плати и не влиза.`
-        : `${joinLabels(paidNames)} вече платиха и не влизат.`,
-    )
-  }
-  if (sentNames.length > 0) {
-    left.push(
-      sentNames.length === 1
-        ? `${sentNames[0]} прати превод и не влиза.`
-        : `${joinLabels(sentNames)} пратиха превод и не влизат.`,
-    )
+      ? `1 свободна бройка ${money}`
+      : `${freeUnits} свободни бройки ${money}`
+  let description: string
+  if (onlyHostLeft) {
+    description = `Всички гости платиха. Свободните бройки остават за теб: ${freeUnits} бр. ${money}.`
+  } else {
+    const who =
+      includedNames.length === 1
+        ? `${units} ${freeUnits === 1 ? 'отива' : 'отиват'} при ${includedNames[0]}.`
+        : `${units} ${freeUnits === 1 ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, по около ${eachAmount}.`
+    const left: string[] = []
+    if (everyonePaid) left.push('Всички вече платиха, така че ще дължат още.')
+    if (paidNames.length > 0) {
+      left.push(
+        paidNames.length === 1
+          ? `${paidNames[0]} вече плати и не влиза.`
+          : `${joinLabels(paidNames)} вече платиха и не влизат.`,
+      )
+    }
+    if (sentNames.length > 0) {
+      left.push(
+        sentNames.length === 1
+          ? `${sentNames[0]} прати превод и не влиза.`
+          : `${joinLabels(sentNames)} пратиха превод и не влизат.`,
+      )
+    }
+    description = [who, ...left].join(' ')
   }
   return withDefaults({
     title: 'Раздели неразпределеното поравно?',
-    description: [
-      who,
-      ...left,
-      'Вече отбелязаните бройки остават както са.',
-    ].join(' '),
-    confirmLabel: 'Раздели поравно',
+    description,
+    confirmLabel: onlyHostLeft ? 'Вземи ги' : 'Раздели поравно',
     variant: 'default',
   })
 }

@@ -6,37 +6,52 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
-/** On the Guest's slip: they paid above their Share and get it back. */
+/**
+ * On the Guest's slip: money this phone paid above a Share, to get back. A
+ * seat it covered says whose Share it was („Надплати 3,30 € за Мария.“).
+ */
 export function OverpaidNote({
-  cents,
+  items,
   hostName,
 }: {
-  cents: number
+  items: ReadonlyArray<{ cents: number; forName: string | null }>
   hostName: string
 }) {
   return (
-    <p
-      className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug"
-      data-testid="guest-overpaid"
-    >
-      <Undo2Icon
-        className="mt-px size-3.5 shrink-0 text-stamp"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <span>
-        <b>Надплати {formatEur(cents)}.</b> Кажи на {hostName} да ти ги върне.
-      </span>
-    </p>
+    <>
+      {items.map((item) => (
+        <p
+          key={item.forName ?? ''}
+          className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug"
+          data-testid="guest-overpaid"
+        >
+          <Undo2Icon
+            className="mt-px size-3.5 shrink-0 text-stamp"
+            strokeWidth={2}
+            aria-hidden
+          />
+          <span>
+            <b>
+              Надплати {formatEur(item.cents)}
+              {item.forName ? ` за ${item.forName}` : ''}.
+            </b>{' '}
+            Кажи на {hostName} да ти ги върне.
+          </span>
+        </p>
+      ))}
+    </>
   )
 }
 
 /** On the Guest's slip: the Host gave the overpay back („Върнах ги“). */
 export function ReturnedNote({
   cents,
+  sentCents,
   hostName,
 }: {
   cents: number
+  /** On the Pay step: what the phone sent, before the money came back. */
+  sentCents?: number
   hostName: string
 }) {
   return (
@@ -50,26 +65,41 @@ export function ReturnedNote({
         aria-hidden
       />
       <span>
+        {sentCents !== undefined ? `Прати ${formatEur(sentCents)}. ` : ''}
         {hostName} ти върна {formatEur(cents)}.
       </span>
     </p>
   )
 }
 
-/** Overpay sums on this phone: the server sends only what concerns it. */
+/** Overpay on this phone: the server sends only what goes back to it. */
 export function moneyBackForPhone(
   seats: ReadonlyArray<{
+    id: string
+    name: string
     overpaidCents: number
     returned: ReadonlyArray<{ cents: number }>
   }>,
-): { overpaidCents: number; returnedCents: number } {
+  ownSeatId: string,
+): {
+  overpaidCents: number
+  returnedCents: number
+  overpaid: Array<{ cents: number; forName: string | null }>
+} {
   let overpaidCents = 0
   let returnedCents = 0
+  const overpaid: Array<{ cents: number; forName: string | null }> = []
   for (const seat of seats) {
     overpaidCents += seat.overpaidCents
+    if (seat.overpaidCents > 0) {
+      overpaid.push({
+        cents: seat.overpaidCents,
+        forName: seat.id === ownSeatId ? null : seat.name,
+      })
+    }
     for (const back of seat.returned) returnedCents += back.cents
   }
-  return { overpaidCents, returnedCents }
+  return { overpaidCents, returnedCents, overpaid }
 }
 
 /**
@@ -105,31 +135,29 @@ export function TransferRejectedNotice({
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 rounded-[18px] border-2 border-stamp bg-paper px-3.5 py-3 text-ink"
+      className="flow-root rounded-[18px] border-2 border-stamp bg-paper px-3 py-2.5 text-ink"
       data-testid="transfer-rejected"
     >
-      <AlertTriangleIcon
-        className="mt-0.5 size-4 shrink-0 text-stamp"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <p className="min-w-0 flex-1 text-[13px] leading-snug">
-        {COMBINED_PAYMENT_MESSAGES.transferRejected.replaceAll(
-          '{host}',
-          hostName,
-        )}
-        <span className="mt-0.5 block text-[11px] text-ink-muted">
-          Преводът беше за {formatEur(rejected.totalCents)}.
-        </span>
-      </p>
+      {/* Floats let the text run under the icon and the close button, so
+          the notice stays at three lines for a usual Host name. */}
       <button
         type="button"
         onClick={close}
-        className="-my-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-full"
+        className="float-right -my-3.5 -mr-3 ml-1 grid size-11 place-items-center rounded-full"
         aria-label="Разбрах, скрий"
       >
         <XIcon className="size-4" strokeWidth={2} aria-hidden />
       </button>
+      <AlertTriangleIcon
+        className="float-left mt-px mr-1.5 size-4 text-stamp"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <p className="text-xs leading-snug">
+        {COMBINED_PAYMENT_MESSAGES.transferRejected
+          .replaceAll('{host}', hostName)
+          .replace('{amount}', formatEur(rejected.totalCents))}
+      </p>
     </div>
   )
 }

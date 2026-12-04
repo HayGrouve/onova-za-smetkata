@@ -35,13 +35,14 @@ export function formatQuickBillShareText(
   if (summary.unassignedWithTipCents > 0) {
     const withTip = summary.tipCents > 0 ? ' (с бакшиша)' : ''
     lines.push(
-      `Никой не е взел: ${formatEur(summary.unassignedWithTipCents)}${withTip}`,
+      `Ничии бройки: ${formatEur(summary.unassignedWithTipCents)}${withTip}`,
     )
   }
-  // What people hand over after rounding; money nobody took never counts here.
-  if (bill.roundForCash) {
+  // What people hand over; money nobody took never counts here.
+  if (summary.amountsTotalCents !== summary.totalCents) {
+    const rounded = bill.roundForCash ? ' (закръглено)' : ''
     lines.push(
-      `Дават общо, закръглено: ${formatEur(summary.amountsTotalCents)}`,
+      `Събирате общо: ${formatEur(summary.amountsTotalCents)}${rounded}`,
     )
   }
   return lines.join('\n')

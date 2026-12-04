@@ -44,7 +44,7 @@ describe('TipField and the remembered tip', () => {
     expect(chip(10).textContent).toContain('обичайно за теб')
     expect(chip(15).textContent).not.toContain('обичайно')
     expect(screen.getByTestId('tip-none').textContent).toBe(
-      'Без бакшиш. Избери, ако искаш.',
+      'Без бакшиш. Докосни процент, ако искаш.',
     )
   })
 
@@ -62,5 +62,21 @@ describe('TipField and the remembered tip', () => {
     expect(chip(15).getAttribute('aria-pressed')).toBe('true')
     expect(chip(0).getAttribute('aria-pressed')).toBe('false')
     expect(screen.queryByTestId('tip-none')).toBeNull()
+  })
+
+  it('is off until the bill has a priced line, and says why', () => {
+    render(
+      <TipField
+        itemsSubtotalCents={0}
+        storedTipCents={undefined}
+        value=""
+        onValueChange={vi.fn()}
+        onValidCents={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('Бакшиш')).toHaveProperty('disabled', true)
+    expect(screen.getByTestId('tip-disabled').textContent).toBe(
+      'Бакшишът идва след първия ред с цена.',
+    )
   })
 })

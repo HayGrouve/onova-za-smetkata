@@ -179,6 +179,7 @@ function seatFoodCents(input: SeatTipInput): Map<string, number> {
  * come to a cent or two more than the tip and the Host keeps those cents.
  * With no Host seat (Quick bill) seats get their floor and the leftover cents
  * go to the largest remainders, so the seats add up to the tip exactly.
+ * A tip on a bill with no priced food goes to the Host seat.
  */
 export function tipBySeat(input: SeatTipInput): Map<string, number> {
   const foodById = seatFoodCents(input)
@@ -190,7 +191,18 @@ export function tipBySeat(input: SeatTipInput): Map<string, number> {
     (sum, item) => sum + lineTotalCents(item),
     0,
   )
-  if (tipCents <= 0 || billFood <= 0) return tips
+  const hostId = input.participants.some(
+    (p) => p.id === input.hostParticipantId,
+  )
+    ? input.hostParticipantId
+    : undefined
+  if (tipCents <= 0) return tips
+  // No priced food: the tip is still in the bill total, and only the Host
+  // pays it (nobody else ate anything to carry it).
+  if (billFood <= 0) {
+    if (hostId !== undefined) tips.set(hostId, tipCents)
+    return tips
+  }
 
   let claimedFood = 0
   for (const cents of foodById.values()) claimedFood += cents
@@ -199,12 +211,6 @@ export function tipBySeat(input: SeatTipInput): Map<string, number> {
     billFood,
     tipCents,
   )
-
-  const hostId = input.participants.some(
-    (p) => p.id === input.hostParticipantId,
-  )
-    ? input.hostParticipantId
-    : undefined
 
   if (hostId !== undefined) {
     let guestTips = 0
@@ -319,6 +325,20 @@ export interface ParticipantBreakdown {
   lines: ParticipantBreakdownLine[]
 }
 
+/**
+ * Share lines ask for one seat at a time on the same input; the tips of all
+ * seats are worked out once per input object, not once per seat.
+ */
+const tipsByInput = new WeakMap<BillBreakdownInput, Map<string, number>>()
+function tipBySeatOnce(input: BillBreakdownInput): Map<string, number> {
+  let tips = tipsByInput.get(input)
+  if (!tips) {
+    tips = tipBySeat(input)
+    tipsByInput.set(input, tips)
+  }
+  return tips
+}
+
 export function calculateParticipantBreakdown(
   input: BillBreakdownInput,
   participantId: string,
@@ -326,7 +346,9 @@ export function calculateParticipantBreakdown(
   const lines: ParticipantBreakdownLine[] = []
   let itemsSubtotalCents = 0
   const tipCents =
-    (input.tipCents ?? 0) > 0 ? (tipBySeat(input).get(participantId) ?? 0) : 0
+    (input.tipCents ?? 0) > 0
+      ? (tipBySeatOnce(input).get(participantId) ?? 0)
+      : 0
 
   for (const item of input.items) {
     const itemAssignments = input.assignments.filter(

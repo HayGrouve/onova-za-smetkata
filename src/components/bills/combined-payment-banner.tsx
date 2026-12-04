@@ -101,7 +101,8 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
         '{payer}',
         payerName,
       ),
-      confirmLabel: COMBINED_PAYMENT_MESSAGES.reject,
+      confirmLabel: 'Отхвърли превода',
+      cancelLabel: 'Назад',
     })
     if (!confirmed) return
     setActiveRequestId(requestId)
