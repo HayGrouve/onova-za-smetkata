@@ -300,30 +300,41 @@ describe('the scan review', () => {
     expect(screen.getByRole('button', { name: 'Добави 3 реда' })).toBeTruthy()
   })
 
-  it('opens the list at its top, and „Сравни“ scrolls to its line', async () => {
-    const offsetTop = vi
-      .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
-      .mockImplementation(function (this: HTMLElement) {
-        const rows = this.parentElement?.children
-        return rows ? Array.from(rows).indexOf(this) * 60 : 0
-      })
-    const frame = () =>
-      act(
-        () => new Promise<void>((done) => requestAnimationFrame(() => done())),
+  it.each([
+    ['with the photo', 'https://img/1'],
+    ['without its photo', null],
+  ])(
+    'opens the list at its top, and „Сравни“ scrolls to its line, %s',
+    async (_, receiptUrl) => {
+      const offsetTop = vi
+        .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+        .mockImplementation(function (this: HTMLElement) {
+          const rows = this.parentElement?.children
+          return rows ? Array.from(rows).indexOf(this) * 60 : 0
+        })
+      const frame = () =>
+        act(
+          () =>
+            new Promise<void>((done) => requestAnimationFrame(() => done())),
+        )
+      renderSheet({ receiptUrl })
+      const list = screen.getByRole('list', { name: 'Прочетени редове' })
+      const scroller = list.parentElement as HTMLElement
+      await frame()
+      expect(scroller.scrollTop).toBe(0)
+      fireEvent.click(
+        screen.getByRole('button', { name: /^Сравни „Бира“ \(3,00/ }),
       )
-    renderSheet({ receiptUrl: 'https://img/1' })
-    const list = screen.getByRole('list', { name: 'Прочетени редове' })
-    const scroller = list.parentElement as HTMLElement
-    await frame()
-    expect(scroller.scrollTop).toBe(0)
-    fireEvent.click(
-      screen.getByRole('button', { name: /^Сравни „Бира“ \(3,00/ }),
-    )
-    await frame()
-    // „Бира“ is the second line.
-    expect(scroller.scrollTop).toBe(60)
-    offsetTop.mockRestore()
-  })
+      await frame()
+      // „Бира“ is the second line.
+      expect(scroller.scrollTop).toBe(60)
+      // The photo opens over it only when there is one.
+      expect(
+        screen.queryByRole('dialog', { name: 'Виж снимката' }) !== null,
+      ).toBe(receiptUrl !== null)
+      offsetTop.mockRestore()
+    },
+  )
 
   it("shows a new line's name error only once the field is left", () => {
     renderSheet()

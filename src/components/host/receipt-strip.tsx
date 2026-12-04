@@ -129,7 +129,7 @@ export function ReceiptStrip({
                           ? `${position}. Не се прочете.`
                           : dismissed
                             ? `${position}. Редовете от нея не са добавени.`
-                            : `${position}. Още не е разпозната.`}
+                            : `${position}. Още не е прочетена.`}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                       <Button

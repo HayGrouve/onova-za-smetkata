@@ -327,7 +327,7 @@ export function ReceiptReadStatus({
             variant="ghost"
             onClick={() => void receiptScan.dismissUnreviewed()}
           >
-            Откажи
+            Не добавяй
           </Button>
         )
       case 'retake':
@@ -447,10 +447,29 @@ export function ReceiptReadStatus({
   }
 
   const undo = receiptScan.undoLastImport
+  const undoButton =
+    status.showUndo && undo ? (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          undo()
+          // The button goes with the lines: keep focus on what happened.
+          statusRef.current?.focus()
+        }}
+      >
+        <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+        {status.undoLabel}
+      </Button>
+    ) : null
+  // Right under „2 реда … добавени.“, before how the totals compare; after
+  // a state's own buttons otherwise.
+  const undoFirst = status.state === 'imported'
   const hasActions =
     status.actions.length > 0 ||
     status.addMissing.length > 0 ||
-    (status.showUndo && undo)
+    (undoButton !== null && !undoFirst)
 
   return (
     <div className="mt-3">
@@ -486,8 +505,18 @@ export function ReceiptReadStatus({
         ) : null}
         {status.message}
       </p>
+      {undoFirst && undoButton ? (
+        <div className="mt-2">{undoButton}</div>
+      ) : null}
       {status.hint ? (
-        <p className="mt-1 text-[12px] text-ink-muted">{status.hint}</p>
+        <p
+          className={cn(
+            'text-[12px] text-ink-muted',
+            undoFirst && undoButton ? 'mt-2' : 'mt-1',
+          )}
+        >
+          {status.hint}
+        </p>
       ) : null}
       {hasActions ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -512,21 +541,7 @@ export function ReceiptReadStatus({
                 : `Добави ред за ${formatEur(missingCents)}`}
             </Button>
           ))}
-          {status.showUndo && undo ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                undo()
-                // The button goes with the lines: keep focus on what happened.
-                statusRef.current?.focus()
-              }}
-            >
-              <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
-              {status.undoLabel}
-            </Button>
-          ) : null}
+          {undoFirst ? null : undoButton}
         </div>
       ) : null}
     </div>

@@ -647,7 +647,7 @@ describe('readStatus', () => {
     })
     expect(added.message).toBe('11 реда добавени.')
     expect(added.showUndo).toBe(true)
-    expect(added.undoLabel).toBe('Отмени')
+    expect(added.undoLabel).toBe('Махни редовете')
     expect(plain(added.hint)).toBe(
       'Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред?',
     )
@@ -687,7 +687,7 @@ describe('readStatus', () => {
       importNote: { receiptIds: ['r2'], count: 2, mode: 'add' },
     })
     expect(one.message).toBe('2 реда от бележка 2 добавени.')
-    expect(one.undoLabel).toBe('Отмени бележка 2')
+    expect(one.undoLabel).toBe('Махни редовете на бележка 2')
     expect(
       readStatus({
         ...settled,
@@ -701,7 +701,7 @@ describe('readStatus', () => {
       importNote: { receiptIds: ['r2', 'r3'], count: 11, mode: 'add' },
     })
     expect(two.message).toBe('11 реда от 2 бележки добавени.')
-    expect(two.undoLabel).toBe('Отмени')
+    expect(two.undoLabel).toBe('Махни редовете')
     expect(two.showUndo).toBe(true)
   })
 

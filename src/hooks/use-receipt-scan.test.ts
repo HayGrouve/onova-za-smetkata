@@ -320,7 +320,7 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.status.message).toBe(
       '3 реда от 2 бележки добавени.',
     )
-    expect(hook.result.current.status.undoLabel).toBe('Отмени')
+    expect(hook.result.current.status.undoLabel).toBe('Махни редовете')
     await act(async () => {
       hook.result.current.undoLastImport?.()
       await Promise.resolve()
@@ -334,6 +334,153 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.status.message).toBe(
       'Редовете на 2 бележки са махнати.',
     )
+  })
+
+  /** Photos 1..n went in by themselves, one after another. */
+  async function readInARow(hook: Hook, count: number) {
+    const read = (n: number) =>
+      receipt(n, { importedAt: 2, receiptTotalCents: 1300 })
+    const listed = (done: number) =>
+      Array.from({ length: count }, (_, i) =>
+        i < done ? read(i + 1) : receipt(i + 1),
+      )
+    await upload(hook, count)
+    for (let n = 1; n <= count; n++) {
+      await serve(hook, { latestScan: doneScan(n, n) })
+      await serve(hook, { latestScan: null, receipts: listed(n) })
+    }
+    return { read }
+  }
+
+  const undoneReceipts = () =>
+    mutations['receiptScan:undoImport'].mock.calls.map(
+      (call) => (call[0] as { receiptId: string }).receiptId,
+    )
+
+  it('keeps what a half-failed „Махни редовете“ could not take off, and names what went', async () => {
+    const hook = renderScan()
+    const { read } = await readInARow(hook, 3)
+    expect(hook.result.current.status.message).toBe(
+      '6 реда от 3 бележки добавени.',
+    )
+    mutations['receiptScan:undoImport']
+      .mockResolvedValueOnce({ removed: 2, kept: 0 })
+      .mockRejectedValueOnce(new Error('net'))
+    await act(async () => {
+      hook.result.current.undoLastImport?.()
+      for (let i = 0; i < 4; i++) await Promise.resolve()
+    })
+    expect(undoneReceipts()).toEqual(['r1', 'r2'])
+    expect(toast.error).toHaveBeenCalled()
+    await serve(hook, { receipts: [receipt(1), read(2), read(3)] })
+    expect(hook.result.current.status.state).toBe('undone')
+    expect(hook.result.current.status.message).toBe(
+      'Редовете на бележка 1 са махнати.',
+    )
+    // Photos 2 and 3 are still offered, together.
+    expect(hook.result.current.status.showUndo).toBe(true)
+    expect(hook.result.current.status.undoLabel).toBe('Махни редовете')
+    mutations['receiptScan:undoImport'].mockClear()
+    await act(async () => {
+      hook.result.current.undoLastImport?.()
+      for (let i = 0; i < 4; i++) await Promise.resolve()
+    })
+    expect(undoneReceipts()).toEqual(['r2', 'r3'])
+  })
+
+  it('never brings back photos an undo still running took off, once a review adds lines', async () => {
+    let finish: (result: { removed: number; kept: number }) => void = () =>
+      undefined
+    mutations['receiptScan:undoImport'].mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const hook = renderScan()
+    await readInARow(hook, 1)
+    act(() => hook.result.current.undoLastImport?.())
+    // The review of another read lands meanwhile.
+    act(() =>
+      hook.result.current.handleReviewImported([
+        { itemId: 'i9', name: 'Вода', unitPriceCents: 200, quantity: 1 },
+      ] as never),
+    )
+    await act(async () => {
+      finish({ removed: 2, kept: 0 })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(hook.result.current.status.message).toBe('1 ред добавен.')
+    mutations['receiptScan:undoImport'].mockClear()
+    mutations['receiptScan:undoImport'].mockResolvedValue({
+      removed: 1,
+      kept: 0,
+    })
+    await act(async () => {
+      hook.result.current.undoLastImport?.()
+      await Promise.resolve()
+    })
+    expect(mutations['receiptScan:undoImport']).toHaveBeenCalledTimes(1)
+    expect(mutations['receiptScan:undoImport']).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lines: [expect.objectContaining({ itemId: 'i9' })],
+      }),
+    )
+  })
+
+  it('„Прочети следващата“ goes on with the batch: its photo joins the same „Махни редовете“', async () => {
+    const read = (n: number) =>
+      receipt(n, { importedAt: 2, receiptTotalCents: 1300 })
+    const hook = renderScan()
+    await upload(hook, 3)
+    await serve(hook, { latestScan: doneScan(1, 1) })
+    await serve(hook, {
+      latestScan: null,
+      receipts: [read(1), receipt(2), receipt(3)],
+    })
+    // Photo 2's read is not trusted: closed, it waits for its check.
+    await serve(hook, {
+      latestScan: doneScan(2, 2, { receiptTotalCents: 1800 }),
+    })
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    expect(hook.result.current.unreviewedScan?._id).toBe('s2')
+    act(() => hook.result.current.readNextQueued())
+    expect(startedFor()).toEqual(['r1', 'r2', 'r3'])
+    expect(hook.result.current.undoLastImport).not.toBeNull()
+
+    await serve(hook, { latestScan: doneScan(3, 3) })
+    await serve(hook, {
+      latestScan: null,
+      receipts: [read(1), receipt(2, { waitingScanId: sid(2) }), read(3)],
+    })
+    await act(async () => {
+      hook.result.current.undoLastImport?.()
+      for (let i = 0; i < 4; i++) await Promise.resolve()
+    })
+    expect(undoneReceipts()).toEqual(['r1', 'r3'])
+  })
+
+  it('lets the Host reopen a closed read again of a photo already read', async () => {
+    store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
+    const hook = renderScan()
+    // Read again after its import (another phone, or a closed review).
+    await serve(hook, { latestScan: doneScan(5, 1) })
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    expect(hook.result.current.unreviewedScan?._id).toBe('s5')
+    expect(hook.result.current.status.actions[0]).toEqual({ kind: 'review' })
+    act(() => hook.result.current.reopenReview())
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+    expect(hook.result.current.importMode).toBe('replaceReceipt')
+  })
+
+  it('leaves an old read of a photo read since alone', async () => {
+    store.receipts = [receipt(1, { importedAt: 9, receiptTotalCents: 1300 })]
+    const hook = renderScan()
+    await serve(hook, { latestScan: doneScan(5, 1) })
+    expect(hook.result.current.reviewSheetOpen).toBe(false)
+    expect(hook.result.current.unreviewedScan).toBeUndefined()
   })
 
   it('names the photo when one of several went in', async () => {
@@ -360,7 +507,9 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.status.message).toBe(
       '2 реда от бележка 1 добавени.',
     )
-    expect(hook.result.current.status.undoLabel).toBe('Отмени бележка 1')
+    expect(hook.result.current.status.undoLabel).toBe(
+      'Махни редовете на бележка 1',
+    )
   })
 
   it('says „Отмени“ is at work, and offers it again when it fails', async () => {

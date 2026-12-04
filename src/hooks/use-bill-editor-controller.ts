@@ -237,6 +237,7 @@ export function useBillEditorController({
     itemCount: items.length,
   })
 
+  const unreviewedScanId = receiptScan.unreviewedScan?._id
   const guidanceInput = useMemo(
     () =>
       buildBillEditorGuidanceInput({
@@ -251,8 +252,7 @@ export function useBillEditorController({
         // Uploading counts as reading; a read closed unchecked still waits.
         receiptScanning: receiptScan.isReading,
         scanReviewOpen:
-          receiptScan.reviewSheetOpen ||
-          receiptScan.unreviewedScan !== undefined,
+          receiptScan.reviewSheetOpen || unreviewedScanId !== undefined,
       }),
     [
       billId,
@@ -265,7 +265,7 @@ export function useBillEditorController({
       receiptUploaded,
       receiptScan.isReading,
       receiptScan.reviewSheetOpen,
-      receiptScan.unreviewedScan,
+      unreviewedScanId,
     ],
   )
 

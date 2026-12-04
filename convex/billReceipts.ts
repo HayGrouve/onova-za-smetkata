@@ -102,6 +102,8 @@ export const listReceipts = query({
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }
           : {}),
+        // Only unread photos: a photo read again after its import is offered
+        // from the latest scan, on the phone.
         ...(receipt.importedAt === undefined && waiting.has(receipt._id)
           ? { waitingScanId: waiting.get(receipt._id) }
           : {}),

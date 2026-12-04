@@ -80,7 +80,9 @@ describe('ReceiptReadStatus', () => {
     expect(screen.getByRole('status').textContent).toBe(
       '1 ред от бележка 2 добавен.',
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Отмени бележка 2' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Махни редовете на бележка 2' }),
+    )
     expect(undo).toHaveBeenCalledTimes(1)
     expect(document.activeElement).toBe(screen.getByRole('status'))
   })
@@ -109,6 +111,32 @@ describe('ReceiptReadStatus', () => {
       receiptId: 'r2',
       receiptLine: true,
     })
+  })
+
+  it('puts „Махни редовете“ right under the lines it takes back, before the missing sums', () => {
+    renderStatus(
+      {
+        receipts: [
+          { _id: 'r1', importedAt: 1, receiptTotalCents: 1500 },
+          { _id: 'r2', importedAt: 2, receiptTotalCents: 900 },
+        ],
+        lines: [
+          { receiptId: 'r1', unitPriceCents: 750, quantity: 1 },
+          { receiptId: 'r2', unitPriceCents: 210, quantity: 1 },
+        ],
+        importNote: { receiptIds: ['r2'], count: 1, mode: 'add' },
+        canUndo: true,
+      },
+      { undoLastImport: vi.fn() },
+    )
+    const names = screen
+      .getAllByRole('button')
+      .map((b) => b.textContent.replace(/\s/g, ' '))
+    expect(names).toEqual([
+      'Махни редовете на бележка 2',
+      'Добави ред за 7,50 € в бележка 1',
+      'Добави ред за 6,90 € в бележка 2',
+    ])
   })
 
   it('offers „Снимай пак“ when a retake lost the old photo', () => {

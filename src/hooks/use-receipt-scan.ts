@@ -475,8 +475,6 @@ export function useReceiptScan({
 
   const nextScan = nextReceiptToScan(receipts)
   const completedScan = latestScan?.status === 'done' ? latestScan : undefined
-  const isUnread = (receiptId: string | undefined) =>
-    receipts.some((r) => r._id === receiptId && r.importedAt === undefined)
 
   /**
    * A finished read whose review was closed without taking the lines in: the
@@ -485,16 +483,25 @@ export function useReceiptScan({
   const waitingPhoto = receipts.find(
     (r) => r.waitingScanId !== undefined && r.importedAt === undefined,
   )
+  /**
+   * The latest read still waits for its check: its lines are not in (taking
+   * them in consumes the read). That covers a read again of a photo already
+   * read, made after its last import.
+   */
+  const latestAwaitsCheck =
+    completedScan !== undefined &&
+    receipts.some(
+      (r) =>
+        r._id === completedScan.receiptId &&
+        (r.importedAt === undefined || r.importedAt < completedScan.createdAt),
+    )
   const waitingRead: Pick<Scan, '_id' | 'receiptId'> | undefined =
-    completedScan && isUnread(completedScan.receiptId)
+    latestAwaitsCheck
       ? completedScan
       : waitingPhoto?.waitingScanId
         ? { _id: waitingPhoto.waitingScanId, receiptId: waitingPhoto._id }
         : undefined
-  const unreviewedScan =
-    waitingRead && !reviewSheetOpen && isUnread(waitingRead.receiptId)
-      ? waitingRead
-      : undefined
+  const unreviewedScan = reviewSheetOpen ? undefined : waitingRead
 
   const queueHead = autoReadQueue.at(0)
   const queueStep = nextQueueStep({
@@ -553,7 +560,8 @@ export function useReceiptScan({
       busy: isUploading || isScanning,
     })
     setAutoReadQueue(pick.queue)
-    if (pick.read) void scanReceipt(pick.read)
+    // The queue going on, not a new action of the Host: the batch stays.
+    if (pick.read) void scanReceipt(pick.read, { byHost: false })
   }
 
   /** „Снимай пак“: a new photo takes the place of the one that failed. */
@@ -582,7 +590,7 @@ export function useReceiptScan({
     galleryInputRef.current?.click()
   }
 
-  /** „Откажи“ on a read waiting for its check: drop it, after a confirm. */
+  /** „Не добавяй“ on a read waiting for its check: drop it, after a confirm. */
   async function dismissUnreviewed() {
     const scan = unreviewedScan
     if (!scan) return

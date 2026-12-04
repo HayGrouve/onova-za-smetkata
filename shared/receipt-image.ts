@@ -22,7 +22,7 @@ export const RECEIPT_SCAN_MIN_BYTES = 2 * 1024
 export const RECEIPT_IMAGE_MESSAGES = {
   unsupported: 'Поддържат се само изображения (JPEG, PNG, HEIC).',
   tooLarge: 'Снимката е по-голяма от 12 MB. Избери по-малка снимка.',
-  tooSmall: 'Снимката е твърде малка, за да се прочете. Опитай с друга снимка.',
+  tooSmall: 'Снимката е твърде малка, за да се прочете. Снимай я пак отблизо.',
   noLines:
     'Не намерихме редове на снимката. Снимай бележката отблизо и изцяло.',
   scanFailed:

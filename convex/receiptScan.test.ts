@@ -650,6 +650,18 @@ describe('a read waiting for its check', () => {
     expect(await waitingOf(bill)).toEqual([waiting, null])
   })
 
+  it('is never named on a photo already read, even read again since', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const receipt = await addReceipt(t, bill)
+    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
+    // A read again, finished but not taken in.
+    await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+    })
+    expect(await waitingOf(bill)).toEqual([null])
+  })
+
   it('is gone once its lines are added', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)

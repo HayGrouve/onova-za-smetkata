@@ -93,7 +93,7 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
     .getByRole('button', { name: 'Бележка 2 от 3' })
     .click()
   const viewer = page.getByRole('dialog', { name: 'Бележка 2 от 3' })
-  await expect(viewer.getByText('Още не е разпозната.')).toBeVisible()
+  await expect(viewer.getByText('Още не е прочетена.')).toBeVisible()
   await viewer.getByRole('button', { name: 'Премахни снимката' }).click()
   const confirm = page.getByRole('alertdialog')
   await expect(confirm).toContainText('Редовете от нея остават в сметката.')

@@ -512,8 +512,12 @@ export function ReceiptScanReviewSheet({
             </span>
           </ReceiptTapToFullscreen>
           <div className="min-w-0">
-            <SheetTitle className="whitespace-nowrap">
-              Провери редовете
+            <SheetTitle
+              className={cn(duplicateOfNumber === null && 'whitespace-nowrap')}
+            >
+              {duplicateOfNumber === null
+                ? 'Провери редовете'
+                : 'Тази бележка вече е добавена?'}
             </SheetTitle>
             {duplicateOfNumber !== null ? (
               <SheetDescription className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug font-semibold text-foreground">
@@ -569,8 +573,9 @@ export function ReceiptScanReviewSheet({
                       />
                     )}
                     <span className="min-w-0 flex-1">
-                      {problem.photoCaption && receiptUrl ? (
-                        // Opens the photo, with what was read under it.
+                      {problem.photoCaption ? (
+                        // Scrolls to the line, and opens the photo (when it
+                        // has one) with what was read under it.
                         <button
                           type="button"
                           className="text-left underline decoration-dotted underline-offset-4"
@@ -579,6 +584,7 @@ export function ReceiptScanReviewSheet({
                             if (line !== undefined) {
                               setScrollTarget({ index: line })
                             }
+                            if (!receiptUrl) return
                             setPhotoCaption(problem.photoCaption ?? null)
                             setPhotoOpen(true)
                           }}

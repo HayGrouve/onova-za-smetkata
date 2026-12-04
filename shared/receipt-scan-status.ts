@@ -401,7 +401,10 @@ export interface ReadStatus {
   addMissing: AddMissing[]
   /** „Отмени“ for the last trusted import. */
   showUndo: boolean
-  /** „Отмени бележка 2“ when it takes back one numbered photo, else „Отмени“. */
+  /**
+   * „Махни редовете на бележка 2“ when it takes back one numbered photo,
+   * else „Махни редовете“ (as the note after it: „…са махнати“).
+   */
   undoLabel: string
   /** No lines and nothing being read: „Добави ред на ръка“. */
   manualLine: boolean
@@ -540,7 +543,9 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
       number: short.length > 1 ? numberOf(receiptId) : null,
     })),
     showUndo: input.canUndo && !input.reading && !input.undoing,
-    undoLabel: undoNumber ? `Отмени бележка ${undoNumber}` : 'Отмени',
+    undoLabel: undoNumber
+      ? `Махни редовете на бележка ${undoNumber}`
+      : 'Махни редовете',
     manualLine: lines.length === 0 && !input.reading,
   }
 
