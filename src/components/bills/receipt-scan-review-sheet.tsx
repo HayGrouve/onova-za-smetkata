@@ -53,14 +53,16 @@ export interface ReceiptScanReviewSheetProps {
   receiptPosition?: { number: number; count: number } | null
   /** The photo read, shown small in the header (tap: full size). */
   receiptUrl?: string | null
-  /** The read repeats a receipt already on the bill. */
-  duplicate?: boolean
+  /** The read looks like this receipt on the bill (its number), if any. */
+  duplicateOfNumber?: number | null
   /** The lines went in; the caller says so (with „Отмени“). */
   onImportSuccess?: (lines: ImportedLine[]) => void
   /** Take the read photo off the bill (a receipt added twice). */
   onRemovePhoto?: () => void
   scanReviewGuidance?: GuidanceFocusHandle
 }
+
+type RowField = 'name' | 'price' | 'quantity'
 
 interface ReviewRow {
   name: string
@@ -69,6 +71,8 @@ interface ReviewRow {
   confidence: 'high' | 'low'
   /** Taken out by the Host: not imported, can be put back. */
   removed: boolean
+  /** A new line's fields not left yet: their errors wait until then. */
+  quiet?: readonly RowField[]
 }
 
 const NEW_ROW: ReviewRow = {
@@ -77,34 +81,36 @@ const NEW_ROW: ReviewRow = {
   quantity: '1',
   confidence: 'high',
   removed: false,
+  quiet: ['name', 'price', 'quantity'],
 }
+
+/** The name a line for a missing sum starts with, selected to type over. */
+export const MISSING_LINE_NAME = 'Пропуснат ред'
 
 /** One thing to check; a missing sum offers a line for that much. */
 export interface ScanProblem {
   text: string
   /** „+ Добави ред за …“: a new line with this price. */
   addCents?: number
-  /** A repeated receipt: offer to take the photo off instead. */
-  removePhoto?: boolean
 }
 
 /** One short sentence per thing to check, most likely cause first. */
 export function scanProblemLines({
-  duplicate,
+  duplicateOfNumber,
   nothingRead,
   linesCents,
   receiptTotalCents,
   lowNames,
 }: {
-  duplicate: boolean
+  duplicateOfNumber: number | null
   nothingRead: boolean
   linesCents: number
   receiptTotalCents: number | undefined
   lowNames: string[]
 }): ScanProblem[] {
   const problems: ScanProblem[] = []
-  if (duplicate) {
-    problems.push({ text: 'Тази бележка вече е добавена.', removePhoto: true })
+  if (duplicateOfNumber !== null) {
+    problems.push({ text: `Прилича на бележка ${duplicateOfNumber}.` })
   }
   if (nothingRead) {
     problems.push({ text: 'Не намерихме редове. Добави ги на ръка.' })
@@ -126,10 +132,12 @@ export function scanProblemLines({
     )
   }
   if (lowNames.length > 2) {
-    problems.push({ text: `${lowNames.length} реда са под въпрос (?).` })
+    problems.push({
+      text: `Сравни ${lowNames.length} реда (?) със снимката.`,
+    })
   } else {
     for (const name of lowNames) {
-      problems.push({ text: `„${name}“ е под въпрос.` })
+      problems.push({ text: `Сравни „${name}“ със снимката.` })
     }
   }
   return problems
@@ -147,7 +155,7 @@ export function ReceiptScanReviewSheet({
   scanId,
   receiptPosition,
   receiptUrl = null,
-  duplicate = false,
+  duplicateOfNumber = null,
   onImportSuccess,
   onRemovePhoto,
   scanReviewGuidance,
@@ -159,6 +167,10 @@ export function ReceiptScanReviewSheet({
   /** The one line open for editing. */
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  /** The import in flight consumes the scan: its going is no surprise. */
+  const submittingRef = useRef(false)
+  /** A new line whose name takes focus, selected, once it renders. */
+  const [focusIndex, setFocusIndex] = useState<number | null>(null)
   const initializedScanIdRef = useRef<Id<'receiptScans'> | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef(new Map<number, HTMLElement>())
@@ -216,22 +228,48 @@ export function ReceiptScanReviewSheet({
     }
   }, [open])
 
+  // The read went away while open (taken in or its photo removed on another
+  // phone): nothing is left to check here.
+  useEffect(() => {
+    if (!open || scan !== null) return
+    if (initializedScanIdRef.current !== scanId || submittingRef.current) return
+    onOpenChange(false)
+    toast.info('Тази бележка вече не чака проверка.')
+  }, [open, scan, scanId, onOpenChange])
+
   function updateRow(index: number, patch: Partial<ReviewRow>) {
     setRows((prev) =>
       prev.map((r, i) => (i === index ? { ...r, ...patch } : r)),
     )
   }
 
+  /** Open another line; the one open before shows its errors now. */
+  function editRow(index: number | null) {
+    if (editingIndex !== null && editingIndex !== index) {
+      updateRow(editingIndex, { quiet: [] })
+    }
+    setEditingIndex(index)
+  }
+
+  /**
+   * A new line, open and focused. For a missing sum it is whole at once
+   * (named „Пропуснат ред“, priced at the gap), so it counts straight away.
+   */
   function addRow(priceCents?: number) {
     const index = rows.length
     setRows((prev) => [
       ...prev,
       priceCents === undefined
         ? NEW_ROW
-        : { ...NEW_ROW, priceInput: formatEurInput(priceCents) },
+        : {
+            ...NEW_ROW,
+            name: MISSING_LINE_NAME,
+            priceInput: formatEurInput(priceCents),
+          },
     ])
-    setEditingIndex(index)
+    editRow(index)
     setScrollTarget(index)
+    setFocusIndex(index)
   }
 
   const selectionInput = rows.map((row) => ({
@@ -258,7 +296,7 @@ export function ReceiptScanReviewSheet({
   const nothingRead = scanReady !== undefined && rows.length === 0
   const problems = scanReady
     ? scanProblemLines({
-        duplicate,
+        duplicateOfNumber,
         nothingRead,
         linesCents,
         receiptTotalCents,
@@ -287,6 +325,7 @@ export function ReceiptScanReviewSheet({
     if (!importSelection.ok || importSelection.data.length === 0) return
 
     setIsSubmitting(true)
+    submittingRef.current = true
     try {
       // The import consumes the scan.
       const { lines } = await importScannedItems({
@@ -307,6 +346,7 @@ export function ReceiptScanReviewSheet({
       toast.error(getConvexErrorMessage(error))
     } finally {
       setIsSubmitting(false)
+      submittingRef.current = false
     }
   }
 
@@ -327,14 +367,22 @@ export function ReceiptScanReviewSheet({
         : `Замени с ${linesCopy(keptCount)}`}
     </span>
   )
+  /** A read that looks like a receipt already in: taking the photo off leads. */
+  const duplicateFirst =
+    duplicateOfNumber !== null && onRemovePhoto !== undefined
   const importButton = (
     <Button
       type="button"
+      variant={duplicateFirst ? 'outline' : 'default'}
       className="h-11 w-full"
       onClick={() => void handleImport()}
       disabled={importDisabled}
     >
-      {importLabel}
+      {duplicateFirst && !isSubmitting ? (
+        <span className="truncate">Добави ги пак</span>
+      ) : (
+        importLabel
+      )}
     </Button>
   )
 
@@ -357,18 +405,18 @@ export function ReceiptScanReviewSheet({
             receiptUrl={receiptUrl}
             label="Виж снимката"
             showHint={false}
-            className="w-16 shrink-0"
-            thumbnailClassName="h-[88px] w-16 rounded-sm object-cover object-top"
+            className="w-[76px] shrink-0"
+            thumbnailClassName="mx-auto block h-[88px] w-16 rounded-sm object-cover object-top"
           >
             <span
               aria-hidden
-              className="pointer-events-none absolute top-[64px] right-1 grid size-5 place-items-center rounded-full bg-ink text-paper"
+              className="pointer-events-none absolute top-[64px] right-2.5 grid size-5 place-items-center rounded-full bg-ink text-paper"
             >
               <ZoomInIcon className="size-3" strokeWidth={2.25} />
             </span>
             <span
               aria-hidden
-              className="mt-1 block text-center text-[11px] leading-tight font-semibold underline underline-offset-2"
+              className="mt-1 block text-center text-[11px] leading-tight font-semibold whitespace-nowrap underline underline-offset-2"
             >
               Виж снимката
             </span>
@@ -417,22 +465,6 @@ export function ReceiptScanReviewSheet({
                       Добави ред за {formatEur(problem.addCents)}
                     </Button>
                   ) : null}
-                  {problem.removePhoto && onRemovePhoto ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="mt-1.5 ml-5.5 min-h-11"
-                      onClick={onRemovePhoto}
-                    >
-                      <Trash2Icon
-                        className="size-4"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
-                      Махни снимката
-                    </Button>
-                  ) : null}
                 </li>
               ))}
             </ul>
@@ -473,8 +505,10 @@ export function ReceiptScanReviewSheet({
                         errors={
                           index in rowErrors ? rowErrors[index] : undefined
                         }
-                        onEdit={() => setEditingIndex(index)}
-                        onDone={() => setEditingIndex(null)}
+                        focusName={focusIndex === index}
+                        onFocused={() => setFocusIndex(null)}
+                        onEdit={() => editRow(index)}
+                        onDone={() => editRow(null)}
                         onChange={(patch) => updateRow(index, patch)}
                       />
                     </li>
@@ -512,7 +546,18 @@ export function ReceiptScanReviewSheet({
                 </div>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className={cn('flex gap-2', duplicateFirst && 'flex-col')}>
+              {duplicateFirst ? (
+                <Button
+                  type="button"
+                  className="h-11 w-full"
+                  onClick={onRemovePhoto}
+                  disabled={isSubmitting}
+                >
+                  <Trash2Icon className={ICON.button} aria-hidden />
+                  <span className="truncate">Махни снимката</span>
+                </Button>
+              ) : null}
               {scanReviewGuidance ? (
                 <GuidanceTarget
                   stepId="scan-review"
@@ -536,7 +581,9 @@ function ReviewRowView({
   row,
   index,
   editing,
-  errors,
+  errors: allErrors,
+  focusName,
+  onFocused,
   onEdit,
   onDone,
   onChange,
@@ -545,10 +592,34 @@ function ReviewRowView({
   index: number
   editing: boolean
   errors?: Partial<Record<'name' | 'price' | 'quantity' | 'note', string>>
+  /** Focus the name and select it (a line just added). */
+  focusName: boolean
+  onFocused: () => void
   onEdit: () => void
   onDone: () => void
   onChange: (patch: Partial<ReviewRow>) => void
 }) {
+  const nameRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!editing || !focusName) return
+    nameRef.current?.focus()
+    nameRef.current?.select()
+    onFocused()
+  }, [editing, focusName, onFocused])
+  // A new line's field shows its error once it is left, not while typed.
+  const quiet = row.quiet ?? []
+  const errors = allErrors
+    ? {
+        name: quiet.includes('name') ? undefined : allErrors.name,
+        price: quiet.includes('price') ? undefined : allErrors.price,
+        quantity: quiet.includes('quantity') ? undefined : allErrors.quantity,
+      }
+    : undefined
+  const leave = (field: RowField) => () => {
+    if (quiet.includes(field)) {
+      onChange({ quiet: quiet.filter((f) => f !== field) })
+    }
+  }
   const label = row.name.trim() || `ред ${index + 1}`
   const errorId = (field: string) => `scan-row-${index}-${field}-error`
   const firstError = errors?.name ?? errors?.price ?? errors?.quantity
@@ -632,8 +703,10 @@ function ReviewRowView({
       )}
     >
       <Input
+        ref={nameRef}
         value={row.name}
         onChange={(e) => onChange({ name: e.target.value })}
+        onBlur={leave('name')}
         onKeyDown={doneOnEnter}
         name={`items.${index}.name`}
         autoComplete="off"
@@ -652,6 +725,7 @@ function ReviewRowView({
         <Input
           value={row.priceInput}
           onChange={(e) => onChange({ priceInput: e.target.value })}
+          onBlur={leave('price')}
           onKeyDown={doneOnEnter}
           name={`items.${index}.price`}
           autoComplete="off"
@@ -668,6 +742,7 @@ function ReviewRowView({
         <Input
           value={row.quantity}
           onChange={(e) => onChange({ quantity: e.target.value })}
+          onBlur={leave('quantity')}
           onKeyDown={doneOnEnter}
           name={`items.${index}.quantity`}
           autoComplete="off"

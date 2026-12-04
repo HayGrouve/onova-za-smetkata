@@ -340,6 +340,7 @@ function BillEditorContent({
                   onClick: () => goToStep(2, { resetScroll: false }),
                   ready: true,
                   quiet:
+                    receiptScan.isReading ||
                     receiptScan.failedRead !== null ||
                     receiptScan.unreviewedScan !== undefined,
                 }
@@ -391,7 +392,7 @@ function BillEditorContent({
           importMode={receiptScan.importMode}
           receiptPosition={receiptScan.reviewReceiptPosition}
           receiptUrl={receiptScan.reviewReceiptUrl}
-          duplicate={receiptScan.reviewIsDuplicate}
+          duplicateOfNumber={receiptScan.reviewDuplicateNumber}
           onImportSuccess={receiptScan.handleReviewImported}
           onRemovePhoto={receiptScan.removeReviewedPhoto}
           scanId={receiptScan.activeScanId}

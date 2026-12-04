@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   AlertTriangleIcon,
   CameraIcon,
@@ -20,9 +20,10 @@ import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { cn } from '#/lib/utils.ts'
 import {
-  receiptLinesGapCents,
   receiptsCheckTotal,
+  shortReceipts,
 } from '../../../shared/bill-receipts.ts'
+import { MISSING_LINE_NAME } from '#/components/bills/receipt-scan-review-sheet.tsx'
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -46,13 +47,13 @@ export function AssembleLines({
 }) {
   const [editing, setEditing] = useState<Doc<'items'> | null>(null)
   const [adding, setAdding] = useState(false)
-  /** A new line opens with this price, on this receipt (what it misses). */
-  const [addFor, setAddFor] = useState<{
-    priceCents?: number
-    receiptId?: Id<'billReceipts'>
-  }>({})
-  const addLine = (priceCents?: number, receiptId?: Id<'billReceipts'>) => {
-    setAddFor({ priceCents, receiptId })
+  /**
+   * How the new line opens: from the photos (a receipt line, „Нов ред“), and
+   * for a missing sum with that price, on that receipt.
+   */
+  const [addFor, setAddFor] = useState<AddLineFor>({})
+  const addLine = (options: AddLineFor = {}) => {
+    setAddFor(options)
     setAdding(true)
   }
   const sorted = [...items].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -136,15 +137,15 @@ export function AssembleLines({
       {reading && !hasItems ? (
         <PrintingSkeleton />
       ) : !hasItems && receiptUploaded ? (
-        // No lines and nothing being read: typing them in is always at hand.
+        // No lines and nothing being read: typing them in is always at hand,
+        // as a link under the photo's own buttons.
         <GuidanceTarget stepId="items" focus={guidanceFocus}>
           <Button
             type="button"
-            variant="outline"
-            className="mt-1"
-            onClick={() => addLine()}
+            variant="link"
+            className="mt-1 h-11 px-0 text-ink underline decoration-dotted underline-offset-4"
+            onClick={() => addLine({ receiptLine: true })}
           >
-            <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
             Добави ред на ръка
           </Button>
         </GuidanceTarget>
@@ -251,10 +252,23 @@ export function AssembleLines({
         billId={billId}
         item={editing ?? undefined}
         defaultPriceCents={editing ? undefined : addFor.priceCents}
+        defaultName={
+          editing || addFor.priceCents === undefined
+            ? undefined
+            : MISSING_LINE_NAME
+        }
         receiptId={editing ? undefined : addFor.receiptId}
+        receiptLine={!editing && addFor.receiptLine === true}
       />
     </section>
   )
+}
+
+interface AddLineFor {
+  priceCents?: number
+  receiptId?: Id<'billReceipts'>
+  /** Opened from the photos: a line of the receipt. */
+  receiptLine?: boolean
 }
 
 /**
@@ -279,7 +293,7 @@ function ReceiptReadStatus({
   linesCents: number
   guidanceFocus: GuidanceFocusHandle
   /** Opens a new line, with the missing sum as its price when given. */
-  onAddLine: (priceCents?: number, receiptId?: Id<'billReceipts'>) => void
+  onAddLine: (options: AddLineFor) => void
   lines: Doc<'items'>[]
 }) {
   const { receipts, nextScan, failedRead, unreviewedScan } = receiptScan
@@ -296,20 +310,18 @@ function ReceiptReadStatus({
   let message: string | null = null
   let actions: React.ReactNode = null
 
-  /** The one receipt whose own lines miss exactly this much, if any. */
-  const shortReceiptId = (diff: number) => {
-    const short = receipts.filter(
-      (r) => receiptLinesGapCents(r, lines) === diff,
-    )
-    return short.length === 1 ? short[0]._id : undefined
-  }
-
-  const undoButton = receiptScan.undoLastImport ? (
+  const statusRef = useRef<HTMLParagraphElement>(null)
+  const undo = receiptScan.undoLastImport
+  const undoButton = undo ? (
     <Button
       type="button"
       size="sm"
       variant="outline"
-      onClick={receiptScan.undoLastImport}
+      onClick={() => {
+        undo()
+        // The button goes with the lines: keep focus on what happened.
+        statusRef.current?.focus()
+      }}
     >
       <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
       Отмени
@@ -454,20 +466,35 @@ function ReceiptReadStatus({
         : diff < 0
           ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред?`
           : `Редовете са с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред?`
+    // One line per receipt that misses its own total, linked to it, so the
+    // check holds once the line is in.
+    const short = diff < 0 ? shortReceipts(receipts, lines) : []
     actions =
-      diff < 0 || undoButton ? (
+      short.length > 0 || undoButton ? (
         <>
-          {diff < 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => onAddLine(-diff, shortReceiptId(diff))}
-            >
-              <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
-              Добави ред за {formatEur(-diff)}
-            </Button>
-          ) : null}
+          {short.map(({ receiptId, missingCents }) => {
+            const number = short.length > 1 ? numberOf(receiptId) : null
+            return (
+              <Button
+                key={receiptId}
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  onAddLine({
+                    priceCents: missingCents,
+                    receiptId,
+                    receiptLine: true,
+                  })
+                }
+              >
+                <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+                {number
+                  ? `Добави ред за ${formatEur(missingCents)} в бележка ${number}`
+                  : `Добави ред за ${formatEur(missingCents)}`}
+              </Button>
+            )
+          })}
           {undoButton}
         </>
       ) : null
@@ -482,9 +509,11 @@ function ReceiptReadStatus({
   return (
     <div className="mt-3">
       <p
+        ref={statusRef}
         role="status"
+        tabIndex={-1}
         className={cn(
-          'flex items-start gap-2 text-[13px] leading-snug',
+          'flex items-start gap-2 text-[13px] leading-snug outline-none',
           tone === 'muted' && 'text-ink-muted',
           (tone === 'busy' || tone === 'warn') && 'font-semibold text-ink',
           tone === 'ok' && 'text-ink-muted',
@@ -526,7 +555,8 @@ function ReceiptReadStatus({
 
 function PrintingSkeleton() {
   return (
-    <div className="py-2" role="status" aria-label="Четем бележката">
+    // Decoration only: the status line above already says it is reading.
+    <div className="py-2" aria-hidden>
       {[78, 52, 66, 44, 70, 38].map((width, index) => (
         <motion.div
           key={index}

@@ -25,15 +25,9 @@ export function linesUndoneCopy(result: {
 }
 
 /**
- * The toast after lines go onto the bill, with „Отмени“ when it can undo.
- * Its id, to close it when the lines are taken back another way.
+ * The toast after lines go onto the bill: a short note, gone before it gets
+ * in the way. „Отмени“ lives under the photos, not here.
  */
-export function showLinesAddedToast(
-  count: number,
-  onUndo?: () => void,
-): string | number {
-  return toast.success(linesAddedCopy(count), {
-    duration: 8000,
-    ...(onUndo ? { action: { label: 'Отмени', onClick: onUndo } } : {}),
-  })
+export function showLinesAddedToast(count: number): void {
+  toast.success(linesAddedCopy(count), { duration: 2500 })
 }

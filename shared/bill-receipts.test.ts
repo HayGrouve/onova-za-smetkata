@@ -10,6 +10,7 @@ import {
   receiptsCheckTotal,
   sameReceiptAlreadyAdded,
   scanningReceiptId,
+  shortReceipts,
 } from './bill-receipts'
 
 const unread = (id: string) => ({ _id: id })
@@ -291,21 +292,49 @@ describe('receiptLinesGapCents', () => {
   })
 })
 
+describe('shortReceipts', () => {
+  const lines = [
+    { receiptId: 'a', unitPriceCents: 700, quantity: 1 },
+    { receiptId: 'b', unitPriceCents: 500, quantity: 1 },
+    { receiptId: 'c', unitPriceCents: 900, quantity: 1 },
+  ]
+
+  it('lists each imported receipt whose own lines miss its total, with how much', () => {
+    expect(
+      shortReceipts(
+        [imported('a', 1500), imported('b', 500), imported('c', 1200)],
+        lines,
+      ),
+    ).toEqual([
+      { receiptId: 'a', missingCents: 800 },
+      { receiptId: 'c', missingCents: 300 },
+    ])
+  })
+
+  it('skips receipts that are unread, over their total, or have no total', () => {
+    expect(
+      shortReceipts([unread('a'), imported('b', 400), imported('c')], lines),
+    ).toEqual([])
+  })
+})
+
 describe('sameReceiptAlreadyAdded', () => {
   const lines = [
     { receiptId: 'a', name: 'Бира', unitPriceCents: 300, quantity: 2 },
     { receiptId: 'a', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+    { receiptId: 'a', name: 'Хляб', unitPriceCents: 150, quantity: 1 },
   ]
   const read = [
     { name: 'Шопска', unitPriceCents: 700, quantity: 1 },
     { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+    { name: 'Хляб', unitPriceCents: 150, quantity: 1 },
   ]
 
   it('finds an imported receipt with the same total and the same lines', () => {
     expect(
       sameReceiptAlreadyAdded(
-        { receiptId: 'b', receiptTotalCents: 1300, items: read },
-        [imported('a', 1300), unread('b')],
+        { receiptId: 'b', receiptTotalCents: 1450, items: read },
+        [imported('a', 1450), unread('b')],
         lines,
       ),
     ).toBe('a')
@@ -315,7 +344,7 @@ describe('sameReceiptAlreadyAdded', () => {
     expect(
       sameReceiptAlreadyAdded(
         { receiptId: 'b', receiptTotalCents: 1400, items: read },
-        [imported('a', 1300), unread('b')],
+        [imported('a', 1450), unread('b')],
         lines,
       ),
     ).toBeNull()
@@ -325,15 +354,16 @@ describe('sameReceiptAlreadyAdded', () => {
     const respelled = [
       { name: 'ШОПСКА САЛ.', unitPriceCents: 700, quantity: 1 },
       { name: 'Бира 0,5', unitPriceCents: 300, quantity: 2 },
+      { name: 'ХЛЯБ', unitPriceCents: 150, quantity: 1 },
     ]
     expect(
       sameReceiptAlreadyAdded(
         {
           receiptId: 'b',
-          receiptTotalCents: 1300,
+          receiptTotalCents: 1450,
           items: respelled,
         },
-        [imported('a', 1300), unread('b')],
+        [imported('a', 1450), unread('b')],
         lines,
       ),
     ).toBe('a')
@@ -396,11 +426,22 @@ describe('sameReceiptAlreadyAdded', () => {
     })
   })
 
+  it('leaves receipts of fewer than 3 lines alone: short ones match by chance', () => {
+    const two = lines.slice(0, 2)
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1300, items: read.slice(0, 2) },
+        [imported('a', 1300), unread('b')],
+        two,
+      ),
+    ).toBeNull()
+  })
+
   it('never matches the receipt against itself', () => {
     expect(
       sameReceiptAlreadyAdded(
-        { receiptId: 'a', receiptTotalCents: 1300, items: read },
-        [imported('a', 1300)],
+        { receiptId: 'a', receiptTotalCents: 1450, items: read },
+        [imported('a', 1450)],
         lines,
       ),
     ).toBeNull()

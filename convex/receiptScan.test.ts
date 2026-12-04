@@ -378,6 +378,99 @@ describe('undoing an import', () => {
     expect(result).toEqual({ removed: 1, kept: 1 })
   })
 
+  it('keeps a line whose note the Host added since', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { receipt, lines } = await importTwo(t, bill)
+    await bill.host.mutation(api.items.update, {
+      itemId: lines[0].itemId,
+      note: 'без лук',
+    })
+
+    const result = await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+      lines,
+    })
+
+    expect(result).toEqual({ removed: 1, kept: 1 })
+  })
+
+  it('never takes off a line the Host added by hand to that receipt', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { receipt, lines } = await importTwo(t, bill)
+    const handId = await bill.host.mutation(api.items.add, {
+      billId: bill.billId,
+      name: 'Пропуснат ред',
+      unitPriceCents: 300,
+      quantity: 1,
+      receiptId: receipt.receiptId,
+    })
+
+    const result = await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+      lines,
+    })
+
+    expect(result).toEqual({ removed: 2, kept: 0 })
+    expect((await linesOf(bill)).map((l) => l._id)).toContain(handId)
+    expect(
+      (await receiptState(bill, receipt.receiptId))?.importedAt,
+    ).toBeDefined()
+  })
+
+  it('leaves the receipt read when it removes nothing', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { receipt, lines } = await importTwo(t, bill)
+    for (const line of lines) {
+      await bill.host.mutation(api.items.remove, { itemId: line.itemId })
+    }
+
+    const result = await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+      lines,
+    })
+
+    expect(result).toEqual({ removed: 0, kept: 0 })
+    const listed = await receiptState(bill, receipt.receiptId)
+    expect(listed?.importedAt).toBeDefined()
+    expect(listed?.receiptTotalCents).toBe(1600)
+  })
+
+  it('does nothing to the lines of a later read of the same receipt', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { receipt, lines } = await importTwo(t, bill)
+    const again = await insertDoneScan(t, bill.billId, receipt.storageId, {
+      receiptId: receipt.receiptId,
+      names: ['Таратор', 'Кебапче'],
+      receiptTotalCents: 1600,
+    })
+    await bill.host.mutation(api.receiptScan.importScannedItems, {
+      scanId: again,
+      mode: 'replaceReceipt',
+      selectedIndexes: [0, 1],
+      updateRestaurantName: false,
+    })
+
+    const result = await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+      lines,
+    })
+
+    expect(result).toEqual({ removed: 0, kept: 0 })
+    const names = (await linesOf(bill)).map((l) => l.name)
+    expect(names).toEqual(expect.arrayContaining(['Таратор', 'Кебапче']))
+    expect(
+      (await receiptState(bill, receipt.receiptId))?.importedAt,
+    ).toBeDefined()
+  })
+
   it('refuses once the bill is final', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)

@@ -316,7 +316,8 @@ export const importScannedItems = mutation({
  * unread. A line someone has taken a Unit of, or the Host has changed since,
  * stays (nobody's claim disappears behind their back); the result says how
  * many stayed. Lines already gone or on another bill are skipped, so a second
- * tap does nothing. The receipt stays read while any of its lines remain.
+ * tap does nothing. The receipt stays read while any of its lines remain, and
+ * a line added by hand is never in `lines`, so it is never taken off.
  */
 export const undoImport = mutation({
   args: {
@@ -337,10 +338,12 @@ export const undoImport = mutation({
         .query('itemAssignments')
         .withIndex('by_itemId', (q) => q.eq('itemId', item._id))
         .first()
+      // A read puts lines in without a note: one added since is a change.
       const changed =
         item.name !== line.name ||
         item.unitPriceCents !== line.unitPriceCents ||
-        item.quantity !== line.quantity
+        item.quantity !== line.quantity ||
+        Boolean(item.note)
       if (claimed || changed) {
         kept++
         continue
@@ -354,7 +357,10 @@ export const undoImport = mutation({
         .query('items')
         .withIndex('by_receiptId', (q) => q.eq('receiptId', receipt._id))
         .first()
-      if (!left) {
+      // Unread again only when this undo took its lines off: an undo that
+      // found nothing (lines deleted by hand, or read again since) changes
+      // nothing.
+      if (!left && removed > 0) {
         await ctx.db.patch(receipt._id, {
           importedAt: undefined,
           receiptTotalCents: undefined,

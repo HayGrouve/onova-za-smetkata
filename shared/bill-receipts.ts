@@ -177,6 +177,29 @@ export function receiptLinesGapCents(
   return cents - receipt.receiptTotalCents
 }
 
+/**
+ * Each imported receipt whose own lines come to less than its printed total,
+ * with how much is missing: one „Добави ред“ per receipt, linked to it.
+ */
+export function shortReceipts<TReceipt extends ReceiptState>(
+  receipts: readonly TReceipt[],
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+): Array<{ receiptId: TReceipt['_id']; missingCents: number }> {
+  return receipts.flatMap((receipt) => {
+    const gap = receiptLinesGapCents(receipt, lines)
+    return gap !== null && gap < 0
+      ? [{ receiptId: receipt._id, missingCents: -gap }]
+      : []
+  })
+}
+
+/** Fewer lines than this match another receipt by chance too easily. */
+const SAME_RECEIPT_MIN_LINES = 3
+
 /** Share of a read's lines that must match to call it the same receipt. */
 const SAME_RECEIPT_LINE_SHARE = 0.8
 
@@ -221,13 +244,17 @@ export function sameReceiptAlreadyAdded(
     quantity: number
   }>,
 ): string | null {
-  if (read.receiptTotalCents === undefined || read.items.length === 0) {
+  if (
+    read.receiptTotalCents === undefined ||
+    read.items.length < SAME_RECEIPT_MIN_LINES
+  ) {
     return null
   }
   for (const other of receipts) {
     if (other._id === read.receiptId || !isImported(other)) continue
     if (other.receiptTotalCents !== read.receiptTotalCents) continue
     const held = lines.filter((line) => line.receiptId === other._id)
+    if (held.length < SAME_RECEIPT_MIN_LINES) continue
     const out = Math.max(read.items.length, held.length)
     if (matchingLineCount(read.items, held) >= SAME_RECEIPT_LINE_SHARE * out) {
       return other._id

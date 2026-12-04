@@ -6,10 +6,11 @@ import {
   scanProblemLines,
 } from './receipt-scan-review-sheet.tsx'
 import type { Id } from '../../../convex/_generated/dataModel'
+import { toast } from 'sonner'
 
 const scanId = 'scan1' as Id<'receiptScans'>
 const billId = 'bill1' as Id<'bills'>
-let scan: Record<string, unknown>
+let scan: Record<string, unknown> | null
 
 vi.mock('convex/react', () => ({
   useQuery: () => scan,
@@ -21,7 +22,7 @@ vi.mock('#/components/confirm-action-provider.tsx', () => ({
 }))
 
 vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
 
 function line(name: string, cents: number, confidence: 'high' | 'low') {
@@ -64,7 +65,7 @@ beforeEach(() => {
 
 describe('scanProblemLines', () => {
   const base = {
-    duplicate: false,
+    duplicateOfNumber: null,
     nothingRead: false,
     linesCents: 1500,
     receiptTotalCents: 1500,
@@ -94,16 +95,16 @@ describe('scanProblemLines', () => {
 
   it('names up to two uncertain lines, then counts them', () => {
     expect(texts({ ...base, lowNames: ['Пиле на скара'] })).toEqual([
-      '„Пиле на скара“ е под въпрос.',
+      'Сравни „Пиле на скара“ със снимката.',
     ])
     expect(texts({ ...base, lowNames: ['А', 'Б', 'В'] })).toEqual([
-      '3 реда са под въпрос (?).',
+      'Сравни 3 реда (?) със снимката.',
     ])
   })
 
-  it('puts a receipt already on the bill first', () => {
-    expect(texts({ ...base, duplicate: true, linesCents: 1000 })[0]).toBe(
-      'Тази бележка вече е добавена.',
+  it('puts a receipt already on the bill first, by its number', () => {
+    expect(texts({ ...base, duplicateOfNumber: 1, linesCents: 1000 })[0]).toBe(
+      'Прилича на бележка 1.',
     )
   })
 
@@ -121,7 +122,7 @@ describe('the scan review', () => {
     expect(plain(box.textContent)).toContain(
       'Липсват 3,00 €: има ли пропуснат ред?',
     )
-    expect(plain(box.textContent)).toContain('„Бира“ е под въпрос.')
+    expect(plain(box.textContent)).toContain('Сравни „Бира“ със снимката.')
   })
 
   it('opens the first uncertain line ready to fix', () => {
@@ -165,20 +166,64 @@ describe('the scan review', () => {
     ).not.toContain('Липсват')
   })
 
-  it('says when the receipt is already on the bill, and offers to take the photo off', () => {
+  it('leads with taking the photo off when it looks like a receipt already in', () => {
     const onRemovePhoto = vi.fn()
-    renderSheet({ duplicate: true, onRemovePhoto })
-    expect(screen.getByText('Тази бележка вече е добавена.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Махни снимката' }))
+    renderSheet({ duplicateOfNumber: 1, onRemovePhoto })
+    expect(screen.getByText('Прилича на бележка 1.')).toBeTruthy()
+    const remove = screen.getByRole('button', { name: 'Махни снимката' })
+    expect(remove.getAttribute('data-variant')).toBe('default')
+    const again = screen.getByRole('button', { name: 'Добави ги пак' })
+    expect(again.getAttribute('data-variant')).toBe('outline')
+    fireEvent.click(remove)
     expect(onRemovePhoto).toHaveBeenCalled()
   })
 
-  it('adds the missing sum as a new line from the problem', () => {
+  it('adds the missing sum as a whole line that counts at once, with no error yet', () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: /^Добави ред за 3,00/ }))
+    const name = screen.getByLabelText('Наименование, ред 4')
+    expect(name).toHaveProperty('value', 'Пропуснат ред')
+    expect(document.activeElement).toBe(name)
+    expect(name).toHaveProperty('selectionStart', 0)
+    expect(name).toHaveProperty('selectionEnd', 'Пропуснат ред'.length)
     expect(screen.getByLabelText('Цена (€), ред 4')).toHaveProperty(
       'value',
       '3,00',
+    )
+    expect(
+      screen.queryByRole('list', { name: 'За проверка' })?.textContent ?? '',
+    ).not.toContain('Липсват')
+    expect(
+      screen.getByRole('button', { name: 'Добави 4 реда' }),
+    ).toHaveProperty('disabled', false)
+    expect(screen.queryByText(/Въведи|Името/)).toBeNull()
+  })
+
+  it("shows a new line's name error only once the field is left", () => {
+    renderSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Добави ред' }))
+    const name = screen.getByLabelText('Наименование, ред 4')
+    expect(document.activeElement).toBe(name)
+    expect(name.getAttribute('aria-invalid')).toBe('false')
+    fireEvent.blur(name)
+    expect(name.getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('closes with a short note when its read goes away while open', () => {
+    const onOpenChange = vi.fn()
+    const view = renderSheet({ onOpenChange })
+    scan = null
+    view.rerender(
+      <ReceiptScanReviewSheet
+        open
+        onOpenChange={onOpenChange}
+        importMode="add"
+        scanId={scanId}
+      />,
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(toast.info).toHaveBeenCalledWith(
+      'Тази бележка вече не чака проверка.',
     )
   })
 
