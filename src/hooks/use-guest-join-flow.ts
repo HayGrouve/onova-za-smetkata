@@ -11,7 +11,10 @@ import {
 } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
-import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
+import {
+  joinNoticeStore,
+  localSeatStore,
+} from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
@@ -36,6 +39,19 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   })
   const activeSeats = useActiveSeats(billId, shareToken)
   const [joining, setJoining] = useState(false)
+  /**
+   * News about this phone's seat (a Host merge, a freed seat), shown above
+   * the names until the Guest picks one — a toast would be gone too soon.
+   */
+  const [notice, setNotice] = useState(() => joinNoticeStore.read(billId))
+  function showNotice(message: string) {
+    joinNoticeStore.write(billId, message)
+    setNotice(message)
+  }
+  function clearNotice() {
+    joinNoticeStore.clear(billId)
+    setNotice(null)
+  }
   const [resuming, setResuming] = useState(() =>
     canResume(localSeatStore.read(billId), shareToken),
   )
@@ -83,7 +99,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       return true
     }
     if (outcome.message) {
-      if (outcome.notice) toast(outcome.message, { duration: 10_000 })
+      if (outcome.notice) showNotice(outcome.message)
       else toast.error(outcome.message)
     }
     return false
@@ -128,8 +144,10 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       toast.error(GUEST_FLOW_MESSAGES.nameTaken)
       return
     }
-    // A seat chosen: „Върни“ for the one given up no longer applies.
+    // A seat chosen: „Върни“ for the one given up, and news about it, no
+    // longer apply.
     toast.dismiss(SEAT_REMOVED_TOAST_ID)
+    clearNotice()
     setJoining(true)
     let leaving = false
     try {
@@ -148,6 +166,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     name: string,
   ): Promise<{ sameName: Id<'participants'> | null } | null> {
     toast.dismiss(SEAT_REMOVED_TOAST_ID)
+    clearNotice()
     setJoining(true)
     let leaving = false
     try {
@@ -168,6 +187,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     gate,
     data,
     takenSeats: taken,
+    notice,
     joining,
     join,
     addSelf,

@@ -17,6 +17,7 @@ import {
   unitMembers,
 } from './test.setup'
 import type { TestConvex } from './test.setup'
+import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -310,6 +311,30 @@ describe('the Host merges two seats of one person', () => {
         { participantId: ivan, heldByParticipantId: ani },
       ]),
     )
+  })
+
+  it('a phone that slept on the kept seat never ends up covering its own seat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Иван', 'Ванката'] })
+    const { Иван: ivan, Ванката: vanka } = bill.seats
+    const phone = await joinAsGuest(t, bill, ivan, [vanka])
+    // Lapsed, so nothing counts the kept seat as taken.
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1)
+    await bill.host.mutation(api.participants.merge, {
+      fromId: vanka,
+      intoId: ivan,
+    })
+    const session = await t.run((ctx) =>
+      ctx.db
+        .query('guestSessions')
+        .withIndex('by_billId', (q) => q.eq('billId', bill.billId))
+        .filter((q) => q.eq(q.field('sessionToken'), phone.sessionToken))
+        .first(),
+    )
+    expect(session?.participantId).toBe(ivan)
+    expect(session?.coveredParticipantIds).toEqual([])
+    vi.useRealTimers()
   })
 
   it('the cover just goes when another phone already holds the kept seat', async () => {

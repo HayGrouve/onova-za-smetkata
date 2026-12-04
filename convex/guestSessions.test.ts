@@ -13,7 +13,7 @@ import {
   GUEST_ADD_RATE_WINDOW_MS,
 } from '../shared/validation/constants'
 import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
-import { SEAT_RESTORE_WINDOW_MS } from './guestSessions'
+import { SEAT_RESTORE_WINDOW_MS } from './lib/seatHandoff'
 import {
   hostTakesUnits,
   joinAsGuest,
@@ -1125,6 +1125,62 @@ describe('another phone in the minute after a lapse', () => {
   })
 })
 
+describe('a live phone covering the seat of a lapsed one', () => {
+  /**
+   * Phone A added „Иван“ and slept past the TTL; phone B, still live, started
+   * covering „Иван“ without anything ending A's session (the sweep has not
+   * run, and changing covers does not end lapsed sessions).
+   */
+  async function coveredWhileLapsed(t: TestConvex) {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    // B keeps beating; A does not.
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS - 1_000)
+    await t.mutation(api.guestSessions.heartbeat, {
+      billId: bill.billId,
+      participantId: ani.participantId,
+      sessionToken: ani.sessionToken,
+    })
+    vi.setSystemTime(Date.now() + 2_000)
+    await t.mutation(api.guestSessions.updateCoveredSeats, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      coveredParticipantIds: [ivan.participantId],
+    })
+    // A's session is still there, lapsed.
+    const sessions = await t.run((ctx) =>
+      ctx.db
+        .query('guestSessions')
+        .withIndex('by_billId', (q) => q.eq('billId', bill.billId))
+        .collect(),
+    )
+    expect(sessions.map((s) => s.sessionToken)).toContain(ivan.sessionToken)
+    return { bill, ivan }
+  }
+
+  it('„Не съм Иван“ from the lapsed phone does not remove the covered seat', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await coveredWhileLapsed(t)
+    expect(
+      await t.mutation(api.guestSessions.release, {
+        billId: bill.billId,
+        sessionToken: ivan.sessionToken,
+      }),
+    ).toEqual({ removedName: null })
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+  })
+
+  it('a retry from the lapsed phone does not take the covered seat back', async () => {
+    const t = setupConvex()
+    const { bill, ivan } = await coveredWhileLapsed(t)
+    await expect(addSelf(t, bill, 'Иван', ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.nameOnBill,
+    )
+  })
+})
+
 describe('„Върни“ after „Не съм …“', () => {
   async function addedAndReleased(t: TestConvex) {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -1583,6 +1639,13 @@ describe('a name a Guest types', () => {
       name: 'данаил петров',
     })
     expect((await seat(t, dani.participantId))?.name).toBe('Данаил Петров')
+    // After invisible marks go: the first letter shown is the one capitalised.
+    await t.mutation(api.guestSessions.renameSelf, {
+      billId: bill.billId,
+      sessionToken: dani.sessionToken,
+      name: '\u200bи.к.',
+    })
+    expect((await seat(t, dani.participantId))?.name).toBe('И.К.')
   })
 })
 
@@ -1626,6 +1689,48 @@ describe('the Host frees a seat („Освободи мястото“)', () => 
       participantId: ani,
       sessionToken: phone.sessionToken,
     })
+  })
+
+  it('the phone that made the seat loses its rights, as after a Host rename', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await free(bill, ivan.participantId)
+    expect(
+      (await seat(t, ivan.participantId))?.creatorTokenHash,
+    ).toBeUndefined()
+  })
+
+  it('a freed phone typing its name again is refused too', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: [] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await free(bill, ivan.participantId)
+    await expect(addSelf(t, bill, 'Иван', ivan.sessionToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.seatFreedByHost,
+    )
+  })
+
+  it('a Covered seat whose transfer is already sent stays with that phone', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { Ани: ani, Боби: bobi } = bill.seats
+    await hostTakesUnits(bill, bill.itemIds[0], [ani, bobi])
+    const phone = await joinAsGuest(t, bill, ani, [bobi])
+    await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: phone.sessionToken,
+      otherParticipantIds: [bobi],
+    })
+    await expect(free(bill, bobi)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.seatFreeLocked,
+    )
+    expect(await activeSeats(t, bill)).toEqual(
+      expect.arrayContaining([
+        { participantId: ani },
+        { participantId: bobi, heldByParticipantId: ani },
+      ]),
+    )
   })
 
   it('a seat no phone holds: nothing to free', async () => {

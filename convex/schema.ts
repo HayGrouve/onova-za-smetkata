@@ -98,17 +98,18 @@ export default defineSchema({
       ),
     ),
     /**
-     * Self-added seats „Не съм …“ just took off the bill, newest last: the
-     * phone that made one may put it back for a short while („Върни“).
-     * Pruned on every release (see `guestSessions.ts`).
-     */
-    /**
-     * Session tokens (hashed) whose seat the Host freed for another phone:
-     * that token may not take the seat back on its own. Short-lived.
+     * Session tokens (hashed) whose seat the Host freed for another phone
+     * („Освободи мястото“): that token may not claim on its own for a while.
+     * Pruned on every free (see `lib/seatHandoff.ts`).
      */
     freedSessions: v.optional(
       v.array(v.object({ tokenHash: v.string(), freedAt: v.number() })),
     ),
+    /**
+     * Self-added seats „Не съм …“ just took off the bill, newest last: the
+     * phone that made one may put it back for a short while („Върни“).
+     * Pruned on every release (see `lib/seatHandoff.ts`).
+     */
     releasedSeats: v.optional(
       v.array(
         v.object({

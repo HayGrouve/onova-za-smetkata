@@ -147,3 +147,55 @@ export const sessionPendingAddStore: PendingAddStore = {
     }
   },
 }
+
+const JOIN_NOTICE_KEY = 'onova-guest-join-notice'
+/** Older news is no longer about this visit. */
+const JOIN_NOTICE_MS = 30 * 60_000
+
+function readJoinNotice(billId: string): string | null {
+  if (!canUseSessionStorage()) return null
+  try {
+    const parsed = JSON.parse(
+      sessionStorage.getItem(JOIN_NOTICE_KEY) ?? 'null',
+    ) as { billId?: unknown; message?: unknown; at?: unknown } | null
+    if (
+      parsed?.billId === billId &&
+      typeof parsed.message === 'string' &&
+      typeof parsed.at === 'number' &&
+      Date.now() - parsed.at < JOIN_NOTICE_MS
+    ) {
+      return parsed.message
+    }
+  } catch {
+    // Storage blocked or garbled: no news.
+  }
+  return null
+}
+
+/**
+ * News for the join page (a Host merge, a freed seat), shown above the names
+ * until the Guest picks a seat — kept across the claim page handing over and
+ * a reload (sessionStorage).
+ */
+export const joinNoticeStore = {
+  read: readJoinNotice,
+  write(billId: string, message: string): void {
+    if (!canUseSessionStorage()) return
+    try {
+      sessionStorage.setItem(
+        JOIN_NOTICE_KEY,
+        JSON.stringify({ billId, message, at: Date.now() }),
+      )
+    } catch {
+      // Storage full or blocked: the page still shows it while open.
+    }
+  },
+  clear(billId: string): void {
+    if (!canUseSessionStorage()) return
+    try {
+      if (readJoinNotice(billId)) sessionStorage.removeItem(JOIN_NOTICE_KEY)
+    } catch {
+      // Nothing to clear.
+    }
+  },
+}

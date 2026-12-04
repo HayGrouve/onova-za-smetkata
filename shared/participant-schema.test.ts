@@ -138,10 +138,20 @@ describe('validateParticipantRename', () => {
 })
 
 describe('a name a Guest typed', () => {
-  it('starts each word with a capital and keeps the rest as typed', () => {
-    expect(capitalizeNameWords('дани к')).toBe('Дани К')
-    expect(capitalizeNameWords('анна-мария петрова')).toBe('Анна-Мария Петрова')
-    expect(capitalizeNameWords('ДАНИ мcДоналд')).toBe('ДАНИ МcДоналд')
-    expect(capitalizeNameWords('ivan  i.')).toBe('Ivan  I.')
-  })
+  it.each([
+    ['дани к', 'Дани К'],
+    ['анна-мария петрова', 'Анна-Мария Петрова'],
+    ['мария–луиза', 'Мария–Луиза'],
+    ['и.к.', 'И.К.'],
+    ['иван (ванката)', 'Иван (Ванката)'],
+    ['„бебо“', '„Бебо“'],
+    ['van der berg', 'Van Der Berg'],
+    ['ДАНИ мcДоналд', 'ДАНИ МcДоналд'],
+    ['ivan  i.', 'Ivan  I.'],
+  ])(
+    '„%s“ → „%s“: a capital starts each word, the rest stays as typed',
+    (typed, saved) => {
+      expect(capitalizeNameWords(typed)).toBe(saved)
+    },
+  )
 })

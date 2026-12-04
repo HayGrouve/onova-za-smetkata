@@ -271,7 +271,7 @@ function mergedAwayMessage(merged: MergedSeat): string {
   if (merged.intoHost) {
     return 'Домакинът те записа при себе си. Избери името си или добави ново.'
   }
-  return `Домакинът записа „${merged.fromName}“ като „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон. Ако си ти, домакинът може да освободи мястото.`
+  return `Домакинът записа „${merged.fromName}“ като „${merged.intoName}“, но „${merged.intoName}“ е на друг телефон. Ако си ти, помоли домакина да задържи името ти и да го освободи.`
 }
 
 /** The bill as the phone sees it now, to carry Covered seats through merges. */

@@ -78,7 +78,7 @@ export function SeatManageSection({
     }
   }
 
-  // „Ако си ти, домакинът може да освободи мястото“ leads here: the person is
+  // „Ако си ти, помоли домакина да задържи името ти и да го освободи“ leads here: the person is
   // on another phone (a new browser, a dead battery) and wants the seat back.
   async function freeFromPhone() {
     if (!(await confirm(getSeatFreeCopy(label)))) return
@@ -159,7 +159,8 @@ export function SeatManageSection({
             Освободи мястото
           </Button>
           <p className="text-[11px] text-muted-foreground">
-            {label} е на друг телефон. Освободи го, за да влезе от нов.
+            {label} е на друг телефон. Освободи мястото, за да влезе от друг
+            телефон.
           </p>
         </div>
       ) : null}

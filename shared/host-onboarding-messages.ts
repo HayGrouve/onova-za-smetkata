@@ -48,7 +48,7 @@ export const HOST_ONBOARDING_SHARE = {
   body: 'Имена не са нужни: всеки се добавя сам и отбелязва своето.',
   /** Guests may not add themselves: they pick from the names on the bill. */
   bodyNamesOnly:
-    'Всеки избира името си от сметката и отбелязва своето. Липсващите добави сам.',
+    'Всеки избира името си от сметката и отбелязва своето. Липсващите добавяш ти.',
 } as const
 
 export const HOST_ONBOARDING_CLAIMS = {

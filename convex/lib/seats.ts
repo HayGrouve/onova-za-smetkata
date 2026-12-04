@@ -51,6 +51,8 @@ export async function renameSeat(
   ctx: MutationCtx,
   seat: Doc<'participants'>,
   name: string,
+  /** Applied to the validated name (a Guest's capitals). */
+  finish: (validName: string) => string = (validName) => validName,
 ): Promise<boolean> {
   const others = await ctx.db
     .query('participants')
@@ -64,8 +66,9 @@ export async function renameSeat(
   if (!validated.ok) {
     throw new ConvexError(validated.message)
   }
-  if (validated.name === seat.name) return false
-  await ctx.db.patch(seat._id, { name: validated.name })
+  const finished = finish(validated.name)
+  if (finished === seat.name) return false
+  await ctx.db.patch(seat._id, { name: finished })
   await touchBill(ctx, seat.billId)
   return true
 }

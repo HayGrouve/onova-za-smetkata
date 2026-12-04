@@ -191,7 +191,7 @@ export function HostSlip({
                     ? slip.units > 0
                       ? `${slip.units} бр., дял ${formatEur(totals.owedCents)}`
                       : `още нищо, бакшиш ${formatEur(totals.owedCents)}`
-                    : 'още нищо не е отбелязал'}
+                    : 'още нищо не е отбелязано'}
           </span>
         </button>
         <div className="relative flex min-h-9 shrink-0 items-center justify-end">

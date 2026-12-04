@@ -127,7 +127,7 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   const other = await openJoinPage(browser, joinUrl)
   await typeOwnName(other.page, mimi)
   await expect(nameHint(other.page)).toHaveText(
-    `${mimi} вече е тук от друг телефон. Друг човек си? Добави буква: „${mimi}\u00a0К.“ Ако си ти, домакинът може да освободи мястото.`,
+    `${mimi} вече е на друг телефон. Друг човек си? Добави буква: „${mimi}\u00a0К.“`,
   )
   const otherField = other.page.getByRole('textbox', { name: 'Твоето име' })
   // The name stays, with room for the letter; „Влез“ waits for it.
@@ -244,7 +244,7 @@ test('„Ти ли си…?“ turns into „добави буква“ when ano
   await expectOnClaimPage(tapping.page)
 
   await expect(nameHint(typing.page)).toHaveText(
-    `${lili} току-що влезе от друг телефон. Друг човек си? Добави буква: „${lili}\u00a0К.“ Ако си ти, домакинът може да освободи мястото.`,
+    `${lili} току-що влезе от друг телефон. Друг човек си? Добави буква: „${lili}\u00a0К.“`,
     { timeout: 15_000 },
   )
   await expect(
@@ -278,7 +278,7 @@ test('a seat stuck on another phone: the Host frees it and the person takes it o
     .getByRole('button', { name: new RegExp(`^${dani},`) })
     .click()
   await expect(newPhone.page.getByRole('status')).toContainText(
-    'Ако си ти, домакинът може да освободи мястото.',
+    'Ако си ти, помоли домакина да задържи името ти и да го освободи.',
   )
 
   // The Host holds the seat and frees it.
@@ -298,16 +298,18 @@ test('a seat stuck on another phone: the Host frees it and the person takes it o
     hostPage.getByRole('button', { name: 'Освободи мястото' }),
   ).toBeHidden({ timeout: 15_000 })
 
-  // The new phone takes it; the old one hears why it left.
+  // The new phone takes it; the old one hears why it left, above the names,
+  // until it picks a seat.
   await newPhone.page
     .getByRole('button', { name: dani, exact: true })
     .click({ timeout: 15_000 })
   await expectOnClaimPage(newPhone.page)
-  await expect(
-    oldPhone.page.getByText('Домакинът освободи мястото ти за друг телефон.', {
-      exact: false,
-    }),
-  ).toBeVisible({ timeout: 60_000 })
+  const freedNote = oldPhone.page
+    .getByRole('status')
+    .filter({ hasText: 'Домакинът освободи мястото ти за друг телефон.' })
+  await expect(freedNote).toBeVisible({ timeout: 60_000 })
+  await oldPhone.page.waitForTimeout(12_000)
+  await expect(freedNote).toBeVisible()
 
   await oldPhone.context.close()
   await newPhone.context.close()

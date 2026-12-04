@@ -47,6 +47,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '#/components/ui/tooltip.tsx'
+import { Switch } from '#/components/ui/switch.tsx'
 import { ICON } from '#/lib/app-icons.ts'
 import { SUPPORT_EMAIL, mailtoHref } from '#/lib/contact.ts'
 import { DELETE_MY_DATA_COPY } from '#/lib/destructive-action-copy.ts'
@@ -91,12 +92,20 @@ function BillMenuItem({
     return (
       <DropdownMenuCheckboxItem
         checked={item.checked}
+        // A switch on the right shows off as plainly as on; no check mark.
+        className="gap-3 pl-2 [&>span:first-child]:hidden"
         onSelect={(event) => {
           event.preventDefault()
           onSelect()
         }}
       >
-        {item.label}
+        <span className="flex-1">{item.label}</span>
+        <Switch
+          checked={item.checked}
+          tabIndex={-1}
+          aria-hidden
+          className="pointer-events-none"
+        />
       </DropdownMenuCheckboxItem>
     )
   }

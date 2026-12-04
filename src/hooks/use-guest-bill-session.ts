@@ -11,7 +11,10 @@ import {
   seatMergedInto,
 } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts'
-import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
+import {
+  joinNoticeStore,
+  localSeatStore,
+} from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 
@@ -29,7 +32,10 @@ export function useGuestBillSession(
   const navigate = useNavigate()
   const flow = useGuestFlowSession(billId)
 
-  /** Bumped when the flow moves this phone to another seat (a merge). */
+  /**
+   * Bumped whenever this page writes the stored session: the flow moving the
+   * phone to another seat (a merge), or the Covered seats the server moved.
+   */
   const [storeVersion, setStoreVersion] = useState(0)
   const storedSession = useMemo(
     () => (storeVersion >= 0 ? localSeatStore.read(billId) : null),
@@ -44,13 +50,10 @@ export function useGuestBillSession(
           billId,
           shareToken,
           sessionToken: storedSession?.sessionToken,
-          // What became of these seats (Host merges); nothing else.
-          seatIds: storedSession
-            ? [
-                storedSession.participantId,
-                ...(storedSession.coveredParticipantIds ?? []),
-              ]
-            : undefined,
+          // What became of this phone's own seat (a Host merge). Covered seats
+          // are not asked for: the server moves those in the session itself,
+          // and asking would reload the bill each time they change.
+          seatIds: storedSession ? [storedSession.participantId] : undefined,
         }
       : 'skip',
   )
@@ -64,7 +67,10 @@ export function useGuestBillSession(
   const follow = useCallback(
     (outcome: FlowOutcome) => {
       if (outcome.to === 'picker') return
-      if (outcome.notice) {
+      if (outcome.to === 'join' && outcome.notice && outcome.message) {
+        // News the join page shows above the names until a seat is picked.
+        joinNoticeStore.write(billId, outcome.message)
+      } else if (outcome.notice) {
         // News, not an error; long enough to read „Ако си ти, …“.
         toast(outcome.message, { duration: 10_000 })
       } else if (outcome.message) {
@@ -151,7 +157,10 @@ export function useGuestBillSession(
     const same =
       stored.length === serverCovers.length &&
       stored.every((id, index) => id === serverCovers[index])
-    if (!same) flow.rememberCoveredSeats(serverCovers)
+    if (same) return
+    flow.rememberCoveredSeats(serverCovers)
+    // Re-read the store, so the next bill update compares with what was saved.
+    setStoreVersion((version) => version + 1)
   }, [flow, serverCovers, storedSession])
 
   const mySeatIds = useMemo(

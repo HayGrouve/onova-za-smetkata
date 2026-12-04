@@ -41,6 +41,7 @@ import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { touchBill } from './lib/touchBill'
 import { deleteBillWithRelations } from './lib/deleteBill'
 import { createBillForOwner } from './lib/createBill'
+import { mergesOfSeats } from './lib/seatHandoff'
 
 export const listWithSummary = query({
   args: {
@@ -333,31 +334,3 @@ export const remove = mutation({
     await deleteBillWithRelations(ctx, bill)
   },
 })
-
-/** Seats a phone may remember at most: its own plus every Covered seat. */
-const REMEMBERED_SEATS_MAX = 12
-
-/**
- * The merges that took `seatIds` somewhere, following each chain (Мими →
- * Мари → Мария), in the order they happened.
- */
-export function mergesOfSeats<T extends { fromId: string; intoId: string }>(
-  merges: readonly T[],
-  seatIds: readonly string[],
-): T[] {
-  const followed = new Set(seatIds.slice(0, REMEMBERED_SEATS_MAX))
-  const kept = new Set<T>()
-  // Each pass follows one more hop; a chain never loops past the merge count.
-  for (const _pass of merges) {
-    let grew = false
-    for (const merge of merges) {
-      if (followed.has(merge.fromId) && !kept.has(merge)) {
-        kept.add(merge)
-        followed.add(merge.intoId)
-        grew = true
-      }
-    }
-    if (!grew) break
-  }
-  return merges.filter((merge) => kept.has(merge))
-}

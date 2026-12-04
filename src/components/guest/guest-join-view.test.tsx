@@ -30,6 +30,7 @@ function joinFlow(participants: Seat[], taken: string[] = []) {
       seatMerges: [],
     },
     takenSeats: new Map<string, string | null>(taken.map((id) => [id, null])),
+    notice: null as string | null,
     joining: false,
     join: vi.fn(),
     addSelf: vi.fn(() => Promise.resolve(null)),
@@ -146,6 +147,23 @@ describe('a name already on the bill', () => {
   })
 })
 
+describe('news about this phone’s seat', () => {
+  it('shows above the names, not in a toast that runs out', () => {
+    flow = joinFlow([host, ani, bobi])
+    flow.notice =
+      'Домакинът записа „Ани“ като „Боби“, но „Боби“ е на друг телефон.'
+    render(<GuestJoinView billId={'bill' as Id<'bills'>} shareToken="link" />)
+
+    const note = screen.getByRole('status')
+    expect(note.textContent).toBe(flow.notice)
+    const firstSeat = screen.getByRole('button', { name: /^Ани/ })
+    expect(
+      note.compareDocumentPosition(firstSeat) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+})
+
 describe('a seat on another phone', () => {
   it('answers a tap with whose it is, without joining', () => {
     renderPage([host, ani, bobi], ['ani'])
@@ -153,7 +171,7 @@ describe('a seat on another phone', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Ани,/ }))
 
     expect(screen.getByRole('status').textContent).toContain(
-      'Мястото на Ани е заето от друг телефон. Ако си ти, домакинът може да освободи мястото.',
+      'Мястото на Ани е заето от друг телефон. Ако си ти, помоли домакина да задържи името ти и да го освободи.',
     )
     expect(flow.join).not.toHaveBeenCalled()
   })
@@ -166,7 +184,7 @@ describe('a seat on another phone', () => {
     typeAndGo('Ани')
 
     expect(formMessage()?.textContent).toBe(
-      'Ани вече е тук от друг телефон. Друг човек си? Добави буква: „Ани\u00a0К.“ Ако си ти, домакинът може да освободи мястото.',
+      'Ани вече е на друг телефон. Друг човек си? Добави буква: „Ани\u00a0К.“',
     )
     expect(screen.queryByText(/Мястото на Ани е заето/)).toBeNull()
     expect(nameField().value).toBe('Ани ')

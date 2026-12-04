@@ -564,6 +564,7 @@ function HostBillTable({
                               })
                         : undefined
                     }
+                    addNote="(по желание)"
                     label={brushable ? 'Избери човек' : 'Хората на масата'}
                   />
                   {holdHint ? <SeatHoldHint /> : null}
@@ -766,7 +767,7 @@ function useSeatHoldHint(show: boolean): [boolean, () => void] {
 function SeatHoldHint() {
   return (
     <p className="px-1 pt-0.5 text-[11px] leading-snug text-on-table-muted">
-      Задръж име, за да го смениш или слееш.
+      Задръж име, за да го смениш, слееш или освободиш.
     </p>
   )
 }

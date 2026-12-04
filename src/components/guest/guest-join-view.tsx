@@ -54,8 +54,16 @@ export function GuestJoinView({
   billId: Id<'bills'>
   shareToken: string
 }) {
-  const { gate, data, takenSeats, joining, join, addSelf, isOwnPendingName } =
-    useGuestJoinFlow(billId, shareToken)
+  const {
+    gate,
+    data,
+    takenSeats,
+    notice,
+    joining,
+    join,
+    addSelf,
+    isOwnPendingName,
+  } = useGuestJoinFlow(billId, shareToken)
   /** „Няма ме“ is open. Stays open once shown, whatever the list does. */
   const [addOpen, setAddOpen] = useState(false)
   /** A taken seat was tapped: say whose it is and what to do. */
@@ -137,6 +145,14 @@ export function GuestJoinView({
                 ? 'Как се казваш?'
                 : 'Кой си ти?'}
             </h2>
+            {notice ? (
+              <p
+                role="status"
+                className="mt-2 border-l-[3px] border-ink bg-paper-2 p-3 text-[12px] leading-relaxed"
+              >
+                {notice}
+              </p>
+            ) : null}
             {joinable.length > 0 ? (
               <ul className="mt-4 grid grid-cols-3 gap-2">
                 {joinable.map((participant) => (
@@ -174,8 +190,8 @@ export function GuestJoinView({
               </ul>
             ) : !formOpen && !isFinal ? (
               <p className="mt-3 text-[12px] leading-relaxed">
-                {hostName} още не е добавил хората на масата. Страницата ще се
-                обнови сама.
+                Хората на масата още не са добавени. Страницата ще се обнови
+                сама.
               </p>
             ) : null}
             {takenTapped && takenSeats.has(takenTapped) ? (
@@ -184,7 +200,7 @@ export function GuestJoinView({
                 className="mt-2 border-l-[3px] border-ink bg-paper-2 p-3 text-[12px] leading-relaxed"
               >
                 Мястото на {labels[takenTapped] ?? ''} е заето от друг телефон.
-                Ако си ти, домакинът може да освободи мястото.
+                Ако си ти, помоли домакина да задържи името ти и да го освободи.
               </p>
             ) : null}
             {formOpen ? (
