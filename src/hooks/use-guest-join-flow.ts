@@ -6,12 +6,14 @@ import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
 import {
   canResume,
+  seatMergedInto,
   takenSeats,
 } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
 import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
 import { useGuestFlowSession } from '#/lib/guest-flow-session/use-guest-flow-session.ts'
+import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
 
 /** The join page: resume this phone's seat, or let the Guest pick one. */
@@ -51,7 +53,8 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
       ? 'loading'
       : 'ready'
 
-  function follow(outcome: FlowOutcome) {
+  /** True when the page is about to change: the join page keeps „Влизаме…“. */
+  function follow(outcome: FlowOutcome): boolean {
     if (outcome.to === 'claim') {
       // Replace: Back from the claim page must not land on join, which would
       // resume and bounce forward again.
@@ -61,33 +64,59 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
         search: { t: shareToken },
         replace: true,
       })
-    } else if (outcome.message) {
-      toast.error(outcome.message)
+      return true
     }
+    if (outcome.message) {
+      if (outcome.notice) toast(outcome.message, { duration: 10_000 })
+      else toast.error(outcome.message)
+    }
+    return false
   }
 
   useEffect(() => {
     if (data === undefined || activeSeats === undefined) return
     if (resumeStartedRef.current) return
     resumeStartedRef.current = true
-    void flow.resume(shareToken).then((outcome) => {
-      if (unmountedRef.current) return
-      if (outcome) follow(outcome)
-      if (outcome?.to !== 'claim') setResuming(false)
-    })
+    // A phone back on the link after the Host merged its seat away hears whom
+    // it became, as on the claim page.
+    const stored = localSeatStore.read(billId)
+    const merged = stored
+      ? seatMergedInto(data.seatMerges, stored.participantId, data.participants)
+      : null
+    void flow
+      .resume(
+        shareToken,
+        merged
+          ? {
+              fromName: merged.fromName,
+              intoName: buildParticipantLabels(data.participants)[
+                merged.intoId
+              ],
+            }
+          : undefined,
+      )
+      .then((outcome) => {
+        if (unmountedRef.current) return
+        if (outcome) follow(outcome)
+        if (outcome?.to !== 'claim') setResuming(false)
+      })
   }, [data, activeSeats, flow, navigate, shareToken])
 
-  /** Take the Guest's own seat and open the claim page straight away. */
+  /**
+   * Take the Guest's own seat and open the claim page straight away. Stays
+   * „joining“ until the claim page takes over, so nothing is tapped twice.
+   */
   async function join(participantId: Id<'participants'>) {
     if (taken.has(participantId)) {
       toast.error(GUEST_FLOW_MESSAGES.nameTaken)
       return
     }
     setJoining(true)
+    let leaving = false
     try {
-      follow(await flow.pickSeat(shareToken, participantId))
+      leaving = follow(await flow.pickSeat(shareToken, participantId))
     } finally {
-      setJoining(false)
+      if (!leaving && !unmountedRef.current) setJoining(false)
     }
   }
 
@@ -100,6 +129,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     name: string,
   ): Promise<{ sameName: Id<'participants'> | null } | null> {
     setJoining(true)
+    let leaving = false
     try {
       const outcome = await flow.addSelf(shareToken, name)
       if (outcome.to === 'same-name') {
@@ -107,10 +137,10 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
           sameName: outcome.participantId as Id<'participants'> | null,
         }
       }
-      follow(outcome)
+      leaving = follow(outcome)
       return null
     } finally {
-      setJoining(false)
+      if (!leaving && !unmountedRef.current) setJoining(false)
     }
   }
 

@@ -70,14 +70,21 @@ export interface SeatServer {
     sessionToken: string
     deviceId: string
   }) => Promise<{ participantId: string }>
-  release: (args: { billId: string; sessionToken: string }) => Promise<unknown>
+  /** Let go of the seat; `removedName` when „Не съм …“ took it off the bill. */
+  release: (args: {
+    billId: string
+    sessionToken: string
+  }) => Promise<{ removedName: string | null }>
 }
 
-/** Where the Guest goes next, and what to tell them. */
+/**
+ * Where the Guest goes next, and what to tell them. `notice` marks news that
+ * is not an error (the Host merged the seat), shown without the error look.
+ */
 export type FlowOutcome =
   | { to: 'claim' }
-  | { to: 'picker'; message: string }
-  | { to: 'join'; shareToken: string; message?: string }
+  | { to: 'picker'; message: string; notice?: true }
+  | { to: 'join'; shareToken: string; message?: string; notice?: true }
 
 /**
  * Adding yourself: as `FlowOutcome`, or the name is already on the bill —
@@ -276,9 +283,21 @@ export function createGuestFlowSession(deps: {
      * The join page opened with `shareToken`: take this phone's stored seat
      * again, silently. Null when there is nothing to resume.
      */
-    async resume(shareToken: string): Promise<FlowOutcome | null> {
+    async resume(
+      shareToken: string,
+      /** The bill says the Host merged this phone's seat away (`seatMergedInto`). */
+      merged?: { fromName: string; intoName: string },
+    ): Promise<FlowOutcome | null> {
       const stored = store.read(billId)
       if (!stored || !canResume(stored, shareToken)) return null
+      if (merged) {
+        store.clear(billId)
+        return {
+          to: 'picker',
+          message: seatMergedMessage(merged.fromName, merged.intoName),
+          notice: true,
+        }
+      }
       const claim = (coveredParticipantIds: string[] | undefined) =>
         server.claim({
           billId,
@@ -417,13 +436,14 @@ export function createGuestFlowSession(deps: {
       if (reason === 'missing-link') return { to: 'join', shareToken: '' }
       if (reason === 'seat-removed') {
         store.clear(billId)
-        return {
-          to: 'join',
-          shareToken,
-          message: merged
-            ? seatMergedMessage(merged.fromName, merged.intoName)
-            : GUEST_FLOW_MESSAGES.seatRemoved,
-        }
+        return merged
+          ? {
+              to: 'join',
+              shareToken,
+              message: seatMergedMessage(merged.fromName, merged.intoName),
+              notice: true,
+            }
+          : { to: 'join', shareToken, message: GUEST_FLOW_MESSAGES.seatRemoved }
       }
       return { to: 'join', shareToken }
     },
@@ -437,11 +457,21 @@ export function createGuestFlowSession(deps: {
       return { to: 'join', shareToken }
     },
 
-    /** „Не съм …“: give the seat back and pick again. */
-    switchIdentity(session: StoredGuestSession): FlowOutcome {
+    /**
+     * „Не съм …“: give the seat back and pick again. When that took the
+     * phone's own untouched seat off the bill, `onSeatRemoved` hears its
+     * name, so the page can offer to put it back.
+     */
+    switchIdentity(
+      session: StoredGuestSession,
+      onSeatRemoved?: (name: string) => void,
+    ): FlowOutcome {
       // Best effort: the phone may be offline; the TTL frees the seat anyway.
       server
         .release({ billId, sessionToken: session.sessionToken })
+        .then(({ removedName }) => {
+          if (removedName !== null) onSeatRemoved?.(removedName)
+        })
         .catch(() => undefined)
       store.clear(billId)
       return { to: 'join', shareToken: session.shareToken }

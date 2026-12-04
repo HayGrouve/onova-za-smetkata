@@ -95,7 +95,12 @@ export function ParticipantBreakdownContent({
         ))
       )}
 
-      {summaryVariant === 'claim-footer' && summaryFooter == null ? null : (
+      {(summaryVariant === 'claim-footer' && summaryFooter == null) ||
+      // A seat with nothing on it: three zeros say nothing.
+      (summaryVariant !== 'claim-footer' &&
+        shareView.totals.owedCents === 0 &&
+        shareView.totals.paidCents === 0 &&
+        shareView.remainingCents === 0) ? null : (
         <>
           <Separator />
 

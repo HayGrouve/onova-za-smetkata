@@ -16,16 +16,28 @@ import { hasVisibleText } from './visible-text'
 // eslint-disable-next-line no-control-regex -- reject control characters in user-facing names
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f-\x9f]/
 
+/**
+ * Format marks (direction overrides like U+202E, zero-width spaces) can make
+ * a name read backwards or look like another one. The zero-width joiner stays:
+ * it holds emoji such as a family together.
+ */
+const INVISIBLE_MARK_PATTERN = /(?!\u200D)\p{Cf}/gu
+
 export const personNameSchema = z
   .string()
-  .trim()
-  .min(1, 'Името не може да е празно')
-  .max(PERSON_NAME_MAX, `Името може да е до ${PERSON_NAME_MAX} символа`)
-  .refine(
-    (value) => !CONTROL_CHAR_PATTERN.test(value),
-    'Името съдържа невалидни символи',
+  .transform((value) => value.replace(INVISIBLE_MARK_PATTERN, ''))
+  .pipe(
+    z
+      .string()
+      .trim()
+      .min(1, 'Името не може да е празно')
+      .max(PERSON_NAME_MAX, `Името може да е до ${PERSON_NAME_MAX} символа`)
+      .refine(
+        (value) => !CONTROL_CHAR_PATTERN.test(value),
+        'Името съдържа невалидни символи',
+      )
+      .refine(hasVisibleText, 'Името не може да е празно'),
   )
-  .refine(hasVisibleText, 'Името не може да е празно')
 
 export function groupNameSchema() {
   return z

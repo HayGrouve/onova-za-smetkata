@@ -33,14 +33,14 @@ The product UI follows direction C of the three design explorations (closed prot
 
 ## Information architecture
 
-| Surface                | Was                                                     | Now                                                                                                                       |
-| ---------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Home `/`               | Owed card, open bills list, history                     | Receipt shelf: "Навън са общо", live receipts on top, older bills as stamped stubs, debtors with „Напомни“                |
-| Host bill `/bills/$id` | Four steps (Сметка, Участници, Разпределение, Плащания) | One receipt moving through three phases: Сглобяване (steps 1 and 2), На масата (step 3), Разплащане (step 4)              |
-| Guest join             | Seat list                                               | "Кой си ти?" seats around the table; the last tile „Няма ме“ lets a Guest add themselves (no seats yet: „Как се казваш?“) |
-| Guest claim            | Claim groups list and pay bar                           | The same receipt with tap-to-claim lines. Your slip is pinned at the bottom with „Откъсни и плати“.                       |
-| Guest pay              | Breakdown cards, then Revolut                           | The torn-off slip: amount first, then Revolut or IBAN, then „Платих“                                                      |
-| Summary                | Breakdown                                               | Receipt stamped „ПРИКЛЮЧЕНА“ with each person's slip                                                                      |
+| Surface                | Was                                                     | Now                                                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home `/`               | Owed card, open bills list, history                     | Receipt shelf: "Навън са общо", live receipts on top, older bills as stamped stubs, debtors with „Напомни“                                                                                                                    |
+| Host bill `/bills/$id` | Four steps (Сметка, Участници, Разпределение, Плащания) | One receipt moving through three phases: Сглобяване (steps 1 and 2), На масата (step 3), Разплащане (step 4)                                                                                                                  |
+| Guest join             | Seat list                                               | "Кой си ти?" seats around the table; the last tile „Няма ме“ lets a Guest add themselves (no seats yet: „Как се казваш?“; every seat taken: the name field opens at once). A taken seat answers a tap with whose phone has it |
+| Guest claim            | Claim groups list and pay bar                           | The same receipt with tap-to-claim lines. Your slip is pinned at the bottom with „Откъсни и плати“.                                                                                                                           |
+| Guest pay              | Breakdown cards, then Revolut                           | The torn-off slip: amount first, then Revolut or IBAN, then „Платих“                                                                                                                                                          |
+| Summary                | Breakdown                                               | Receipt stamped „ПРИКЛЮЧЕНА“ with each person's slip                                                                                                                                                                          |
 
 The `?step=1..4` search param stays, so host onboarding guidance (`shared/guidance-controller.ts`) keeps working. The phase timeline maps phases onto steps.
 

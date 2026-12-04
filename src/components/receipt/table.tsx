@@ -8,7 +8,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react'
-import { LONG_PRESS_MS } from '#/components/receipt/claim-line.tsx'
+import { useLongPress } from '#/hooks/use-long-press.ts'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import type { Seat } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -34,19 +34,24 @@ export function toRailSeats(
   seats: LiveReceiptSeat[],
   seatOf: (id: string) => Seat | undefined,
 ): RailSeat[] {
-  return seats.map((seat) => ({
-    seat: seatOf(seat.id) ?? {
+  return seats.map((seat) => {
+    const railSeat = seatOf(seat.id) ?? {
       id: seat.id,
       label: seat.name,
       name: seat.name,
       initials: '?',
       hue: 0,
       isHost: false,
-    },
-    joined: seat.joined,
-    status: seat.status,
-    presence: seatPresenceLabel(seat),
-  }))
+    }
+    return {
+      seat: railSeat,
+      joined: seat.joined,
+      status: seat.status,
+      presence: seatPresenceLabel(seat, {
+        addedByGuest: railSeat.addedByGuest === true,
+      }),
+    }
+  })
 }
 
 /**
@@ -92,19 +97,7 @@ export function SeatsRail({
   onSeatHold?: (id: string) => void
 }) {
   const column = orientation === 'column'
-  const press = useRef<{ timer?: number; fired: boolean }>({ fired: false })
-  function startHold(id: string) {
-    if (!onSeatHold) return
-    press.current.fired = false
-    window.clearTimeout(press.current.timer)
-    press.current.timer = window.setTimeout(() => {
-      press.current.fired = true
-      onSeatHold(id)
-    }, LONG_PRESS_MS)
-  }
-  function endHold() {
-    window.clearTimeout(press.current.timer)
-  }
+  const hold = useLongPress(onSeatHold)
   return (
     <div
       className={cn(
@@ -217,24 +210,14 @@ export function SeatsRail({
             className={className}
             onClick={() => {
               // The press that just opened the seat is not also a tap.
-              if (press.current.fired) {
-                press.current.fired = false
-                return
-              }
+              if (hold.endedHold()) return
               onSeat(seat.id)
             }}
-            onPointerDown={() => startHold(seat.id)}
-            onPointerUp={endHold}
-            onPointerLeave={endHold}
-            onPointerCancel={endHold}
-            onContextMenu={(event) => {
-              if (!onSeatHold) return
-              event.preventDefault()
-              endHold()
-              // A long-press on a phone already opened it via the timer.
-              if (!press.current.fired) onSeatHold(seat.id)
-            }}
+            {...hold.holdProps(seat.id)}
             aria-pressed={seatAction === 'brush' ? brush : undefined}
+            aria-description={
+              onSeatHold ? 'Задръж, за да отвориш мястото.' : undefined
+            }
             aria-label={
               seatAction === 'open'
                 ? `${seat.label}${selfAdded ? ', влезе от линка' : ''}. ${presence}`

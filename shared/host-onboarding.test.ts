@@ -10,6 +10,7 @@ import {
 import {
   HOST_ONBOARDING_CONTENT_ROUTE,
   HOST_ONBOARDING_SCAN,
+  HOST_ONBOARDING_SHARE,
 } from './host-onboarding-messages'
 
 const baseBill = {
@@ -146,6 +147,22 @@ describe('first-run order: scan, share, watch claims, leftovers, payments', () =
 
   it('asks to share the link once the lines are in, with nobody named', () => {
     expect(active(lined)).toBe('share')
+  })
+
+  it('says names are not needed only while Guests may add themselves', () => {
+    const shareBody = (
+      bill: Parameters<typeof deriveHostOnboardingGuidance>[0]['bill'],
+    ) =>
+      deriveHostOnboardingGuidance({ bill, dismissedHintIds: [] }).find(
+        (step) => step.id === 'share',
+      )?.body
+    expect(shareBody(lined)).toBe(HOST_ONBOARDING_SHARE.body)
+    expect(shareBody({ ...lined, guestsMayAdd: true })).toBe(
+      HOST_ONBOARDING_SHARE.body,
+    )
+    expect(shareBody({ ...lined, guestsMayAdd: false })).toBe(
+      HOST_ONBOARDING_SHARE.bodyNamesOnly,
+    )
   })
 
   it('never asks for names before sharing', () => {

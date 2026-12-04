@@ -46,6 +46,8 @@ import {
 import { nextSortOrder } from '../shared/sort-order'
 import {
   GUEST_ADDED_SEATS_MAX,
+  GUEST_ADD_BILL_RATE_MAX,
+  GUEST_ADD_BILL_RATE_WINDOW_MS,
   GUEST_ADD_RATE_MAX,
   GUEST_ADD_RATE_WINDOW_MS,
 } from '../shared/validation/constants'
@@ -293,7 +295,8 @@ export const claim = mutation({
  * then holds it like a picked one. Same link and limits as `claim`, plus: the
  * bill is a draft, the Host allows it, and no seat has the name already — that
  * answer carries the seat so the phone can ask „Ти ли си Иван?“. Sending the
- * same session token and name again returns the seat it already made.
+ * same session token and name again returns the seat it already made — also
+ * after the session lapsed, unless another phone holds the seat by then.
  */
 export const joinAsNew = mutation({
   args: {
@@ -330,9 +333,6 @@ export const joinAsNew = mutation({
     }
 
     assertBillDraft(bill)
-    if (bill.guestsMayAdd === false) {
-      throw new ConvexError(GUEST_FLOW_MESSAGES.guestsMayNotAdd)
-    }
     await assertClaimRateLimits(
       ctx,
       args.billId,
@@ -345,6 +345,29 @@ export const joinAsNew = mutation({
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .collect()
     const sameName = findSeatNamed(participants, args.name)
+    if (sameName && (await isSeatCreator(sameName, args.sessionToken))) {
+      // A retry after the answer was lost and the session lapsed: the seat is
+      // still this phone's, so it takes it again rather than being asked
+      // „Ти ли си Иван?“ — and keeps the right to fix the name.
+      await endExpiredGuestSessions(ctx, args.billId, now)
+      const sessions = await liveSessionsForBill(ctx, args.billId, now)
+      const heldElsewhere = sessions.some((session) =>
+        sessionSeatIds(session).includes(sameName._id),
+      )
+      if (!heldElsewhere) {
+        await openGuestSession(ctx, {
+          billId: args.billId,
+          participantId: sameName._id,
+          coveredParticipantIds: undefined,
+          sessionToken: args.sessionToken,
+          now,
+        })
+        return { participantId: sameName._id }
+      }
+    }
+    if (bill.guestsMayAdd === false) {
+      throw new ConvexError(GUEST_FLOW_MESSAGES.guestsMayNotAdd)
+    }
     if (sameName) {
       throw new ConvexError({
         message: GUEST_FLOW_MESSAGES.nameOnBill,
@@ -370,13 +393,21 @@ export const joinAsNew = mutation({
     if (guestAdded >= GUEST_ADDED_SEATS_MAX) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.selfAddFull)
     }
-    // Per phone, last, so a refused name does not use up a try.
+    // Last, so a refused name does not use up a try: per phone, then per
+    // bill (fresh tokens dodge the first, never the second).
     await assertRateLimit(
       ctx,
       `selfAdd:actor:${buildClaimActorKey(args.sessionToken, parsedDevice.deviceId)}:bill:${args.billId}`,
       GUEST_ADD_RATE_MAX,
       GUEST_ADD_RATE_WINDOW_MS,
       GUEST_FLOW_MESSAGES.selfAddRateLimit,
+    )
+    await assertRateLimit(
+      ctx,
+      `selfAdd:bill:${args.billId}`,
+      GUEST_ADD_BILL_RATE_MAX,
+      GUEST_ADD_BILL_RATE_WINDOW_MS,
+      GUEST_FLOW_MESSAGES.selfAddBillRateLimit,
     )
 
     const participantId = await ctx.db.insert('participants', {
@@ -517,6 +548,8 @@ export const release = mutation({
     billId: v.id('bills'),
     sessionToken: v.string(),
   },
+  /** The seat's name when „Не съм …“ took the seat off the bill. */
+  returns: v.object({ removedName: v.union(v.string(), v.null()) }),
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
     if (guest) {
@@ -535,7 +568,9 @@ export const release = mutation({
       if (dropSeat) {
         await removeSeat(ctx, seat._id, guest.bill)
         await touchBill(ctx, args.billId)
+        return { removedName: seat.name }
       }
     }
+    return { removedName: null }
   },
 })

@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { COMBINED_PAYMENT_MESSAGES } from '../shared/combined-payment-messages'
-import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import {
+  GUEST_FLOW_MESSAGES,
+  SEAT_MERGE_MESSAGES,
+} from '../shared/guest-flow-messages'
 import {
   hostTakesUnits,
   joinAsGuest,
@@ -281,12 +284,38 @@ describe('the Host merges two seats of one person', () => {
         fromId: bill.hostSeat,
         intoId: bill.seats['Иван'],
       }),
-    ).rejects.toThrow()
+    ).rejects.toThrow(SEAT_MERGE_MESSAGES.hostSeatAway)
     await bill.host.mutation(api.participants.merge, {
       fromId: bill.seats['Ванката'],
       intoId: bill.hostSeat,
     })
     expect(await t.run((ctx) => ctx.db.get(bill.seats['Ванката']))).toBeNull()
+  })
+
+  it('a seat with a payment never merges into the Host seat, where the money would not count', async () => {
+    const t = setupConvex()
+    const bill = await seedTwoSeats(t)
+    const vanka = bill.seats['Ванката']
+    await hostTakesUnits(bill, bill.itemIds[0], [vanka])
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: vanka,
+      amountCents: 200,
+    })
+
+    await expect(
+      bill.host.mutation(api.participants.merge, {
+        fromId: vanka,
+        intoId: bill.hostSeat,
+      }),
+    ).rejects.toThrow(SEAT_MERGE_MESSAGES.paidIntoHost('Ванката'))
+    expect(await paymentsFor(t, vanka)).toHaveLength(1)
+    // Into a Guest seat the payment moves along.
+    await bill.host.mutation(api.participants.merge, {
+      fromId: vanka,
+      intoId: bill.seats['Иван'],
+    })
+    expect(await paymentsFor(t, bill.seats['Иван'])).toHaveLength(1)
   })
 
   it('only the Host, only on a draft, and never a seat into itself', async () => {
@@ -303,7 +332,7 @@ describe('the Host merges two seats of one person', () => {
         fromId: args.intoId,
         intoId: args.intoId,
       }),
-    ).rejects.toThrow()
+    ).rejects.toThrow(SEAT_MERGE_MESSAGES.sameSeat)
     await setBillStatus(t, bill.billId, 'final')
     await expect(
       bill.host.mutation(api.participants.merge, args),

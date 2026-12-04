@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ArrowRightIcon,
@@ -209,6 +209,16 @@ function HostBillTable({
   )
   const { membersOf, freeUnits, freeCents } = receipt
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
+  const guestSeats = participants.filter(
+    (p) => p._id !== bill.hostParticipantId,
+  )
+  /** Only the Host is seated: nobody has opened the link yet. */
+  const waitingForGuests = guestSeats.length === 0
+  // The link mark tells the two kinds apart; on a table of one kind it says
+  // nothing.
+  const markSelfAdded =
+    guestSeats.some((p) => p.addedByGuest) &&
+    guestSeats.some((p) => !p.addedByGuest)
 
   const slips: HostSlipModel[] = receipt.seats.map((seat, index) => ({
     seat: railSeats[index].seat,
@@ -332,6 +342,9 @@ function HostBillTable({
                 readOnly={final}
                 onShareLink={onShareLink}
                 shareGuidance={guidanceFocus}
+                // While the table waits, the dock's „Сподели линка“ is the
+                // one share button.
+                hideShare={waitingForGuests && activePhase === 'table'}
               />
             ) : null}
             {bill.note && !assembling ? (
@@ -407,10 +420,10 @@ function HostBillTable({
       freeUnits={freeUnits}
       freeCents={freeCents}
       seatCount={participants.length}
-      waitingForGuests={participants.every(
-        (p) => p._id === bill.hostParticipantId,
-      )}
+      waitingForGuests={waitingForGuests}
+      guestsMayAdd={bill.guestsMayAdd !== false}
       onShare={() => void shareJoinLink()}
+      shareGuidance={guidanceFocus}
       outstandingCents={receipt.outstandingCents}
       unpaid={slips.filter(
         (slip) => slip.status === 'owes' || slip.status === 'pending',
@@ -446,7 +459,16 @@ function HostBillTable({
         ? setDetailId
         : undefined
   // На масата a long-press opens the seat (rename, merge, remove) instead.
-  const seatHold = brushable && !final ? setDetailId : undefined
+  const canHoldSeat = brushable && !final
+  const [holdHint, endHoldHint] = useSeatHoldHint(
+    canHoldSeat && !waitingForGuests,
+  )
+  const seatHold = canHoldSeat
+    ? (id: string) => {
+        endHoldHint()
+        setDetailId(id)
+      }
+    : undefined
 
   return (
     <>
@@ -480,7 +502,9 @@ function HostBillTable({
             onSeat={seatTap}
             seatAction={brushable ? 'brush' : 'open'}
             onSeatHold={seatHold}
+            markSelfAdded={markSelfAdded}
             hint={brushable}
+            holdHint={holdHint}
           />
           {activePhase !== 'assemble' ? <ActivityFeed events={events} /> : null}
         </aside>
@@ -503,7 +527,9 @@ function HostBillTable({
               onSeat={seatTap}
               seatAction={brushable ? 'brush' : 'open'}
               onSeatHold={seatHold}
+              markSelfAdded={markSelfAdded}
               hint={brushable}
+              holdHint={holdHint}
             />
           </div>
           <div
@@ -526,7 +552,7 @@ function HostBillTable({
                     onSeat={seatTap}
                     seatAction={brushable ? 'brush' : 'open'}
                     onSeatHold={seatHold}
-                    markSelfAdded
+                    markSelfAdded={markSelfAdded}
                     onAdd={
                       activePhase === 'assemble'
                         ? () =>
@@ -540,6 +566,7 @@ function HostBillTable({
                     }
                     label={brushable ? 'Избери човек' : 'Хората на масата'}
                   />
+                  {holdHint ? <SeatHoldHint /> : null}
                 </div>
               ) : null}
               <div className={cn(dockCollapsed && 'max-md:hidden')}>
@@ -706,6 +733,38 @@ function LineList({
 }
 
 /** Desktop and tablet: the table column (seats as the brush picker). */
+const SEAT_HOLD_HINT_KEY = 'onova-seat-hold-hint-seen'
+
+/**
+ * Once on this phone, when the first Guest sits down: a long-press on a seat
+ * is how the Host fixes its name, and nothing on screen says so. A line under
+ * the seats (a toast would cover them) until the Host holds one; returns
+ * whether to show it and how to end it.
+ */
+function useSeatHoldHint(show: boolean): [boolean, () => void] {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!show) return
+    try {
+      if (window.localStorage.getItem(SEAT_HOLD_HINT_KEY)) return
+      window.localStorage.setItem(SEAT_HOLD_HINT_KEY, '1')
+    } catch {
+      // Storage blocked: the hint is a nicety, skip it rather than repeat it.
+      return
+    }
+    setShown(true)
+  }, [show])
+  return [shown && show, () => setShown(false)]
+}
+
+function SeatHoldHint() {
+  return (
+    <p className="px-1 pt-0.5 text-[11px] leading-snug text-on-table-muted">
+      Задръж име, за да го смениш.
+    </p>
+  )
+}
+
 function TableColumn({
   seats,
   hostId,
@@ -714,7 +773,9 @@ function TableColumn({
   onSeat,
   seatAction,
   onSeatHold,
+  markSelfAdded,
   hint,
+  holdHint,
 }: {
   seats: RailSeat[]
   hostId: string | undefined
@@ -723,7 +784,9 @@ function TableColumn({
   onSeat?: (id: string) => void
   seatAction: 'brush' | 'open'
   onSeatHold?: (id: string) => void
+  markSelfAdded: boolean
   hint: boolean
+  holdHint: boolean
 }) {
   return (
     <section aria-label="Масата" className="space-y-3">
@@ -742,7 +805,7 @@ function TableColumn({
         onSeat={onSeat}
         seatAction={seatAction}
         onSeatHold={onSeatHold}
-        markSelfAdded
+        markSelfAdded={markSelfAdded}
         label={
           onSeat
             ? seatAction === 'brush'
@@ -751,6 +814,7 @@ function TableColumn({
             : undefined
         }
       />
+      {holdHint ? <SeatHoldHint /> : null}
     </section>
   )
 }
@@ -779,7 +843,9 @@ function PhaseActions({
   freeCents,
   seatCount,
   waitingForGuests,
+  guestsMayAdd,
   onShare,
+  shareGuidance,
   outstandingCents,
   unpaid,
   finalizeErrors,
@@ -795,7 +861,11 @@ function PhaseActions({
   seatCount: number
   /** Only the Host is seated: nobody has opened the link yet. */
   waitingForGuests: boolean
+  /** Guests may add themselves from the link (the bill's setting). */
+  guestsMayAdd: boolean
   onShare: () => void
+  /** Onboarding: the dock's share button is the share step while waiting. */
+  shareGuidance?: GuidanceFocusHandle
   outstandingCents: number
   unpaid: HostSlipModel[]
   finalizeErrors: string[]
@@ -806,6 +876,12 @@ function PhaseActions({
   const { confirm } = useConfirmAction()
   const [triedNext, setTriedNext] = useState(false)
   const [busy, setBusy] = useState(false)
+  const shareButton = (
+    <Button type="button" className="shrink-0" onClick={onShare}>
+      <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      Сподели линка
+    </Button>
+  )
 
   if (phase === 'final') {
     return (
@@ -918,12 +994,21 @@ function PhaseActions({
           ) : waitingForGuests ? (
             <div className="flex items-center gap-2 md:flex-wrap">
               <span className="min-w-0 flex-1 text-[12px] leading-snug md:basis-36">
-                Чакаме гостите. Ще се появят тук, щом отворят линка.
+                {guestsMayAdd
+                  ? 'Чакаме гостите. Ще се появят тук, щом отворят линка.'
+                  : 'Гостите не могат да се добавят сами. Добави ги в Сглобяване или го позволи от ⋮.'}
               </span>
-              <Button type="button" className="shrink-0" onClick={onShare}>
-                <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />
-                Сподели линка
-              </Button>
+              {shareGuidance ? (
+                <GuidanceTarget
+                  stepId="share"
+                  focus={shareGuidance}
+                  className="shrink-0"
+                >
+                  {shareButton}
+                </GuidanceTarget>
+              ) : (
+                shareButton
+              )}
             </div>
           ) : freeUnits > 0 ? (
             // One row in the phone dock; in the narrow side column from md

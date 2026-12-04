@@ -46,6 +46,9 @@ export const HOST_ONBOARDING_PAYMENT_CHECKPOINT = {
 export const HOST_ONBOARDING_SHARE = {
   title: 'Прати линка на масата',
   body: 'Имена не са нужни: всеки се добавя сам и отбелязва какво е ял.',
+  /** Guests may not add themselves: they pick from the names on the bill. */
+  bodyNamesOnly:
+    'Всеки избира името си от сметката и отбелязва какво е ял. Липсващите добави сам.',
 } as const
 
 export const HOST_ONBOARDING_CLAIMS = {

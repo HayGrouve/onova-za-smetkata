@@ -207,7 +207,8 @@ function SeatRenameForm({
         />
         <Button
           type="submit"
-          variant="secondary"
+          // „Слей ги“ is the way forward then; saving would be refused.
+          variant={sameAs ? 'outline' : 'secondary'}
           disabled={busy || !draft.trim() || draft.trim() === name}
         >
           Запази

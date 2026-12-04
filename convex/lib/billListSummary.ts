@@ -1,14 +1,32 @@
-import type { Id } from '../_generated/dataModel'
+import type { Doc, Id } from '../_generated/dataModel'
 import type { QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
 import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
 import { buildBillCollectionFields } from '../../shared/bill-collection'
 
+/**
+ * A seat as any browser may see it: which phone made a Self-added seat (a
+ * hash of its session token) stays on the server.
+ */
+export function toPublicParticipant({
+  creatorTokenHash: _creator,
+  ...participant
+}: Doc<'participants'>): Doc<'participants'> {
+  return participant
+}
+
+/**
+ * Everything on a bill, as the Host's and Guests' pages read it. Seats come
+ * without `creatorTokenHash`; code checking who made a seat reads the seat
+ * itself.
+ */
 export async function loadBillRelations(ctx: QueryCtx, billId: Id<'bills'>) {
-  const participants = await ctx.db
-    .query('participants')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
+  const participants = (
+    await ctx.db
+      .query('participants')
+      .withIndex('by_billId', (q) => q.eq('billId', billId))
+      .collect()
+  ).map(toPublicParticipant)
 
   const items = await ctx.db
     .query('items')

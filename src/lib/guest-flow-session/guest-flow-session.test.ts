@@ -72,10 +72,20 @@ function fakeServer(...answers: Array<Error | 'ok'>) {
     },
     release: (args) => {
       released.push(args.sessionToken)
-      return Promise.resolve()
+      return Promise.resolve({ removedName: removedOnRelease })
     },
   }
-  return { server, claims, added, released }
+  let removedOnRelease: string | null = null
+  return {
+    server,
+    claims,
+    added,
+    released,
+    /** „Не съм …“ takes the seat off the bill, with this name. */
+    removeSeatOnRelease: (name: string) => {
+      removedOnRelease = name
+    },
+  }
 }
 
 function flowWith(
@@ -164,6 +174,25 @@ describe('opening the join link again', () => {
 
     expect(outcome?.to).toBe('picker')
     expect(store.current()).toEqual(aniOnThisPhone)
+  })
+
+  it('a seat the Host merged away is not claimed: the phone hears whom it became', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const { server, claims } = fakeServer()
+
+    expect(
+      await flowWith(store, server).resume(LINK, {
+        fromName: 'Ани',
+        intoName: 'Анна',
+      }),
+    ).toEqual({
+      to: 'picker',
+      message:
+        'Домакинът обедини „Ани“ с „Анна“. Ако не си Анна, натисни „Няма ме“.',
+      notice: true,
+    })
+    expect(claims).toEqual([])
+    expect(store.current()).toBeNull()
   })
 
   it('has nothing to resume from another link or another bill', async () => {
@@ -417,6 +446,27 @@ describe('on the claim and pay pages', () => {
     expect(store.current()).toBeNull()
   })
 
+  it('„Не съм Иван“ that took the seat off the bill says so, to offer it back', async () => {
+    const store = memoryStore({ ...aniOnThisPhone, selfAdded: true })
+    const { server, removeSeatOnRelease } = fakeServer()
+    removeSeatOnRelease('Иван')
+    const removed = vi.fn()
+
+    flowWith(store, server).switchIdentity(store.current()!, removed)
+    await vi.waitFor(() => expect(removed).toHaveBeenCalledWith('Иван'))
+  })
+
+  it('„Не съм Ани“ that only let go of the seat offers nothing back', async () => {
+    const store = memoryStore(aniOnThisPhone)
+    const { server, released } = fakeServer()
+    const removed = vi.fn()
+
+    flowWith(store, server).switchIdentity(aniOnThisPhone, removed)
+    await vi.waitFor(() => expect(released).toHaveLength(1))
+    await Promise.resolve()
+    expect(removed).not.toHaveBeenCalled()
+  })
+
   it('a failed release still lets the Guest pick again', () => {
     const store = memoryStore(aniOnThisPhone)
     const server: SeatServer = {
@@ -541,6 +591,7 @@ describe('a seat the Host merged away', () => {
       shareToken: LINK,
       message:
         'Домакинът обедини „Мими“ с „Мария“. Ако не си Мария, натисни „Няма ме“.',
+      notice: true,
     })
   })
 })

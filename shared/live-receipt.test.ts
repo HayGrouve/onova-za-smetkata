@@ -112,6 +112,21 @@ describe('seats around the table', () => {
     ])
   })
 
+  it('a seat a phone added itself already opened the link: away, not „never opened“', () => {
+    expect(
+      seatPresenceLabel(
+        { status: 'empty', joined: false, unitCount: 0 },
+        { addedByGuest: true },
+      ),
+    ).toBe('линкът е затворен')
+    expect(
+      seatPresenceLabel(
+        { status: 'owes', joined: true, unitCount: 1 },
+        { addedByGuest: true },
+      ),
+    ).toBe('на масата, 1 бр.')
+  })
+
   it('a Sent transfer marks its payer and every seat it covers as waiting', () => {
     const totals = totalsWith([])
     const ledger = buildSeatLedger({

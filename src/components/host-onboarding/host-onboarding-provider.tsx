@@ -84,6 +84,7 @@ export interface BillGuidanceInput {
   restaurantFromOcr: boolean
   hostParticipantName: string
   guestCount: number
+  guestsMayAdd?: boolean
   items: { id: string; unitPriceCents: number; quantity: number }[]
   assignments: {
     itemId: string
@@ -209,6 +210,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
           restaurantFromOcr: input.restaurantFromOcr,
           hostParticipantName: input.hostParticipantName,
           guestCount: input.guestCount,
+          guestsMayAdd: input.guestsMayAdd,
           items: input.items,
           assignments: input.assignments,
           contentRoute: readContentRoute(input.billId),

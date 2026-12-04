@@ -22,10 +22,21 @@ export const GUEST_FLOW_MESSAGES = {
   nameOnBill: 'Това име вече е на масата.',
   selfAddRateLimit:
     'Твърде много нови имена от този телефон. Опитай след малко.',
+  selfAddBillRateLimit:
+    'Твърде много нови имена на тази маса. Опитай след малко.',
   selfAddFull: 'Масата е пълна. Помоли домакина да те добави.',
   notSelfAdded: 'Можеш да поправиш само име, въведено от този телефон.',
   renameSelfTouched:
     'Името вече има бройки или плащане. Помоли домакина да го поправи.',
   coveredSeatsLocked:
     'Не можеш да промениш хората, за които плащаш, след изпращане на плащането.',
+} as const
+
+/** The Host fixing two seats of one person. */
+export const SEAT_MERGE_MESSAGES = {
+  sameSeat: 'Избери друг човек.',
+  hostSeatAway: 'Твоето място не може да се слее с друго.',
+  /** Payments on the Host seat are not „collected“, so the money would vanish. */
+  paidIntoHost: (name: string) =>
+    `${name} има записано плащане, затова не може да се слее с твоето място.`,
 } as const

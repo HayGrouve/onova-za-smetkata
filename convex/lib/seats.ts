@@ -39,12 +39,15 @@ export async function removeSeat(
   }
 }
 
-/** Give a seat a new name no other seat on the bill has. */
+/**
+ * Give a seat a new name no other seat on the bill has. True when the name
+ * changed.
+ */
 export async function renameSeat(
   ctx: MutationCtx,
   seat: Doc<'participants'>,
   name: string,
-) {
+): Promise<boolean> {
   const others = await ctx.db
     .query('participants')
     .withIndex('by_billId', (q) => q.eq('billId', seat.billId))
@@ -57,9 +60,22 @@ export async function renameSeat(
   if (!validated.ok) {
     throw new ConvexError(validated.message)
   }
-  if (validated.name !== seat.name) {
-    await ctx.db.patch(seat._id, { name: validated.name })
-    await touchBill(ctx, seat.billId)
+  if (validated.name === seat.name) return false
+  await ctx.db.patch(seat._id, { name: validated.name })
+  await touchBill(ctx, seat.billId)
+  return true
+}
+
+/**
+ * The Host took charge of a Self-added seat (renamed it, merged a seat into
+ * it): the phone that made it may no longer rename or drop it.
+ */
+export async function endCreatorRights(
+  ctx: MutationCtx,
+  seat: Doc<'participants'>,
+) {
+  if (seat.creatorTokenHash !== undefined) {
+    await ctx.db.patch(seat._id, { creatorTokenHash: undefined })
   }
 }
 
@@ -106,6 +122,7 @@ export async function mergeSeats(
   }
 
   await moveSeatInGuestSessions(ctx, bill._id, from._id, into._id, Date.now())
+  await endCreatorRights(ctx, into)
   await ctx.db.delete(from._id)
   const seatMerges = [
     ...(bill.seatMerges ?? []),

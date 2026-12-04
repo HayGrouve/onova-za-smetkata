@@ -108,6 +108,7 @@ export interface BillEditorGuidanceInput {
   restaurantFromOcr: boolean
   hostParticipantName: string
   guestCount: number
+  guestsMayAdd?: boolean
   items: Array<{ id: string; unitPriceCents: number; quantity: number }>
   assignments: BillEditorAssignment[]
   receiptUploaded: boolean
@@ -122,6 +123,7 @@ export interface BuildBillEditorGuidanceInputArgs {
   restaurantFromOcr: boolean
   hostParticipantName: string
   guestCount: number
+  guestsMayAdd?: boolean
   relations: BillEditorRelations
   receiptUploaded: boolean
   receiptScanning: boolean
@@ -138,6 +140,7 @@ export function buildBillEditorGuidanceInput(
     restaurantFromOcr: input.restaurantFromOcr,
     hostParticipantName: input.hostParticipantName,
     guestCount: input.guestCount,
+    guestsMayAdd: input.guestsMayAdd,
     items: input.relations.items.map((item) => ({
       id: item.id,
       unitPriceCents: item.unitPriceCents,

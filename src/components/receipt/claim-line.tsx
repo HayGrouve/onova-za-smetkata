@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useRef } from 'react'
 import type { ReactNode } from 'react'
 import { AlertTriangleIcon, MinusIcon, MoreHorizontalIcon } from 'lucide-react'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
+import { useLongPress } from '#/hooks/use-long-press.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { cn } from '#/lib/utils.ts'
 import { unitKey } from '../../../shared/claim-groups.ts'
@@ -15,8 +15,6 @@ import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
  * readonly: final or settling, no taps.
  */
 export type LineMode = 'paint' | 'inspect' | 'claim' | 'readonly'
-
-export const LONG_PRESS_MS = 480
 
 /** „Ани, Боби и още 3“: a whole table in one hint would push the line wide. */
 function sharedLabel(names: string[]) {
@@ -81,21 +79,11 @@ export function ClaimLine({
         .filter((id) => !countIds.includes(id)),
     ),
   ].map((id) => seatOf(id)?.label ?? 'друг')
-  const press = useRef<{ timer?: number; fired: boolean }>({ fired: false })
   const tappable = mode !== 'readonly' && !!onTap
   const interactive = tappable && !disabled
-
-  function startPress() {
-    if (!onMore || mode === 'readonly') return
-    press.current.fired = false
-    press.current.timer = window.setTimeout(() => {
-      press.current.fired = true
-      onMore()
-    }, LONG_PRESS_MS)
-  }
-  function endPress() {
-    window.clearTimeout(press.current.timer)
-  }
+  const hold = useLongPress(
+    onMore && mode !== 'readonly' ? () => onMore() : undefined,
+  )
 
   const hint =
     mode === 'claim' && mine > 0 ? (
@@ -123,19 +111,10 @@ export function ClaimLine({
             disabled={!tappable}
             aria-disabled={tappable && disabled ? true : undefined}
             onClick={() => {
-              if (press.current.fired) {
-                press.current.fired = false
-                return
-              }
+              if (hold.endedHold()) return
               if (interactive) onTap()
             }}
-            onPointerDown={startPress}
-            onPointerUp={endPress}
-            onPointerLeave={endPress}
-            onPointerCancel={endPress}
-            onContextMenu={(event) => {
-              if (onMore) event.preventDefault()
-            }}
+            {...hold.holdProps(undefined)}
             className={cn(
               'absolute inset-0 transition-colors disabled:cursor-default aria-disabled:cursor-default',
               interactive && 'hover:bg-paper-2 active:bg-paper-2',

@@ -40,6 +40,23 @@ describe('parseParticipantName', () => {
     expect(parseParticipantName('  ').success).toBe(false)
   })
 
+  it('saves names without direction overrides or invisible marks', () => {
+    const result = parseParticipantName('\u202Eнави\u202C И\u200Bван\u2066 ')
+    expect(result.success).toBe(true)
+    if (result.success) expect(result.data).toBe('нави Иван')
+  })
+
+  it('keeps emoji joined together', () => {
+    const family = '\u{1F468}\u200D\u{1F467}'
+    const result = parseParticipantName(`Ани ${family}`)
+    expect(result.success).toBe(true)
+    if (result.success) expect(result.data).toBe(`Ани ${family}`)
+  })
+
+  it('rejects a name made only of invisible marks', () => {
+    expect(parseParticipantName('\u202E\u200B\u2066').success).toBe(false)
+  })
+
   it('rejects overlong names', () => {
     expect(parseParticipantName('x'.repeat(PERSON_NAME_MAX + 1)).success).toBe(
       false,

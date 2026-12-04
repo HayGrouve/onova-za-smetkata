@@ -29,6 +29,7 @@ export function LinkStub({
   readOnly,
   onShareLink,
   shareGuidance,
+  hideShare = false,
 }: {
   billId: Id<'bills'>
   shareToken?: string
@@ -36,6 +37,8 @@ export function LinkStub({
   /** Handles sharing instead (onboarding payment checkpoint). */
   onShareLink?: (joinUrl: string) => Promise<boolean>
   shareGuidance?: GuidanceFocusHandle
+  /** Another share button on screen does the job (the waiting dock). */
+  hideShare?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [joinUrl, setJoinUrl] = useState('')
@@ -146,7 +149,7 @@ export function LinkStub({
         >
           <QrCodeIcon className="size-4" strokeWidth={1.75} aria-hidden />
         </Button>
-        {shareGuidance ? (
+        {hideShare ? null : shareGuidance ? (
           <GuidanceTarget stepId="share" focus={shareGuidance}>
             {shareButton}
           </GuidanceTarget>

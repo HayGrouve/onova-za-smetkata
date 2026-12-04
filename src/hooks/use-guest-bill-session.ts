@@ -49,8 +49,12 @@ export function useGuestBillSession(
   const follow = useCallback(
     (outcome: FlowOutcome) => {
       if (outcome.to !== 'join') return
-      // Long enough to read a merge note („Ако не си …“).
-      if (outcome.message) toast.error(outcome.message, { duration: 10_000 })
+      if (outcome.notice) {
+        // News, not an error; long enough to read „Ако не си …“.
+        toast(outcome.message, { duration: 10_000 })
+      } else if (outcome.message) {
+        toast.error(outcome.message)
+      }
       void navigate({
         to: '/bills/$billId/join',
         params: { billId },
@@ -119,7 +123,35 @@ export function useGuestBillSession(
 
   function handleSwitchIdentity() {
     if (gate.status !== 'ready') return
-    follow(flow.switchIdentity(gate.session))
+    follow(
+      flow.switchIdentity(gate.session, (name) => {
+        // „Не съм Иван“ took the phone's own seat off the bill: a mistap is
+        // one tap from undone.
+        toast('Махнахме те от масата.', {
+          duration: 8_000,
+          action: {
+            label: 'Върни',
+            onClick: () => void putSeatBack(name),
+          },
+        })
+      }),
+    )
+  }
+
+  async function putSeatBack(name: string) {
+    const outcome = await flow.addSelf(shareToken, name)
+    if (outcome.to === 'claim') {
+      void navigate({
+        to: '/bills/$billId/claim',
+        params: { billId },
+        search: { t: shareToken },
+        replace: true,
+      })
+    } else if (outcome.to === 'same-name') {
+      toast.error(`${name} вече е на масата. Избери го от списъка.`)
+    } else if (outcome.to === 'picker') {
+      toast.error(outcome.message)
+    }
   }
 
   return {

@@ -49,6 +49,8 @@ export interface HostOnboardingBillContext {
   receiptScanning: boolean
   scanReviewOpen: boolean
   sharedAt?: number
+  /** Absent means allowed, as on the bill. */
+  guestsMayAdd?: boolean
 }
 
 export interface DeriveGuidanceInput {
@@ -177,7 +179,10 @@ export function deriveHostOnboardingGuidance(
     anchor: 'share',
     step: 3,
     title: HOST_ONBOARDING_SHARE.title,
-    body: HOST_ONBOARDING_SHARE.body,
+    body:
+      bill.guestsMayAdd === false
+        ? HOST_ONBOARDING_SHARE.bodyNamesOnly
+        : HOST_ONBOARDING_SHARE.body,
     done: bill.sharedAt !== undefined,
   }
 

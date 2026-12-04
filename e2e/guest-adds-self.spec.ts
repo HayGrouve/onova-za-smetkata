@@ -63,15 +63,23 @@ test('guests add themselves to a bill with no names, claim and pay; the Host see
   await expectOnClaimPage(first.page)
   await takeUnit(first.page, 'Бира')
 
-  // The second phone sees Ива taken and adds itself through „Няма ме“.
+  // The second phone sees Ива taken: the only name is on another phone, so
+  // the field is open already, and tapping Ива says whose it is.
   const second = await openJoinPage(browser, joinUrl)
   await expect(
     second.page.getByRole('heading', { name: 'Кой си ти?' }),
   ).toBeVisible()
   await expect(
-    second.page.getByRole('button', { name: new RegExp(`^${iva},`) }),
-  ).toBeDisabled()
-  await typeOwnName(second.page, pepi)
+    second.page.getByRole('textbox', { name: 'Твоето име' }),
+  ).toBeVisible()
+  await second.page
+    .getByRole('button', { name: new RegExp(`^${iva},`) })
+    .click()
+  await expect(second.page.getByRole('status')).toContainText(
+    `Мястото на ${iva} е заето от друг телефон.`,
+  )
+  await second.page.getByRole('textbox', { name: 'Твоето име' }).fill(pepi)
+  await second.page.getByRole('button', { name: 'Влез' }).click()
   await expectOnClaimPage(second.page)
   await takeUnit(second.page, 'Салата')
 
@@ -79,14 +87,13 @@ test('guests add themselves to a bill with no names, claim and pay; the Host see
   await expect(first.page.getByTestId('pay-total')).toHaveText(/4,00/)
   await initiateRevolutPayment(first.page)
 
-  // Both seats show up live on the Host's table, marked as self-added.
+  // Both seats show up live on the Host's table. Every Guest came from the
+  // link, so no seat needs the link mark to tell it apart.
   await expect(hostSeat(hostPage, iva).first()).toBeVisible({
     timeout: 15_000,
   })
   await expect(hostSeat(hostPage, pepi).first()).toBeVisible()
-  await expect(
-    hostSeat(hostPage, iva).first().getByTestId('self-added-mark'),
-  ).toBeVisible()
+  await expect(hostPage.getByTestId('self-added-mark')).toHaveCount(0)
   await expect(
     hostPage.getByText(new RegExp(`${iva} плати 4,00`)).first(),
   ).toBeVisible({ timeout: 15_000 })
@@ -114,15 +121,18 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   await expect(mimiPhone.page.getByText(`Ти ли си ${mimi}?`)).toBeVisible()
   await mimiPhone.page.getByRole('button', { name: 'Да, аз съм' }).click()
   await expectOnClaimPage(mimiPhone.page)
-  await expect(mimiPhone.page.getByText(`Ти си ${mimi}.`)).toBeVisible()
+  await expect(mimiPhone.page.getByText(`Ти си ${mimi}`)).toBeVisible()
 
   // Another Мими: the seat is taken, so she adds a letter.
   const other = await openJoinPage(browser, joinUrl)
   await typeOwnName(other.page, mimi)
-  await expect(other.page.getByRole('alert')).toContainText('Добави буква')
-  await other.page
-    .getByRole('textbox', { name: 'Твоето име' })
-    .fill(`${mimi} К.`)
+  await expect(other.page.getByRole('alert')).toContainText(
+    'Добави буква от фамилията',
+  )
+  const otherField = other.page.getByRole('textbox', { name: 'Твоето име' })
+  // The name stays, with room for the letter.
+  await expect(otherField).toHaveValue(`${mimi} `)
+  await otherField.pressSequentially('К.')
   await other.page.getByRole('button', { name: 'Влез' }).click()
   await expectOnClaimPage(other.page)
 
@@ -228,12 +238,12 @@ test('„Ти ли си…?“ turns into „добави буква“ when ano
   await expectOnClaimPage(tapping.page)
 
   await expect(typing.page.getByRole('alert')).toHaveText(
-    `${lili} току-що влезе от друг телефон. Добави буква: „${lili} К.“`,
+    `${lili} току-що влезе от друг телефон. Добави буква от фамилията, напр. „${lili}\u00a0К.“`,
     { timeout: 15_000 },
   )
   await expect(
     typing.page.getByRole('textbox', { name: 'Твоето име' }),
-  ).toHaveValue(lili)
+  ).toHaveValue(`${lili} `)
 
   await typing.context.close()
   await tapping.context.close()

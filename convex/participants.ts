@@ -7,7 +7,13 @@ import {
   validateParticipantAdd,
 } from '../shared/participant-schema'
 import { touchBill } from './lib/touchBill'
-import { mergeSeats, removeSeat, renameSeat } from './lib/seats'
+import {
+  endCreatorRights,
+  mergeSeats,
+  removeSeat,
+  renameSeat,
+} from './lib/seats'
+import { SEAT_MERGE_MESSAGES } from '../shared/guest-flow-messages'
 import { nextSortOrder } from '../shared/sort-order'
 
 const RECENT_NAMES_BILL_SCAN_LIMIT = 24
@@ -139,7 +145,9 @@ export const rename = mutation({
     }
     const bill = await requireBillOwner(ctx, seat.billId)
     assertBillDraft(bill)
-    await renameSeat(ctx, seat, args.name)
+    if (await renameSeat(ctx, seat, args.name)) {
+      await endCreatorRights(ctx, seat)
+    }
   },
 })
 
@@ -162,10 +170,19 @@ export const merge = mutation({
     const bill = await requireBillOwner(ctx, from.billId)
     assertBillDraft(bill)
     if (from._id === into._id) {
-      throw new ConvexError('Избери друг човек.')
+      throw new ConvexError(SEAT_MERGE_MESSAGES.sameSeat)
     }
     if (from._id === bill.hostParticipantId) {
-      throw new ConvexError('Твоето място не може да се слее с друго.')
+      throw new ConvexError(SEAT_MERGE_MESSAGES.hostSeatAway)
+    }
+    if (into._id === bill.hostParticipantId) {
+      const payment = await ctx.db
+        .query('payments')
+        .withIndex('by_participantId', (q) => q.eq('participantId', from._id))
+        .first()
+      if (payment) {
+        throw new ConvexError(SEAT_MERGE_MESSAGES.paidIntoHost(from.name))
+      }
     }
     await mergeSeats(ctx, bill, from, into)
   },
