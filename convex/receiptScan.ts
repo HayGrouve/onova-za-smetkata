@@ -58,12 +58,17 @@ export const startScan = mutation({
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .order('desc')
       .first()
-    const inFlight =
-      (latest?.status === 'pending' || latest?.status === 'processing') &&
-      Date.now() - latest.createdAt < SCAN_IN_FLIGHT_MS
-    if (inFlight) {
-      // A second tap must not pay for (or count against quota) a second scan.
-      // A scan whose action died is stale after a while and blocks nothing.
+    const unfinished =
+      latest?.status === 'pending' || latest?.status === 'processing'
+    // A second tap must not pay for (or count against quota) a second scan.
+    // A scan whose action died is stale after a while: a read of its own
+    // photo may replace it. Another photo's read waits for it even then,
+    // since a slow read that lands later would make a second check.
+    if (
+      unfinished &&
+      (Date.now() - latest.createdAt < SCAN_IN_FLIGHT_MS ||
+        latest.receiptId !== args.receiptId)
+    ) {
       throw new ConvexError('Бележката вече се разпознава.')
     }
 

@@ -9,6 +9,7 @@ import {
   importModeForUnrequestedScan,
   isWaitingToRead,
   nextReceiptToScan,
+  receiptLinesGapCents,
   receiptsCheckTotal,
   sameReceiptAlreadyAdded,
   shortReceipts,
@@ -261,11 +262,18 @@ export function waitingReadOf<TScanId extends string>({
     : null
 }
 
+const CHECK_FIRST = 'Първо провери редовете на бележка'
+
 /** „Първо провери редовете на бележка 1.“: a read held by one waiting. */
 export function checkFirstCopy(receiptNumber: number | null): string {
   return receiptNumber
-    ? `Първо провери редовете на бележка ${receiptNumber}.`
-    : 'Първо провери редовете на бележката.'
+    ? `${CHECK_FIRST} ${receiptNumber}.`
+    : `${CHECK_FIRST}та.`
+}
+
+/** `startScan` refused because another photo's read waits for its check. */
+export function isCheckFirstRefusal(message: string | null): boolean {
+  return message?.startsWith(CHECK_FIRST) ?? false
 }
 
 /**
@@ -288,6 +296,91 @@ export function readHeldBy<TId extends string>({
   return index === -1
     ? null
     : { receiptId: receipts[index]._id, number: index + 1 }
+}
+
+// ---------------------------------------------------------------------------
+// A photo's tile and its viewer
+
+export interface ReceiptTileView {
+  /** The tile's accessible name, and the viewer's title. */
+  label: string
+  /** The line under the photo in the viewer. */
+  caption: string
+  /**
+   * The viewer's main button: the waiting read's check (on the waiting
+   * photo, and on every other photo while it holds their reads), else a
+   * read or a read again.
+   */
+  action: 'review' | 'read' | 'readAgain'
+  badge: 'waiting' | 'warn' | 'done' | null
+}
+
+/**
+ * What photo `index` (oldest first) says on its tile and in its viewer.
+ * `waitingReceiptId` is the photo showing „?“ (none while this phone's own
+ * trusted read of it goes in); the hold follows the list itself
+ * (`readHeldBy`), so no read is offered that would do nothing.
+ */
+export function receiptTileView({
+  receipts,
+  index,
+  lines,
+  waitingReceiptId,
+  failedReceiptId,
+}: {
+  receipts: ReadonlyArray<ReceiptState & { waitingScanId?: string }>
+  index: number
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>
+  waitingReceiptId: string | null
+  failedReceiptId: string | null
+}): ReceiptTileView {
+  const receipt = receipts[index]
+  const imported = receipt.importedAt !== undefined
+  const gap = receiptLinesGapCents(receipt, lines)
+  const off = gap !== null && gap !== 0
+  const waiting = waitingReceiptId === receipt._id
+  const failed = !imported && failedReceiptId === receipt._id
+  const dismissed = !imported && receipt.dismissedAt !== undefined
+  const held = waiting ? null : readHeldBy({ receipts, receiptId: receipt._id })
+  const position = `Бележка ${index + 1} от ${receipts.length}`
+  const label = waiting
+    ? `${position}, прочетена, чака проверка`
+    : failed
+      ? `${position}, не се прочете`
+      : off
+        ? `${position}, сумата на редовете не съвпада`
+        : imported
+          ? `${position}, редовете са добавени`
+          : dismissed
+            ? `${position}, редовете не са добавени`
+            : position
+  const caption = waiting
+    ? 'Прочетена, чака проверка.'
+    : held
+      ? checkFirstCopy(held.number)
+      : imported
+        ? 'Редовете от нея са добавени.'
+        : failed
+          ? 'Не се прочете.'
+          : dismissed
+            ? 'Редовете от нея не са добавени.'
+            : 'Още не е прочетена.'
+  return {
+    label,
+    caption: `${position}. ${caption}`,
+    action: waiting || held ? 'review' : imported ? 'readAgain' : 'read',
+    badge: waiting
+      ? 'waiting'
+      : off || failed
+        ? 'warn'
+        : imported
+          ? 'done'
+          : null,
+  }
 }
 
 // ---------------------------------------------------------------------------

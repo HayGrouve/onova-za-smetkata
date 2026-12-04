@@ -19,8 +19,7 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
 import { cn } from '#/lib/utils.ts'
-import { receiptLinesGapCents } from '../../../shared/bill-receipts.ts'
-import { checkFirstCopy } from '../../../shared/receipt-scan-status.ts'
+import { receiptTileView } from '../../../shared/receipt-scan-status.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -68,10 +67,6 @@ export function ReceiptStrip({
   onTakePhoto: () => void
   onPickFromGallery: () => void
 }) {
-  const count = receipts.length
-  // At most one read waits for its check: it holds a read of any other photo.
-  const waitingIndex = receipts.findIndex((r) => r._id === waitingReceiptId)
-  const holdingNumber = waitingIndex === -1 ? null : waitingIndex + 1
   const listRef = useRef<HTMLUListElement>(null)
 
   /** The removed tile took focus with it: hand it to the strip's first tile. */
@@ -94,26 +89,14 @@ export function ReceiptStrip({
         </li>
       ) : null}
       {receipts.map((receipt, index) => {
-        const imported = receipt.importedAt !== undefined
         const scanning = scanningReceiptId === receipt._id
-        const gap = receiptLinesGapCents(receipt, lines)
-        const off = gap !== null && gap !== 0
-        const waiting = waitingReceiptId === receipt._id
-        const held = holdingNumber !== null && !waiting
-        const failed = !imported && failedReceiptId === receipt._id
-        const dismissed = !imported && receipt.dismissedAt !== undefined
-        const position = `Бележка ${index + 1} от ${count}`
-        const label = waiting
-          ? `${position}, прочетена, чака проверка`
-          : failed
-            ? `${position}, не се прочете`
-            : off
-              ? `${position}, сумата на редовете не съвпада`
-              : imported
-                ? `${position}, редовете са добавени`
-                : dismissed
-                  ? `${position}, редовете не са добавени`
-                  : position
+        const view = receiptTileView({
+          receipts,
+          index,
+          lines,
+          waitingReceiptId,
+          failedReceiptId,
+        })
         return (
           <li key={receipt._id} className="relative shrink-0">
             <div
@@ -127,26 +110,16 @@ export function ReceiptStrip({
             >
               <ReceiptTapToFullscreen
                 receiptUrl={receipt.url}
-                label={label}
+                label={view.label}
                 showHint={false}
                 thumbnailClassName="block h-24 w-full border-0 object-cover object-top"
                 actions={(close) => (
                   <div className="flex flex-col gap-3">
                     <p className="text-center text-[12px] text-ink-muted">
-                      {waiting
-                        ? `${position}. Прочетена, чака проверка.`
-                        : held
-                          ? `${position}. ${checkFirstCopy(holdingNumber)}`
-                          : imported
-                            ? `${position}. Редовете от нея са добавени.`
-                            : failed
-                              ? `${position}. Не се прочете.`
-                              : dismissed
-                                ? `${position}. Редовете от нея не са добавени.`
-                                : `${position}. Още не е прочетена.`}
+                      {view.caption}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
-                      {waiting || held ? (
+                      {view.action === 'review' ? (
                         // Reading it (again) would spend a read and drop the
                         // one waiting, or hold a second one: check that first.
                         <Button
@@ -177,7 +150,9 @@ export function ReceiptStrip({
                             strokeWidth={1.75}
                             aria-hidden
                           />
-                          {imported ? 'Прочети отново' : 'Прочети бележката'}
+                          {view.action === 'readAgain'
+                            ? 'Прочети отново'
+                            : 'Прочети бележката'}
                         </Button>
                       )}
                       <Button
@@ -202,21 +177,21 @@ export function ReceiptStrip({
                 )}
               />
             </div>
-            {waiting ? (
+            {view.badge === 'waiting' ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-ink text-[12px] leading-none font-bold text-paper"
               >
                 ?
               </span>
-            ) : off || failed ? (
+            ) : view.badge === 'warn' ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-stamp text-white"
               >
                 <AlertTriangleIcon className="size-3" strokeWidth={2.5} />
               </span>
-            ) : imported ? (
+            ) : view.badge === 'done' ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground"

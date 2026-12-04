@@ -4,12 +4,14 @@ import {
   decideFailedScan,
   decideFinishedScan,
   failedReadOf,
+  isCheckFirstRefusal,
   lineChangedSinceImport,
   nextQueueStep,
   planRetake,
   queueStepReads,
   readHeldBy,
   readStatus,
+  receiptTileView,
   undoStillFits,
   waitingReadOf,
 } from './receipt-scan-status'
@@ -17,6 +19,7 @@ import type {
   QueueStep,
   ReadStatusInput,
   ReadStatusState,
+  ReceiptTileView,
   ScanImportMode,
 } from './receipt-scan-status'
 import type { ReceiptState } from './bill-receipts'
@@ -489,6 +492,150 @@ describe('readHeldBy', () => {
     expect(checkFirstCopy(held?.number ?? null)).toBe(
       'Първо провери редовете на бележка 1.',
     )
+  })
+})
+
+describe('isCheckFirstRefusal', () => {
+  it.each([
+    ['Първо провери редовете на бележка 3.', true],
+    ['Първо провери редовете на бележката.', true],
+    ['Бележката вече се разпознава.', false],
+    [null, false],
+  ])('%s → %s', (message, expected) => {
+    expect(isCheckFirstRefusal(message)).toBe(expected)
+  })
+})
+
+describe('receiptTileView', () => {
+  const lines = [{ receiptId: 'r1', unitPriceCents: 1000, quantity: 1 }]
+  type Row = [
+    string,
+    {
+      receipts: Array<ReceiptState & { waitingScanId?: string }>
+      index: number
+      waiting?: string
+      failed?: string
+    },
+    Pick<ReceiptTileView, 'caption' | 'action' | 'badge'> & {
+      label?: string
+    },
+  ]
+  const read = { _id: 'r1', importedAt: 1, receiptTotalCents: 1000 }
+  const rows: Row[] = [
+    [
+      'unread',
+      { receipts: [read, { _id: 'r2' }], index: 1 },
+      {
+        label: 'Бележка 2 от 2',
+        caption: 'Бележка 2 от 2. Още не е прочетена.',
+        action: 'read',
+        badge: null,
+      },
+    ],
+    [
+      'read, lines match',
+      { receipts: [read, { _id: 'r2' }], index: 0 },
+      {
+        label: 'Бележка 1 от 2, редовете са добавени',
+        caption: 'Бележка 1 от 2. Редовете от нея са добавени.',
+        action: 'readAgain',
+        badge: 'done',
+      },
+    ],
+    [
+      'read, lines short',
+      {
+        receipts: [{ ...read, receiptTotalCents: 1500 }, { _id: 'r2' }],
+        index: 0,
+      },
+      {
+        label: 'Бележка 1 от 2, сумата на редовете не съвпада',
+        caption: 'Бележка 1 от 2. Редовете от нея са добавени.',
+        action: 'readAgain',
+        badge: 'warn',
+      },
+    ],
+    [
+      'failed',
+      { receipts: [read, { _id: 'r2' }], index: 1, failed: 'r2' },
+      {
+        label: 'Бележка 2 от 2, не се прочете',
+        caption: 'Бележка 2 от 2. Не се прочете.',
+        action: 'read',
+        badge: 'warn',
+      },
+    ],
+    [
+      'turned down',
+      { receipts: [read, { _id: 'r2', dismissedAt: 2 }], index: 1 },
+      {
+        label: 'Бележка 2 от 2, редовете не са добавени',
+        caption: 'Бележка 2 от 2. Редовете от нея не са добавени.',
+        action: 'read',
+        badge: null,
+      },
+    ],
+    [
+      'its read waits',
+      {
+        receipts: [read, { _id: 'r2', waitingScanId: 's2' }],
+        index: 1,
+        waiting: 'r2',
+      },
+      {
+        label: 'Бележка 2 от 2, прочетена, чака проверка',
+        caption: 'Бележка 2 от 2. Прочетена, чака проверка.',
+        action: 'review',
+        badge: 'waiting',
+      },
+    ],
+    [
+      'held by photo 2’s waiting read (a read photo)',
+      {
+        receipts: [read, { _id: 'r2', waitingScanId: 's2' }],
+        index: 0,
+        waiting: 'r2',
+      },
+      {
+        caption: 'Бележка 1 от 2. Първо провери редовете на бележка 2.',
+        action: 'review',
+        badge: 'done',
+      },
+    ],
+    [
+      'held while photo 2’s own trusted read goes in (no „?“ yet)',
+      {
+        receipts: [read, { _id: 'r2', waitingScanId: 's2' }, { _id: 'r3' }],
+        index: 2,
+      },
+      {
+        caption: 'Бележка 3 от 3. Първо провери редовете на бележка 2.',
+        action: 'review',
+        badge: null,
+      },
+    ],
+    [
+      'photo 2 itself while its trusted read goes in: no „?“, its read (disabled while busy)',
+      {
+        receipts: [read, { _id: 'r2', waitingScanId: 's2' }],
+        index: 1,
+      },
+      {
+        caption: 'Бележка 2 от 2. Още не е прочетена.',
+        action: 'read',
+        badge: null,
+      },
+    ],
+  ]
+  it.each(rows)('%s', (_, { receipts, index, waiting, failed }, expected) => {
+    const view = receiptTileView({
+      receipts,
+      index,
+      lines,
+      waitingReceiptId: waiting ?? null,
+      failedReceiptId: failed ?? null,
+    })
+    expect(view).toMatchObject(expected)
   })
 })
 

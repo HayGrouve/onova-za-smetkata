@@ -35,6 +35,7 @@ import {
   decideFailedScan,
   decideFinishedScan,
   failedReadOf,
+  isCheckFirstRefusal,
   nextQueueStep,
   planRetake,
   queueStepReads,
@@ -198,6 +199,16 @@ export function useReceiptScan({
   >(null)
   const latestScanRef = useRef(latestScan)
   latestScanRef.current = latestScan
+  const listedReceiptsRef = useRef(listedReceipts)
+  listedReceiptsRef.current = listedReceipts
+  /**
+   * The list as it stood when `startScan` said another photo's read waits
+   * (from another phone, not listed here yet): the queue pauses until the
+   * list catches up, then holds on that read as usual.
+   */
+  const [pausedOnList, setPausedOnList] = useState<
+    typeof listedReceipts | null
+  >(null)
 
   if (listedReceipts) {
     for (const receipt of listedReceipts) listedIdsRef.current.add(receipt._id)
@@ -469,7 +480,11 @@ export function useReceiptScan({
   function beginScan(receiptId: Id<'billReceipts'>, mode: ScanImportMode) {
     // A second tap before the first scan lands must not start (and, once
     // refused, clear) the request that carries the Host's chosen mode.
-    if (requestRef.current) return
+    // Another photo's read waits for its check (the add-or-replace choice
+    // comes here too).
+    if (requestRef.current || readHeldBy({ receipts, receiptId }) !== null) {
+      return
+    }
     const request = {
       receiptId,
       mode,
@@ -481,6 +496,16 @@ export function useReceiptScan({
     setScanRequested(true)
     void startScan({ billId, receiptId }).catch((error: unknown) => {
       if (requestRef.current === request) clearRequest()
+      if (isCheckFirstRefusal(getConvexErrorData(error))) {
+        // The status says so once the list shows that read: the queue
+        // pauses with this photo first, and goes on after the check.
+        setPausedOnList(listedReceiptsRef.current ?? null)
+        setAutoReadQueue((queue) => [
+          receiptId,
+          ...queue.filter((id) => id !== receiptId),
+        ])
+        return
+      }
       stopAutoReading()
       if (!handleMutationError(error)) {
         toast.error(
@@ -554,7 +579,8 @@ export function useReceiptScan({
       reviewSheetOpen ||
       preScanDialogOpen ||
       confirming ||
-      unreviewedScan !== undefined,
+      unreviewedScan !== undefined ||
+      (pausedOnList !== null && pausedOnList === listedReceipts),
   })
   /** The next photo is about to be read (no „not read“ flash meanwhile). */
   const readingNext = queueStepReads(queueStep)

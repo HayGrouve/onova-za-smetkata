@@ -157,6 +157,45 @@ describe('receipt scans', () => {
     await expect(scan()).rejects.toThrow('Бележката вече се разпознава.')
   })
 
+  describe('a read still unfinished past the stale window', () => {
+    async function slowRead() {
+      const t = setupConvex()
+      const bill = await seedBill(t)
+      const first = await addReceipt(t, bill)
+      const second = await addReceipt(t, bill)
+      const slow = await t.run((ctx) =>
+        ctx.db.insert('receiptScans', {
+          billId: bill.billId,
+          receiptId: first.receiptId,
+          storageId: first.storageId,
+          status: 'processing',
+          createdAt: Date.now(),
+        }),
+      )
+      vi.advanceTimersByTime(4 * 60 * 1000)
+      const read = (receiptId: Id<'billReceipts'>) =>
+        bill.host.mutation(api.receiptScan.startScan, {
+          billId: bill.billId,
+          receiptId,
+        })
+      return { t, first, second, slow, read }
+    }
+
+    it('still holds a read of another photo (it would end as a second check)', async () => {
+      const { t, second, slow, read } = await slowRead()
+      await expect(read(second.receiptId)).rejects.toThrow(
+        'Бележката вече се разпознава.',
+      )
+      expect(await t.run((ctx) => ctx.db.get(slow))).not.toBeNull()
+    })
+
+    it('may be replaced by a read of its own photo', async () => {
+      const { t, first, slow, read } = await slowRead()
+      await read(first.receiptId)
+      expect(await t.run((ctx) => ctx.db.get(slow))).toBeNull()
+    })
+  })
+
   it('imports a scan once: a second tap adds nothing', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { items: [] })

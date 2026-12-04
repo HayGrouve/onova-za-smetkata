@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import type { FunctionReference } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReceiptScan } from './use-receipt-scan.ts'
@@ -889,6 +890,64 @@ describe('useReceiptScan', () => {
       receipts: [receipt(1, { dismissedAt: 3 }), receipt(2)],
     })
     expect(startedFor()).toEqual(['r1', 'r2'])
+  })
+
+  it('goes on once the waiting photo is taken off the bill', async () => {
+    const hook = renderScan()
+    await upload(hook, 2)
+    await serve(hook, {
+      latestScan: doneScan(1, 1, { receiptTotalCents: 1800 }),
+    })
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    expect(startedFor()).toEqual(['r1'])
+    await act(async () => {
+      await hook.result.current.removeReceiptPhoto(rid(1))
+    })
+    expect(mutations['billReceipts:removeReceipt']).toHaveBeenCalledWith({
+      receiptId: 'r1',
+    })
+    // Removing a photo deletes its read too.
+    await serve(hook, { latestScan: null, receipts: [receipt(2)] })
+    expect(startedFor()).toEqual(['r1', 'r2'])
+  })
+
+  it('pauses the queue, quietly, when the server says another phone’s read waits', async () => {
+    let waitsElsewhere = true
+    mutations['receiptScan:startScan'].mockImplementation(() =>
+      waitsElsewhere
+        ? Promise.reject(
+            new ConvexError('Първо провери редовете на бележка 1.'),
+          )
+        : Promise.resolve(null),
+    )
+    store.receipts = [receipt(0)]
+    const hook = renderScan()
+    await upload(hook, 1)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    // No toast, the photo stays queued, nothing reads.
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(hook.result.current.queuedReads).toBe(1)
+    expect(hook.result.current.isScanning).toBe(false)
+    expect(startedFor().every((id) => id === 'r1')).toBe(true)
+    // The list catches up: photo 0's read waits; the queue holds on it.
+    await serve(hook, { scans: [doneScan(9, 0)] })
+    const tried = startedFor().length
+    hook.rerender()
+    hook.rerender()
+    expect(startedFor()).toHaveLength(tried)
+    expect(hook.result.current.status.message).toBe(
+      'Първо провери редовете на бележка 1.',
+    )
+    // Checked elsewhere and turned down: photo 1 is read.
+    waitsElsewhere = false
+    await serve(hook, {
+      scans: [],
+      receipts: [receipt(0, { dismissedAt: 10 }), receipt(1)],
+    })
+    expect(startedFor()).toHaveLength(tried + 1)
+    expect(startedFor().at(-1)).toBe('r1')
   })
 
   it('passes over a photo read meanwhile once the check is done, never reading it twice', async () => {

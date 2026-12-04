@@ -17,9 +17,13 @@ function renderStrip(waitingReceiptId: string | null) {
     onReview: vi.fn(),
     onRemove: vi.fn(() => Promise.resolve(false)),
   }
+  // The list names the waiting read on its photo, as the server does.
+  const listed = receipts.map((r) =>
+    r._id === waitingReceiptId ? { ...r, waitingScanId: 's1' } : r,
+  ) as BillReceipt[]
   render(
     <ReceiptStrip
-      receipts={receipts}
+      receipts={listed}
       lines={[]}
       scanningReceiptId={null}
       waitingReceiptId={waitingReceiptId}
