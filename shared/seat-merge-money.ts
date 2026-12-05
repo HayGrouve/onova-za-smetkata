@@ -11,7 +11,7 @@ import { overpayBySeat } from './overpay'
  * `into` stays. Money is settled per sender (`settleBySender`), newest
  * payment first, so pooling two seats' money can hand one sender's
  * give-back to another, or let it pay someone else's food. A merge is
- * refused while it would move any money but the merging person's own.
+ * refused while it would change anyone else's money to give back.
  */
 
 type PaymentRefs = {
@@ -75,46 +75,42 @@ export function relationsAfterMerge<TRelations extends LoadedBillRelations>(
   }
 }
 
-/** What one sender has open: money to give back, and shortfall they owe. */
-export interface SenderMoney {
-  backCents: number
-  shortCents: number
-}
-
-/** Every sender's open give-back and owed shortfall, as the Slips show it. */
-export function senderMoney(
+/**
+ * Every sender's money still to give back, as the Slips show it. Only the
+ * give-back counts: a seat's shortfall is that seat's debt, and which sender
+ * it is attributed to matters only for netting against that sender's
+ * overpay, which already shows here (the open amounts come out of
+ * `settleBySender` after netting and rounding, so `forgivenCents` adds
+ * nothing to compare).
+ */
+export function giveBackBySender(
   relations: LoadedBillRelations,
   context: BillCalculationContext,
-): Map<string, SenderMoney> {
+): Map<string, number> {
   const { calculationInput } = toBillCalculationSnapshot(relations, context)
   const settled = overpayBySeat({
     totals: calculateBillTotals(calculationInput),
     payments: relations.payments,
     hostParticipantId: context.hostParticipantId,
   })
-  const bySender = new Map<string, SenderMoney>()
-  const of = (id: string) => {
-    let money = bySender.get(id)
-    if (!money) {
-      money = { backCents: 0, shortCents: 0 }
-      bySender.set(id, money)
-    }
-    return money
-  }
+  const bySender = new Map<string, number>()
   for (const seat of settled.values()) {
-    for (const back of seat.open) of(back.toId).backCents += back.cents
-    if (seat.shortfall) {
-      of(seat.shortfall.toId).shortCents +=
-        seat.shortfall.cents - seat.forgivenCents
+    for (const back of seat.open) {
+      bySender.set(back.toId, (bySender.get(back.toId) ?? 0) + back.cents)
     }
   }
   return bySender
 }
 
 /**
- * The first sender, other than the merging person, whose give-back or
- * shortfall the merge would change; null when the merge moves nobody else's
- * money. Before the merge, `from` counts as `into` (one person).
+ * The first sender, other than the merging person, whose money to give back
+ * the merge would change; null when it changes nobody else's. Before the
+ * merge, `from` counts as `into` (one person).
+ *
+ * It looks at money, not Shares: when K, M and X share a Unit, the merge
+ * leaves K once on it and X's part of it grows (a 9 € beer: 3 € → 4,50 €).
+ * That goes through, and X owes the difference, unless it changes what X is
+ * to get back (X had paid more than the new part, say).
  */
 export function mergeMovesOthersMoney(
   relations: LoadedBillRelations,
@@ -122,19 +118,14 @@ export function mergeMovesOthersMoney(
   fromId: string,
   intoId: string,
 ): string | null {
-  const before = senderMoney(relations, context)
-  const after = senderMoney(
+  const before = giveBackBySender(relations, context)
+  const after = giveBackBySender(
     relationsAfterMerge(relations, fromId, intoId),
     context,
   )
-  const zero: SenderMoney = { backCents: 0, shortCents: 0 }
   for (const sender of new Set([...before.keys(), ...after.keys()])) {
     if (sender === fromId || sender === intoId) continue
-    const was = before.get(sender) ?? zero
-    const now = after.get(sender) ?? zero
-    if (was.backCents !== now.backCents || was.shortCents !== now.shortCents) {
-      return sender
-    }
+    if ((before.get(sender) ?? 0) !== (after.get(sender) ?? 0)) return sender
   }
   return null
 }

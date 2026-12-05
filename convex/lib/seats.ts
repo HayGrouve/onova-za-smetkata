@@ -156,8 +156,9 @@ export async function endCreatorRights(
  * One person ended up with two seats: `from`'s Units and payments move to
  * `into` and `from` leaves the bill. A Unit both already share keeps `into`
  * once. Refused while a Sent transfer pays for either seat, and while
- * pooling the two seats' money would move anyone else's: their give-back or
- * the shortfall they owe (`mergeMovesOthersMoney`).
+ * pooling the two seats' money would change anyone else's money to give back
+ * (`mergeMovesOthersMoney`). It checks money, not Shares: a third seat on a
+ * Unit both shared owes more afterwards, and that is allowed.
  */
 export async function mergeSeats(
   ctx: MutationCtx,
