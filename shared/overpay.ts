@@ -213,7 +213,7 @@ export function settleBySender(input: {
     // Rounding (|net| under the limit) settles both ways. Above it the
     // shortfall is paid out of the overpay and the net goes back. Below it
     // nothing nets: every short seat owes all of its shortfall and the whole
-    // overpay stays to give back, so paying what a seat shows never moves
+    // overpay stays to give back, so paying what a seat shows never raises
     // another number.
     const rounding = Math.abs(net) < ROUNDING_OVERPAY_CENTS
     let forgive = net > -ROUNDING_OVERPAY_CENTS ? short : 0
