@@ -75,7 +75,8 @@ import { evenSplitSeats } from '../../../shared/even-split.ts'
 import {
   giveBackOf,
   moneyBackByPerson,
-  sentBySeat,
+  newestRefund,
+  netSentBySeat,
 } from '../../../shared/overpay.ts'
 import {
   SPLIT_REST_ATTR,
@@ -248,7 +249,7 @@ function HostBillTable({
       units: seat.unitCount,
       // The Host's ledger knows every seat's payments.
       paidCents: seat.paidCents ?? 0,
-      sentCents: sentBySeat(payments, seat.id),
+      sentCents: netSentBySeat(payments, seat.id),
       myMoneyBack: mine
         ? {
             open: mine.open.map((part) => ({
@@ -259,6 +260,7 @@ function HostBillTable({
               ...part,
               seatLabel: labelOf(part.seatId),
             })),
+            newestRefundCents: newestRefund(payments, seat.id)?.cents ?? 0,
           }
         : null,
       othersOnMe: [
@@ -479,6 +481,12 @@ function HostBillTable({
         participants: receipt.seatOrder,
         hostParticipantId: bill.hostParticipantId,
         payments,
+        owedCents: Object.fromEntries(
+          Object.entries(totals.byParticipant).map(([id, seat]) => [
+            id,
+            seat.owedCents,
+          ]),
+        ),
         sentRequests: pendingRequests ?? [],
       })}
       labels={labels}

@@ -11,10 +11,26 @@ import type { BillTotals } from './bill-calculations'
  */
 
 /**
- * An overpay below this, summed per sender across the bill, is rounding: it
- * is not money to give back and no phone asks for it.
+ * Rounding, both ways. An overpay below this, summed per sender across the
+ * bill, is not money to give back and no phone asks for it. A seat that paid
+ * something and is short by less than this counts as paid
+ * (`isRoundingShortfall`): it does not block closing and the Host absorbs it.
  */
 export const ROUNDING_OVERPAY_CENTS = 10
+
+/**
+ * The mirror of rounding overpay: a seat that has paid something (net of
+ * refunds) and still owes less than `ROUNDING_OVERPAY_CENTS` — say a line
+ * went away after a refund and the tips moved by a cent — is paid. Its
+ * balance reads 0 and the Host absorbs the cents.
+ */
+export function isRoundingShortfall(input: {
+  owedCents: number
+  paidCents: number
+}): boolean {
+  const short = input.owedCents - input.paidCents
+  return input.paidCents > 0 && short > 0 && short < ROUNDING_OVERPAY_CENTS
+}
 
 /** A recorded payment row, as the overpay rule needs it. */
 export interface PaymentRecord {
@@ -163,6 +179,21 @@ export function sentBySeat(
     .reduce((sum, payment) => sum + payment.amountCents, 0)
 }
 
+/**
+ * What one person sent, less what was given back to them: the Host's
+ * „даде общо“. Once a refund takes back what they paid for others, it falls
+ * to their own seat's payments and the line goes.
+ */
+export function netSentBySeat(
+  payments: readonly PaymentRecord[],
+  seatId: string,
+): number {
+  const returned = payments
+    .filter((payment) => payment.refundToParticipantId === seatId)
+    .reduce((sum, payment) => sum - payment.amountCents, 0)
+  return sentBySeat(payments, seatId) - returned
+}
+
 /** Open overpay summed per person, across seats. */
 function sumByPerson(
   seats: ReadonlyArray<{ open: readonly MoneyBack[] }>,
@@ -185,6 +216,24 @@ export function moneyStillToGiveBack(input: {
   hostParticipantId?: string
 }): MoneyBack[] {
   return sumByPerson([...overpayBySeat(input).values()])
+}
+
+/**
+ * The newest „Върнах ги“ to one person: every refund row with its `paidAt`
+ * (one tap writes one row per seat, all with one `paidAt`). „Отмени
+ * връщането“ takes back exactly this.
+ */
+export function newestRefund(
+  payments: readonly PaymentRecord[],
+  toId: string,
+): { paidAt: number; cents: number } | null {
+  const refunds = payments.filter((row) => row.refundToParticipantId === toId)
+  if (refunds.length === 0) return null
+  const paidAt = Math.max(...refunds.map((row) => row.paidAt))
+  const cents = refunds
+    .filter((row) => row.paidAt === paidAt)
+    .reduce((sum, row) => sum - row.amountCents, 0)
+  return { paidAt, cents }
 }
 
 /** Part of one person's overpay, on the seat it sits on. */

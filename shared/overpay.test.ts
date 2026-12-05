@@ -4,10 +4,13 @@ import type { BillTotals } from './bill-calculations'
 import {
   ROUNDING_OVERPAY_CENTS,
   giveBackOf,
+  isRoundingShortfall,
   moneyBackByPerson,
   moneyStillToGiveBack,
+  newestRefund,
   overpayBySeat,
   seatOverpay,
+  netSentBySeat,
   sentBySeat,
 } from './overpay'
 import type { PaymentRecord } from './overpay'
@@ -312,6 +315,34 @@ describe('sentBySeat', () => {
   })
 })
 
+describe('netSentBySeat', () => {
+  it('takes what was given back off what was sent', () => {
+    // Боби pays his 3,30 € and 3,30 € for Мария, whose Share is 0; the Host
+    // gives the 3,30 € back.
+    const payments: PaymentRecord[] = [
+      { participantId: 'bobi', amountCents: 330, paidAt: 1 },
+      {
+        participantId: 'maria',
+        amountCents: 330,
+        paidAt: 1,
+        paidByParticipantId: 'bobi',
+      },
+    ]
+    expect(netSentBySeat(payments, 'bobi')).toBe(660)
+    const refunded: PaymentRecord[] = [
+      ...payments,
+      {
+        participantId: 'maria',
+        amountCents: -330,
+        paidAt: 2,
+        refundToParticipantId: 'bobi',
+      },
+    ]
+    expect(netSentBySeat(refunded, 'bobi')).toBe(330)
+    expect(netSentBySeat(refunded, 'maria')).toBe(0)
+  })
+})
+
 describe('giveBackOf', () => {
   it('lists each person once, and is nothing when nobody waits', () => {
     expect(giveBackOf([])).toBeNull()
@@ -324,5 +355,68 @@ describe('giveBackOf', () => {
       text: '8,80 € на Ани, 3,30 € на Боби',
       names: ['Ани', 'Боби'],
     })
+  })
+})
+
+describe('a few cents short after paying is rounding too', () => {
+  it.each([
+    ['0,01 € short', 101, 100, true],
+    ['0,09 € short', 109, 100, true],
+    ['0,10 € short', 110, 100, false],
+    ['nothing paid yet', 5, 0, false],
+    ['paid in full', 100, 100, false],
+    ['money all given back', 5, 0, false],
+  ])('%s', (_, owedCents, paidCents, forgiven) => {
+    expect(isRoundingShortfall({ owedCents, paidCents })).toBe(forgiven)
+  })
+
+  it('reads paid with nothing left on the bill, and the Host absorbs it', () => {
+    const totals = calculateBillTotals({
+      participants: [
+        { id: 'host', sortOrder: 0 },
+        { id: 'ani', sortOrder: 1 },
+        { id: 'bobi', sortOrder: 2 },
+      ],
+      items: [{ id: 'soup', unitPriceCents: 100, quantity: 2 }],
+      assignments: [
+        { itemId: 'soup', participantId: 'ani', unitIndex: 0 },
+        { itemId: 'soup', participantId: 'bobi', unitIndex: 1 },
+      ],
+      payments: [
+        { participantId: 'ani', amountCents: 99 },
+        { participantId: 'bobi', amountCents: 90 },
+      ],
+      hostParticipantId: 'host',
+    })
+    expect(totals.byParticipant.ani).toMatchObject({
+      owedCents: 100,
+      balanceCents: 0,
+      status: 'paid',
+    })
+    expect(totals.byParticipant.bobi).toMatchObject({
+      balanceCents: 10,
+      status: 'partial',
+    })
+    // The Host's Share does not change: it simply collects a cent less.
+    expect(totals.byParticipant.host.owedCents).toBe(0)
+  })
+})
+
+describe('newestRefund', () => {
+  it('is the newest tap to that person, over every seat it wrote', () => {
+    const back = (seat: string, to: string, cents: number, paidAt: number) => ({
+      participantId: seat,
+      amountCents: -cents,
+      paidAt,
+      refundToParticipantId: to,
+    })
+    const payments: PaymentRecord[] = [
+      back('maria', 'bobi', 150, 1),
+      back('maria', 'bobi', 200, 2),
+      back('bobi', 'bobi', 30, 2),
+      back('maria', 'ani', 999, 3),
+    ]
+    expect(newestRefund(payments, 'bobi')).toEqual({ paidAt: 2, cents: 230 })
+    expect(newestRefund(payments, 'vicky')).toBeNull()
   })
 })

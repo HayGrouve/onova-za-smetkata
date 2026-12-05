@@ -17,6 +17,9 @@ import {
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
 import { evenSplitSeats, isSameSeatSet } from '../shared/even-split'
 import { sentPayRequestsForBill } from './lib/payRequest'
+import { loadBillRelations } from './lib/billListSummary'
+import { calculateBillTotals } from '../shared/bill-calculations'
+import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 
 /** Most identical lines a Claim group can span in one call. */
 const CLAIM_GROUP_ITEMS_MAX = 50
@@ -27,22 +30,21 @@ const unitRefValidator = v.object({
 })
 
 /**
- * Who an even split goes to: seats that have not paid and have no Sent
- * transfer (`shared/even-split.ts`), in table order.
+ * Who an even split goes to: seats that have paid nothing toward their Share
+ * and have no Sent transfer (`shared/even-split.ts`), in table order.
  */
 async function evenSplitParticipantIds(
   ctx: MutationCtx,
   bill: Doc<'bills'>,
 ): Promise<Id<'participants'>[]> {
   const billId = bill._id
-  const participants = await ctx.db
-    .query('participants')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
-  const payments = await ctx.db
-    .query('payments')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
+  const relations = await loadBillRelations(ctx, billId)
+  const { participants, payments } = relations
+  const { calculationInput } = toBillCalculationSnapshot(relations, {
+    tipCents: bill.tipCents ?? 0,
+    hostParticipantId: bill.hostParticipantId,
+  })
+  const totals = calculateBillTotals(calculationInput)
   const { includedIds } = evenSplitSeats({
     participants: participants.map((p) => ({
       id: p._id,
@@ -50,6 +52,12 @@ async function evenSplitParticipantIds(
     })),
     hostParticipantId: bill.hostParticipantId,
     payments,
+    owedCents: Object.fromEntries(
+      Object.entries(totals.byParticipant).map(([id, seat]) => [
+        id,
+        seat.owedCents,
+      ]),
+    ),
     sentRequests: await sentPayRequestsForBill(ctx, billId),
   })
   return includedIds as Id<'participants'>[]

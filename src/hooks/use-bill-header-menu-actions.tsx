@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useMutation } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import { CheckCircleIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -18,7 +18,9 @@ import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapsho
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
+  CLOSE_BLOCKED_COPY,
   getBillDeleteCopy,
+  getCloseBlockedCopy,
   getCloseWithMoneyBackCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
@@ -83,6 +85,12 @@ export function useBillHeaderMenuActions({
   const navigate = useNavigate()
   const { confirm, choose } = useConfirmAction()
   const finalizeBill = useMutation(api.bills.finalize)
+  // A waiting transfer blocks closing before any give-back question, as in
+  // the footer.
+  const pendingRequests = useQuery(
+    api.combinedPayments.listPendingForBill,
+    billId && billData?.bill.status === 'draft' ? { billId } : 'skip',
+  )
   const removeBill = useMutation(api.bills.remove)
   const rotateShareToken = useMutation(api.bills.rotateShareToken)
 
@@ -217,8 +225,19 @@ export function useBillHeaderMenuActions({
       case 'finalizeBill':
         // Nothing may sit on top of either dialog.
         toast.dismiss()
-        // Money still to give back is asked once, then closing goes on.
-        if (giveBack && unpaidCount === 0) {
+        if (pendingRequests && pendingRequests.length > 0 && billData) {
+          const labels = buildParticipantLabels(billData.participants)
+          void confirm(
+            getCloseBlockedCopy({
+              open: pendingRequests.map((request) =>
+                CLOSE_BLOCKED_COPY.waits(
+                  labels[request.payerParticipantId] ?? 'Участник',
+                ),
+              ),
+            }),
+          )
+        } else if (giveBack && unpaidCount === 0) {
+          // Money still to give back is asked once, then closing goes on.
           void choose(getCloseWithMoneyBackCopy(giveBack)).then((choice) => {
             if (choice === 'confirm') scrollToFirstGiveBack()
             if (choice === 'secondary') void handleFinalize()

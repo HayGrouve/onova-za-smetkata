@@ -1,5 +1,5 @@
 // @vitest-environment edge-runtime
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
 import { COMBINED_PAYMENT_MESSAGES } from '../shared/combined-payment-messages'
 import { PAYMENT_MESSAGES } from '../shared/payment-messages'
@@ -1195,6 +1195,50 @@ describe('giving overpay back', () => {
     },
   )
 
+  it('„Отмени връщането“ takes back only the newest refund', async () => {
+    const t = setupConvex()
+    const { bill } = await overpaidByTwo(t)
+    const toAni = bill.seats['Ани']
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // First 2,00 € back from Вики's seat.
+      vi.setSystemTime(1_000)
+      await bill.host.mutation(api.payments.refund, {
+        billId: bill.billId,
+        toParticipantId: toAni,
+        amountCents: 200,
+      })
+      // Вики shares Ани's beer: Ани is now 1,50 € over on her own seat.
+      await bill.host.mutation(api.assignments.joinUnit, {
+        itemId: bill.itemIds[0],
+        unitIndex: 0,
+        participantId: bill.seats['Вики'],
+      })
+      vi.setSystemTime(2_000)
+      await bill.host.mutation(api.payments.refund, {
+        billId: bill.billId,
+        toParticipantId: toAni,
+        amountCents: 150,
+      })
+      expect(
+        (await refundsTo(t, bill, toAni)).map((r) => r.amountCents),
+      ).toEqual(expect.arrayContaining([-200, -150]))
+
+      await bill.host.mutation(api.payments.undoRefund, {
+        billId: bill.billId,
+        toParticipantId: toAni,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(await refundsTo(t, bill, toAni)).toEqual([
+      expect.objectContaining({
+        participantId: bill.seats['Вики'],
+        amountCents: -200,
+      }),
+    ])
+  })
+
   it('only the Host gives money back or undoes it', async () => {
     const t = setupConvex()
     const { bill } = await overpaidByTwo(t)
@@ -1212,6 +1256,85 @@ describe('giving overpay back', () => {
         toParticipantId: bill.seats['Ани'],
       }),
     ).rejects.toThrow()
+  })
+
+  it.each([false, true])(
+    'a seat with a Share of 0 holding overpay is in the split (refunded: %s)',
+    async (refunded) => {
+      const t = setupConvex()
+      const { bill } = await overpaidByTwo(t)
+      if (refunded) {
+        for (const [to, amountCents] of [
+          [bill.seats['Ани'], 200],
+          [bill.seats['Вики'], 100],
+        ] as const) {
+          await bill.host.mutation(api.payments.refund, {
+            billId: bill.billId,
+            toParticipantId: to,
+            amountCents,
+          })
+        }
+      }
+      await bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Хляб',
+        unitPriceCents: 200,
+      })
+      // Ани paid her own Share; Вики's Share is 0, so the money on her seat
+      // paid nothing toward it.
+      await bill.host.mutation(api.assignments.assignAll, {
+        billId: bill.billId,
+        participantIds: [bill.hostSeat, bill.seats['Боби'], bill.seats['Вики']],
+      })
+    },
+  )
+
+  it('a few cents short after a refund and a removed line still closes', async () => {
+    // Ани and Боби each had a 1,00 € soup, the Host a 2,00 € bread; tip
+    // 0,03 €, so each Guest owes 1,01 €. Ани's transfer was 1,13 €.
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      guests: ['Ани', 'Боби'],
+      items: [
+        { name: 'Супа', unitPriceCents: 100, quantity: 2 },
+        { name: 'Хляб', unitPriceCents: 200, quantity: 1 },
+      ],
+      tipCents: 3,
+    })
+    await hostTakesUnits(bill, bill.itemIds[0], [
+      bill.seats['Ани'],
+      bill.seats['Боби'],
+    ])
+    await hostTakesUnits(bill, bill.itemIds[1], [bill.hostSeat])
+    await t.run((ctx) =>
+      ctx.db.insert('payments', {
+        billId: bill.billId,
+        participantId: bill.seats['Ани'],
+        amountCents: 113,
+        paidAt: 1,
+      }),
+    )
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Боби'],
+      amountCents: 101,
+    })
+    await bill.host.mutation(api.payments.refund, {
+      billId: bill.billId,
+      toParticipantId: bill.seats['Ани'],
+      amountCents: 12,
+    })
+    // The bread goes: each Guest's tip becomes 0,02 €, a cent more than paid.
+    await bill.host.mutation(api.items.remove, { itemId: bill.itemIds[1] })
+    const { participants } = await bill.host.query(api.bills.get, {
+      billId: bill.billId,
+    })
+    expect(participants).toHaveLength(3)
+
+    await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
+      status: 'final',
+    })
   })
 
   it('a seat whose payment still counts cannot be removed', async () => {

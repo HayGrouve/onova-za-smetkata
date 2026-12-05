@@ -14,6 +14,7 @@ import { getBillStepCompletion } from './bill-step-completion'
 import type { BillStepNumber } from './bill-step-completion'
 import { isHostParticipant } from './host-bill-participant'
 import { countItemsWithEmptyUnits } from './unit-coverage'
+import { isRoundingShortfall } from './overpay'
 
 /** What the Host should do next with a bill on the home screen. */
 export type BillNextAction = 'finish' | 'collect' | 'close' | 'done'
@@ -72,12 +73,15 @@ export function toGuestBalance(input: {
     name: input.name,
     owedCents: input.owedCents,
     paidCents: input.paidCents,
-    outstandingCents: Math.max(0, input.owedCents - input.paidCents),
+    // A few cents short after paying is rounding, like on the bill itself.
+    outstandingCents: isRoundingShortfall(input)
+      ? 0
+      : Math.max(0, input.owedCents - input.paidCents),
   }
 }
 
 function isPaidGuest(balance: GuestBalance): boolean {
-  return balance.owedCents > 0 && balance.paidCents >= balance.owedCents
+  return balance.owedCents > 0 && balance.outstandingCents === 0
 }
 
 export function countPaidGuests(balances: GuestBalance[]): number {

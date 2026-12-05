@@ -36,18 +36,20 @@ export const HOST_SLIP_COPY = {
     `${name} даде ${amount} повече${forPart(whom)}.`,
   returned: (amount: string, name: string, whom: string | null) =>
     `Върнати ${amount} на ${name}${forPart(whom)}.`,
-  /** On a seat someone else paid for: a note only, the button is theirs. */
-  coveredOverpaid: (from: string, amount: string, seat: string) =>
-    `${from} даде ${amount} повече за ${seat}. Връщаш ги на ${from}.`,
-  coveredReturned: (amount: string, from: string) =>
-    `Върнати ${amount} на ${from}.`,
+  /**
+   * On a seat someone else paid for: a note only, with no amount, since the
+   * sender's own Slip has the sum and the button.
+   */
+  coveredOverpaid: (from: string, seat: string) =>
+    `${from} даде повече за ${seat}. Връщаш ги на ${from}.`,
+  coveredReturned: (from: string) => `Върнати на ${from}.`,
   gaveBack: 'Върнах ги',
   gaveBackAria: (amount: string, name: string) => `Върнах ${amount} на ${name}`,
   gaveBackToast: (amount: string, name: string) =>
     `Върнати ${amount} на ${name}`,
-  undoRefund: 'Отмени връщането',
+  /** Takes back the newest „Върнах ги“ only, so it names its amount. */
+  undoRefund: (amount: string) => `Отмени връщането на ${amount}`,
   refundUndone: 'Връщането е отменено',
-  confirm: (amount: string) => `Потвърди ${amount}`,
   cash: 'В брой',
   cashAria: (name: string) => `Отбележи ${name} като платил в брой`,
   remind: 'Напомни',
@@ -74,7 +76,8 @@ export const GUEST_MONEY_COPY = {
   returnedAfterSent: (sent: string, host: string, amount: string) =>
     `Ти прати ${sent}, ${host} ти върна ${amount}.`,
   settled: 'Сметката ти е чиста.',
-  /** The Pay step's big number once settled, when it paid for others too. */
+  /** The Pay step's big number once settled (`settledBigNumber`). */
+  gave: 'Ти даде',
   paidFor: (names: readonly string[]) => `Платено за ${joinLabels([...names])}`,
-  paid: 'Платени',
+  share: 'Твоят дял',
 } as const

@@ -13,7 +13,10 @@ export const QUICK_BILL_SHARE_COPY = {
     }
     return `${names.slice(0, 3).join(', ')} и още ${names.length - 3}`
   },
-  /** One free Unit reads singular („Ничия: Хляб … да я поеме.“). */
+  /**
+   * One free Unit reads singular („Ничия: Хляб … да я поеме.“). Several lines
+   * share one amount, so it reads as their sum („… и още 2, общо 12,00 €“).
+   */
   free(
     names: readonly string[],
     amount: string,
@@ -21,7 +24,8 @@ export const QUICK_BILL_SHARE_COPY = {
     units: number,
   ): string {
     const tip = withTip ? ' с бакшиша' : ''
-    const list = `${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${amount}${tip}.`
+    const sum = names.length > 1 ? `общо ${amount}` : amount
+    const list = `${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${sum}${tip}.`
     return units === 1
       ? `Ничия: ${list} Някой трябва да я поеме.`
       : `Ничии: ${list} Някой трябва да ги поеме.`

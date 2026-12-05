@@ -81,6 +81,17 @@ describe('the quick bill message', () => {
     expect(two).toMatch(/^Ничии: Хляб/)
   })
 
+  it('says the amount is the sum when several lines are free', () => {
+    const { free } = QUICK_BILL_SHARE_COPY
+    const names = ['Хляб', 'Бира', 'Салата', 'Вода', 'Кафе']
+    expect(free(names, '12,00 €', false, 5)).toBe(
+      'Ничии: Хляб, Бира, Салата и още 2, общо 12,00 €. Някой трябва да ги поеме.',
+    )
+    expect(free(['Хляб'], '3,00 €', false, 2)).toBe(
+      'Ничии: Хляб, 3,00 €. Някой трябва да ги поеме.',
+    )
+  })
+
   it('lists up to three free lines, then counts the rest', () => {
     const { freeNames } = QUICK_BILL_SHARE_COPY
     expect(freeNames(['Хляб'])).toBe('Хляб')

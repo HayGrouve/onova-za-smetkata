@@ -5,6 +5,7 @@ import {
   isRestaurantReady,
 } from './bill-readiness'
 import { splitUnitShareAmongAssignees } from './unit-share-allocation'
+import { isRoundingShortfall } from './overpay'
 
 export type PaymentStatus = 'unpaid' | 'partial' | 'paid'
 
@@ -43,6 +44,7 @@ export interface BillCalculationInput {
 export interface ParticipantTotals {
   owedCents: number
   paidCents: number
+  /** Owed minus paid; 0 when the shortfall is rounding (`isRoundingShortfall`). */
   balanceCents: number
   status: PaymentStatus
 }
@@ -276,12 +278,13 @@ export function calculateBillTotals(input: BillCalculationInput): BillTotals {
   for (const p of input.participants) {
     const owedCents = owedByParticipant[p.id] ?? 0
     const paidCents = paidByParticipant[p.id] ?? 0
-    const balanceCents = owedCents - paidCents
+    // A few cents short after paying is rounding: paid, the Host absorbs it.
+    const forgiven = isRoundingShortfall({ owedCents, paidCents })
     byParticipant[p.id] = {
       owedCents,
       paidCents,
-      balanceCents,
-      status: paymentStatus(owedCents, paidCents),
+      balanceCents: forgiven ? 0 : owedCents - paidCents,
+      status: forgiven ? 'paid' : paymentStatus(owedCents, paidCents),
     }
   }
 

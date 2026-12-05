@@ -79,7 +79,11 @@ describe('HostSlip money back', () => {
   ] as const)(
     'sums the sender’s money over %s, with one „Върнах ги“',
     (_, open, whom) => {
-      renderSlip(slip({ myMoneyBack: { open: [...open], returned: [] } }))
+      renderSlip(
+        slip({
+          myMoneyBack: { open: [...open], returned: [], newestRefundCents: 0 },
+        }),
+      )
       const cents = open.reduce((sum, p) => sum + p.cents, 0)
       expect(screen.getByTestId('slip-overpaid').textContent).toContain(
         C.overpaid('Боби', formatEur(cents), whom),
@@ -91,7 +95,7 @@ describe('HostSlip money back', () => {
     },
   )
 
-  it('puts „Потвърди“ above the overpay buttons while a transfer is Sent', () => {
+  it('leaves „Потвърди“ to the banner while a transfer is Sent', () => {
     renderSlip(
       slip({
         status: 'pending',
@@ -101,29 +105,41 @@ describe('HostSlip money back', () => {
           payerId: 'bobi',
           payerLabel: 'Боби',
         },
-        myMoneyBack: { open: [part('maria', 'Мария', 220)], returned: [] },
+        myMoneyBack: {
+          open: [part('maria', 'Мария', 220)],
+          returned: [],
+          newestRefundCents: 0,
+        },
       }),
     )
-    const confirm = screen.getByRole('button', {
-      name: C.confirm(formatEur(330)),
-    })
-    const [giveBack] = giveBackButtons()
-    expect(
-      confirm.compareDocumentPosition(giveBack) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    // The dock's banner confirms the transfer; the Slip says it is marked.
+    expect(screen.queryAllByRole('button', { name: /Потвърди/ })).toHaveLength(
+      0,
+    )
+    expect(screen.getByTestId('slip-subtitle').textContent).toContain(
+      C.transferMarked(formatEur(330)),
+    )
+    expect(giveBackButtons()).toHaveLength(1)
   })
 
-  it('offers „Отмени връщането“ on the sender’s Slip once given back', () => {
+  it('sums what went back, and the undo names only the newest refund', () => {
+    // 1,50 € went back first, then 3,30 €: the undo takes the 3,30 €.
     renderSlip(
       slip({
-        myMoneyBack: { open: [], returned: [part('maria', 'Мария', 330)] },
+        myMoneyBack: {
+          open: [],
+          returned: [part('maria', 'Мария', 480)],
+          newestRefundCents: 330,
+        },
       }),
     )
     expect(screen.getByTestId('slip-returned').textContent).toContain(
-      C.returned(formatEur(330), 'Боби', 'Мария'),
+      C.returned(formatEur(480), 'Боби', 'Мария'),
     )
-    expect(screen.getByRole('button', { name: C.undoRefund })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /^Отмени/ })).toHaveLength(1)
+    expect(
+      screen.getByRole('button', { name: C.undoRefund(formatEur(330)) }),
+    ).toBeTruthy()
     expect(giveBackButtons()).toHaveLength(0)
   })
 
@@ -133,11 +149,12 @@ describe('HostSlip money back', () => {
         myMoneyBack: {
           open: [part('bobi', 'Боби', 50)],
           returned: [part('maria', 'Мария', 330)],
+          newestRefundCents: 330,
         },
       }),
       true,
     )
-    expect(screen.queryByRole('button', { name: C.undoRefund })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Отмени/ })).toBeNull()
     expect(giveBackButtons()).toHaveLength(0)
   })
 
@@ -152,11 +169,12 @@ describe('HostSlip money back', () => {
         ],
       }),
     )
+    // No amount: the sender's own Slip has the sum and the button.
     expect(screen.getByTestId('slip-returned-note').textContent).toBe(
-      C.coveredReturned(formatEur(330), 'Боби'),
+      'Върнати на Боби.',
     )
     expect(screen.getByTestId('slip-overpaid-note').textContent).toBe(
-      C.coveredOverpaid('Ани', formatEur(120), 'Мария'),
+      'Ани даде повече за Мария. Връщаш ги на Ани.',
     )
     expect(screen.queryAllByRole('button', { name: /Отмени/ })).toHaveLength(0)
     expect(giveBackButtons()).toHaveLength(0)
@@ -169,6 +187,17 @@ describe('HostSlip money back', () => {
     expect(screen.getByTestId('slip-subtitle').textContent).toBe(
       C.paid(formatEur(0)),
     )
+  })
+
+  it('never says „не дължи“ on the Host’s own seat', () => {
+    renderSlip(
+      slip({
+        status: 'host',
+        totals: { owedCents: 0, paidCents: 0, balanceCents: 0, status: 'paid' },
+        paidCents: 330,
+      }),
+    )
+    expect(screen.queryByTestId('slip-owes-nothing')).toBeNull()
   })
 
   it.each([
@@ -207,7 +236,11 @@ describe('HostSlip money back', () => {
       slip({
         paidCents: 1210,
         sentCents: 1210,
-        myMoneyBack: { open: [part('bobi', 'Боби', 880)], returned: [] },
+        myMoneyBack: {
+          open: [part('bobi', 'Боби', 880)],
+          returned: [],
+          newestRefundCents: 0,
+        },
       }),
     )
     const figures = [

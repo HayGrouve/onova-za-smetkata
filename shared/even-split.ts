@@ -11,8 +11,10 @@ export interface EvenSplitSeats {
 
 /**
  * Who „Раздели поравно“ splits the free Units among: every seat that has not
- * paid anything and has no Sent transfer, so the split never adds debt to
- * someone who already paid. The Host seat is always in (the Host never pays
+ * paid anything toward its Share and has no Sent transfer, so the split never
+ * adds debt to someone who already paid. Only money up to the Share counts:
+ * a seat with a Share of 0 holding someone else's overpay paid nothing, so
+ * the set never depends on whether that overpay went back yet. The Host seat is always in (the Host never pays
  * the Host), so when every Guest paid the free Units stay with the Host. The
  * Host's dialog names both groups and the server checks the same set.
  */
@@ -20,6 +22,8 @@ export function evenSplitSeats(input: {
   participants: ReadonlyArray<{ id: string; sortOrder: number }>
   hostParticipantId?: string
   payments: ReadonlyArray<{ participantId: string; amountCents: number }>
+  /** Each seat's Share as it stands. */
+  owedCents: Readonly<Record<string, number>>
   sentRequests: ReadonlyArray<{
     payerParticipantId: string
     coveredParticipantIds?: string[]
@@ -40,7 +44,9 @@ export function evenSplitSeats(input: {
     )
   }
   const paid = new Set(
-    [...netPaid].filter(([, cents]) => cents > 0).map(([id]) => id),
+    [...netPaid]
+      .filter(([id, cents]) => Math.min(cents, input.owedCents[id] ?? 0) > 0)
+      .map(([id]) => id),
   )
 
   const ordered = [...input.participants].sort(

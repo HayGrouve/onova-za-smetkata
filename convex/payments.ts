@@ -8,7 +8,7 @@ import { calculateBillTotals } from '../shared/bill-calculations'
 import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { loadBillRelations } from './lib/billListSummary'
 import { validatePaymentAdd } from '../shared/payment-amount-schema'
-import { overpayBySeat } from '../shared/overpay'
+import { newestRefund, overpayBySeat } from '../shared/overpay'
 import { PAYMENT_MESSAGES } from '../shared/payment-messages'
 import { touchBill } from './lib/touchBill'
 
@@ -223,16 +223,13 @@ export const undoRefund = mutation({
       .query('payments')
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .collect()
-    const refunds = rows.filter(
-      (row) => row.refundToParticipantId === args.toParticipantId,
-    )
-    if (refunds.length === 0) {
+    const newest = newestRefund(rows, args.toParticipantId)
+    if (!newest) {
       throw new ConvexError('Няма връщане за отмяна.')
     }
-    const paidAt = Math.max(...refunds.map((row) => row.paidAt))
     await deleteRefundBatch(ctx, args.billId, {
       toId: args.toParticipantId,
-      paidAt,
+      paidAt: newest.paidAt,
     })
     await touchBill(ctx, args.billId)
   },

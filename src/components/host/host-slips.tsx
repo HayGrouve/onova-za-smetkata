@@ -36,13 +36,18 @@ export interface HostSlipModel {
   units: number
   /** Every payment the seat got, before refunds. */
   paidCents: number
-  /** What this person sent, for their own seat and for others. */
+  /** What this person sent, for their own seat and for others, less refunds. */
   sentCents: number
   /**
    * This person's own overpay across the bill, seat by seat: the sum gets one
    * „Върнах ги“ here, and once given back, one „Отмени връщането“.
    */
-  myMoneyBack: { open: SeatPart[]; returned: SeatPart[] } | null
+  myMoneyBack: {
+    open: SeatPart[]
+    returned: SeatPart[]
+    /** The newest „Върнах ги“ to them: what its undo takes back. */
+    newestRefundCents: number
+  } | null
   /** Someone else's money on this seat: a grey note, their Slip acts. */
   othersOnMe: Array<{
     toId: string
@@ -142,7 +147,6 @@ export function HostSlip({
   joinUrl: string | null
   onOpen: () => void
 }) {
-  const confirmRequest = useMutation(api.combinedPayments.confirm)
   const addPayment = useMutation(api.payments.add)
   const refund = useMutation(api.payments.refund)
   const undoRefund = useMutation(api.payments.undoRefund)
@@ -158,12 +162,14 @@ export function HostSlip({
     ? moneyBackLine(seat.id, slip.myMoneyBack.returned)
     : null
   const canUndo = big && !readOnly
-  // A Share of 0 on a seat that got money (kept or given back): nothing owed.
+  // A Share of 0 on a seat that got money (now given back, or a few cents
+  // of rounding): nothing owed.
   const owesNothing =
     (status === 'paid' || status === 'empty') &&
     totals.owedCents === 0 &&
     slip.paidCents > 0
-  // Paid for others too: what they actually sent, on a line of its own.
+  // Paid for others too: what they sent net of refunds, on a line of its own.
+  // Once the refund takes back what they paid for others, the line goes.
   const gaveInAll =
     slip.sentCents > slip.paidCents && status !== 'pending' && status !== 'host'
       ? C.gaveInAll(formatEur(slip.sentCents))
@@ -204,24 +210,9 @@ export function HostSlip({
     }
   }
 
-  const paysForSelf = slip.pending?.payerId === seat.id
-  const actions = readOnly ? null : status === 'pending' &&
-    slip.pending &&
-    paysForSelf ? (
-    <Button
-      type="button"
-      disabled={busy}
-      onClick={() =>
-        void run(
-          () => confirmRequest({ billId, requestId: slip.pending!.requestId }),
-          C.paidToast(seat.label),
-        )
-      }
-    >
-      <CheckIcon className="size-4" strokeWidth={2.25} aria-hidden />
-      {C.confirm(formatEur(slip.pending.totalCents))}
-    </Button>
-  ) : status === 'owes' && big ? (
+  // A Sent transfer is confirmed from the banner in the dock, which is always
+  // on screen and also holds „Не виждам превода“: one „Потвърди“ per transfer.
+  const actions = readOnly ? null : status === 'owes' && big ? (
     <>
       <Button
         type="button"
@@ -301,7 +292,7 @@ export function HostSlip({
               {formatEur(remaining)}
             </span>
           ) : null}
-          {status === 'host' || owesNothing ? (
+          {owesNothing ? (
             <span
               className="text-[12px] text-ink-muted"
               data-testid="slip-owes-nothing"
@@ -403,7 +394,9 @@ export function HostSlip({
                     disabled={busy}
                     onClick={() => void undoGiveBack()}
                   >
-                    {C.undoRefund}
+                    {C.undoRefund(
+                      formatEur(slip.myMoneyBack?.newestRefundCents ?? 0),
+                    )}
                   </button>
                 </span>
               ) : null}
@@ -434,12 +427,8 @@ export function HostSlip({
               )}
               <span>
                 {note.state === 'open'
-                  ? C.coveredOverpaid(
-                      note.fromLabel,
-                      formatEur(note.cents),
-                      seat.label,
-                    )
-                  : C.coveredReturned(formatEur(note.cents), note.fromLabel)}
+                  ? C.coveredOverpaid(note.fromLabel, seat.label)
+                  : C.coveredReturned(note.fromLabel)}
               </span>
             </li>
           ))}
