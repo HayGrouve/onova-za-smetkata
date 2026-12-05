@@ -621,29 +621,54 @@ describe('coming back after the TTL', () => {
     })
 
     // Ани sits in the Revolut app long enough for the session to lapse, then
-    // comes back on the same tab — and once more from a fresh tab.
-    for (const sessionToken of [ani.sessionToken, 'session-new-phone-token']) {
-      vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1_000)
-      await t.mutation(api.guestSessions.claim, {
+    // comes back on the same tab.
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1_000)
+    await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: bill.seats['Ани'],
+      sessionToken: ani.sessionToken,
+    })
+    const pending = await t.query(api.combinedPayments.getPendingForGuest, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+    })
+    expect(pending?._id).toBe(sent.requestId)
+    // Opening Revolut again records nothing new: the same transfer waits.
+    await expect(
+      t.mutation(api.combinedPayments.recordTransfer, {
         billId: bill.billId,
-        shareToken: bill.shareToken,
-        participantId: bill.seats['Ани'],
-        sessionToken,
-      })
-      const pending = await t.query(api.combinedPayments.getPendingForGuest, {
+        sessionToken: ani.sessionToken,
+        otherParticipantIds: [],
+      }),
+    ).resolves.toEqual(sent)
+  })
+
+  it('another phone taking the seat does not inherit its sent transfer', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    await hostTakesUnits(bill, bill.itemIds[0], Object.values(bill.seats))
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const sent = await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [],
+    })
+
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1_000)
+    const other = await joinAsGuest(t, bill, bill.seats['Ани'])
+
+    expect(
+      await t.query(api.combinedPayments.getPendingForGuest, {
         billId: bill.billId,
-        sessionToken,
-      })
-      expect(pending?._id).toBe(sent.requestId)
-      // Opening Revolut again records nothing new: the same transfer waits.
-      await expect(
-        t.mutation(api.combinedPayments.recordTransfer, {
-          billId: bill.billId,
-          sessionToken,
-          otherParticipantIds: [],
-        }),
-      ).resolves.toEqual(sent)
-    }
+        sessionToken: other.sessionToken,
+      }),
+    ).toBeNull()
+    // The transfer still waits for the Host, on the phone that sent it.
+    expect(await t.run((ctx) => ctx.db.get(sent.requestId))).toMatchObject({
+      status: 'pending',
+    })
   })
 
   it('an expired phone cannot send, change or cancel a pay request', async () => {

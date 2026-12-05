@@ -5,6 +5,13 @@ import { useMemo, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
+import {
+  OverpaidNote,
+  ReturnedNote,
+  TransferRejectedNotice,
+} from '#/components/guest/guest-money-notes.tsx'
+import { moneyBackForPhone } from '#/lib/guest-money-back.ts'
+import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import {
@@ -135,6 +142,14 @@ function GuestClaimTable({
   const viewFor = receipt.lineFor
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const transferSent = mySeatIds.some((id) => receipt.seat(id)?.sent)
+  // The server shows this phone only the overpay that goes back to it.
+  const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
+    receipt.seats,
+    participantId,
+  )
+  const hostName = data.hostParticipantId
+    ? (labels[data.hostParticipantId] ?? 'Домакинът')
+    : 'Домакинът'
 
   const events = useBillActivity({
     items: data.items,
@@ -234,6 +249,10 @@ function GuestClaimTable({
       setActiveId={setActiveId}
       seatOf={receipt.seat}
       pending={transferSent}
+      overpaidCents={overpaidCents}
+      overpaid={overpaid}
+      returnedCents={returnedCents}
+      hostName={hostName}
       readOnly={readOnly}
       canCover={!readOnly && coveredCandidates.length > 0}
       hasCovered={coveredIds.length > 0}
@@ -290,6 +309,15 @@ function GuestClaimTable({
               liveIds={liveIds}
             />
           </div>
+          {!readOnly ? (
+            <div className="mb-3 empty:hidden">
+              <TransferRejectedNotice
+                billId={billId}
+                sessionToken={sessionToken}
+                hostName={hostName}
+              />
+            </div>
+          ) : null}
           {pendingCover ? (
             <div className="mb-3">
               <CombinedCoverNotice
@@ -428,6 +456,10 @@ function MySlip({
   setActiveId,
   seatOf: moneyOf,
   pending,
+  overpaidCents,
+  overpaid,
+  returnedCents,
+  hostName,
   readOnly,
   canCover,
   hasCovered,
@@ -443,6 +475,13 @@ function MySlip({
   /** Each of this phone's seats on the receipt: Share, what is left, Units. */
   seatOf: (id: string) => LiveReceiptSeat | undefined
   pending: boolean
+  /** Paid above the Share; the Host owes it back to this phone. */
+  overpaidCents: number
+  /** The same, per seat it was paid on. */
+  overpaid: readonly PhoneOverpay[]
+  /** Overpay the Host already gave back to this phone. */
+  returnedCents: number
+  hostName: string
   readOnly: boolean
   canCover: boolean
   hasCovered: boolean
@@ -462,7 +501,9 @@ function MySlip({
   const owed = sum((seat) => seat.owedCents)
   const remaining = sum((seat) => seat.remainingCents)
   const units = sum((seat) => seat.unitCount)
-  const settled = owed > 0 && remaining === 0
+  const moneyMoved = overpaidCents > 0 || returnedCents > 0
+  const settled = remaining === 0 && (owed > 0 || moneyMoved)
+  const nothingYet = owed === 0 && !moneyMoved
   const anyPaid = remaining < owed && remaining > 0
   const activeSeat = seatOf(activeId)
   const amount = anyPaid ? remaining : owed
@@ -575,6 +616,12 @@ function MySlip({
               </AnimatePresence>
             </div>
           </div>
+          {overpaidCents > 0 ? (
+            <OverpaidNote items={overpaid} hostName={hostName} />
+          ) : null}
+          {returnedCents > 0 ? (
+            <ReturnedNote cents={returnedCents} hostName={hostName} />
+          ) : null}
           {undo ? (
             <div className="mt-3">
               <UndoRow entry={undo} onDone={clearUndo} />
@@ -602,7 +649,7 @@ function MySlip({
                 type="button"
                 size="lg"
                 className="min-w-0 flex-1"
-                disabled={owed === 0 && !readOnly}
+                disabled={nothingYet && !readOnly}
                 onClick={tear}
               >
                 <ScissorsIcon
@@ -618,7 +665,7 @@ function MySlip({
               </Button>
             </div>
           )}
-          {owed === 0 && !readOnly ? (
+          {nothingYet && !readOnly ? (
             <p className="mt-2 text-[11px] text-ink-muted">
               Докосни ред от бележката, за да започнеш.
             </p>

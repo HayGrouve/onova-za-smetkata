@@ -27,7 +27,10 @@ export interface GuestBalance {
   name: string
   owedCents: number
   paidCents: number
-  /** max(0, owed − paid) — overpayment never goes negative. */
+  /**
+   * What is left to collect, never below 0: the bill's balance, so a
+   * shortfall settled per sender (`settleBySender`) reads 0 here too.
+   */
   outstandingCents: number
 }
 
@@ -66,18 +69,27 @@ export function toGuestBalance(input: {
   name: string
   owedCents: number
   paidCents: number
+  /**
+   * The bill's balance for the seat (`calculateBillTotals`), with settled
+   * shortfalls taken out. Stored summaries written before it was kept
+   * fall back to owed − paid.
+   */
+  balanceCents?: number
 }): GuestBalance {
   return {
     participantId: input.participantId,
     name: input.name,
     owedCents: input.owedCents,
     paidCents: input.paidCents,
-    outstandingCents: Math.max(0, input.owedCents - input.paidCents),
+    outstandingCents: Math.max(
+      0,
+      input.balanceCents ?? input.owedCents - input.paidCents,
+    ),
   }
 }
 
 function isPaidGuest(balance: GuestBalance): boolean {
-  return balance.owedCents > 0 && balance.paidCents >= balance.owedCents
+  return balance.owedCents > 0 && balance.outstandingCents === 0
 }
 
 export function countPaidGuests(balances: GuestBalance[]): number {
@@ -121,6 +133,7 @@ export function buildBillCollectionFields(
         name: participant.name,
         owedCents: participantTotals.owedCents,
         paidCents: participantTotals.paidCents,
+        balanceCents: participantTotals.balanceCents,
       })
     })
 

@@ -1,3 +1,4 @@
+import { tipForFoodCents } from './bill-calculations'
 import type {
   BillBreakdownInput,
   BillTotals,
@@ -12,6 +13,8 @@ import {
 } from './claim-groups'
 import type { ClaimGroup, ClaimGroupSeatView, UnitRef } from './claim-groups'
 import { getCoveredParticipantIds } from './combined-payment'
+import { overpayBySeat } from './overpay'
+import type { MoneyBack, PaymentRecord } from './overpay'
 
 /** A seat's state on the rail and its Slip. */
 export type SeatStatus = 'host' | 'paid' | 'pending' | 'owes' | 'empty'
@@ -29,11 +32,30 @@ export interface SeatMoney {
   owedCents: number
   remainingCents: number
   sent: SentTransfer | null
+  /** Paid above the Share, still to give back, by who sent it. */
+  overpaid: MoneyBack[]
+  /** Sum of `overpaid`. */
+  overpaidCents: number
+  /** Overpay the Host already gave back („Върнах ги“), by recipient. */
+  returned: MoneyBack[]
+  /**
+   * The Share is 0 but the seat got money (given back, or a few cents of
+   * rounding): the seat reads paid. Says no more than „paid“ does.
+   */
+  holdsMoney: boolean
+  /**
+   * Every payment the seat got, before refunds. Only the Host and the seat's
+   * own phone know it; another Guest phone never sees what someone paid.
+   */
+  paidCents?: number
 }
 
 /**
  * Per-seat money from the bill's totals and the Sent Pay requests a phone may
- * see: the Host sees every one, a Guest phone only its own.
+ * see: the Host sees every one, a Guest phone only its own. Payment details
+ * work the same way: a Guest phone (`phoneSeatIds`) sees only the overpay
+ * that goes back to one of its seats, and only its own seats' payments. The
+ * Host is never overpaid.
  */
 export function buildSeatLedger(input: {
   totals: BillTotals
@@ -44,6 +66,10 @@ export function buildSeatLedger(input: {
     coveredParticipantIds?: string[]
     coveredParticipantId?: string
   }>
+  payments?: readonly PaymentRecord[]
+  /** A Guest phone's seats; the Host's phone leaves it out and sees all. */
+  phoneSeatIds?: readonly string[]
+  hostParticipantId?: string
 }): Record<string, SeatMoney> {
   const sentBySeat = new Map<string, SentTransfer>()
   for (const request of input.sentRequests) {
@@ -58,18 +84,48 @@ export function buildSeatLedger(input: {
     }
   }
 
+  const knows = (seatId: string) =>
+    input.phoneSeatIds === undefined || input.phoneSeatIds.includes(seatId)
+  const visible = (back: MoneyBack) => knows(back.toId)
+
+  // Rounding counts per sender across the whole bill, before any filter.
+  const overpay = overpayBySeat({
+    totals: input.totals,
+    payments: input.payments ?? [],
+    hostParticipantId: input.hostParticipantId,
+  })
   const ledger: Record<string, SeatMoney> = {}
   for (const [id, totals] of Object.entries(input.totals.byParticipant)) {
+    const money = overpay.get(id) ?? {
+      open: [],
+      returned: [],
+      paidCents: totals.paidCents,
+    }
+    const overpaid = money.open.filter(visible)
     ledger[id] = {
       owedCents: totals.owedCents,
+      // Every seat's remaining, also on a Guest phone: paying for others and
+      // the seat picker need it. It is what is left, not who paid what; the
+      // payments themselves (`paidCents`, overpay) stay with the seat's phone.
       remainingCents: Math.max(0, totals.balanceCents),
       sent: sentBySeat.get(id) ?? null,
+      overpaid,
+      overpaidCents: overpaid.reduce((sum, back) => sum + back.cents, 0),
+      returned: money.returned.filter(visible),
+      holdsMoney:
+        id !== input.hostParticipantId &&
+        totals.owedCents === 0 &&
+        totals.paidCents > 0,
+      ...(knows(id) ? { paidCents: money.paidCents } : {}),
     }
   }
   return ledger
 }
 
-/** The one rule for a seat's Slip: the Host never owes; a sent transfer waits. */
+/**
+ * The one rule for a seat's Slip: the Host never owes; a sent transfer waits;
+ * a seat that paid its Share — or more — is paid.
+ */
 export function seatStatus(input: {
   isHost: boolean
   money: SeatMoney | undefined
@@ -78,7 +134,9 @@ export function seatStatus(input: {
   const money = input.money
   if (!money) return 'empty'
   if (money.sent) return 'pending'
+  if (money.overpaidCents > 0) return 'paid'
   if (money.owedCents > 0 && money.remainingCents === 0) return 'paid'
+  if (money.holdsMoney) return 'paid'
   if (money.remainingCents > 0) return 'owes'
   return 'empty'
 }
@@ -94,6 +152,11 @@ export interface LiveReceiptSeat {
   owedCents: number
   remainingCents: number
   sent: SentTransfer | null
+  overpaid: MoneyBack[]
+  overpaidCents: number
+  returned: MoneyBack[]
+  /** Known to the Host and the seat's own phone only (see `SeatMoney`). */
+  paidCents?: number
 }
 
 /** One short line under a seat on the rail: „на масата, 3 бр.“. */
@@ -140,12 +203,18 @@ export interface LiveReceipt {
   totalUnits: number
   freeUnits: number
   freeCents: number
+  /** Free Units' price plus the tip they carry. */
+  freeWithTipCents: number
   /** Seats in table order, for Unit splits and seat pickers. */
   seatOrder: ParticipantInput[]
   /** The people around the table, in table order. */
   seats: LiveReceiptSeat[]
   seat: (id: string) => LiveReceiptSeat | undefined
-  /** What Guests still owe; the Host never is Outstanding. */
+  /**
+   * Outstanding: what is still to collect, Guests' balances plus the free
+   * Units with their tip (somebody still has to pay those). The Host's own
+   * seat never is Outstanding.
+   */
   outstandingCents: number
   /** Input for one seat's Share lines. */
   breakdownInput: BillBreakdownInput
@@ -197,6 +266,12 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
     { tipCents, hostParticipantId: input.hostParticipantId },
   )
   const seatOrder = breakdownInput.participants
+  const subtotalCents = input.items.reduce(
+    (sum, item) => sum + item.unitPriceCents * item.quantity,
+    0,
+  )
+  const freeWithTipCents =
+    freeCents + tipForFoodCents(freeCents, subtotalCents, tipCents)
 
   const unitCounts = new Map<string, number>()
   for (const assignment of assignments) {
@@ -222,6 +297,10 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         owedCents: money?.owedCents ?? 0,
         remainingCents: money?.remainingCents ?? 0,
         sent: money?.sent ?? null,
+        overpaid: money?.overpaid ?? [],
+        overpaidCents: money?.overpaidCents ?? 0,
+        returned: money?.returned ?? [],
+        paidCents: money?.paidCents,
       }
     })
   const seatsById = new Map(seats.map((seat) => [seat.id, seat]))
@@ -236,10 +315,7 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         seatId,
         participants: seatOrder,
       }),
-    subtotalCents: input.items.reduce(
-      (sum, item) => sum + item.unitPriceCents * item.quantity,
-      0,
-    ),
+    subtotalCents,
     tipCents,
     totalUnits,
     freeUnits,
@@ -247,10 +323,14 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
     seatOrder,
     seats,
     seat: (id) => seatsById.get(id),
-    outstandingCents: seats.reduce(
-      (sum, seat) => (seat.status === 'host' ? sum : sum + seat.remainingCents),
-      0,
-    ),
+    freeWithTipCents,
+    outstandingCents:
+      freeWithTipCents +
+      seats.reduce(
+        (sum, seat) =>
+          seat.status === 'host' ? sum : sum + seat.remainingCents,
+        0,
+      ),
     breakdownInput,
   }
 }

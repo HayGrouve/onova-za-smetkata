@@ -48,7 +48,7 @@ function formatCombinedCopy(
   }
 
   return {
-    banner: `${payerName} плати ${formatEur(totalCents)} за ${joined}`,
+    banner: `${payerName} отбеляза превод ${formatEur(totalCents)} за ${joined}`,
     confirmPrompt: `Маркира ${joined} като платени?`,
     toast: `${joined} са маркирани като платени`,
   }
@@ -91,12 +91,21 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     }
   }
 
-  async function handleReject(requestId: Id<'combinedPaymentRequests'>) {
+  async function handleReject(
+    requestId: Id<'combinedPaymentRequests'>,
+    payerName: string,
+    totalCents: number,
+  ) {
     const confirmed = await confirmAction({
       title: 'Не виждаш превода?',
-      description:
-        'Гостът ще види, че плащането не е потвърдено, и може да опита отново.',
-      confirmLabel: COMBINED_PAYMENT_MESSAGES.reject,
+      // Left-aligned, like the other money dialogs.
+      reasons: [
+        COMBINED_PAYMENT_MESSAGES.hostRejectHint
+          .replace('{payer}', payerName)
+          .replace('{amount}', formatEur(totalCents)),
+      ],
+      confirmLabel: 'Отхвърли превода',
+      cancelLabel: 'Назад',
     })
     if (!confirmed) return
     setActiveRequestId(requestId)
@@ -146,7 +155,9 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
               type="button"
               className="mt-1 ml-[42px] min-h-9 text-[11px] text-on-table-muted underline decoration-dotted decoration-2 underline-offset-4"
               disabled={isBusy}
-              onClick={() => void handleReject(request._id)}
+              onClick={() =>
+                void handleReject(request._id, payerName, request.totalCents)
+              }
             >
               Не виждам превода
             </button>

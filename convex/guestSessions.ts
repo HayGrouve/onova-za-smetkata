@@ -234,11 +234,14 @@ export const claim = mutation({
       hasPresence: true,
     })
     await touchGuestPresence(ctx, { _id: sessionId, billId: args.billId }, now)
-    await onSeatClaimed(ctx, {
-      billId: args.billId,
-      participantId: args.participantId,
-      sessionId,
-    })
+    const session = await ctx.db.get(sessionId)
+    if (session) {
+      await onSeatClaimed(ctx, {
+        billId: args.billId,
+        participantId: args.participantId,
+        session,
+      })
+    }
     return { ok: true as const }
   },
 })

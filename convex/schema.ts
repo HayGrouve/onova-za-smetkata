@@ -67,6 +67,8 @@ export default defineSchema({
           name: v.string(),
           owedCents: v.number(),
           paidCents: v.number(),
+          // With shortfalls settled per sender; older summaries lack it.
+          balanceCents: v.optional(v.number()),
         }),
       ),
     ),
@@ -195,6 +197,13 @@ export default defineSchema({
     amountCents: v.number(),
     note: v.optional(v.string()),
     paidAt: v.number(),
+    /** Who sent it, when a confirmed Pay request paid for this seat. */
+    paidByParticipantId: v.optional(v.id('participants')),
+    /**
+     * A refund („Върнах ги“): the Host gave overpaid money back to this
+     * person. Stored as a negative `amountCents` on the overpaid seat.
+     */
+    refundToParticipantId: v.optional(v.id('participants')),
   })
     .index('by_billId', ['billId'])
     .index('by_participantId', ['participantId']),
@@ -218,9 +227,14 @@ export default defineSchema({
     createdAt: v.number(),
     transferInitiatedAt: v.optional(v.number()),
     resolvedAt: v.optional(v.number()),
+    /** The phone dismissed „<Host> не вижда превода ти“ for this rejected request. */
+    rejectionSeenAt: v.optional(v.number()),
+    /** SHA-256 of the session token that sent it; only that phone sees a rejection. */
+    senderTokenHash: v.optional(v.string()),
   })
     .index('by_billId_status', ['billId', 'status'])
-    .index('by_guestSessionId', ['guestSessionId']),
+    .index('by_guestSessionId', ['guestSessionId'])
+    .index('by_billId_senderTokenHash', ['billId', 'senderTokenHash']),
 
   paymentSettings: defineTable({
     userId: v.id('users'),

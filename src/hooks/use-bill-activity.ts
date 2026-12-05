@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { diffActivity } from '#/lib/bill-activity.ts'
+import { diffActivity, receivedBySeat } from '#/lib/bill-activity.ts'
 import type { ActivityEvent, ActivitySnapshot } from '#/lib/bill-activity.ts'
 import { indexUnitMembers } from '../../shared/claim-groups.ts'
 
@@ -34,13 +34,7 @@ export function useBillActivity({
   const snapshot = useMemo<ActivitySnapshot | null>(() => {
     // Presence arrives separately; wait for it so joins are not all "new".
     if (activeSeatIds === undefined) return null
-    const paidCents = new Map<string, number>()
-    for (const payment of payments) {
-      paidCents.set(
-        payment.participantId,
-        (paidCents.get(payment.participantId) ?? 0) + payment.amountCents,
-      )
-    }
+    const paidCents = receivedBySeat(payments)
     return {
       unitMembers: indexUnitMembers(assignments),
       itemNames: new Map(items.map((item) => [item._id, item.name])),

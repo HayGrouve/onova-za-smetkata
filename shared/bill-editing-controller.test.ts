@@ -57,7 +57,6 @@ describe('buildBillEditorDerivedState', () => {
       },
     ],
     assignments: [{ itemId: 'i1', participantId: 'guest', unitIndex: 0 }],
-    payments: [],
   }
 
   it('derives the subtotal and host context from relations', () => {
@@ -85,7 +84,6 @@ describe('buildBillEditorGuidanceInput', () => {
         participants: [{ id: 'guest', name: 'Мария', sortOrder: 1 }],
         items: [{ id: 'i1', name: 'Салата', unitPriceCents: 500, quantity: 1 }],
         assignments: [],
-        payments: [],
       },
       receiptUploaded: true,
       receiptScanning: false,

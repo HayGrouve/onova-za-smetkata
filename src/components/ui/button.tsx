@@ -10,11 +10,12 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        /* Vermilion: the one primary action on a surface. */
+        /* Vermilion: the one primary action on a surface. Unbounded sets
+           words tight; the spacing keeps „Вземи я“ two words. */
         default:
-          'bg-primary font-display font-bold text-primary-foreground hover:brightness-105',
+          'bg-primary font-display font-bold [word-spacing:0.2em] text-primary-foreground hover:brightness-105',
         destructive:
-          'bg-destructive font-display font-bold text-destructive-foreground hover:brightness-105',
+          'bg-destructive font-display font-bold [word-spacing:0.2em] text-destructive-foreground hover:brightness-105',
         /* Ghost pill outlined in the current text colour. */
         outline:
           'border-[1.5px] border-current bg-transparent hover:bg-foreground/[0.06]',

@@ -64,7 +64,7 @@ test('one phone claims and pays for two seats', async ({ browser }) => {
   await initiateRevolutPayment(payer.page)
 
   await goToBillStep(hostPage, 4)
-  const banner = hostPage.getByText(new RegExp(`${ani} плати 20,00`))
+  const banner = hostPage.getByText(new RegExp(`${ani} отбеляза превод 20,00`))
   await expect(banner).toBeVisible({ timeout: 15_000 })
   // One tap confirms the whole request (Ани and Боби).
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()

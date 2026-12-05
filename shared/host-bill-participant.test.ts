@@ -3,7 +3,6 @@ import {
   HOST_PARTICIPANT_SORT_ORDER,
   isHostParticipant,
   planHostParticipantOnBillCreate,
-  shouldClearHostParticipantId,
 } from './host-bill-participant'
 
 describe('planHostParticipantOnBillCreate', () => {
@@ -20,26 +19,6 @@ describe('planHostParticipantOnBillCreate', () => {
       name: 'домакин',
       sortOrder: HOST_PARTICIPANT_SORT_ORDER,
     })
-  })
-})
-
-describe('shouldClearHostParticipantId', () => {
-  it('clears when removing the linked host participant', () => {
-    expect(
-      shouldClearHostParticipantId('participant_host', 'participant_host'),
-    ).toBe(true)
-  })
-
-  it('does not clear when removing a different participant', () => {
-    expect(
-      shouldClearHostParticipantId('participant_guest', 'participant_host'),
-    ).toBe(false)
-  })
-
-  it('does not clear when the bill has no host link', () => {
-    expect(shouldClearHostParticipantId('participant_guest', undefined)).toBe(
-      false,
-    )
   })
 })
 

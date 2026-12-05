@@ -14,16 +14,6 @@ export type PayRequestPrice = {
   totalCents: number
 }
 
-export type CombinedPaymentConfirmInput = {
-  payerAmountCents: number
-  coveredAmountsByParticipant: Record<string, number>
-}
-
-export type CombinedPaymentConfirmContext = {
-  payerRemainingCents: number
-  coveredRemainingsByParticipant: Record<string, number>
-}
-
 export function getCoveredParticipantIds(
   request: CoveredPaymentRequest,
 ): string[] {
@@ -161,29 +151,6 @@ export function pricePayRequest(input: {
     coveredAmountCents,
     totalCents: payerAmountCents + coveredAmountCents,
   }
-}
-
-export function validateCombinedPaymentConfirm(
-  input: CombinedPaymentConfirmInput,
-  ctx: CombinedPaymentConfirmContext,
-): { ok: true } | { ok: false; message: string } {
-  if (input.payerAmountCents > ctx.payerRemainingCents) {
-    return { ok: false, message: COMBINED_PAYMENT_MESSAGES.payerOverRemaining }
-  }
-
-  for (const [participantId, amountCents] of Object.entries(
-    input.coveredAmountsByParticipant,
-  )) {
-    const remaining = ctx.coveredRemainingsByParticipant[participantId] ?? 0
-    if (amountCents > remaining) {
-      return {
-        ok: false,
-        message: COMBINED_PAYMENT_MESSAGES.coveredAlreadyPaid,
-      }
-    }
-  }
-
-  return { ok: true }
 }
 
 export function getCoveredAmountsFromRequest(

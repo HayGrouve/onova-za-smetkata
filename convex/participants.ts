@@ -7,14 +7,71 @@ import {
   validateParticipantAdd,
 } from '../shared/participant-schema'
 import { touchBill } from './lib/touchBill'
+import { PAYMENT_MESSAGES } from '../shared/payment-messages'
+import { PARTICIPANT_MESSAGES } from '../shared/participant-messages'
 import { dropSeatFromGuestSessions } from './lib/guestSession'
 import { onSeatRemoved } from './lib/payRequest'
-import { shouldClearHostParticipantId } from '../shared/host-bill-participant'
 import { nextSortOrder } from '../shared/sort-order'
 import type { Doc, Id } from './_generated/dataModel'
 import type { MutationCtx } from './_generated/server'
 
 const RECENT_NAMES_BILL_SCAN_LIMIT = 24
+
+/**
+ * A seat with money still counted on the bill cannot be removed: its own
+ * payments net of refunds, or money it sent for other seats net of what came
+ * back to it. The Host undoes the payment or gives the money back first.
+ */
+function assertSeatHoldsNoMoney(
+  participant: Doc<'participants'>,
+  billPayments: readonly Doc<'payments'>[],
+) {
+  let own = 0
+  let sent = 0
+  for (const p of billPayments) {
+    if (p.participantId === participant._id) {
+      own += p.amountCents
+      continue
+    }
+    if (p.paidByParticipantId === participant._id) sent += p.amountCents
+    if (p.refundToParticipantId === participant._id) sent += p.amountCents
+  }
+  if (own !== 0) {
+    throw new ConvexError(PAYMENT_MESSAGES.seatHasPayments(participant.name))
+  }
+  if (sent !== 0) {
+    throw new ConvexError(PAYMENT_MESSAGES.seatPaidForOthers(participant.name))
+  }
+}
+
+async function billPaymentsOf(ctx: MutationCtx, billId: Id<'bills'>) {
+  return await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .collect()
+}
+
+/**
+ * Payment rows naming a leaving seat. assertSeatHoldsNoMoney ran first, so
+ * they cancel out (paid and given back) and can go with the seats.
+ */
+async function deletePaymentsNaming(
+  ctx: MutationCtx,
+  billPayments: readonly Doc<'payments'>[],
+  leaving: ReadonlySet<string>,
+) {
+  for (const p of billPayments) {
+    if (
+      leaving.has(p.participantId) ||
+      (p.paidByParticipantId !== undefined &&
+        leaving.has(p.paidByParticipantId)) ||
+      (p.refundToParticipantId !== undefined &&
+        leaving.has(p.refundToParticipantId))
+    ) {
+      await ctx.db.delete(p._id)
+    }
+  }
+}
 
 async function deleteParticipantWithRelations(
   ctx: MutationCtx,
@@ -27,21 +84,9 @@ async function deleteParticipantWithRelations(
     .collect()
   for (const a of assignments) await ctx.db.delete(a._id)
 
-  const payments = await ctx.db
-    .query('payments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', participantId))
-    .collect()
-  for (const p of payments) {
-    await ctx.db.delete(p._id)
-  }
-
   await onSeatRemoved(ctx, bill._id, participantId)
   await dropSeatFromGuestSessions(ctx, bill._id, participantId)
   await ctx.db.delete(participantId)
-
-  if (shouldClearHostParticipantId(participantId, bill.hostParticipantId)) {
-    await ctx.db.patch(bill._id, { hostParticipantId: undefined })
-  }
 }
 
 export const listRecentNames = query({
@@ -121,7 +166,15 @@ export const remove = mutation({
 
     const bill = await requireBillOwner(ctx, participant.billId)
     assertBillDraft(bill)
+    // The Host seat stays: a bill without it has nobody to own the tip of
+    // unpriced food or the free Units once every Guest paid.
+    if (participant._id === bill.hostParticipantId) {
+      throw new ConvexError(PARTICIPANT_MESSAGES.hostSeatStays)
+    }
 
+    const billPayments = await billPaymentsOf(ctx, bill._id)
+    assertSeatHoldsNoMoney(participant, billPayments)
+    await deletePaymentsNaming(ctx, billPayments, new Set([participant._id]))
     await deleteParticipantWithRelations(ctx, args.participantId, bill)
     await touchBill(ctx, participant.billId)
   },
@@ -145,6 +198,12 @@ export const removeAllGuests = mutation({
       throw new ConvexError('Няма гости за премахване.')
     }
 
+    const leaving = new Set<string>(guests.map((guest) => guest._id))
+    const billPayments = await billPaymentsOf(ctx, bill._id)
+    for (const guest of guests) {
+      assertSeatHoldsNoMoney(guest, billPayments)
+    }
+    await deletePaymentsNaming(ctx, billPayments, leaving)
     for (const guest of guests) {
       await deleteParticipantWithRelations(ctx, guest._id, bill)
     }

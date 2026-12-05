@@ -5,22 +5,25 @@ export const COMBINED_PAYMENT_MESSAGES = {
   coveredPendingExists: 'Вече има чакащо плащане за този участник.',
   requestNotFound: 'Заявката не е намерена.',
   requestNotPending: 'Заявката вече е обработена.',
-  coveredPaidBeforeConfirm: 'Дялът на {name} вече е платен.',
-  /** Shown to the Host: the Share shrank after the guest sent the money. */
-  payerOverRemaining:
-    'Дялът се промени след превода и сумата вече не съвпада. Отбележи полученото ръчно и натисни „Не виждам превода“.',
+  /** Shown once on the Guest phone whose Sent transfer the Host rejected. */
+  transferRejected:
+    '{host} не вижда превода ти от {amount}. Провери банката си. Минал е? Покажи го на {host}. Не е? Плати пак.',
+  /** The Host's „Не виждам превода“ confirm. */
+  hostRejectHint:
+    'На телефона си {payer} ще види, че преводът не е дошъл. Пак ще дължи {amount}.',
   statusPending: 'Чака потвърждение от домакина',
   payForLabel: 'Плати и за',
   combinedTotalLabel: 'Общо за плащане',
   cancelPending: 'Отмени',
   hostConfirmPrompt: 'Маркира {payer} и {covered} като платени?',
-  hostBanner: '{payer} плати {total} за {payer} + {covered}',
+  /** A marked transfer is not money yet: „отбеляза превод“, never „плати“. */
+  hostBanner: '{payer} отбеляза превод {total} за {payer} и {covered}',
   coveredGuestBanner: '{payer} ще плати и за теб ({amount})',
   coveredGuestHint: 'Не е нужно да плащаш отделно засега.',
   confirm: 'Потвърди',
   reject: 'Отхвърли',
   combinedPaymentNote: 'Комбинирано плащане',
-  soloHostBanner: '{payer} плати {total}',
+  soloHostBanner: '{payer} отбеляза превод {total}',
   soloHostConfirmPrompt: 'Маркира {payer} като платен?',
   transferNotInitiated: 'Първо отвори Revolut или копирай IBAN.',
   selectionLockedAfterTransfer:

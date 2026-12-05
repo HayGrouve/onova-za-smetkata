@@ -152,16 +152,52 @@ describe('seats around the table', () => {
 
     expect(live.seat('ani')?.status).toBe('paid')
     expect(live.seat('bobi')?.status).toBe('empty')
-    expect(live.outstandingCents).toBe(0)
+    // Only the free „Бира“ is left to pay.
+    expect(live.outstandingCents).toBe(300)
   })
 
-  it('Outstanding counts the Guests only, never the Host', () => {
+  it('Outstanding counts the Guests and the free Units, never the Host', () => {
     const live = receipt()
     expect(live.seat('host')?.remainingCents).toBe(0)
+    expect(live.freeWithTipCents).toBe(300)
     expect(live.outstandingCents).toBe(
       (live.seat('ani')?.remainingCents ?? 0) +
-        (live.seat('bobi')?.remainingCents ?? 0),
+        (live.seat('bobi')?.remainingCents ?? 0) +
+        300,
     )
+  })
+
+  it('counts the tip on free Units, so Outstanding is never 0 while one is left', () => {
+    // 10% tip: the free 3,00 € beer carries 0,30 €.
+    const tipped = { ...bill, tipCents: 170 }
+    const payAll = [
+      { participantId: 'ani', amountCents: 770 },
+      { participantId: 'bobi', amountCents: 440 },
+    ]
+    const totals = calculateBillTotals({
+      participants: tipped.participants.map((p) => ({
+        id: p._id,
+        sortOrder: p.sortOrder,
+      })),
+      items: tipped.items.map((i) => ({
+        id: i._id,
+        unitPriceCents: i.unitPriceCents,
+        quantity: i.quantity,
+      })),
+      assignments: tipped.assignments,
+      payments: payAll,
+      tipCents: tipped.tipCents,
+      hostParticipantId: tipped.hostParticipantId,
+    })
+    const live = buildLiveReceipt({
+      ...tipped,
+      seatMoney: buildSeatLedger({ totals, sentRequests: [] }),
+      joinedSeatIds: [],
+    })
+    expect(live.seat('ani')?.remainingCents).toBe(0)
+    expect(live.seat('bobi')?.remainingCents).toBe(0)
+    expect(live.freeWithTipCents).toBe(330)
+    expect(live.outstandingCents).toBe(330)
   })
 })
 
@@ -198,5 +234,168 @@ describe('the Host and a Guest see the same receipt', () => {
 describe('seatStatus', () => {
   it('needs money to owe anything', () => {
     expect(seatStatus({ isHost: false, money: undefined })).toBe('empty')
+  })
+})
+
+describe('overpaid seats', () => {
+  // Ани's Share is 3,00 beer + 4,00 half salad = 7,00 €.
+  it('shows what a seat paid above its Share and counts it as paid', () => {
+    const totals = totalsWith([{ participantId: 'ani', amountCents: 900 }])
+    const ledger = buildSeatLedger({
+      totals,
+      sentRequests: [],
+      payments: [{ participantId: 'ani', amountCents: 900, paidAt: 1 }],
+    })
+    expect(ledger.ani).toMatchObject({
+      remainingCents: 0,
+      overpaidCents: 200,
+      overpaid: [{ toId: 'ani', cents: 200 }],
+      paidCents: 900,
+    })
+    expect(seatStatus({ isHost: false, money: ledger.ani })).toBe('paid')
+    expect(ledger.bobi.overpaidCents).toBe(0)
+  })
+
+  it("gives a covered seat's overpay back to whoever sent the transfer", () => {
+    const payments = [
+      { participantId: 'bobi', amountCents: 300, paidAt: 1 },
+      {
+        participantId: 'bobi',
+        amountCents: 400,
+        paidAt: 2,
+        paidByParticipantId: 'ani',
+      },
+    ]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+    })
+    expect(ledger.bobi).toMatchObject({
+      overpaidCents: 300,
+      overpaid: [{ toId: 'ani', cents: 300 }],
+    })
+  })
+
+  it('counts a seat with no Share left but money paid as paid', () => {
+    const payments = [{ participantId: 'bobi', amountCents: 400, paidAt: 1 }]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(
+        payments,
+        bill.assignments.filter((a) => a.participantId !== 'bobi'),
+      ),
+      sentRequests: [],
+      payments,
+    })
+    expect(ledger.bobi.overpaidCents).toBe(400)
+    expect(seatStatus({ isHost: false, money: ledger.bobi })).toBe('paid')
+  })
+
+  it('shows a Guest phone only the overpay it is owed', () => {
+    const payments = [
+      { participantId: 'ani', amountCents: 900, paidAt: 1 },
+      {
+        participantId: 'bobi',
+        amountCents: 600,
+        paidAt: 2,
+        paidByParticipantId: 'ani',
+      },
+    ]
+    const asBobi = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      phoneSeatIds: ['bobi'],
+    })
+    expect(asBobi.ani.overpaidCents).toBe(0)
+    expect(asBobi.bobi.overpaidCents).toBe(0)
+    const asAni = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      phoneSeatIds: ['ani'],
+    })
+    expect(asAni.ani.overpaidCents + asAni.bobi.overpaidCents).toBe(400)
+  })
+
+  it('never shows a Guest phone what another seat paid', () => {
+    const payments = [
+      { participantId: 'ani', amountCents: 900, paidAt: 1 },
+      { participantId: 'bobi', amountCents: 300, paidAt: 2 },
+    ]
+    const asBobi = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      phoneSeatIds: ['bobi'],
+    })
+    expect(asBobi.bobi.paidCents).toBe(300)
+    expect(asBobi.ani).not.toHaveProperty('paidCents')
+    const asHost = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+    })
+    expect(asHost.ani.paidCents).toBe(900)
+  })
+
+  it.each([
+    [6, 6],
+    [4, 0],
+  ])(
+    'sums a sender’s cents over every seat on a Guest phone (%i each)',
+    (over, shown) => {
+      // Ани pays her own Share and Боби's, a few cents over on each.
+      const owed = totalsWith([]).byParticipant
+      const payments = [
+        {
+          participantId: 'ani',
+          amountCents: owed.ani.owedCents + over,
+          paidAt: 1,
+        },
+        {
+          participantId: 'bobi',
+          amountCents: owed.bobi.owedCents + over,
+          paidAt: 1,
+          paidByParticipantId: 'ani',
+        },
+      ]
+      const asAni = buildSeatLedger({
+        totals: totalsWith(payments),
+        sentRequests: [],
+        payments,
+        phoneSeatIds: ['ani'],
+        hostParticipantId: 'host',
+      })
+      expect(asAni.ani.overpaidCents).toBe(shown)
+      expect(asAni.bobi.overpaidCents).toBe(shown)
+    },
+  )
+
+  it('a seat with no Share that still holds money reads paid', () => {
+    const payments = [{ participantId: 'bobi', amountCents: 5, paidAt: 1 }]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(
+        payments,
+        bill.assignments.filter((a) => a.participantId !== 'bobi'),
+      ),
+      sentRequests: [],
+      payments,
+      phoneSeatIds: ['ani'],
+    })
+    expect(ledger.bobi).toMatchObject({ overpaidCents: 0, holdsMoney: true })
+    expect(ledger.bobi).not.toHaveProperty('paidCents')
+    expect(seatStatus({ isHost: false, money: ledger.bobi })).toBe('paid')
+  })
+
+  it('never makes the Host overpaid', () => {
+    const payments = [{ participantId: 'host', amountCents: 5000, paidAt: 1 }]
+    const ledger = buildSeatLedger({
+      totals: totalsWith(payments),
+      sentRequests: [],
+      payments,
+      hostParticipantId: 'host',
+    })
+    expect(ledger.host.overpaidCents).toBe(0)
   })
 })

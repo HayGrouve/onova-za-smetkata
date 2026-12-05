@@ -34,6 +34,7 @@ import { parseBillMetadataPatch } from '../shared/bill-metadata-schema'
 import { createShareToken } from './lib/shareToken'
 import { calculateBillTotals } from '../shared/bill-calculations'
 import { isAwaitingHostConfirmation } from '../shared/combined-payment'
+import { sentBySeat } from '../shared/overpay'
 import { buildSeatLedger } from '../shared/live-receipt'
 import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { touchBill } from './lib/touchBill'
@@ -170,6 +171,11 @@ export const getForGuest = query({
         ownRequest && isAwaitingHostConfirmation(ownRequest)
           ? [ownRequest]
           : [],
+      // Overpay shows only on the phone it goes back to, and a seat's
+      // payments only on its own phone.
+      payments,
+      phoneSeatIds: mySeatIds,
+      hostParticipantId: bill.hostParticipantId,
     })
     const participantBalances = participants.map((p) => ({
       participantId: p._id,
@@ -186,6 +192,10 @@ export const getForGuest = query({
       myPayments,
       mySeatIds,
       participantBalances,
+      /** What this phone sent, for itself and for others. */
+      sentByMeCents: guest
+        ? sentBySeat(payments, guest.session.participantId)
+        : 0,
     }
   },
 })
@@ -268,6 +278,8 @@ export const finalize = mutation({
       restaurantName: bill.restaurantName,
       ...calculationInput,
     })
+    // Money still to give back does not block: the Host was asked once and
+    // chose to close (the Guest left it, or keeps the change).
     await onBillFinalizing(ctx, args.billId)
 
     await ctx.db.patch(args.billId, {
