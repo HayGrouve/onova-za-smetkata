@@ -7,87 +7,19 @@ import {
   validateParticipantAdd,
 } from '../shared/participant-schema'
 import { touchBill } from './lib/touchBill'
-import { PAYMENT_MESSAGES } from '../shared/payment-messages'
+import {
+  endCreatorRights,
+  mergeSeats,
+  removeSeat,
+  removeSeats,
+  renameSeat,
+  seatHasPaymentRows,
+} from './lib/seats'
+import { SEAT_MERGE_MESSAGES } from '../shared/guest-flow-messages'
 import { PARTICIPANT_MESSAGES } from '../shared/participant-messages'
-import { dropSeatFromGuestSessions } from './lib/guestSession'
-import { onSeatRemoved } from './lib/payRequest'
 import { nextSortOrder } from '../shared/sort-order'
-import type { Doc, Id } from './_generated/dataModel'
-import type { MutationCtx } from './_generated/server'
 
 const RECENT_NAMES_BILL_SCAN_LIMIT = 24
-
-/**
- * A seat with money still counted on the bill cannot be removed: its own
- * payments net of refunds, or money it sent for other seats net of what came
- * back to it. The Host undoes the payment or gives the money back first.
- */
-function assertSeatHoldsNoMoney(
-  participant: Doc<'participants'>,
-  billPayments: readonly Doc<'payments'>[],
-) {
-  let own = 0
-  let sent = 0
-  for (const p of billPayments) {
-    if (p.participantId === participant._id) {
-      own += p.amountCents
-      continue
-    }
-    if (p.paidByParticipantId === participant._id) sent += p.amountCents
-    if (p.refundToParticipantId === participant._id) sent += p.amountCents
-  }
-  if (own !== 0) {
-    throw new ConvexError(PAYMENT_MESSAGES.seatHasPayments(participant.name))
-  }
-  if (sent !== 0) {
-    throw new ConvexError(PAYMENT_MESSAGES.seatPaidForOthers(participant.name))
-  }
-}
-
-async function billPaymentsOf(ctx: MutationCtx, billId: Id<'bills'>) {
-  return await ctx.db
-    .query('payments')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
-}
-
-/**
- * Payment rows naming a leaving seat. assertSeatHoldsNoMoney ran first, so
- * they cancel out (paid and given back) and can go with the seats.
- */
-async function deletePaymentsNaming(
-  ctx: MutationCtx,
-  billPayments: readonly Doc<'payments'>[],
-  leaving: ReadonlySet<string>,
-) {
-  for (const p of billPayments) {
-    if (
-      leaving.has(p.participantId) ||
-      (p.paidByParticipantId !== undefined &&
-        leaving.has(p.paidByParticipantId)) ||
-      (p.refundToParticipantId !== undefined &&
-        leaving.has(p.refundToParticipantId))
-    ) {
-      await ctx.db.delete(p._id)
-    }
-  }
-}
-
-async function deleteParticipantWithRelations(
-  ctx: MutationCtx,
-  participantId: Id<'participants'>,
-  bill: Doc<'bills'>,
-) {
-  const assignments = await ctx.db
-    .query('itemAssignments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', participantId))
-    .collect()
-  for (const a of assignments) await ctx.db.delete(a._id)
-
-  await onSeatRemoved(ctx, bill._id, participantId)
-  await dropSeatFromGuestSessions(ctx, bill._id, participantId)
-  await ctx.db.delete(participantId)
-}
 
 export const listRecentNames = query({
   args: { limit: v.optional(v.number()) },
@@ -103,7 +35,9 @@ export const listRecentNames = query({
     const names: string[] = []
     for (const bill of bills) {
       // `touchBill` keeps the names on the bill, in seat order; only a bill
-      // that predates the field reads its seats.
+      // that predates the field reads its seats. Names Guests typed in
+      // themselves stay out: strangers' spellings, jokes and „Иван К.“ do not
+      // belong in the Host's own quick-add list.
       const billNames =
         bill.listParticipantNames ??
         (
@@ -111,10 +45,15 @@ export const listRecentNames = query({
             .query('participants')
             .withIndex('by_billId', (q) => q.eq('billId', bill._id))
             .collect()
-        ).map((participant) => participant.name)
+        )
+          .filter((participant) => !participant.addedByGuest)
+          .map((participant) => participant.name)
+      const guestAdded = new Set(
+        (bill.listGuestAddedNames ?? []).map(participantNameKey),
+      )
       for (const name of billNames) {
         const key = participantNameKey(name)
-        if (!key || seen.has(key)) continue
+        if (!key || seen.has(key) || guestAdded.has(key)) continue
         seen.add(key)
         names.push(name.trim())
         if (names.length >= max) return names
@@ -172,10 +111,7 @@ export const remove = mutation({
       throw new ConvexError(PARTICIPANT_MESSAGES.hostSeatStays)
     }
 
-    const billPayments = await billPaymentsOf(ctx, bill._id)
-    assertSeatHoldsNoMoney(participant, billPayments)
-    await deletePaymentsNaming(ctx, billPayments, new Set([participant._id]))
-    await deleteParticipantWithRelations(ctx, args.participantId, bill)
+    await removeSeat(ctx, participant, bill)
     await touchBill(ctx, participant.billId)
   },
 })
@@ -198,17 +134,61 @@ export const removeAllGuests = mutation({
       throw new ConvexError('Няма гости за премахване.')
     }
 
-    const leaving = new Set<string>(guests.map((guest) => guest._id))
-    const billPayments = await billPaymentsOf(ctx, bill._id)
-    for (const guest of guests) {
-      assertSeatHoldsNoMoney(guest, billPayments)
-    }
-    await deletePaymentsNaming(ctx, billPayments, leaving)
-    for (const guest of guests) {
-      await deleteParticipantWithRelations(ctx, guest._id, bill)
-    }
+    await removeSeats(ctx, guests, bill)
 
     await touchBill(ctx, args.billId)
     return { removedCount: guests.length }
+  },
+})
+
+/** The Host renames any seat on the bill; no two seats share a name. */
+export const rename = mutation({
+  args: { participantId: v.id('participants'), name: v.string() },
+  handler: async (ctx, args) => {
+    const seat = await ctx.db.get(args.participantId)
+    if (!seat) {
+      throw new ConvexError('Участникът не е намерен.')
+    }
+    const bill = await requireBillOwner(ctx, seat.billId)
+    assertBillDraft(bill)
+    if (await renameSeat(ctx, seat, args.name)) {
+      await endCreatorRights(ctx, seat)
+    }
+  },
+})
+
+/**
+ * One person, two seats (e.g. the Host wrote „Иван“ and he added „Ванката“):
+ * the Host merges `fromId` into `intoId`. The Host seat can take a seat in but
+ * never goes away itself.
+ */
+export const merge = mutation({
+  args: {
+    fromId: v.id('participants'),
+    intoId: v.id('participants'),
+  },
+  handler: async (ctx, args) => {
+    const from = await ctx.db.get(args.fromId)
+    const into = await ctx.db.get(args.intoId)
+    if (!from || !into || from.billId !== into.billId) {
+      throw new ConvexError('Участникът не е намерен.')
+    }
+    const bill = await requireBillOwner(ctx, from.billId)
+    assertBillDraft(bill)
+    if (from._id === into._id) {
+      throw new ConvexError(SEAT_MERGE_MESSAGES.sameSeat)
+    }
+    if (from._id === bill.hostParticipantId) {
+      throw new ConvexError(SEAT_MERGE_MESSAGES.hostSeatAway)
+    }
+    // Money on the Host seat is not „collected“, and the Host never sends
+    // money for others or gets it back: any payment row naming `from` stops it.
+    if (
+      into._id === bill.hostParticipantId &&
+      (await seatHasPaymentRows(ctx, from))
+    ) {
+      throw new ConvexError(SEAT_MERGE_MESSAGES.paidIntoHost(from.name))
+    }
+    await mergeSeats(ctx, bill, from, into)
   },
 })

@@ -27,6 +27,8 @@ export interface ParticipantBreakdownContentProps {
   showPayActions?: boolean
   /** Hide status badge (e.g. when shown in a parent header). */
   showStatusBadge?: boolean
+  /** Say „Няма разпределени артикули.“ for a seat with nothing (default). */
+  emptyNote?: boolean
   /** Claim footer: skip duplicate totals grid; use `summaryFooter` instead. */
   summaryVariant?: 'default' | 'claim-footer'
   /** When `claim-footer` and `null`, render lines only (no separator/totals). */
@@ -47,6 +49,7 @@ export function ParticipantBreakdownContent({
   paymentActionsReadOnly = false,
   showPayActions = true,
   showStatusBadge = true,
+  emptyNote = true,
   summaryVariant = 'default',
   summaryFooter,
   participantLabels,
@@ -60,16 +63,19 @@ export function ParticipantBreakdownContent({
 
   return (
     <div className="flex flex-col gap-3">
-      {showStatusBadge ? (
+      {/* Nothing owed is not „платено“: a new seat has simply taken nothing. */}
+      {showStatusBadge && shareView.totals.owedCents > 0 ? (
         <div className="flex items-center justify-end">
           <Badge variant="outline">{shareView.statusLabel}</Badge>
         </div>
       ) : null}
 
       {shareView.isEmpty ? (
-        <p className="text-sm text-muted-foreground">
-          Няма разпределени артикули.
-        </p>
+        emptyNote ? (
+          <p className="text-sm text-muted-foreground">
+            Няма разпределени артикули.
+          </p>
+        ) : null
       ) : (
         shareView.lines.map((line) => (
           <div
@@ -94,7 +100,12 @@ export function ParticipantBreakdownContent({
         ))
       )}
 
-      {summaryVariant === 'claim-footer' && summaryFooter == null ? null : (
+      {(summaryVariant === 'claim-footer' && summaryFooter == null) ||
+      // A seat with nothing on it: three zeros say nothing.
+      (summaryVariant !== 'claim-footer' &&
+        shareView.totals.owedCents === 0 &&
+        shareView.totals.paidCents === 0 &&
+        shareView.remainingCents === 0) ? null : (
         <>
           <Separator />
 

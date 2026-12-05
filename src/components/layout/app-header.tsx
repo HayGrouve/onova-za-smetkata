@@ -238,6 +238,7 @@ export function AppHeader() {
       participantCount: bill?.participants.length ?? 0,
       finalizeValidationPasses: billMenuEligibility.finalizeValidationPasses,
       unpaidCount: billMenuEligibility.unpaidCount,
+      guestsMayAdd: bill?.bill.guestsMayAdd,
     })
   }, [bill, billId, billMenuEligibility, routeContext, showHostActions])
 

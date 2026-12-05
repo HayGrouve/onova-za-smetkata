@@ -1,7 +1,13 @@
-import type { SeatStore, StoredGuestSession } from './guest-flow-session.ts'
+import type {
+  PendingAdd,
+  PendingAddStore,
+  SeatStore,
+  StoredGuestSession,
+} from './guest-flow-session.ts'
 
 const STORAGE_KEY = 'onova-guest-participant'
 const DEVICE_KEY = 'onova-guest-device'
+const PENDING_ADD_KEY = 'onova-guest-pending-add'
 
 function canUseLocalStorage(): boolean {
   try {
@@ -97,4 +103,109 @@ export const localSeatStore: SeatStore = {
   read: getStoredGuestSession,
   write: setStoredGuestSession,
   clear: clearStoredGuestParticipant,
+}
+
+function readPendingAdd(billId: string): PendingAdd | null {
+  if (!canUseSessionStorage()) return null
+  try {
+    const parsed = JSON.parse(
+      sessionStorage.getItem(PENDING_ADD_KEY) ?? 'null',
+    ) as Partial<PendingAdd & { billId: string }> | null
+    if (
+      parsed?.billId === billId &&
+      typeof parsed.nameKey === 'string' &&
+      typeof parsed.sessionToken === 'string'
+    ) {
+      return { nameKey: parsed.nameKey, sessionToken: parsed.sessionToken }
+    }
+  } catch {
+    // Storage blocked or garbled: no pending add.
+  }
+  return null
+}
+
+/** The seat being added on this tab, kept across a reload (sessionStorage). */
+export const sessionPendingAddStore: PendingAddStore = {
+  read: readPendingAdd,
+  write: (billId, pending) => {
+    if (!canUseSessionStorage()) return
+    try {
+      sessionStorage.setItem(
+        PENDING_ADD_KEY,
+        JSON.stringify({ billId, ...pending }),
+      )
+    } catch {
+      // Storage full or blocked: the retry falls back to a new token.
+    }
+  },
+  clear: (billId) => {
+    if (!canUseSessionStorage()) return
+    try {
+      if (readPendingAdd(billId)) sessionStorage.removeItem(PENDING_ADD_KEY)
+    } catch {
+      // Nothing to clear.
+    }
+  },
+}
+
+const JOIN_NOTICE_KEY = 'onova-guest-join-notice'
+/** Older news is no longer about this visit. */
+const JOIN_NOTICE_MS = 30 * 60_000
+
+/** News for the join page, and the seat it is about when there is one. */
+export type JoinNotice = { message: string; seatId?: string }
+
+function readJoinNotice(billId: string): JoinNotice | null {
+  if (!canUseSessionStorage()) return null
+  try {
+    const parsed = JSON.parse(
+      sessionStorage.getItem(JOIN_NOTICE_KEY) ?? 'null',
+    ) as {
+      billId?: unknown
+      message?: unknown
+      seatId?: unknown
+      at?: unknown
+    } | null
+    if (
+      parsed?.billId === billId &&
+      typeof parsed.message === 'string' &&
+      typeof parsed.at === 'number' &&
+      Date.now() - parsed.at < JOIN_NOTICE_MS
+    ) {
+      return typeof parsed.seatId === 'string'
+        ? { message: parsed.message, seatId: parsed.seatId }
+        : { message: parsed.message }
+    }
+  } catch {
+    // Storage blocked or garbled: no news.
+  }
+  return null
+}
+
+/**
+ * News for the join page (a Host merge, a freed seat), shown above the names
+ * until the Guest picks a seat — kept across the claim page handing over and
+ * a reload (sessionStorage).
+ */
+export const joinNoticeStore = {
+  read: readJoinNotice,
+  write(billId: string, message: string, seatId?: string): void {
+    if (!canUseSessionStorage()) return
+    try {
+      sessionStorage.setItem(
+        JOIN_NOTICE_KEY,
+        JSON.stringify({ billId, message, seatId, at: Date.now() }),
+      )
+    } catch {
+      // Storage full or blocked: the page still shows it while open.
+    }
+  },
+  clear(billId: string): void {
+    if (!canUseSessionStorage()) return
+    try {
+      if (readJoinNotice(billId)) sessionStorage.removeItem(JOIN_NOTICE_KEY)
+    } catch {
+      // Nothing to clear.
+    }
+  },
 }

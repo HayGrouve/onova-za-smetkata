@@ -24,6 +24,7 @@ afterEach(cleanup)
 const seat = (id: string, label: string) => ({
   id,
   label,
+  name: label,
   initials: label.slice(0, 1),
   hue: 0,
   isHost: false,

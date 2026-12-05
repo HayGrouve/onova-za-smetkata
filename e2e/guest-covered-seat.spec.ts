@@ -35,9 +35,10 @@ test('one phone claims and pays for two seats', async ({ browser }) => {
   const other = await browser.newContext()
   const otherPage = await other.newPage()
   await otherPage.goto(joinUrl)
-  await expect(
-    otherPage.getByRole('button', { name: `${bobi}, с ${ani}` }),
-  ).toBeDisabled()
+  await otherPage.getByRole('button', { name: `${bobi}, с ${ani}` }).click()
+  await expect(otherPage.getByRole('status')).toContainText(
+    `Мястото на ${bobi} е заето на друг телефон. Ти си?`,
+  )
   await other.close()
 
   const pizza = () => claimGroup(payer.page, 'Пица')

@@ -473,8 +473,8 @@ export function GuestPayView({
                 !payment.hasRevolut &&
                 !payment.hasIban ? (
                   <p className="text-[12px] leading-relaxed">
-                    {hostName} още не е добавил Revolut или IBAN. Питай как да
-                    платиш.
+                    Още няма Revolut или IBAN за плащане. Питай {hostName} как
+                    да платиш.
                   </p>
                 ) : payment.amountCents <= 0 ? (
                   <p className="text-[11px] text-ink-muted">

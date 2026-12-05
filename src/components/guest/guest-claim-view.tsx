@@ -1,8 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
+import type { FormEvent, ReactNode, Ref } from 'react'
 import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
@@ -47,10 +48,12 @@ import {
 import type { RailSeat, UndoEntry } from '#/components/receipt/table.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { Input } from '#/components/ui/input.tsx'
 import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useClaimActions } from '#/hooks/use-claim-actions.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
 import { useFlashError } from '#/hooks/use-flash-error.ts'
+import { useHostRenameToast } from '#/hooks/use-host-rename-toast.ts'
 import { useGuestLiveReceipt } from '#/hooks/use-guest-live-receipt.ts'
 import { buildCoveredSeatCandidates } from '#/lib/covered-seat-candidates.ts'
 import { formatEur } from '#/lib/format-currency.ts'
@@ -59,6 +62,7 @@ import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { takenSeats } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { cn } from '#/lib/utils.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
+import { parseParticipantName } from '../../../shared/participant-schema.ts'
 import type { LiveReceiptSeat } from '../../../shared/live-receipt.ts'
 import type { FunctionReturnType } from 'convex/server'
 import { api } from '../../../convex/_generated/api'
@@ -129,6 +133,17 @@ function GuestClaimTable({
   const { lineError, flashError } = useFlashError()
   const [undo, pushUndo, clearUndo] = useUndo()
   const [coveredOpen, setCoveredOpen] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const ownSeat = data.participants.find((p) => p._id === participantId)
+  const meName = ownSeat?.name ?? ''
+  // Only a seat this phone made, before it holds anything and before the
+  // Host renamed or merged it; the server decides.
+  const canRename = !readOnly && data.mayRenameSelf
+  // The Host renamed or merged the seat meanwhile: the form has nothing to do.
+  useEffect(() => {
+    if (!canRename) setRenaming(false)
+  }, [canRename])
+  const ownRename = useHostRenameToast(meName)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
   const actions = useClaimActions({ seatId: actorId, sessionToken })
@@ -331,18 +346,22 @@ function GuestClaimTable({
               date={data.bill.date}
               title={<RestaurantTitle name={data.bill.restaurantName} />}
             >
-              <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
-                <span>
-                  Ти си <b className="text-ink">{meLabel}</b>.
-                </span>
-                <button
-                  type="button"
-                  className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
-                  onClick={onSwitchIdentity}
-                >
-                  Не съм {meLabel}
-                </button>
-              </p>
+              {renaming && canRename ? (
+                <RenameSelfForm
+                  billId={billId}
+                  sessionToken={sessionToken}
+                  currentName={meName}
+                  ownRename={ownRename}
+                  onDone={() => setRenaming(false)}
+                />
+              ) : (
+                <WhoAmILine
+                  meLabel={meLabel}
+                  canRename={canRename}
+                  onRename={() => setRenaming(true)}
+                  onSwitchIdentity={onSwitchIdentity}
+                />
+              )}
               <p className="text-[12px] leading-relaxed">
                 {readOnly
                   ? 'Сметката е приключена. Само преглед.'
@@ -673,5 +692,179 @@ function MySlip({
         </div>
       </motion.div>
     </div>
+  )
+}
+
+/** The Guest fixes the name of the seat they added themselves. */
+function RenameSelfForm({
+  billId,
+  sessionToken,
+  currentName,
+  ownRename,
+  onDone,
+}: {
+  billId: Id<'bills'>
+  sessionToken: string
+  currentName: string
+  /** Marks this phone's own rename, so it is not taken for the Host's. */
+  ownRename: ReturnType<typeof useHostRenameToast>
+  onDone: () => void
+}) {
+  const renameSelf = useMutation(api.guestSessions.renameSelf)
+  const [name, setName] = useState(currentName)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    const parsed = parseParticipantName(name)
+    if (parsed.success) ownRename.saving(parsed.data)
+    try {
+      await renameSelf({ billId, sessionToken, name })
+      ownRename.settled(true)
+      onDone()
+    } catch (caught) {
+      ownRename.settled(false)
+      setError(getConvexErrorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="mt-2 flex flex-col gap-1.5"
+      onSubmit={(e) => void submit(e)}
+    >
+      <div className="flex gap-2">
+        <Input
+          // Opened by „Поправи името“: the keyboard is what was asked for.
+          autoFocus
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value)
+            if (error) setError(null)
+          }}
+          aria-label="Твоето име"
+          autoComplete="given-name"
+          aria-invalid={Boolean(error)}
+          className="flex-1"
+        />
+        <Button type="submit" disabled={busy || !name.trim()}>
+          Запази
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Отказ
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-[12px] font-semibold text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
+/**
+ * „Ти си Ани · Поправи името · Не съм Ани“. Every part carries a „·“ before
+ * it; the one starting a line sits in the clipped margin, so a wrap never
+ * leaves a „·“ dangling. When „Не съм …“ would start a line of its own (a long
+ * name), it says „Това не съм аз“ instead.
+ */
+function WhoAmILine({
+  meLabel,
+  canRename,
+  onRename,
+  onSwitchIdentity,
+}: {
+  meLabel: string
+  canRename: boolean
+  onRename: () => void
+  onSwitchIdentity: () => void
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const firstRef = useRef<HTMLSpanElement>(null)
+  const lastRef = useRef<HTMLSpanElement>(null)
+  const [short, setShort] = useState(false)
+  const [width, setWidth] = useState(0)
+
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(Math.round(entry.contentRect.width))
+    })
+    observer.observe(wrap)
+    return () => observer.disconnect()
+  }, [])
+  // A new name or width: measure the long wording again.
+  useLayoutEffect(() => {
+    setShort(false)
+  }, [meLabel, canRename, width])
+  useLayoutEffect(() => {
+    if (short || !firstRef.current || !lastRef.current) return
+    if (lastRef.current.offsetTop > firstRef.current.offsetTop) setShort(true)
+  })
+
+  return (
+    <div
+      ref={wrapRef}
+      className="mt-2 overflow-hidden text-[12px] text-ink-muted"
+    >
+      <p className="-ml-4 flex flex-wrap items-center">
+        <HeaderPart ref={firstRef} text>
+          Ти си <b className="text-ink">{meLabel}</b>
+        </HeaderPart>
+        {canRename ? (
+          <HeaderPart>
+            <button
+              type="button"
+              className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+              onClick={onRename}
+            >
+              Поправи името
+            </button>
+          </HeaderPart>
+        ) : null}
+        <HeaderPart ref={lastRef}>
+          <button
+            type="button"
+            className="min-h-11 underline decoration-dotted decoration-2 underline-offset-4"
+            onClick={onSwitchIdentity}
+          >
+            {short ? 'Това не съм аз' : `Не съм ${meLabel}`}
+          </button>
+        </HeaderPart>
+      </p>
+    </div>
+  )
+}
+
+/**
+ * One part of the „Ти си …“ line, with the „·“ that separates it. Buttons get
+ * a full tap height; plain `text` does not, so a long name on a line of its
+ * own sits right above the buttons, without an empty line between.
+ */
+function HeaderPart({
+  children,
+  ref,
+  text = false,
+}: {
+  children: ReactNode
+  ref?: Ref<HTMLSpanElement>
+  text?: boolean
+}) {
+  return (
+    <span
+      ref={ref}
+      className={cn('relative flex items-center pl-4', !text && 'min-h-11')}
+    >
+      <span aria-hidden className="absolute left-[5px]">
+        ·
+      </span>
+      <span>{children}</span>
+    </span>
   )
 }

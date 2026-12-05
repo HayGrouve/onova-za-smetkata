@@ -84,8 +84,37 @@ export function getItemDeleteCopy(name: string): ConfirmOptions {
 export function getParticipantRemoveCopy(name: string): ConfirmOptions {
   return withDefaults({
     title: 'Премахване на участник?',
-    description: `„${name}“ и разпределенията му ще бъдат премахнати.`,
+    description: `Бройките на ${name} стават свободни.`,
     confirmLabel: 'Премахни',
+  })
+}
+
+/** „Не съм Ани“ on a seat that then leaves the bill. */
+export function getNotMeCopy(name: string): ConfirmOptions {
+  return withDefaults({
+    title: `Не си ${name}?`,
+    description: 'Мястото ще бъде махнато и ще избереш отново.',
+    confirmLabel: 'Да, махни го',
+    cancelLabel: 'Остави',
+  })
+}
+
+/** „Освободи мястото“: the phone holding the seat lets go of it. */
+export function getSeatFreeCopy(name: string): ConfirmOptions {
+  return withDefaults({
+    title: `Освободи мястото на ${name}?`,
+    description: `Телефонът, на който е ${name}, излиза от мястото. Бройките остават, а ${name} може да влезе от друг телефон.`,
+    confirmLabel: 'Освободи',
+    variant: 'default',
+  })
+}
+
+export function getSeatMergeCopy(from: string, into: string): ConfirmOptions {
+  return withDefaults({
+    title: `${from} и ${into} са един човек?`,
+    description: `Бройките и плащанията на „${from}“ отиват при „${into}“, а „${from}“ изчезва от масата.`,
+    confirmLabel: 'Слей',
+    variant: 'default',
   })
 }
 

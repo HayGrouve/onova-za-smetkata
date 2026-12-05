@@ -8,11 +8,13 @@ import {
   createGuestSessionToken,
   getOrCreateGuestDeviceId,
   localSeatStore,
+  sessionPendingAddStore,
 } from './local-seat-store.ts'
 
 /** The Guest flow session for one bill, on this phone's storage and Convex. */
 export function useGuestFlowSession(billId: Id<'bills'>): GuestFlowSession {
   const claim = useMutation(api.guestSessions.claim)
+  const joinAsNew = useMutation(api.guestSessions.joinAsNew)
   const release = useMutation(api.guestSessions.release)
   return useMemo(
     () =>
@@ -28,12 +30,15 @@ export function useGuestFlowSession(billId: Id<'bills'>): GuestFlowSession {
               coveredParticipantIds: args.coveredParticipantIds as
                 Id<'participants'>[] | undefined,
             }),
+          joinAsNew: (args) =>
+            joinAsNew({ ...args, billId: args.billId as Id<'bills'> }),
           release: (args) =>
             release({ ...args, billId: args.billId as Id<'bills'> }),
         },
         newSessionToken: createGuestSessionToken,
         deviceId: getOrCreateGuestDeviceId,
+        pending: sessionPendingAddStore,
       }),
-    [billId, claim, release],
+    [billId, claim, joinAsNew, release],
   )
 }

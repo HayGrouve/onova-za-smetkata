@@ -171,7 +171,6 @@ export function buildHomeOverview(
         nextAction === 'finish'
           ? describeMissingForBill({
               restaurantName: bill.restaurantName,
-              guestCount: guestBalances.length,
               hasPricedItems: summary.listHasPricedItems,
               unassignedItemCount: summary.listUnassignedItemCount,
             })

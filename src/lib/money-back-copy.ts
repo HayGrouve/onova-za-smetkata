@@ -28,7 +28,7 @@ export const HOST_SLIP_COPY = {
   share: (amount: string) => `дял ${amount}`,
   units: (count: number) => `${count} бр.`,
   tipOnly: (amount: string) => `още нищо, бакшиш ${amount}`,
-  nothingYet: 'още нищо не е отбелязал',
+  nothingYet: 'още нищо не е отбелязано',
   transferMarked: (amount: string) => `отбеляза превод ${amount}`,
   paysOther: (name: string) => `плаща ${name}`,
   /** What the person sent in all, when they also paid for others. */

@@ -67,3 +67,34 @@ export async function initiateRevolutPayment(page: Page) {
     })
   }).toPass({ timeout: 20_000 })
 }
+
+/** Open the join link in a fresh guest browser, before picking or typing a name. */
+export async function openJoinPage(browser: Browser, joinUrl: string) {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await page.goto(joinUrl)
+  await expect(
+    page.getByRole('heading', { name: /^(Кой си ти\?|Как се казваш\?)$/ }),
+  ).toBeVisible({ timeout: 30_000 })
+  return { context, page }
+}
+
+/**
+ * Add yourself by name: the field shows at once on a bill with no names, else
+ * behind „Няма ме“. Types the name and presses „Влез“.
+ */
+export async function typeOwnName(page: Page, name: string) {
+  const field = page.getByRole('textbox', { name: 'Твоето име' })
+  if (!(await field.isVisible())) {
+    await page.getByRole('button', { name: 'Няма ме' }).click()
+  }
+  await expect(field).toBeFocused()
+  await field.fill(name)
+  await page.getByRole('button', { name: 'Влез' }).click()
+}
+
+export async function expectOnClaimPage(page: Page) {
+  await expect(page.getByTestId('claim-pay-bar-amount').first()).toBeVisible({
+    timeout: 30_000,
+  })
+}

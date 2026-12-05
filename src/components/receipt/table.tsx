@@ -1,6 +1,14 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckIcon, Clock3Icon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
+import {
+  CheckIcon,
+  Clock3Icon,
+  LinkIcon,
+  PlusIcon,
+  Undo2Icon,
+  XIcon,
+} from 'lucide-react'
+import { useLongPress } from '#/hooks/use-long-press.ts'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import type { Seat } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -26,18 +34,24 @@ export function toRailSeats(
   seats: LiveReceiptSeat[],
   seatOf: (id: string) => Seat | undefined,
 ): RailSeat[] {
-  return seats.map((seat) => ({
-    seat: seatOf(seat.id) ?? {
+  return seats.map((seat) => {
+    const railSeat = seatOf(seat.id) ?? {
       id: seat.id,
       label: seat.name,
+      name: seat.name,
       initials: '?',
       hue: 0,
       isHost: false,
-    },
-    joined: seat.joined,
-    status: seat.status,
-    presence: seatPresenceLabel(seat),
-  }))
+    }
+    return {
+      seat: railSeat,
+      joined: seat.joined,
+      status: seat.status,
+      presence: seatPresenceLabel(seat, {
+        addedByGuest: railSeat.addedByGuest === true,
+      }),
+    }
+  })
 }
 
 /**
@@ -53,8 +67,12 @@ export function SeatsRail({
   onSeat,
   onAdd,
   addLabel = 'Добави хора',
+  addNote,
   label,
   onTable = true,
+  markSelfAdded = false,
+  seatAction = 'brush',
+  onSeatHold,
 }: {
   seats: RailSeat[]
   orientation?: 'row' | 'column'
@@ -66,11 +84,23 @@ export function SeatsRail({
   onSeat?: (id: string) => void
   onAdd?: () => void
   addLabel?: string
+  /** A second line under the add label, kept whole („(по желание)“). */
+  addNote?: string
   label?: string
   /** Rendered on the table surface (vs on paper). */
   onTable?: boolean
+  /** Host phone: badge the seats Guests added themselves. */
+  markSelfAdded?: boolean
+  /** What tapping a seat does: pick it as the brush, or open it. */
+  seatAction?: 'brush' | 'open'
+  /**
+   * Long-press (or the context-menu key / right click): open the seat while
+   * a tap stays the brush.
+   */
+  onSeatHold?: (id: string) => void
 }) {
   const column = orientation === 'column'
+  const hold = useLongPress(onSeatHold)
   return (
     <div
       className={cn(
@@ -88,6 +118,7 @@ export function SeatsRail({
       {seats.map(({ seat, joined, status, presence }) => {
         const brush = brushId === seat.id
         const name = seat.id === meId ? 'Ти' : seat.label
+        const selfAdded = markSelfAdded && seat.addedByGuest === true
         const inner = (
           <>
             <motion.span
@@ -107,6 +138,18 @@ export function SeatsRail({
               {brush && onSeat ? (
                 <span className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-on-table text-table ring-2 ring-table-2">
                   <XIcon className="size-3" strokeWidth={3} aria-hidden />
+                </span>
+              ) : null}
+              {selfAdded ? (
+                <span
+                  data-testid="self-added-mark"
+                  className="absolute -top-1 -left-1 grid size-[18px] place-items-center rounded-full bg-on-table text-table ring-2 ring-table-2"
+                >
+                  <LinkIcon
+                    className="size-2.5"
+                    strokeWidth={2.5}
+                    aria-hidden
+                  />
                 </span>
               ) : null}
               {status === 'paid' ? (
@@ -168,12 +211,22 @@ export function SeatsRail({
             key={seat.id}
             type="button"
             className={className}
-            onClick={() => onSeat(seat.id)}
-            aria-pressed={brush}
+            onClick={() => {
+              // The press that just opened the seat is not also a tap.
+              if (hold.endedHold()) return
+              onSeat(seat.id)
+            }}
+            {...hold.holdProps(seat.id)}
+            aria-pressed={seatAction === 'brush' ? brush : undefined}
+            aria-description={
+              onSeatHold ? 'Задръж, за да отвориш мястото.' : undefined
+            }
             aria-label={
-              brush
-                ? `Избран: ${seat.label}. Докосни, за да спреш`
-                : `Избери ${seat.label}. ${presence}`
+              seatAction === 'open'
+                ? `${seat.label}${selfAdded ? ', влезе от линка' : ''}. ${presence}`
+                : brush
+                  ? `Избран: ${seat.label}. Докосни, за да спреш`
+                  : `Избери ${seat.label}${selfAdded ? ', влезе от линка' : ''}. ${presence}`
             }
           >
             {inner}
@@ -192,7 +245,10 @@ export function SeatsRail({
             'flex shrink-0 items-center rounded-2xl text-on-table hover:bg-table-2',
             column
               ? 'min-h-14 gap-3 px-2'
-              : 'w-[68px] flex-col px-1 pt-1 pb-1.5',
+              : cn(
+                  addNote ? 'min-w-[68px]' : 'w-[68px]',
+                  'flex-col px-1 pt-1 pb-1.5',
+                ),
           )}
         >
           <span className="grid size-11 place-items-center rounded-full border-2 border-dashed border-current">
@@ -200,6 +256,16 @@ export function SeatsRail({
           </span>
           <span className={cn('text-[11px]', !column && 'mt-1.5')}>
             {addLabel}
+            {addNote ? (
+              <span
+                className={cn(
+                  'text-[10px] whitespace-nowrap opacity-75',
+                  column ? 'ml-1' : 'block',
+                )}
+              >
+                {addNote}
+              </span>
+            ) : null}
           </span>
         </button>
       ) : null}

@@ -108,8 +108,23 @@ describe('seats around the table', () => {
     ).toEqual([
       ['Цвети', 1, 'домакин'],
       ['Ани', 2, 'на масата, 2 бр.'],
-      ['Боби', 1, 'не е отворил линка'],
+      ['Боби', 1, 'линкът още не е отворен'],
     ])
+  })
+
+  it('a seat a phone added itself already opened the link: away, not „never opened“', () => {
+    expect(
+      seatPresenceLabel(
+        { status: 'empty', joined: false, unitCount: 0 },
+        { addedByGuest: true },
+      ),
+    ).toBe('излезе')
+    expect(
+      seatPresenceLabel(
+        { status: 'owes', joined: true, unitCount: 1 },
+        { addedByGuest: true },
+      ),
+    ).toBe('на масата, 1 бр.')
   })
 
   it('a Sent transfer marks its payer and every seat it covers as waiting', () => {

@@ -14,7 +14,9 @@ import {
 import {
   buildListSummaryFields,
   loadBillRelations,
+  toHostBill,
 } from './lib/billListSummary'
+import { maySeatCreatorRename } from './lib/seats'
 import {
   buildHomeOverview,
   HOME_OVERVIEW_DRAFT_LIMIT,
@@ -40,6 +42,7 @@ import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 import { touchBill } from './lib/touchBill'
 import { deleteBillWithRelations } from './lib/deleteBill'
 import { createBillForOwner } from './lib/createBill'
+import { mergesOfSeats } from './lib/seatHandoff'
 
 export const listWithSummary = query({
   args: {
@@ -80,7 +83,7 @@ export const listWithSummary = query({
     return {
       ...result,
       page: result.page.map((bill) => ({
-        bill,
+        bill: toHostBill(bill),
         participantNames: bill.listParticipantNames ?? [],
         billTotalCents: bill.listBillTotalCents ?? 0,
         totalOutstandingCents:
@@ -124,7 +127,7 @@ export const get = query({
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     const relations = await loadBillRelations(ctx, args.billId)
-    return { bill, ...relations }
+    return { bill: toHostBill(bill), ...relations }
   },
 })
 
@@ -134,6 +137,11 @@ export const getForGuest = query({
     billId: v.string(),
     shareToken: v.string(),
     sessionToken: v.optional(v.string()),
+    /**
+     * The seats this phone remembers (own seat, then Covered seats): only
+     * Host merges of these come back, never the rest of the table's.
+     */
+    seatIds: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const billId = billIdFromLink(ctx, args.billId)
@@ -149,6 +157,14 @@ export const getForGuest = query({
         })
       : null
     const mySeatIds = guest?.seatIds ?? []
+    // „Поправи името“: the server decides, so a Host rename or merge takes it
+    // away on this phone at once.
+    const ownSeat = guest ? await ctx.db.get(guest.session.participantId) : null
+    const mayRenameSelf =
+      bill.status === 'draft' &&
+      ownSeat !== null &&
+      args.sessionToken !== undefined &&
+      (await maySeatCreatorRename(ctx, ownSeat, args.sessionToken))
     const myPayments = payments.filter((payment) =>
       mySeatIds.includes(payment.participantId),
     )
@@ -187,6 +203,9 @@ export const getForGuest = query({
       bill: toGuestVisibleBill(bill),
       hostParticipantId: bill.hostParticipantId,
       participants,
+      /** Host merges of this phone's remembered seats (`seatIds`). */
+      seatMerges: mergesOfSeats(bill.seatMerges ?? [], args.seatIds ?? []),
+      mayRenameSelf,
       items,
       assignments,
       myPayments,
@@ -304,6 +323,19 @@ export const rotateShareToken = mutation({
     // The old link is revoked now, not when the phones' heartbeats lapse.
     await endGuestSessionsForBill(ctx, args.billId)
     return { shareToken }
+  },
+})
+
+/** The Host lets Guests add their own seat from the link, or stops it. */
+export const setGuestsMayAdd = mutation({
+  args: { billId: v.id('bills'), allowed: v.boolean() },
+  handler: async (ctx, args) => {
+    const bill = await requireBillOwner(ctx, args.billId)
+    assertBillDraft(bill)
+    // Absent means allowed, so turning it back on clears the field.
+    await ctx.db.patch(args.billId, {
+      guestsMayAdd: args.allowed ? undefined : false,
+    })
   },
 })
 

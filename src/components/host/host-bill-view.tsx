@@ -1,12 +1,13 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ArrowRightIcon,
   ChevronDownIcon,
   LockIcon,
+  Share2Icon,
   SplitIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -58,6 +59,7 @@ import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
+import { shareLink } from '#/lib/share-link.ts'
 import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
 import {
   CLOSE_BLOCKED_COPY,
@@ -237,6 +239,20 @@ function HostBillTable({
   )
   const { membersOf, freeUnits, freeCents } = receipt
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
+  const guestSeats = participants.filter(
+    (p) => p._id !== bill.hostParticipantId,
+  )
+  /** Only the Host is seated: nobody has opened the link yet. */
+  const waitingForGuests = guestSeats.length === 0
+  // Nobody typed in advance: people appear by adding themselves.
+  const feedEmptyText = guestSeats.every((p) => p.addedByGuest)
+    ? 'Тук ще виждаш кой какво взема, щом се добавят.'
+    : undefined
+  // The link mark tells the two kinds apart; on a table of one kind it says
+  // nothing.
+  const markSelfAdded =
+    guestSeats.some((p) => p.addedByGuest) &&
+    guestSeats.some((p) => !p.addedByGuest)
 
   // Each person's overpay, summed across the bill, gets its one „Върнах ги“
   // on their own Slip; each seat it sits on only notes its part.
@@ -408,6 +424,9 @@ function HostBillTable({
                 readOnly={final}
                 onShareLink={onShareLink}
                 shareGuidance={guidanceFocus}
+                // While the table waits, the dock's „Сподели линка“ is the
+                // one share button.
+                hideShare={waitingForGuests && activePhase === 'table'}
               />
             ) : null}
             {bill.note && !assembling ? (
@@ -416,8 +435,11 @@ function HostBillTable({
           </ReceiptHeader>
           <Rule />
           {guidanceFocus && activePhase === 'table' ? (
-            <GuidanceTarget stepId="allocation" focus={guidanceFocus}>
-              {lines}
+            // Watching people claim, then giving out the leftovers: both on the lines.
+            <GuidanceTarget stepId="claims" focus={guidanceFocus}>
+              <GuidanceTarget stepId="allocation" focus={guidanceFocus}>
+                {lines}
+              </GuidanceTarget>
             </GuidanceTarget>
           ) : (
             lines
@@ -479,6 +501,10 @@ function HostBillTable({
       clearUndo={clearUndo}
       freeUnits={freeUnits}
       freeCents={freeCents}
+      waitingForGuests={waitingForGuests}
+      guestsMayAdd={bill.guestsMayAdd !== false}
+      onShare={() => void shareJoinLink()}
+      shareGuidance={guidanceFocus}
       freeWithTipCents={receipt.freeWithTipCents}
       freeUnitName={
         freeUnits === 1
@@ -524,9 +550,40 @@ function HostBillTable({
     />
   )
 
+  async function shareJoinLink() {
+    if (!joinUrl) return
+    if (onShareLink) {
+      await onShareLink(joinUrl)
+      return
+    }
+    const result = await shareLink({ url: joinUrl, title: 'Онова за сметката' })
+    if (result === 'shared') toast.success('Линкът е споделен')
+    else if (result === 'copied') toast.success('Линкът е копиран')
+    else if (result === 'failed') toast.error('Неуспешно споделяне')
+  }
+
   const brushable = activePhase === 'table'
   const toggleBrush = (id: string) =>
     setBrushId((current) => (current === id ? null : id))
+  // На масата a seat is the brush; in Сглобяване tapping it opens the seat
+  // (rename, merge, remove). Слипове open it in every phase.
+  const seatTap =
+    activePhase === 'table'
+      ? toggleBrush
+      : activePhase === 'assemble'
+        ? setDetailId
+        : undefined
+  // На масата a long-press opens the seat (rename, merge, remove) instead.
+  const canHoldSeat = brushable && !final
+  const [holdHint, endHoldHint] = useSeatHoldHint(
+    canHoldSeat && !waitingForGuests,
+  )
+  const seatHold = canHoldSeat
+    ? (id: string) => {
+        endHoldHint()
+        setDetailId(id)
+      }
+    : undefined
 
   return (
     <>
@@ -559,10 +616,17 @@ function HostBillTable({
             hostId={bill.hostParticipantId}
             liveIds={liveIds}
             brushId={brushable ? brushId : null}
-            onSeat={brushable ? toggleBrush : undefined}
+            onSeat={seatTap}
+            seatAction={brushable ? 'brush' : 'open'}
+            onSeatHold={seatHold}
+            markSelfAdded={markSelfAdded}
             hint={brushable}
+            holdHint={holdHint}
+            holdHintFrees={activeIds.length > 0}
           />
-          {activePhase !== 'assemble' ? <ActivityFeed events={events} /> : null}
+          {activePhase !== 'assemble' ? (
+            <ActivityFeed events={events} emptyText={feedEmptyText} />
+          ) : null}
         </aside>
 
         <div className="min-w-0">{paper}</div>
@@ -580,8 +644,13 @@ function HostBillTable({
               hostId={bill.hostParticipantId}
               liveIds={liveIds}
               brushId={brushable ? brushId : null}
-              onSeat={brushable ? toggleBrush : undefined}
+              onSeat={seatTap}
+              seatAction={brushable ? 'brush' : 'open'}
+              onSeatHold={seatHold}
+              markSelfAdded={markSelfAdded}
               hint={brushable}
+              holdHint={holdHint}
+              holdHintFrees={activeIds.length > 0}
             />
           </div>
           <div
@@ -601,7 +670,10 @@ function HostBillTable({
                     meId={bill.hostParticipantId}
                     liveIds={liveIds}
                     brushId={brushable ? brushId : null}
-                    onSeat={brushable ? toggleBrush : undefined}
+                    onSeat={seatTap}
+                    seatAction={brushable ? 'brush' : 'open'}
+                    onSeatHold={seatHold}
+                    markSelfAdded={markSelfAdded}
                     onAdd={
                       activePhase === 'assemble'
                         ? () =>
@@ -613,8 +685,12 @@ function HostBillTable({
                               })
                         : undefined
                     }
+                    addNote="(по желание)"
                     label={brushable ? 'Избери човек' : 'Хората на масата'}
                   />
+                  {holdHint ? (
+                    <SeatHoldHint frees={activeIds.length > 0} />
+                  ) : null}
                 </div>
               ) : null}
               <div className={cn(dockCollapsed && 'max-md:hidden')}>
@@ -643,13 +719,18 @@ function HostBillTable({
           ) : null}
           {activePhase !== 'assemble' ? (
             <div className="hidden md:block lg:hidden">
-              <ActivityFeed events={events} limit={5} />
+              <ActivityFeed
+                events={events}
+                limit={5}
+                emptyText={feedEmptyText}
+              />
             </div>
           ) : null}
         </aside>
       </div>
 
-      {detailId ? (
+      {/* A merged or removed seat closes its sheet. */}
+      {detailId && participants.some((p) => p._id === detailId) ? (
         <ParticipantDetailSheet
           open
           onOpenChange={(open) => {
@@ -665,6 +746,12 @@ function HostBillTable({
           showPaymentActions={detailId !== bill.hostParticipantId}
           paymentActionsReadOnly={final}
           showPayActions={false}
+          manageName={
+            !final && detailId !== bill.hostParticipantId
+              ? participants.find((p) => p._id === detailId)?.name
+              : undefined
+          }
+          heldByPhone={activeIds.includes(detailId)}
         />
       ) : null}
     </>
@@ -775,20 +862,71 @@ function LineList({
 }
 
 /** Desktop and tablet: the table column (seats as the brush picker). */
+const SEAT_HOLD_HINT_KEY = 'onova-seat-hold-hint-seen'
+
+/**
+ * When the first Guest sits down, until the Host has held a seat once on this
+ * phone: a long-press on a seat is how the Host fixes or merges it, and
+ * nothing on screen says so. A line under the seats (a toast would cover
+ * them). Returns whether to show it, and what holding a seat calls to end it
+ * for good.
+ */
+function useSeatHoldHint(show: boolean): [boolean, () => void] {
+  const [seen, setSeen] = useState(true)
+  useEffect(() => {
+    try {
+      setSeen(Boolean(window.localStorage.getItem(SEAT_HOLD_HINT_KEY)))
+    } catch {
+      // Storage blocked: the hint is a nicety, skip it rather than repeat it.
+    }
+  }, [])
+  const endHint = useCallback(() => {
+    setSeen(true)
+    try {
+      window.localStorage.setItem(SEAT_HOLD_HINT_KEY, '1')
+    } catch {
+      // Storage blocked: it ends for this visit only.
+    }
+  }, [])
+  return [show && !seen, endHint]
+}
+
+/** „освободиш“ only while a phone holds a seat: only then is there one to free. */
+function SeatHoldHint({ frees }: { frees: boolean }) {
+  return (
+    <p className="px-1 pt-0.5 text-[11px] leading-snug text-on-table-muted">
+      {frees
+        ? 'Задръж име, за да го смениш, слееш, освободиш или махнеш.'
+        : 'Задръж име, за да го смениш, слееш или махнеш.'}
+    </p>
+  )
+}
+
 function TableColumn({
   seats,
   hostId,
   liveIds,
   brushId,
   onSeat,
+  seatAction,
+  onSeatHold,
+  markSelfAdded,
   hint,
+  holdHint,
+  holdHintFrees,
 }: {
   seats: RailSeat[]
   hostId: string | undefined
   liveIds: Set<string>
   brushId: string | null
   onSeat?: (id: string) => void
+  seatAction: 'brush' | 'open'
+  onSeatHold?: (id: string) => void
+  markSelfAdded: boolean
   hint: boolean
+  holdHint: boolean
+  /** A phone holds some seat: the hint names „освободиш“. */
+  holdHintFrees: boolean
 }) {
   return (
     <section aria-label="Масата" className="space-y-3">
@@ -805,8 +943,18 @@ function TableColumn({
         liveIds={liveIds}
         brushId={brushId}
         onSeat={onSeat}
-        label={onSeat ? 'Избери човек' : undefined}
+        seatAction={seatAction}
+        onSeatHold={onSeatHold}
+        markSelfAdded={markSelfAdded}
+        label={
+          onSeat
+            ? seatAction === 'brush'
+              ? 'Избери човек'
+              : 'Хората на масата'
+            : undefined
+        }
       />
+      {holdHint ? <SeatHoldHint frees={holdHintFrees} /> : null}
     </section>
   )
 }
@@ -833,6 +981,10 @@ function PhaseActions({
   clearUndo,
   freeUnits,
   freeCents,
+  waitingForGuests,
+  guestsMayAdd,
+  onShare,
+  shareGuidance,
   freeWithTipCents,
   freeUnitName,
   hostId,
@@ -852,6 +1004,13 @@ function PhaseActions({
   clearUndo: () => void
   freeUnits: number
   freeCents: number
+  /** Only the Host is seated: nobody has opened the link yet. */
+  waitingForGuests: boolean
+  /** Guests may add themselves from the link (the bill's setting). */
+  guestsMayAdd: boolean
+  onShare: () => void
+  /** Onboarding: the dock's share button is the share step while waiting. */
+  shareGuidance?: GuidanceFocusHandle
   /** Free Units' price plus the tip they carry. */
   freeWithTipCents: number
   /** The one free Unit's line name, when exactly one is free. */
@@ -883,6 +1042,12 @@ function PhaseActions({
   const { confirm, choose } = useConfirmAction()
   const [triedNext, setTriedNext] = useState(false)
   const [busy, setBusy] = useState(false)
+  const shareButton = (
+    <Button type="button" className="shrink-0" onClick={onShare}>
+      <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      Сподели линка
+    </Button>
+  )
 
   if (phase === 'final') {
     return (
@@ -1085,6 +1250,25 @@ function PhaseActions({
         <Box tight>
           {undo ? (
             <UndoRow entry={undo} onDone={clearUndo} />
+          ) : waitingForGuests ? (
+            <div className="flex items-center gap-2 md:flex-wrap">
+              <span className="min-w-0 flex-1 text-[12px] leading-snug md:basis-36">
+                {guestsMayAdd
+                  ? 'Чакаме гостите. Ще се появят тук, щом се добавят.'
+                  : 'Гостите не могат да се добавят сами. Добави ги в Сглобяване или го позволи от ⋮.'}
+              </span>
+              {shareGuidance ? (
+                <GuidanceTarget
+                  stepId="share"
+                  focus={shareGuidance}
+                  className="shrink-0"
+                >
+                  {shareButton}
+                </GuidanceTarget>
+              ) : (
+                shareButton
+              )}
+            </div>
           ) : freeUnits > 0 ? (
             // One row in the phone dock; in the narrow side column from md
             // up, the button drops under the count instead of squeezing it.

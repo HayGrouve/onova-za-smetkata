@@ -243,6 +243,7 @@ export function useBillEditorController({
         restaurantFromOcr,
         hostParticipantName: derived.hostParticipantName,
         guestCount: derived.guestCount,
+        guestsMayAdd: bill.guestsMayAdd,
         relations,
         receiptUploaded,
         // Uploading counts as reading; a read closed unchecked still waits.
@@ -257,6 +258,7 @@ export function useBillEditorController({
       restaurantFromOcr,
       derived.hostParticipantName,
       derived.guestCount,
+      bill.guestsMayAdd,
       relations,
       receiptUploaded,
       receiptScan.isReading,
@@ -278,6 +280,7 @@ export function useBillEditorController({
           restaurantFromOcr,
           hostParticipantName: derived.hostParticipantName,
           guestCount: derived.guestCount,
+          guestsMayAdd: guidanceInput.guestsMayAdd,
           items: guidanceInput.items,
           assignments: guidanceInput.assignments,
           contentRoute,

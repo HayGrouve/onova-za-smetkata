@@ -159,14 +159,19 @@ export interface LiveReceiptSeat {
   paidCents?: number
 }
 
-/** One short line under a seat on the rail: „на масата, 3 бр.“. */
+/**
+ * One short line under a seat on the rail: „на масата, 3 бр.“. A seat a phone
+ * added itself has opened the link, so away it is just closed.
+ */
 export function seatPresenceLabel(
   seat: Pick<LiveReceiptSeat, 'status' | 'joined' | 'unitCount'>,
+  options: { addedByGuest?: boolean } = {},
 ): string {
   if (seat.status === 'host') return 'домакин'
   if (seat.status === 'paid') return 'платено'
   if (seat.status === 'pending') return 'чака потвърждение'
-  return seat.joined ? `на масата, ${seat.unitCount} бр.` : 'не е отворил линка'
+  if (seat.joined) return `на масата, ${seat.unitCount} бр.`
+  return options.addedByGuest ? 'излезе' : 'линкът още не е отворен'
 }
 
 export interface LiveReceiptInput {

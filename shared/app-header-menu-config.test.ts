@@ -56,13 +56,23 @@ describe('buildAppHeaderMenuConfig', () => {
       participantCount: 2,
     })
 
-    it('lists share link, rotate, finalize, and delete in order', () => {
+    it('lists share link, rotate, the self-add switch, finalize, and delete in order', () => {
       expect(visibleIds(buildAppHeaderMenuConfig(base))).toEqual([
         'shareJoinLink',
         'rotateShareToken',
+        'toggleGuestsMayAdd',
         'finalizeBill',
         'deleteBill',
       ])
+    })
+
+    it('the self-add switch shows whether Guests may add themselves', () => {
+      const checkedOf = (guestsMayAdd: boolean) =>
+        buildAppHeaderMenuConfig({ ...base, guestsMayAdd }).find(
+          (item) => item.id === 'toggleGuestsMayAdd',
+        )?.checked
+      expect(checkedOf(true)).toBe(true)
+      expect(checkedOf(false)).toBe(false)
     })
 
     it('disables share link when there are no participants', () => {
@@ -148,10 +158,11 @@ describe('buildAppHeaderMenuConfig', () => {
       participantCount: 1,
     })
 
-    it('lists share link, rotate, go to editor, and delete — no finalize', () => {
+    it('lists share link, rotate, the self-add switch, go to editor, and delete — no finalize', () => {
       expect(visibleIds(buildAppHeaderMenuConfig(base))).toEqual([
         'shareJoinLink',
         'rotateShareToken',
+        'toggleGuestsMayAdd',
         'goToEditor',
         'deleteBill',
       ])

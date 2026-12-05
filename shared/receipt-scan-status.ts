@@ -541,7 +541,7 @@ export interface ReadStatus {
   undoLabel: string
   /** No lines and nothing being read: „Добави ред на ръка“. */
   manualLine: boolean
-  /** Step 1's „Към хората“ steps back (outlined) while photos need you. */
+  /** Step 1's dock button steps back (outlined) while photos need you. */
   quietDock: boolean
 }
 

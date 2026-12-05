@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createGuestSessionToken,
   getOrCreateGuestDeviceId,
+  joinNoticeStore,
   localSeatStore,
 } from './local-seat-store.ts'
 
@@ -128,5 +129,49 @@ describe('localSeatStore', () => {
       }),
     )
     expect(localSeatStore.read('bill_a')).toBeNull()
+  })
+})
+
+describe('joinNoticeStore', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    vi.stubGlobal('sessionStorage', createStorage())
+  })
+
+  it('hands news to the join page of the same bill, until cleared', () => {
+    joinNoticeStore.write('bill_a', 'Домакинът освободи мястото ти.')
+    expect(joinNoticeStore.read('bill_b')).toBeNull()
+    expect(joinNoticeStore.read('bill_a')).toEqual({
+      message: 'Домакинът освободи мястото ти.',
+    })
+    // Read again (a reload, a second render): still there.
+    expect(joinNoticeStore.read('bill_a')).toEqual({
+      message: 'Домакинът освободи мястото ти.',
+    })
+    joinNoticeStore.clear('bill_a')
+    expect(joinNoticeStore.read('bill_a')).toBeNull()
+  })
+
+  it('keeps the seat the news is about', () => {
+    joinNoticeStore.write('bill_a', 'Домакинът освободи мястото ти.', 'ani')
+    expect(joinNoticeStore.read('bill_a')).toEqual({
+      message: 'Домакинът освободи мястото ти.',
+      seatId: 'ani',
+    })
+  })
+
+  it('forgets news older than half an hour', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    joinNoticeStore.write('bill_a', 'Стара новина.')
+    vi.setSystemTime(Date.now() + 31 * 60_000)
+    expect(joinNoticeStore.read('bill_a')).toBeNull()
+    vi.useRealTimers()
+  })
+
+  it('works without storage', () => {
+    vi.stubGlobal('sessionStorage', undefined)
+    joinNoticeStore.write('bill_a', 'Новина.')
+    expect(joinNoticeStore.read('bill_a')).toBeNull()
+    joinNoticeStore.clear('bill_a')
   })
 })

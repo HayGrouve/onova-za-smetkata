@@ -3,7 +3,6 @@ import {
   hasPricedItems,
   isAllocationReady,
   isBillDetailsStepReady,
-  isParticipantsStepReady,
   isPreparedBill,
   isPreparedBillFromParticipants,
   isRestaurantReady,
@@ -35,14 +34,13 @@ describe('bill readiness predicates', () => {
     expect(
       isPreparedBill({
         restaurantName: 'Механа',
-        guestCount: 1,
         items: [i1],
         assignments: [a1],
       }),
     ).toBe(true)
   })
 
-  it('derives prepared bill from participants excluding host seat', () => {
+  it('derives prepared bill without needing a Guest seat', () => {
     expect(
       isPreparedBillFromParticipants({
         restaurantName: 'Механа',
@@ -57,10 +55,10 @@ describe('bill readiness predicates', () => {
         restaurantName: 'Механа',
         participants: [host],
         items: [i1],
-        assignments: [a1],
+        assignments: [{ ...a1, participantId: 'host' }],
         hostParticipantId: 'host',
       }),
-    ).toBe(false)
+    ).toBe(true)
   })
 })
 
@@ -75,21 +73,6 @@ describe('bill readiness step views', () => {
     expect(isBillDetailsStepReady({ restaurantName: ' ', items: [i1] })).toBe(
       false,
     )
-  })
-
-  it('aligns step 2 with guest count', () => {
-    expect(
-      isParticipantsStepReady({
-        participants: [host],
-        hostParticipantId: 'host',
-      }),
-    ).toBe(false)
-    expect(
-      isParticipantsStepReady({
-        participants: [host, guest],
-        hostParticipantId: 'host',
-      }),
-    ).toBe(true)
   })
 
   it('aligns allocation step with priced items and unit coverage', () => {
@@ -116,7 +99,6 @@ describe('bill readiness step views', () => {
     expect(
       isPreparedBill({
         restaurantName: 'Механа',
-        guestCount: 1,
         items: [free],
         assignments: assigned,
       }),

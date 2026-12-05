@@ -177,7 +177,7 @@ describe('buildBillCollectionFields', () => {
     expect(fields.firstIncompleteStep).toBe(1)
   })
 
-  it('points to step 2 when only the Host seat exists', () => {
+  it('a Host-only bill is prepared: names are optional', () => {
     const fields = buildBillCollectionFields(
       preparedBill({
         participants: [host],
@@ -189,11 +189,11 @@ describe('buildBillCollectionFields', () => {
       }),
     )
 
-    expect(fields.prepared).toBe(false)
+    expect(fields.prepared).toBe(true)
     expect(fields.guestCount).toBe(0)
     expect(fields.guestBalances).toEqual([])
     expect(fields.outstandingCents).toBe(0)
-    expect(fields.firstIncompleteStep).toBe(2)
+    expect(fields.firstIncompleteStep).toBe(4)
   })
 
   it('handles an empty new bill', () => {
@@ -274,7 +274,6 @@ describe('deriveBillNextAction', () => {
 describe('describeMissingForBill', () => {
   const ready = {
     restaurantName: 'Механа',
-    guestCount: 1,
     hasPricedItems: true,
     unassignedItemCount: 0,
   }
@@ -287,22 +286,10 @@ describe('describeMissingForBill', () => {
     expect(
       describeMissingForBill({
         restaurantName: ' ',
-        guestCount: 0,
         hasPricedItems: false,
         unassignedItemCount: 2,
       }),
     ).toBe('Липсва ресторант')
-  })
-
-  it('reports missing guests before items', () => {
-    expect(
-      describeMissingForBill({
-        ...ready,
-        guestCount: 0,
-        hasPricedItems: false,
-        unassignedItemCount: 2,
-      }),
-    ).toBe('Няма гости')
   })
 
   it('reports missing priced items before unassigned', () => {

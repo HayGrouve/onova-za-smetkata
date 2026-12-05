@@ -15,3 +15,23 @@ export const FRIEND_GROUP_MAX_MEMBERS = 20
 
 export const BILL_DATE_MIN_MS = Date.UTC(2000, 0, 1)
 export const BILL_DATE_MAX_FUTURE_MS = 365 * 24 * 60 * 60 * 1000
+/** Seats Guests may add themselves on one bill (within BILL_PARTICIPANTS_MAX). */
+export const GUEST_ADDED_SEATS_MAX = 30
+/**
+ * New self-added seats per phone per bill per window. „Per phone“ is the
+ * device id the app keeps in sessionStorage, or the session token when a
+ * client sends none — and a fresh session token costs nothing, so this only
+ * slows an honest phone tapping „Няма ме“ again and again.
+ */
+export const GUEST_ADD_RATE_MAX = 6
+export const GUEST_ADD_RATE_WINDOW_MS = 10 * 60_000
+/**
+ * New self-added seats per bill per window, whoever sends them: the guard a
+ * script with fresh tokens cannot dodge. Roomy enough for a whole table
+ * joining at once. Only seats actually made count.
+ */
+export const GUEST_ADD_BILL_RATE_MAX = 25
+export const GUEST_ADD_BILL_RATE_WINDOW_MS = 5 * 60_000
+/** `joinAsNew` retries of one session token (cheap: no claim limits). */
+export const GUEST_JOIN_RETRY_RATE_MAX = 30
+export const GUEST_JOIN_RETRY_RATE_WINDOW_MS = 60_000

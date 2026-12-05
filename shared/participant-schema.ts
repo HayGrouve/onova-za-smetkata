@@ -14,11 +14,12 @@ const CAP_MESSAGE = `Максимум ${BILL_PARTICIPANTS_MAX} участник�
 
 /**
  * Duplicate check key: names that look the same on a phone — differing only
- * in spacing, invisible format marks or Unicode composition — are one name.
+ * in spacing, invisible format marks, Unicode composition or compatibility
+ * forms (full-width „Ｉｖａｎ“) — are one name.
  */
 export function participantNameKey(name: string): string {
   return name
-    .normalize('NFC')
+    .normalize('NFKC')
     .replace(/\p{Cf}/gu, '')
     .replace(/\s+/gu, ' ')
     .trim()
@@ -61,4 +62,50 @@ export function validateParticipantAdd(
   }
 
   return { ok: true, name: trimmedName }
+}
+
+/** The seat whose name looks the same as `name` on a phone, if any. */
+export function findSeatNamed<T extends { name: string }>(
+  seats: readonly T[],
+  name: string,
+): T | undefined {
+  const key = participantNameKey(name)
+  return seats.find((seat) => participantNameKey(seat.name) === key)
+}
+
+/**
+ * A new name for an existing seat: valid, and no other seat has it. The seat's
+ * own name is not in `otherNames`, so it may change only its spelling.
+ */
+export function validateParticipantRename(
+  name: string,
+  context: { otherNames: string[] },
+): { ok: true; name: string } | { ok: false; message: string } {
+  const parsed = parseParticipantName(name)
+  if (!parsed.success) {
+    return { ok: false, message: formatParticipantNameError(parsed.error) }
+  }
+  if (
+    findSeatNamed(
+      context.otherNames.map((other) => ({ name: other })),
+      parsed.data,
+    )
+  ) {
+    return { ok: false, message: DUPLICATE_MESSAGE }
+  }
+  return { ok: true, name: parsed.data }
+}
+
+/**
+ * A name a Guest typed, saved with a capital at the start of each word — after
+ * a space, a hyphen or dash, a full stop, „(“ or „„“ — and the rest as typed:
+ * „дани к“ → „Дани К“, „и.к.“ → „И.К.“. „van der berg“ becomes „Van Der Berg“
+ * (accepted: a Guest fixes it with „Поправи името“).
+ */
+export function capitalizeNameWords(name: string): string {
+  return name.replace(
+    /(^|[\s\-–—.(„])(\p{Ll})/gu,
+    (_match, before: string, letter: string) =>
+      before + letter.toLocaleUpperCase('bg'),
+  )
 }

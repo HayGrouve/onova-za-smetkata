@@ -38,7 +38,12 @@ test('a pay-for-others pick is freed when that phone leaves', async ({
 
   // Ани closes the bill on her phone without paying.
   await guestA.page.goBack()
-  await guestA.page.getByRole('button', { name: `Не съм ${ani}` }).click()
+  // A long name: the header says „Това не съм аз“ rather than wrap.
+  await guestA.page
+    .getByRole('button', {
+      name: new RegExp(`^(Не съм ${ani}|Това не съм аз)$`),
+    })
+    .click()
 
   // Боби can pay for himself again.
   await expect(guestB.page.getByText(coveredHint)).toBeHidden({

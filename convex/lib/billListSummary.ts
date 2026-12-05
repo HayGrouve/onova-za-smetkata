@@ -1,14 +1,43 @@
-import type { Id } from '../_generated/dataModel'
+import type { Doc, Id } from '../_generated/dataModel'
 import type { QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
 import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
 import { buildBillCollectionFields } from '../../shared/bill-collection'
 
+/**
+ * A seat as any browser may see it: which phone made a Self-added seat (a
+ * hash of its session token) stays on the server.
+ */
+export function toPublicParticipant({
+  creatorTokenHash: _creator,
+  ...participant
+}: Doc<'participants'>): Doc<'participants'> {
+  return participant
+}
+
+/**
+ * A bill as the Host’s browser sees it: freed sessions (hashes of Guest
+ * session tokens) stay on the server.
+ */
+export function toHostBill({
+  freedSessions: _freed,
+  ...bill
+}: Doc<'bills'>): Doc<'bills'> {
+  return bill
+}
+
+/**
+ * Everything on a bill, as the Host's and Guests' pages read it. Seats come
+ * without `creatorTokenHash`; code checking who made a seat reads the seat
+ * itself.
+ */
 export async function loadBillRelations(ctx: QueryCtx, billId: Id<'bills'>) {
-  const participants = await ctx.db
-    .query('participants')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
+  const participants = (
+    await ctx.db
+      .query('participants')
+      .withIndex('by_billId', (q) => q.eq('billId', billId))
+      .collect()
+  ).map(toPublicParticipant)
 
   const items = await ctx.db
     .query('items')
@@ -50,6 +79,8 @@ export interface BillListSummaryFields {
   listFirstIncompleteStep: number
   listUnassignedItemCount: number
   listHasPricedItems: boolean
+  /** Unset (removed by the patch) when no Guest added a seat. */
+  listGuestAddedNames: string[] | undefined
 }
 
 export function buildListSummaryFields(
@@ -76,6 +107,10 @@ export function buildListSummaryFields(
     })),
   })
 
+  const guestAddedNames = relations.participants
+    .filter((participant) => participant.addedByGuest)
+    .map((participant) => participant.name)
+
   return {
     listBillTotalCents: totals.billTotalCents,
     listOutstandingCents: collection.outstandingCents,
@@ -95,6 +130,8 @@ export function buildListSummaryFields(
     listFirstIncompleteStep: collection.firstIncompleteStep,
     listUnassignedItemCount: collection.unassignedItemCount,
     listHasPricedItems: collection.hasPricedItems,
+    listGuestAddedNames:
+      guestAddedNames.length > 0 ? guestAddedNames : undefined,
   }
 }
 

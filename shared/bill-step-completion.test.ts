@@ -7,7 +7,7 @@ const a1 = { itemId: 'i1', participantId: 'p1', unitIndex: 0 }
 
 describe('getBillStepCompletion', () => {
   // Steps 1–3 are views over `bill-readiness`; its tests cover each predicate.
-  it('maps steps 1–3 to the bill readiness views', () => {
+  it('maps steps 1–3 to the bill readiness views; names never block step 2', () => {
     const host = { id: 'host', sortOrder: 0 }
     expect(
       getBillStepCompletion({
@@ -17,7 +17,7 @@ describe('getBillStepCompletion', () => {
         assignments: [],
         hostParticipantId: 'host',
       }),
-    ).toMatchObject({ 1: true, 2: false, 3: false })
+    ).toMatchObject({ 1: true, 2: true, 3: false })
     expect(
       getBillStepCompletion({
         restaurantName: '',
