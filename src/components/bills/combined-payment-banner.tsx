@@ -48,7 +48,7 @@ function formatCombinedCopy(
   }
 
   return {
-    banner: `${payerName} плати ${formatEur(totalCents)} за ${joined}`,
+    banner: `${payerName} отбеляза превод ${formatEur(totalCents)} за ${joined}`,
     confirmPrompt: `Маркира ${joined} като платени?`,
     toast: `${joined} са маркирани като платени`,
   }

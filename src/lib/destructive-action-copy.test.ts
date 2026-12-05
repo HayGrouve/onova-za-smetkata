@@ -17,35 +17,48 @@ describe('getEvenSplitCopy', () => {
     includedNames: ['теб', 'Вики'],
   }
 
-  it('splits among the included seats and leaves out who paid', () => {
+  it('leads with what each gets, then among whom and who paid', () => {
     const copy = getEvenSplitCopy({
       ...split,
       paidNames: ['Ани', 'Боби', 'Мария'],
     })
     expect(copy.title).toBe(EVEN_SPLIT_COPY.splitTitle.many)
-    expect(copy.description).toContain(EVEN_SPLIT_COPY.units(3))
-    expect(copy.description).toContain(EVEN_SPLIT_COPY.withTip('14,30 €'))
-    expect(copy.description).toContain('7,15 €')
-    expect(copy.description).toContain(
-      EVEN_SPLIT_COPY.leftOut.paid(['Ани', 'Боби', 'Мария']),
-    )
-    expect(copy.description).not.toContain(
-      EVEN_SPLIT_COPY.leftOut.sent(['Ани', 'Боби', 'Мария']),
-    )
+    expect(copy.lead).toBe('По около 7,15 € на човек')
+    expect(copy.reasons).toEqual([
+      '3 ничии бройки между теб и Вики.',
+      'Ани, Боби и Мария вече платиха.',
+    ])
   })
 
-  it('leaves the tip out when there is none, and names a Sent transfer', () => {
+  it('names a Sent transfer and who already gave for a seat in the split', () => {
+    const copy = getEvenSplitCopy({
+      ...split,
+      includedNames: ['теб', 'Мария', 'Вики'],
+      paidNames: ['Ани'],
+      sentNames: ['Деси'],
+      alreadyGave: [EVEN_SPLIT_COPY.alreadyGave('Боби', '3,30 €', 'Мария')],
+    })
+    expect(copy.reasons).toEqual([
+      '3 ничии бройки между теб, Мария и Вики.',
+      'Ани вече плати, Деси прати превод.',
+      'Боби вече даде 3,30 € за Мария.',
+    ])
+  })
+
+  it('gives it all to the one seat in the split', () => {
     const copy = getEvenSplitCopy({
       freeUnits: 1,
       foodAmount: '3,00 €',
-      withTipAmount: '3,00 €',
+      withTipAmount: '3,30 €',
       includedNames: ['Вики'],
       sentNames: ['Мария'],
     })
     expect(copy.title).toBe(EVEN_SPLIT_COPY.splitTitle.one)
-    expect(copy.description).toContain(EVEN_SPLIT_COPY.units(1))
-    expect(copy.description).not.toContain(EVEN_SPLIT_COPY.withTip('3,00 €'))
-    expect(copy.description).toContain(EVEN_SPLIT_COPY.leftOut.sent(['Мария']))
+    expect(copy.lead).toBe('3,30 € за Вики')
+    expect(copy.reasons).toEqual([
+      '1 ничия бройка отива при Вики.',
+      'Мария прати превод.',
+    ])
   })
 
   it('counts one and several the right way', () => {
@@ -83,20 +96,21 @@ describe('getEvenSplitCopy', () => {
       includedNames: ['теб'],
       freeUnitName: 'Салата',
     }
-    for (const onlyHostLeft of [false, true]) {
-      const description = getEvenSplitCopy({
-        ...base,
-        onlyHostLeft,
-      }).description!
-      expect(description).toContain(
-        `Салата, 2,00 € ${EVEN_SPLIT_COPY.withTip('2,20 €')}`,
-      )
-      expect(description).not.toContain('1 бр')
-    }
+    const kept = getEvenSplitCopy({ ...base, onlyHostLeft: true }).description
+    expect(kept).toContain(
+      `Салата, 2,00 € ${EVEN_SPLIT_COPY.withTip('2,20 €')}`,
+    )
+    expect(kept).not.toContain('1 бр')
+    const split1 = getEvenSplitCopy({
+      ...base,
+      includedNames: ['теб', 'Ани'],
+      eachAmount: '1,10 €',
+    })
+    expect(split1.reasons?.[0]).toBe('Салата между теб и Ани.')
     // Several Units are counted, whatever name comes in.
     expect(
       getEvenSplitCopy({ ...base, freeUnits: 2, includedNames: ['теб', 'Ани'] })
-        .description,
+        .reasons?.[0],
     ).not.toContain('Салата')
   })
 
@@ -125,6 +139,21 @@ describe('getEvenSplitCopy', () => {
 })
 
 describe('getCloseBlockedCopy', () => {
+  it('points to „Потвърди“ below when transfers wait', () => {
+    const one = getCloseBlockedCopy({
+      open: [CLOSE_BLOCKED_COPY.waits('Вики')],
+      waiting: 1,
+    })
+    expect(one.reasons).toEqual([
+      'Вики чака твоето потвърждение.',
+      'Потвърди го долу.',
+    ])
+    expect(
+      getCloseBlockedCopy({ open: ['x', 'y'], waiting: 2 }).reasons,
+    ).toEqual(['x', 'y', 'Потвърди ги долу.'])
+    expect(getCloseBlockedCopy({ open: ['x'] }).reasons).toEqual(['x'])
+  })
+
   it('has one button that only closes, unless it leads to the fix', () => {
     const copy = getCloseBlockedCopy({ open: ['x'] })
     expect(copy).toMatchObject({

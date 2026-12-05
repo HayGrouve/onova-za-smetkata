@@ -14,9 +14,10 @@ export interface EvenSplitSeats {
  * paid anything toward its Share and has no Sent transfer, so the split never
  * adds debt to someone who already paid. Only money up to the Share counts:
  * a seat with a Share of 0 holding someone else's overpay paid nothing, so
- * the set never depends on whether that overpay went back yet. The Host seat is always in (the Host never pays
- * the Host), so when every Guest paid the free Units stay with the Host. The
- * Host's dialog names both groups and the server checks the same set.
+ * the set never depends on whether that overpay went back yet. The Host seat
+ * is always in (the Host never pays the Host), so when every Guest paid the
+ * free Units stay with the Host. The Host's dialog names both groups and the
+ * server checks the same set.
  */
 export function evenSplitSeats(input: {
   participants: ReadonlyArray<{ id: string; sortOrder: number }>

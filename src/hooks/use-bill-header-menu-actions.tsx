@@ -72,6 +72,8 @@ export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
   unpaidCount: number
+  /** Free Units and the like: the bill cannot close yet. */
+  finalizeValidationPasses: boolean
   /** Overpay still to give back: Приключи asks once before closing. */
   giveBack?: GiveBack | null
 }
@@ -80,6 +82,7 @@ export function useBillHeaderMenuActions({
   billId,
   billData,
   unpaidCount,
+  finalizeValidationPasses,
   giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
@@ -234,9 +237,10 @@ export function useBillHeaderMenuActions({
                   labels[request.payerParticipantId] ?? 'Участник',
                 ),
               ),
+              waiting: pendingRequests.length,
             }),
           )
-        } else if (giveBack && unpaidCount === 0) {
+        } else if (giveBack && unpaidCount === 0 && finalizeValidationPasses) {
           // Money still to give back is asked once, then closing goes on.
           void choose(getCloseWithMoneyBackCopy(giveBack)).then((choice) => {
             if (choice === 'confirm') scrollToFirstGiveBack()

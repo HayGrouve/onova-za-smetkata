@@ -23,6 +23,8 @@ export const HOST_SLIP_COPY = {
   waitStamp: 'Чака',
   /** Subtitle, one figure each so a label never wraps away from its number. */
   paid: (amount: string) => `платени ${amount}`,
+  /** A Covered seat: all its money came from one other person. */
+  paidBy: (name: string, amount: string) => `платено от ${name} ${amount}`,
   share: (amount: string) => `дял ${amount}`,
   units: (count: number) => `${count} бр.`,
   tipOnly: (amount: string) => `още нищо, бакшиш ${amount}`,

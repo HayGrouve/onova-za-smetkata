@@ -5,7 +5,8 @@ import {
   isRestaurantReady,
 } from './bill-readiness'
 import { splitUnitShareAmongAssignees } from './unit-share-allocation'
-import { isRoundingShortfall } from './overpay'
+import { settleBySender } from './overpay'
+import type { PaymentRecord } from './overpay'
 
 export type PaymentStatus = 'unpaid' | 'partial' | 'paid'
 
@@ -26,10 +27,12 @@ export interface AssignmentInput {
   unitIndex: number
 }
 
-export interface PaymentInput {
-  participantId: string
-  amountCents: number
-}
+/**
+ * A payment row. Who sent it (`paidByParticipantId`), refunds and `paidAt`
+ * settle shortfalls per sender (`settleBySender`); a row without them is
+ * the seat's own money.
+ */
+export type PaymentInput = PaymentRecord
 
 export interface BillCalculationInput {
   participants: ParticipantInput[]
@@ -44,7 +47,10 @@ export interface BillCalculationInput {
 export interface ParticipantTotals {
   owedCents: number
   paidCents: number
-  /** Owed minus paid; 0 when the shortfall is rounding (`isRoundingShortfall`). */
+  /**
+   * Owed minus paid, less any shortfall that counts as paid: covered by the
+   * sender's overpay on another seat, or rounding (`settleBySender`).
+   */
   balanceCents: number
   status: PaymentStatus
 }
@@ -274,17 +280,23 @@ export function calculateBillTotals(input: BillCalculationInput): BillTotals {
       (paidByParticipant[payment.participantId] ?? 0) + payment.amountCents
   }
 
+  // Shortfalls settle per sender across the bill, the mirror of overpay.
+  const settled = settleBySender({
+    seats: input.participants
+      .filter((p) => p.id !== input.hostParticipantId)
+      .map((p) => ({ seatId: p.id, owedCents: owedByParticipant[p.id] ?? 0 })),
+    payments: input.payments,
+  })
   const byParticipant: Record<string, ParticipantTotals> = {}
   for (const p of input.participants) {
     const owedCents = owedByParticipant[p.id] ?? 0
     const paidCents = paidByParticipant[p.id] ?? 0
-    // A few cents short after paying is rounding: paid, the Host absorbs it.
-    const forgiven = isRoundingShortfall({ owedCents, paidCents })
+    const forgiven = settled.get(p.id)?.forgivenCents ?? 0
     byParticipant[p.id] = {
       owedCents,
       paidCents,
-      balanceCents: forgiven ? 0 : owedCents - paidCents,
-      status: forgiven ? 'paid' : paymentStatus(owedCents, paidCents),
+      balanceCents: owedCents - paidCents - forgiven,
+      status: paymentStatus(owedCents, paidCents + forgiven),
     }
   }
 

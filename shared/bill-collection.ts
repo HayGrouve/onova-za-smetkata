@@ -14,7 +14,6 @@ import { getBillStepCompletion } from './bill-step-completion'
 import type { BillStepNumber } from './bill-step-completion'
 import { isHostParticipant } from './host-bill-participant'
 import { countItemsWithEmptyUnits } from './unit-coverage'
-import { isRoundingShortfall } from './overpay'
 
 /** What the Host should do next with a bill on the home screen. */
 export type BillNextAction = 'finish' | 'collect' | 'close' | 'done'
@@ -28,7 +27,10 @@ export interface GuestBalance {
   name: string
   owedCents: number
   paidCents: number
-  /** max(0, owed − paid) — overpayment never goes negative. */
+  /**
+   * What is left to collect, never below 0: the bill's balance, so a
+   * shortfall settled per sender (`settleBySender`) reads 0 here too.
+   */
   outstandingCents: number
 }
 
@@ -67,16 +69,22 @@ export function toGuestBalance(input: {
   name: string
   owedCents: number
   paidCents: number
+  /**
+   * The bill's balance for the seat (`calculateBillTotals`), with settled
+   * shortfalls taken out. Stored summaries written before it was kept
+   * fall back to owed − paid.
+   */
+  balanceCents?: number
 }): GuestBalance {
   return {
     participantId: input.participantId,
     name: input.name,
     owedCents: input.owedCents,
     paidCents: input.paidCents,
-    // A few cents short after paying is rounding, like on the bill itself.
-    outstandingCents: isRoundingShortfall(input)
-      ? 0
-      : Math.max(0, input.owedCents - input.paidCents),
+    outstandingCents: Math.max(
+      0,
+      input.balanceCents ?? input.owedCents - input.paidCents,
+    ),
   }
 }
 
@@ -125,6 +133,7 @@ export function buildBillCollectionFields(
         name: participant.name,
         owedCents: participantTotals.owedCents,
         paidCents: participantTotals.paidCents,
+        balanceCents: participantTotals.balanceCents,
       })
     })
 

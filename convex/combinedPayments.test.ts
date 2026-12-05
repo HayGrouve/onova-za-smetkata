@@ -1337,6 +1337,51 @@ describe('giving overpay back', () => {
     })
   })
 
+  it('„Върнах ги“ nets the sender’s shortfall on a seat they paid for', async () => {
+    // Боби paid 5,00 € for himself and 5,00 € for Мария; his Share is now
+    // 4,53 € (0,47 € over) and Мария's 5,09 € (0,09 € short).
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      guests: ['Боби', 'Мария'],
+      items: [
+        { name: 'Супа', unitPriceCents: 453, quantity: 1 },
+        { name: 'Салата', unitPriceCents: 509, quantity: 1 },
+      ],
+    })
+    await hostTakesUnits(bill, bill.itemIds[0], [bill.seats['Боби']])
+    await hostTakesUnits(bill, bill.itemIds[1], [bill.seats['Мария']])
+    await t.run(async (ctx) => {
+      await ctx.db.insert('payments', {
+        billId: bill.billId,
+        participantId: bill.seats['Боби'],
+        amountCents: 500,
+        paidAt: 1,
+      })
+      await ctx.db.insert('payments', {
+        billId: bill.billId,
+        participantId: bill.seats['Мария'],
+        amountCents: 500,
+        paidAt: 1,
+        paidByParticipantId: bill.seats['Боби'],
+      })
+    })
+    const giveBack = (amountCents: number) =>
+      bill.host.mutation(api.payments.refund, {
+        billId: bill.billId,
+        toParticipantId: bill.seats['Боби'],
+        amountCents,
+      })
+    await expect(giveBack(47)).rejects.toThrow(
+      PAYMENT_MESSAGES.refundAmountChanged,
+    )
+    expect((await giveBack(38)).amountCents).toBe(38)
+    // Мария's 0,09 € came out of Боби's overpay: the bill closes.
+    await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
+      status: 'final',
+    })
+  })
+
   it('a seat whose payment still counts cannot be removed', async () => {
     const t = setupConvex()
     const { bill } = await overpaidByTwo(t)

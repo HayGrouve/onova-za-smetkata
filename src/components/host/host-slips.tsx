@@ -36,6 +36,8 @@ export interface HostSlipModel {
   units: number
   /** Every payment the seat got, before refunds. */
   paidCents: number
+  /** Who paid this seat, when it was all one other person's money. */
+  paidByLabel: string | null
   /** What this person sent, for their own seat and for others, less refunds. */
   sentCents: number
   /**
@@ -104,6 +106,7 @@ function slipSubtitle(
     | 'pending'
     | 'myMoneyBack'
     | 'paidCents'
+    | 'paidByLabel'
   >,
 ): string[] {
   const { status, totals, pending } = slip
@@ -117,7 +120,9 @@ function slipSubtitle(
   if (status === 'host') return [C.hostShare(formatEur(totals.owedCents))]
   if (status === 'paid') {
     // Net of refunds; the Share beside it only when money goes back.
-    const paid = C.paid(formatEur(totals.paidCents))
+    const paid = slip.paidByLabel
+      ? C.paidBy(slip.paidByLabel, formatEur(totals.paidCents))
+      : C.paid(formatEur(totals.paidCents))
     return slip.myMoneyBack && totals.owedCents > 0
       ? [paid, C.share(formatEur(totals.owedCents))]
       : [paid]

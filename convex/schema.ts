@@ -67,6 +67,8 @@ export default defineSchema({
           name: v.string(),
           owedCents: v.number(),
           paidCents: v.number(),
+          // With shortfalls settled per sender; older summaries lack it.
+          balanceCents: v.optional(v.number()),
         }),
       ),
     ),

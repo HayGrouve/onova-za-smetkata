@@ -61,7 +61,13 @@ describe('buildListSummaryFields', () => {
       listParticipantNames: ['Домакин', 'Мария'],
       listCollectedCents: 300,
       listGuestBalances: [
-        { participantId: 'p2', name: 'Мария', owedCents: 1000, paidCents: 300 },
+        {
+          participantId: 'p2',
+          name: 'Мария',
+          owedCents: 1000,
+          paidCents: 300,
+          balanceCents: 700,
+        },
       ],
       listPrepared: true,
       listFirstIncompleteStep: 4,

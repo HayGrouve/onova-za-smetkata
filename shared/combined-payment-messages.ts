@@ -16,13 +16,14 @@ export const COMBINED_PAYMENT_MESSAGES = {
   combinedTotalLabel: 'Общо за плащане',
   cancelPending: 'Отмени',
   hostConfirmPrompt: 'Маркира {payer} и {covered} като платени?',
-  hostBanner: '{payer} плати {total} за {payer} + {covered}',
+  /** A marked transfer is not money yet: „отбеляза превод“, never „плати“. */
+  hostBanner: '{payer} отбеляза превод {total} за {payer} и {covered}',
   coveredGuestBanner: '{payer} ще плати и за теб ({amount})',
   coveredGuestHint: 'Не е нужно да плащаш отделно засега.',
   confirm: 'Потвърди',
   reject: 'Отхвърли',
   combinedPaymentNote: 'Комбинирано плащане',
-  soloHostBanner: '{payer} плати {total}',
+  soloHostBanner: '{payer} отбеляза превод {total}',
   soloHostConfirmPrompt: 'Маркира {payer} като платен?',
   transferNotInitiated: 'Първо отвори Revolut или копирай IBAN.',
   selectionLockedAfterTransfer:

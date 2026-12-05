@@ -43,6 +43,7 @@ function slip(overrides: Partial<HostSlipModel> = {}): HostSlipModel {
     units: 1,
     paidCents: 330,
     sentCents: 330,
+    paidByLabel: null,
     myMoneyBack: null,
     othersOnMe: [],
     pending: null,
@@ -186,6 +187,27 @@ describe('HostSlip money back', () => {
     // No „дял 0,00 €“ beside what it got.
     expect(screen.getByTestId('slip-subtitle').textContent).toBe(
       C.paid(formatEur(0)),
+    )
+  })
+
+  it('says whose money paid a Covered seat', () => {
+    renderSlip(
+      slip({
+        seat: seat('maria', 'Мария'),
+        totals: {
+          owedCents: 0,
+          paidCents: 330,
+          balanceCents: -330,
+          status: 'paid',
+        },
+        paidByLabel: 'Боби',
+        othersOnMe: [
+          { toId: 'bobi', fromLabel: 'Боби', cents: 330, state: 'open' },
+        ],
+      }),
+    )
+    expect(screen.getByTestId('slip-subtitle').textContent).toBe(
+      `платено от Боби ${formatEur(330)}`,
     )
   })
 

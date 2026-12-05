@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
 import { buildParticipantShareLines } from './participant-share-view'
+import { ROUNDING_OVERPAY_CENTS } from './overpay'
 import {
   calculateBillTotals,
   calculateParticipantBreakdown,
@@ -1055,9 +1056,14 @@ describe('bill invariants', () => {
             .filter((payment) => payment.participantId === id)
             .reduce((sum, payment) => sum + payment.amountCents, 0)
           expect(seat.paidCents).toBe(paid)
-          expect(seat.balanceCents).toBe(seat.owedCents - paid)
+          // Each seat here pays only for itself: a few cents short after
+          // paying is rounding (`settleBySender`), the Host absorbs it.
+          const short = seat.owedCents - paid
+          const forgiven =
+            paid > 0 && short > 0 && short < ROUNDING_OVERPAY_CENTS ? short : 0
+          expect(seat.balanceCents).toBe(short - forgiven)
           expect(seat.status === 'paid').toBe(
-            seat.owedCents <= 0 || paid >= seat.owedCents,
+            seat.owedCents <= 0 || paid + forgiven >= seat.owedCents,
           )
         }
       }),

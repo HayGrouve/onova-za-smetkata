@@ -64,6 +64,7 @@ import {
   getCloseBlockedCopy,
   getCloseWithMoneyBackCopy,
   getEvenSplitCopy,
+  EVEN_SPLIT_COPY,
 } from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import {
@@ -76,6 +77,7 @@ import {
   giveBackOf,
   moneyBackByPerson,
   newestRefund,
+  coveringSenderOf,
   netSentBySeat,
 } from '../../../shared/overpay.ts'
 import {
@@ -250,6 +252,10 @@ function HostBillTable({
       // The Host's ledger knows every seat's payments.
       paidCents: seat.paidCents ?? 0,
       sentCents: netSentBySeat(payments, seat.id),
+      paidByLabel: (() => {
+        const sender = coveringSenderOf(payments, seat.id)
+        return sender ? labelOf(sender) : null
+      })(),
       myMoneyBack: mine
         ? {
             open: mine.open.map((part) => ({
@@ -477,6 +483,12 @@ function HostBillTable({
       }
       hostId={bill.hostParticipantId}
       moneyBack={moneyBackToGive}
+      othersOpenOn={Object.fromEntries(
+        slips.map((slip) => [
+          slip.seat.id,
+          slip.othersOnMe.filter((note) => note.state === 'open'),
+        ]),
+      )}
       split={evenSplitSeats({
         participants: receipt.seatOrder,
         hostParticipantId: bill.hostParticipantId,
@@ -817,6 +829,7 @@ function PhaseActions({
   freeUnitName,
   hostId,
   moneyBack,
+  othersOpenOn,
   split,
   labels,
   outstandingCents,
@@ -838,6 +851,8 @@ function PhaseActions({
   hostId: string | undefined
   /** Overpay still to give back, summed per person. */
   moneyBack: Array<{ toId: string; toLabel: string; cents: number }>
+  /** Someone else's overpay still on each seat (its Slip's grey note). */
+  othersOpenOn: Record<string, HostSlipModel['othersOnMe']>
   /** Who „Раздели поравно“ splits among, and who is left out. */
   split: EvenSplitSeats
   labels: Record<string, string>
@@ -940,6 +955,16 @@ function PhaseActions({
         includedNames: split.includedIds.map(name),
         paidNames: left('paid'),
         sentNames: left('sent'),
+        // Боби's 3,30 € on Мария's seat pays for what she gets now.
+        alreadyGave: split.includedIds.flatMap((id) =>
+          (othersOpenOn[id] ?? []).map((note) =>
+            EVEN_SPLIT_COPY.alreadyGave(
+              note.fromLabel,
+              formatEur(note.cents),
+              name(id),
+            ),
+          ),
+        ),
         onlyHostLeft:
           split.excluded.length > 0 &&
           split.includedIds.length === 1 &&
@@ -988,6 +1013,13 @@ function PhaseActions({
         getCloseBlockedCopy({
           open: blockedBy,
           leadsToFix: freeUnitsLine !== null,
+          waiting: new Set(
+            unpaid.flatMap((slip) =>
+              slip.status === 'pending' && slip.pending
+                ? [slip.pending.requestId]
+                : [],
+            ),
+          ).size,
         }),
       )
       if (understood && freeUnitsLine) {

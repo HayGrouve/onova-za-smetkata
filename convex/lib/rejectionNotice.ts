@@ -55,7 +55,8 @@ export function isRejectionSettled(
         (payment) =>
           payment.participantId === seatId &&
           payment.amountCents > 0 &&
-          payment.paidAt > rejectedAt,
+          // Same millisecond counts as after: the reject was written first.
+          payment.paidAt >= rejectedAt,
       ),
   )
 }

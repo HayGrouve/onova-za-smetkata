@@ -225,7 +225,7 @@ export const undoRefund = mutation({
       .collect()
     const newest = newestRefund(rows, args.toParticipantId)
     if (!newest) {
-      throw new ConvexError('Няма връщане за отмяна.')
+      throw new ConvexError(PAYMENT_MESSAGES.noRefundToUndo)
     }
     await deleteRefundBatch(ctx, args.billId, {
       toId: args.toParticipantId,

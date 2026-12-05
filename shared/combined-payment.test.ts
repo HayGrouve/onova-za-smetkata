@@ -33,6 +33,21 @@ function totals(overrides: Record<string, ParticipantTotalsInput>): BillTotals {
   return { billTotalCents: 0, byParticipant }
 }
 
+describe('the Host’s banner for a marked transfer', () => {
+  it('says the transfer was marked, never that it was paid', () => {
+    const M = COMBINED_PAYMENT_MESSAGES
+    expect(
+      M.soloHostBanner.replace('{payer}', 'Боби').replace('{total}', '2,20 €'),
+    ).toBe('Боби отбеляза превод 2,20 €')
+    expect(
+      M.hostBanner
+        .replaceAll('{payer}', 'Боби')
+        .replace('{total}', '5,50 €')
+        .replace('{covered}', 'Мария'),
+    ).toBe('Боби отбеляза превод 5,50 € за Боби и Мария')
+  })
+})
+
 describe('participantRemainingCents', () => {
   it('returns balance for participant', () => {
     const t = totals({ p1: { owedCents: 1000, paidCents: 200 } })

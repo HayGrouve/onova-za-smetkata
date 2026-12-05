@@ -21,7 +21,14 @@ export interface LoadedBillRelations {
     participantId: string
     unitIndex: number
   }>
-  payments: Array<{ participantId: string; amountCents: number }>
+  payments: Array<{
+    participantId: string
+    amountCents: number
+    paidAt?: number
+    _creationTime?: number
+    paidByParticipantId?: string
+    refundToParticipantId?: string
+  }>
 }
 
 export interface BillCalculationSnapshot {
@@ -53,9 +60,14 @@ export function toBillCalculationSnapshot(
     participantId: assignment.participantId,
     unitIndex: assignment.unitIndex,
   }))
+  // Who sent each row and when: shortfalls settle per sender.
   const payments = relations.payments.map((payment) => ({
     participantId: payment.participantId,
     amountCents: payment.amountCents,
+    paidAt: payment.paidAt,
+    _creationTime: payment._creationTime,
+    paidByParticipantId: payment.paidByParticipantId,
+    refundToParticipantId: payment.refundToParticipantId,
   }))
   const tipCents = context.tipCents ?? 0
 

@@ -61,7 +61,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
 
   // Разплащане: confirm Ани's transfer, take Боби's cash, finalize.
   await hostPage.getByRole('button', { name: 'Към разплащане' }).click()
-  const banner = hostPage.getByText(new RegExp(`${ani} плати 4,00`))
+  const banner = hostPage.getByText(new RegExp(`${ani} отбеляза превод 4,00`))
   await expect(banner).toBeVisible({ timeout: 15_000 })
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()
   await expect(banner).toBeHidden({ timeout: 15_000 })

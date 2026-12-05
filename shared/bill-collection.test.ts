@@ -337,6 +337,50 @@ describe('normalizeDebtorKey', () => {
   })
 })
 
+describe('shortfalls on the home screen', () => {
+  it('reads a sender a few cents short as paid, and one short on many seats as owing', () => {
+    // Иван paid 9,95 € of his 10,00 €; Мария paid nothing.
+    const few = buildBillCollectionFields(
+      preparedBill({
+        payments: [{ participantId: 'ivan', amountCents: 995, paidAt: 1 }],
+      }),
+    )
+    expect(few.guestBalances[0].outstandingCents).toBe(0)
+    expect(few.outstandingCents).toBe(1000)
+    expect(few.paidGuestCount).toBe(1)
+    // Иван paid 9,95 € for himself and for Мария: 0,10 € short in all.
+    const many = buildBillCollectionFields(
+      preparedBill({
+        payments: [
+          { participantId: 'ivan', amountCents: 995, paidAt: 1 },
+          {
+            participantId: 'maria',
+            amountCents: 995,
+            paidAt: 1,
+            paidByParticipantId: 'ivan',
+          },
+        ],
+      }),
+    )
+    expect(many.guestBalances.map((b) => b.outstandingCents)).toEqual([5, 5])
+    expect(many.paidGuestCount).toBe(0)
+  })
+
+  it('takes the stored balance over owed − paid', () => {
+    const stored = {
+      participantId: 'ivan',
+      name: 'Иван',
+      owedCents: 1000,
+      paidCents: 995,
+    }
+    expect(
+      toGuestBalance({ ...stored, balanceCents: 0 }).outstandingCents,
+    ).toBe(0)
+    // A summary written before the balance was stored.
+    expect(toGuestBalance(stored).outstandingCents).toBe(5)
+  })
+})
+
 describe('toGuestBalance and countPaidGuests', () => {
   it('derives outstanding from stored owed and paid', () => {
     expect(

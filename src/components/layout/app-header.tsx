@@ -245,6 +245,7 @@ export function AppHeader() {
     billId,
     billData: bill,
     unpaidCount: billMenuEligibility.unpaidCount,
+    finalizeValidationPasses: billMenuEligibility.finalizeValidationPasses,
     giveBack: billMenuEligibility.giveBack,
   })
 

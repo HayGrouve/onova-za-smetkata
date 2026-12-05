@@ -55,6 +55,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
     const full = {
       title: options.title,
       description: options.description ?? '',
+      lead: options.lead ?? '',
       reasons: options.reasons ?? [],
       confirmLabel: options.confirmLabel ?? 'Потвърди',
       cancelLabel:
@@ -93,7 +94,21 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
         <AlertDialogContent className="max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>{request?.title}</AlertDialogTitle>
-            {request?.reasons.length ? (
+            {request?.lead ? (
+              // A bold first line, then the points under it, left-aligned.
+              <AlertDialogDescription asChild>
+                <div className="space-y-1.5 text-left">
+                  <p className="font-semibold text-foreground">
+                    {request.lead}
+                  </p>
+                  <ul className="space-y-1">
+                    {request.reasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              </AlertDialogDescription>
+            ) : request?.reasons.length ? (
               // One reason per line, left-aligned with room between them.
               <AlertDialogDescription asChild>
                 <ul className="space-y-2 text-left">

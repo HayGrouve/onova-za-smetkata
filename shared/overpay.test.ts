@@ -4,12 +4,13 @@ import type { BillTotals } from './bill-calculations'
 import {
   ROUNDING_OVERPAY_CENTS,
   giveBackOf,
-  isRoundingShortfall,
   moneyBackByPerson,
   moneyStillToGiveBack,
+  coveringSenderOf,
   newestRefund,
   overpayBySeat,
   seatOverpay,
+  settleBySender,
   netSentBySeat,
   sentBySeat,
 } from './overpay'
@@ -315,6 +316,20 @@ describe('sentBySeat', () => {
   })
 })
 
+describe('coveringSenderOf', () => {
+  it('names the one other person whose money paid the seat', () => {
+    expect(coveringSenderOf([coveredBy('b', 330, 1)], 'x')).toBe('b')
+    expect(coveringSenderOf([cash(330, 1)], 'x')).toBeNull()
+    expect(
+      coveringSenderOf([cash(100, 1), coveredBy('b', 230, 2)], 'x'),
+    ).toBeNull()
+    expect(
+      coveringSenderOf([coveredBy('a', 100, 1), coveredBy('b', 230, 2)], 'x'),
+    ).toBeNull()
+    expect(coveringSenderOf([], 'x')).toBeNull()
+  })
+})
+
 describe('netSentBySeat', () => {
   it('takes what was given back off what was sent', () => {
     // Боби pays his 3,30 € and 3,30 € for Мария, whose Share is 0; the Host
@@ -358,16 +373,109 @@ describe('giveBackOf', () => {
   })
 })
 
-describe('a few cents short after paying is rounding too', () => {
+describe('shortfalls settle per sender, the mirror of overpay', () => {
+  const settle = (owed: Record<string, number>, payments: PaymentRecord[]) =>
+    settleBySender({
+      seats: Object.entries(owed).map(([seatId, owedCents]) => ({
+        seatId,
+        owedCents,
+      })),
+      payments,
+    })
+  const own = (seatId: string, cents: number): PaymentRecord => ({
+    participantId: seatId,
+    amountCents: cents,
+    paidAt: 1,
+  })
+  const by = (
+    sender: string,
+    seatId: string,
+    cents: number,
+  ): PaymentRecord => ({
+    participantId: seatId,
+    amountCents: cents,
+    paidAt: 1,
+    paidByParticipantId: sender,
+  })
+
   it.each([
-    ['0,01 € short', 101, 100, true],
-    ['0,09 € short', 109, 100, true],
-    ['0,10 € short', 110, 100, false],
-    ['nothing paid yet', 5, 0, false],
-    ['paid in full', 100, 100, false],
-    ['money all given back', 5, 0, false],
-  ])('%s', (_, owedCents, paidCents, forgiven) => {
-    expect(isRoundingShortfall({ owedCents, paidCents })).toBe(forgiven)
+    ['0,01 € short', 101, 100, 1],
+    ['0,09 € short', 109, 100, 9],
+    ['0,10 € short', 110, 100, 0],
+    ['nothing paid yet', 5, 0, 0],
+    ['paid in full', 100, 100, 0],
+  ])('one seat, its own money: %s', (_, owedCents, paidCents, forgiven) => {
+    const payments = paidCents > 0 ? [own('x', paidCents)] : []
+    expect(settle({ x: owedCents }, payments).get('x')?.forgivenCents).toBe(
+      forgiven,
+    )
+  })
+
+  it('does not forgive a seat whose money all went back', () => {
+    const payments: PaymentRecord[] = [own('x', 100), refund('x', 100, 2)]
+    expect(settle({ x: 5 }, payments).get('x')?.forgivenCents).toBe(0)
+  })
+
+  it('adds one sender’s shortfalls over every seat before the limit', () => {
+    // A phone paid for itself and 11 Covered seats; then a 9,95 € line went
+    // away and every seat is 0,09 € short: 1,08 € still owed, not nothing.
+    const seats = ['p', ...Array.from({ length: 11 }, (_, i) => `c${i}`)]
+    const owed = Object.fromEntries(seats.map((id) => [id, 509]))
+    const payments = seats.map((id) => by('p', id, 500))
+    const settled = settle(owed, payments)
+    for (const id of seats) expect(settled.get(id)?.forgivenCents).toBe(0)
+    // One sender 3 cents short on three seats (0,09 €) is rounding.
+    const few = settle(
+      { p: 503, c0: 503, c1: 503 },
+      ['p', 'c0', 'c1'].map((id) => by('p', id, 500)),
+    )
+    expect([...few.values()].map((seat) => seat.forgivenCents)).toEqual([
+      3, 3, 3,
+    ])
+  })
+
+  it('nets a sender’s overpay against their shortfall', () => {
+    // B paid for himself and X; a 0,50 € item moved off B: B is 0,47 € over,
+    // X is 0,09 € short. „Върнах ги“ asks for 0,38 €, and X reads paid.
+    const owed = { b: 453, x: 509 }
+    const payments = [own('b', 500), by('b', 'x', 500)]
+    const settled = settle(owed, payments)
+    expect(settled.get('b')?.open).toEqual([{ toId: 'b', cents: 38 }])
+    expect(settled.get('x')?.forgivenCents).toBe(9)
+    expect(moneyStillToGiveBack({ totals: owing(owed), payments })).toEqual([
+      { toId: 'b', cents: 38 },
+    ])
+    // After „Върнах ги“ for 0,38 €, B is 9 cents over and X 9 short: even.
+    const after = settle(owed, [
+      ...payments,
+      { ...refund('b', 38, 2), participantId: 'b' },
+    ])
+    expect(after.get('b')?.open).toEqual([])
+    expect(after.get('x')?.forgivenCents).toBe(9)
+  })
+
+  it('leaves what the overpay cannot cover still owed', () => {
+    // B 0,05 € over on his seat, X 0,40 € short: 0,35 € still owed on X.
+    const settled = settle({ b: 495, x: 540 }, [
+      own('b', 500),
+      by('b', 'x', 500),
+    ])
+    expect(settled.get('b')?.open).toEqual([])
+    expect(settled.get('x')?.forgivenCents).toBe(5)
+  })
+
+  it('puts a shortfall on the newest sender with money on the seat', () => {
+    // X paid 2,00 € cash, then B covered the rest: B is the one 0,20 € short.
+    // B is also 0,15 € over on Y, so B nets 0,05 € short: rounding. Were the
+    // shortfall X's, X would owe 0,20 € and B would get 0,15 € back.
+    const payments: PaymentRecord[] = [
+      own('x', 200),
+      { ...by('b', 'x', 300), paidAt: 2 },
+      by('b', 'y', 115),
+    ]
+    const settled = settle({ x: 520, y: 100 }, payments)
+    expect(settled.get('x')?.forgivenCents).toBe(20)
+    expect(settled.get('y')?.open).toEqual([])
   })
 
   it('reads paid with nothing left on the bill, and the Host absorbs it', () => {

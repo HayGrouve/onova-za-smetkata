@@ -4,6 +4,7 @@ import { createConfirmActionState } from './confirm-action-state'
 const sample = {
   title: 'Test?',
   description: 'Desc',
+  lead: '',
   reasons: [],
   confirmLabel: 'OK',
   cancelLabel: 'Cancel',

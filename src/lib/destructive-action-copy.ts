@@ -10,6 +10,8 @@ export type TypedConfirmation = {
 export type ConfirmOptions = {
   title: string
   description?: string
+  /** One short line in bold above the points („По около 5,13 € на човек“). */
+  lead?: string
   /** Separate points, shown left-aligned one under another. */
   reasons?: string[]
   confirmLabel?: string
@@ -30,6 +32,7 @@ const DEFAULTS = {
 function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
   return {
     description: options.description ?? '',
+    lead: options.lead ?? '',
     reasons: options.reasons ?? [],
     confirmLabel: options.confirmLabel ?? DEFAULTS.confirmLabel,
     cancelLabel:
@@ -226,16 +229,27 @@ export const EVEN_SPLIT_COPY = {
   units: (count: number) =>
     count === 1 ? '1 ничия бройка' : `${count} ничии бройки`,
   withTip: (amount: string) => `(${amount} с бакшиша)`,
+  /** The bold first line: what each seat in the split gets, tip included. */
+  each: (amount: string) => `По около ${amount} на човек`,
+  /** One seat in the split gets it all. */
+  all: (amount: string, name: string) => `${amount} за ${name}`,
+  among: (units: string, names: readonly string[] = []) =>
+    `${units} между ${joinLabels([...names])}.`,
+  goesTo: (units: string, name: string, one: boolean) =>
+    `${units} ${one ? 'отива' : 'отиват'} при ${name}.`,
   leftOut: {
     paid: (names: string[]) =>
       names.length === 1
-        ? `${names[0]} вече плати и не участва.`
-        : `${joinLabels(names)} вече платиха и не участват.`,
+        ? `${names[0]} вече плати`
+        : `${joinLabels(names)} вече платиха`,
     sent: (names: string[]) =>
       names.length === 1
-        ? `${names[0]} прати превод и не участва.`
-        : `${joinLabels(names)} пратиха превод и не участват.`,
+        ? `${names[0]} прати превод`
+        : `${joinLabels(names)} пратиха превод`,
   },
+  /** A seat in the split someone's overpay already pays for. */
+  alreadyGave: (from: string, amount: string, seat: string) =>
+    `${from} вече даде ${amount} за ${seat}.`,
 } as const
 
 /**
@@ -253,6 +267,7 @@ export function getEvenSplitCopy({
   sentNames = [],
   onlyHostLeft = false,
   freeUnitName = '',
+  alreadyGave = [],
 }: {
   freeUnits?: number
   /** Free Units' price, as the bar shows it. */
@@ -268,6 +283,8 @@ export function getEvenSplitCopy({
   onlyHostLeft?: boolean
   /** The one free Unit's line („Салата“), named instead of counted. */
   freeUnitName?: string
+  /** Seats in the split someone's overpay already pays for (`alreadyGave`). */
+  alreadyGave?: string[]
 }): ConfirmOptions {
   const C = EVEN_SPLIT_COPY
   const one = freeUnits === 1
@@ -291,18 +308,26 @@ export function getEvenSplitCopy({
       variant: 'default',
     })
   }
-  const units = named ?? `${C.units(freeUnits)} ${money}`
-  const who =
-    includedNames.length === 1
-      ? `${units} ${one ? 'отива' : 'отиват'} при ${includedNames[0]}.`
-      : `${units} ${one ? 'се дели' : 'се делят'} между ${joinLabels(includedNames)}, около ${eachAmount} на човек.`
+  // Two or three short lines: what each gets in bold, among whom, who is
+  // out. The bar behind shows the free Units' price; the tip is in the lead.
+  const units = one && freeUnitName ? freeUnitName : C.units(freeUnits)
+  const single = includedNames.length === 1
   const left = [
     ...(paidNames.length > 0 ? [C.leftOut.paid(paidNames)] : []),
     ...(sentNames.length > 0 ? [C.leftOut.sent(sentNames)] : []),
   ]
   return withDefaults({
     title: one ? C.splitTitle.one : C.splitTitle.many,
-    description: [who, ...left].join(' '),
+    lead: single
+      ? C.all(withTipAmount || foodAmount, includedNames[0])
+      : C.each(eachAmount),
+    reasons: [
+      single
+        ? C.goesTo(units, includedNames[0], one)
+        : C.among(units, includedNames),
+      ...(left.length > 0 ? [`${left.join(', ')}.`] : []),
+      ...alreadyGave,
+    ],
     confirmLabel: 'Раздели поравно',
     variant: 'default',
   })
@@ -320,6 +345,9 @@ export const CLOSE_BLOCKED_COPY = {
       ? '1 бройка е ничия. Дай я на някого в „На масата“.'
       : `${count} бройки са ничии. Раздели ги в „На масата“.`,
   waits: (name: string) => `${name} чака твоето потвърждение.`,
+  /** After the waiting transfers: the dock's „Потвърди“ is right below. */
+  confirmBelow: (count: number) =>
+    count === 1 ? 'Потвърди го долу.' : 'Потвърди ги долу.',
   owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
 } as const
 
@@ -333,10 +361,16 @@ export function getCloseBlockedCopy(blocked: {
   open?: readonly string[]
   /** The button takes the Host to the fix („Покажи“), not just closes. */
   leadsToFix?: boolean
+  /** How many transfers wait for the Host: points to „Потвърди“ below. */
+  waiting?: number
 }): ConfirmOptions {
+  const waiting = blocked.waiting ?? 0
   return withDefaults({
     title: CLOSE_BLOCKED_COPY.title,
-    reasons: [...(blocked.open ?? [])],
+    reasons: [
+      ...(blocked.open ?? []),
+      ...(waiting > 0 ? [CLOSE_BLOCKED_COPY.confirmBelow(waiting)] : []),
+    ],
     confirmLabel: blocked.leadsToFix
       ? CLOSE_BLOCKED_COPY.show
       : CLOSE_BLOCKED_COPY.understood,
