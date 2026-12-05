@@ -290,7 +290,12 @@ export function AppHeaderMenu({
                 <BillMenuItem
                   key={item.id}
                   item={item}
-                  onSelect={() => onBillAction(item.id)}
+                  onSelect={() => {
+                    // Its dialogs live outside the menu: close the menu so
+                    // nothing stays open behind them.
+                    setMenuOpen(false)
+                    onBillAction(item.id)
+                  }}
                 />
               ))}
               <DropdownMenuSeparator />

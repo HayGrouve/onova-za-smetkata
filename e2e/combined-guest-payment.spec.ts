@@ -44,7 +44,9 @@ test('host banner hidden until guest opens Revolut', async ({ browser }) => {
   })
 
   await goToBillStep(hostPage, 4)
-  const banner = hostPage.getByText(new RegExp(`${participantA}.*плати`))
+  const banner = hostPage.getByText(
+    new RegExp(`${participantA} отбеляза превод`),
+  )
   await expect(banner).not.toBeVisible()
 
   await initiateRevolutPayment(guestA.page)

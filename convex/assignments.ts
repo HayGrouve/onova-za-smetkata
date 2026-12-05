@@ -15,6 +15,11 @@ import {
   planTakeUnit,
 } from '../shared/unit-claim-plan'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import { evenSplitSeats, isSameSeatSet } from '../shared/even-split'
+import { sentPayRequestsForBill } from './lib/payRequest'
+import { loadBillRelations } from './lib/billListSummary'
+import { calculateBillTotals } from '../shared/bill-calculations'
+import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
 
 /** Most identical lines a Claim group can span in one call. */
 const CLAIM_GROUP_ITEMS_MAX = 50
@@ -24,31 +29,38 @@ const unitRefValidator = v.object({
   unitIndex: v.number(),
 })
 
-async function getSortedParticipantIds(
+/**
+ * Who an even split goes to: seats that have paid nothing toward their Share
+ * and have no Sent transfer (`shared/even-split.ts`), in table order.
+ */
+async function evenSplitParticipantIds(
   ctx: MutationCtx,
-  billId: Id<'bills'>,
-  participantIds: Id<'participants'>[],
+  bill: Doc<'bills'>,
 ): Promise<Id<'participants'>[]> {
-  const participants = await ctx.db
-    .query('participants')
-    .withIndex('by_billId', (q) => q.eq('billId', billId))
-    .collect()
-  const order = new Map(
-    participants.map((participant) => [participant._id, participant.sortOrder]),
-  )
-  return [...participantIds].sort(
-    (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0),
-  )
-}
-
-async function deleteItemAssignments(ctx: MutationCtx, itemId: Id<'items'>) {
-  const existing = await ctx.db
-    .query('itemAssignments')
-    .withIndex('by_itemId', (q) => q.eq('itemId', itemId))
-    .collect()
-  for (const assignment of existing) {
-    await ctx.db.delete(assignment._id)
-  }
+  const billId = bill._id
+  const relations = await loadBillRelations(ctx, billId)
+  const { participants, payments } = relations
+  const { calculationInput } = toBillCalculationSnapshot(relations, {
+    tipCents: bill.tipCents ?? 0,
+    hostParticipantId: bill.hostParticipantId,
+  })
+  const totals = calculateBillTotals(calculationInput)
+  const { includedIds } = evenSplitSeats({
+    participants: participants.map((p) => ({
+      id: p._id,
+      sortOrder: p.sortOrder,
+    })),
+    hostParticipantId: bill.hostParticipantId,
+    payments,
+    owedCents: Object.fromEntries(
+      Object.entries(totals.byParticipant).map(([id, seat]) => [
+        id,
+        seat.owedCents,
+      ]),
+    ),
+    sentRequests: await sentPayRequestsForBill(ctx, billId),
+  })
+  return includedIds as Id<'participants'>[]
 }
 
 async function insertUnitMembership(
@@ -66,32 +78,6 @@ async function insertUnitMembership(
     participantId: args.participantId,
     unitIndex: args.unitIndex,
   })
-}
-
-async function applyEvenSplitToItem(
-  ctx: MutationCtx,
-  item: { _id: Id<'items'>; billId: Id<'bills'>; quantity: number },
-  participantIds: Id<'participants'>[],
-) {
-  await deleteItemAssignments(ctx, item._id)
-  if (participantIds.length === 0) return
-
-  const sortedIds = await getSortedParticipantIds(
-    ctx,
-    item.billId,
-    participantIds,
-  )
-
-  for (let unitIndex = 0; unitIndex < item.quantity; unitIndex++) {
-    for (const participantId of sortedIds) {
-      await insertUnitMembership(ctx, {
-        billId: item.billId,
-        itemId: item._id,
-        participantId,
-        unitIndex,
-      })
-    }
-  }
 }
 
 function assertUnitIndexInRange(item: { quantity: number }, unitIndex: number) {
@@ -453,58 +439,37 @@ export const shareUnit = mutation({
   },
 })
 
-export const assignEven = mutation({
-  args: { itemId: v.id('items') },
-  handler: async (ctx, args) => {
-    const item = await ctx.db.get(args.itemId)
-    if (!item) {
-      throw new ConvexError('Артикулът не е намерен.')
-    }
-
-    const bill = await requireBillOwner(ctx, item.billId)
-    assertBillDraft(bill)
-
-    const participants = await ctx.db
-      .query('participants')
-      .withIndex('by_billId', (q) => q.eq('billId', item.billId))
-      .collect()
-    const participantIds = participants
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((participant) => participant._id)
-
-    await applyEvenSplitToItem(ctx, item, participantIds)
-    await touchBill(ctx, item.billId)
-  },
-})
-
+/**
+ * „Раздели поравно“. `participantIds` is who the Host's dialog said would
+ * share — it must match the server's set (seats that have not paid and have
+ * no Sent transfer), so a payment landing meanwhile never adds debt unseen.
+ */
 export const assignAll = mutation({
   args: {
     billId: v.id('bills'),
-    mode: v.union(v.literal('all_items'), v.literal('unassigned_only')),
+    /** Only free Units are split; kept so older clients still validate. */
+    mode: v.optional(v.literal('unassigned_only')),
+    participantIds: v.optional(v.array(v.id('participants'))),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
     assertBillDraft(bill)
-    const participants = await ctx.db
-      .query('participants')
-      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
-      .collect()
+    // A client from before the split named its seats cannot show who shares.
+    if (!args.participantIds) {
+      throw new ConvexError(CLAIM_MESSAGES.splitNeedsReload)
+    }
+    const participantIds = await evenSplitParticipantIds(ctx, bill)
+    if (!isSameSeatSet(args.participantIds, participantIds)) {
+      throw new ConvexError(CLAIM_MESSAGES.splitSeatsChanged)
+    }
     const items = await ctx.db
       .query('items')
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .collect()
 
-    const participantIds = participants
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((participant) => participant._id)
-
+    // Only free Units get the split's seats; Units someone already took stay
+    // exactly as they are.
     for (const item of items) {
-      if (args.mode === 'all_items') {
-        await applyEvenSplitToItem(ctx, item, participantIds)
-        continue
-      }
-      // „Раздели неразпределеното поравно“: only free Units get everyone;
-      // Units someone already took stay exactly as they are.
       const existing = await ctx.db
         .query('itemAssignments')
         .withIndex('by_itemId', (q) => q.eq('itemId', item._id))

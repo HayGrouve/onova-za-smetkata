@@ -64,6 +64,8 @@ export interface StoredGuestBalance {
   name: string
   owedCents: number
   paidCents: number
+  /** With settled shortfalls taken out; missing on older summaries. */
+  balanceCents?: number
 }
 
 /** Denormalized list + collection fields written onto `bills` by `touchBill`. */
@@ -122,6 +124,7 @@ export function buildListSummaryFields(
       name: balance.name,
       owedCents: balance.owedCents,
       paidCents: balance.paidCents,
+      balanceCents: totals.byParticipant[balance.participantId].balanceCents,
     })),
     listPrepared: collection.prepared,
     listFirstIncompleteStep: collection.firstIncompleteStep,

@@ -285,7 +285,8 @@ export function ParticipantList({
                         role="img"
                       />
                     ) : null}
-                    {!readOnly ? (
+                    {!readOnly &&
+                    !isHostParticipant(participant._id, hostParticipantId) ? (
                       <button
                         type="button"
                         aria-label={`Премахни ${participant.name}`}

@@ -3,6 +3,7 @@ import {
   parsePaymentAmountInput,
   validatePaymentAdd,
   validatePaymentAddForm,
+  validateReceivedTransfer,
 } from './payment-amount-schema'
 import { PAYMENT_NOTE_MAX } from './validation/constants'
 
@@ -115,5 +116,18 @@ describe('validatePaymentAdd', () => {
     if (result.ok) {
       expect(result.data.note).toBeUndefined()
     }
+  })
+})
+
+describe('validateReceivedTransfer', () => {
+  it('takes what the Guest sent, even above what the seat owes now', () => {
+    expect(validateReceivedTransfer({ amountCents: 1100, note: 'x' })).toEqual({
+      ok: true,
+      data: { amountCents: 1100, note: 'x' },
+    })
+  })
+
+  it('still refuses a non-positive amount', () => {
+    expect(validateReceivedTransfer({ amountCents: 0 }).ok).toBe(false)
   })
 })

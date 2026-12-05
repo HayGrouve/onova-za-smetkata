@@ -450,7 +450,12 @@ export interface QuickBillSummary {
   /** Sum of the amounts people hand over (differs from total when rounded). */
   amountsTotalCents: number
   unassignedUnits: number
+  /** Food nobody took, as printed on the lines. */
   unassignedCents: number
+  /** What nobody pays yet: that food plus the tip it carries. */
+  unassignedWithTipCents: number
+  /** Lines with a Unit nobody took, by name, in receipt order. */
+  unassignedNames: string[]
   receiptMismatch: { linesCents: number; receiptCents: number } | null
 }
 
@@ -478,8 +483,10 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
     }
   })
 
-  const { freeUnits, freeCents } = quickBillReceipt(bill)
+  const receipt = quickBillReceipt(bill)
+  const { freeUnits, freeCents } = receipt
   const receiptCents = bill.receiptTotalCents
+  const sharesCents = seats.reduce((sum, s) => sum + s.shareCents, 0)
   return {
     seats,
     linesCents,
@@ -488,6 +495,13 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
     amountsTotalCents: seats.reduce((sum, s) => sum + s.amountCents, 0),
     unassignedUnits: freeUnits,
     unassignedCents: freeCents,
+    unassignedWithTipCents:
+      freeUnits > 0 ? linesCents + tipCents - sharesCents : 0,
+    unassignedNames: receipt.lines
+      .filter((line) =>
+        line.units.some((unit) => receipt.membersOf(unit).length === 0),
+      )
+      .map((line) => line.name.trim()),
     receiptMismatch:
       receiptCents !== null && Math.abs(linesCents - receiptCents) > 1
         ? { linesCents, receiptCents }

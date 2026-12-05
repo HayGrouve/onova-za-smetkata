@@ -1,3 +1,6 @@
+import { joinLabels } from '#/lib/participant-labels.ts'
+import type { GiveBack } from '../../shared/overpay.ts'
+
 /** The confirm button stays disabled until the field reads exactly `expected`. */
 export type TypedConfirmation = {
   label: string
@@ -7,8 +10,15 @@ export type TypedConfirmation = {
 export type ConfirmOptions = {
   title: string
   description?: string
+  /** One short line in bold above the points („По около 5,13 € на човек“). */
+  lead?: string
+  /** Separate points, shown left-aligned one under another. */
+  reasons?: string[]
   confirmLabel?: string
-  cancelLabel?: string
+  /** null: one button only, the dialog just tells something. */
+  cancelLabel?: string | null
+  /** A second way on, beside the main button (`choose` tells them apart). */
+  secondaryLabel?: string | null
   variant?: 'destructive' | 'default'
   typedConfirmation?: TypedConfirmation | null
 }
@@ -22,8 +32,14 @@ const DEFAULTS = {
 function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
   return {
     description: options.description ?? '',
+    lead: options.lead ?? '',
+    reasons: options.reasons ?? [],
     confirmLabel: options.confirmLabel ?? DEFAULTS.confirmLabel,
-    cancelLabel: options.cancelLabel ?? DEFAULTS.cancelLabel,
+    cancelLabel:
+      options.cancelLabel === null
+        ? null
+        : (options.cancelLabel ?? DEFAULTS.cancelLabel),
+    secondaryLabel: options.secondaryLabel ?? null,
     variant: options.variant ?? DEFAULTS.variant,
     typedConfirmation: options.typedConfirmation ?? null,
     title: options.title,
@@ -135,6 +151,14 @@ export function getPaymentUndoCopy(): ConfirmOptions {
   })
 }
 
+export function getRefundUndoCopy(): ConfirmOptions {
+  return withDefaults({
+    title: 'Отмяна на връщането?',
+    description: 'Парите пак ще се водят надплатени, за връщане.',
+    confirmLabel: 'Отмени връщането',
+  })
+}
+
 export function getStopGuidanceCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Спиране на напътствията?',
@@ -204,5 +228,220 @@ export function getDeleteMyDataCopy(): ConfirmOptions {
       'Това не може да се отмени. Сметките, групите и настройките ти за плащане се изтриват завинаги.',
     confirmLabel: DELETE_MY_DATA_COPY.button,
     typedConfirmation: { label: 'Напиши ИЗТРИЙ', expected: 'ИЗТРИЙ' },
+  })
+}
+
+/** „Раздели поравно“ words, one per branch, so tests check the branch. */
+export const EVEN_SPLIT_COPY = {
+  /** Every Guest paid: the free Units stay with the Host. */
+  hostKeeps: {
+    // No-break spaces: „за теб?“ never wraps onto a line of its own.
+    one: {
+      title: 'Ничията бройка остава\u00a0за\u00a0теб?',
+      confirmLabel: 'Вземи я',
+    },
+    many: {
+      title: 'Ничиите бройки остават\u00a0за\u00a0теб?',
+      confirmLabel: 'Вземи ги',
+    },
+  },
+  /** Why nobody else is in; a Sent transfer is not paid until confirmed. */
+  guestsDone: {
+    paid: 'Всички гости платиха.',
+    sent: 'Всички гости пратиха превод.',
+    paidOrSent: 'Всички гости платиха или пратиха превод.',
+  },
+  splitTitle: {
+    one: 'Раздели ничията бройка поравно?',
+    many: 'Раздели ничиите поравно?',
+  },
+  units: (count: number) =>
+    count === 1 ? '1 ничия бройка' : `${count} ничии бройки`,
+  withTip: (amount: string) => `(${amount} с бакшиша)`,
+  /** The bold first line: what each seat in the split gets, tip included. */
+  each: (amount: string) => `По около ${amount} на човек`,
+  /** One seat in the split gets it all. */
+  all: (amount: string, name: string) => `${amount} за ${name}`,
+  among: (units: string, names: readonly string[] = []) =>
+    `${units} между ${joinLabels([...names])}.`,
+  goesTo: (units: string, name: string, one: boolean) =>
+    `${units} ${one ? 'отива' : 'отиват'} при ${name}.`,
+  leftOut: {
+    paid: (names: string[]) =>
+      names.length === 1
+        ? `${names[0]} вече плати`
+        : `${joinLabels(names)} вече платиха`,
+    sent: (names: string[]) =>
+      names.length === 1
+        ? `${names[0]} прати превод`
+        : `${joinLabels(names)} пратиха превод`,
+  },
+  /**
+   * A seat in the split someone's overpay already pays for, and roughly what
+   * that seat still adds („Мария доплаща около 4,40 €.“), or nothing.
+   */
+  alreadyGave: (
+    from: string,
+    amount: string,
+    seat: string,
+    toAdd: string | null = null,
+  ) =>
+    `${from} вече даде ${amount} за ${seat}. ${
+      toAdd ? `${seat} доплаща около ${toAdd}.` : `${seat} не доплаща нищо.`
+    }`,
+} as const
+
+/**
+ * „Раздели поравно“ confirm. The food amount matches the bar behind it; the
+ * tip the free Units carry is added in brackets. Names are as the Host reads
+ * them, so the Host's own seat is „теб“.
+ */
+export function getEvenSplitCopy({
+  freeUnits = 0,
+  foodAmount = '',
+  withTipAmount = '',
+  eachAmount = '',
+  includedNames = [],
+  paidNames = [],
+  sentNames = [],
+  onlyHostLeft = false,
+  freeUnitName = '',
+  alreadyGave = [],
+}: {
+  freeUnits?: number
+  /** Free Units' price, as the bar shows it. */
+  foodAmount?: string
+  /** The same plus the tip they carry; omitted when it is the same. */
+  withTipAmount?: string
+  /** Roughly what each included seat gets, tip included. */
+  eachAmount?: string
+  includedNames?: string[]
+  paidNames?: string[]
+  sentNames?: string[]
+  /** Every Guest paid: the free Units stay with the Host. */
+  onlyHostLeft?: boolean
+  /** The one free Unit's line („Салата“), named instead of counted. */
+  freeUnitName?: string
+  /** Seats in the split someone's overpay already pays for (`alreadyGave`). */
+  alreadyGave?: string[]
+}): ConfirmOptions {
+  const C = EVEN_SPLIT_COPY
+  const one = freeUnits === 1
+  const price =
+    withTipAmount && withTipAmount !== foodAmount
+      ? `${foodAmount} ${C.withTip(withTipAmount)}`
+      : foodAmount
+  const money = `за ${price}`
+  // „Салата, 2,00 €“: one Unit reads better by name than as „1 бр.“.
+  const named = one && freeUnitName ? `${freeUnitName}, ${price}` : null
+  if (onlyHostLeft) {
+    const guests =
+      sentNames.length === 0
+        ? C.guestsDone.paid
+        : paidNames.length === 0
+          ? C.guestsDone.sent
+          : C.guestsDone.paidOrSent
+    return withDefaults({
+      ...(one ? C.hostKeeps.one : C.hostKeeps.many),
+      description: `${guests} ${named ?? `${freeUnits} бр. ${money}`}.`,
+      variant: 'default',
+    })
+  }
+  // Two or three short lines: what each gets in bold, among whom, who is
+  // out. The bar behind shows the free Units' price; the tip is in the lead.
+  const units = one && freeUnitName ? freeUnitName : C.units(freeUnits)
+  const single = includedNames.length === 1
+  const left = [
+    ...(paidNames.length > 0 ? [C.leftOut.paid(paidNames)] : []),
+    ...(sentNames.length > 0 ? [C.leftOut.sent(sentNames)] : []),
+  ]
+  return withDefaults({
+    title: one ? C.splitTitle.one : C.splitTitle.many,
+    lead: single
+      ? C.all(withTipAmount || foodAmount, includedNames[0])
+      : C.each(eachAmount),
+    reasons: [
+      single
+        ? C.goesTo(units, includedNames[0], one)
+        : C.among(units, includedNames),
+      ...(left.length > 0 ? [`${left.join(', ')}.`] : []),
+      ...alreadyGave,
+    ],
+    confirmLabel: 'Раздели поравно',
+    variant: 'default',
+  })
+}
+
+/** Why Приключи cannot close yet: one sentence per reason. */
+export const CLOSE_BLOCKED_COPY = {
+  title: 'Още не можеш да приключиш',
+  /** The button only closes the dialog. */
+  understood: 'Разбрах',
+  /** The button takes the Host where the fix is. */
+  show: 'Покажи',
+  freeUnits: (count: number) =>
+    count === 1
+      ? '1 бройка е ничия. Дай я на някого в „На масата“.'
+      : `${count} бройки са ничии. Раздели ги в „На масата“.`,
+  waits: (name: string) => `${name} чака твоето потвърждение.`,
+  /** After the waiting transfers: the dock's „Потвърди“ is right below. */
+  confirmBelow: (count: number) =>
+    count === 1 ? 'Потвърди превода долу.' : 'Потвърди преводите долу.',
+  owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
+} as const
+
+/**
+ * Приключи while something still blocks it (free Units, someone owes, a
+ * transfer waits): the Host's footer and the header menu say what, one
+ * reason per line.
+ */
+export function getCloseBlockedCopy(blocked: {
+  /** What still stops it, one sentence each (`CLOSE_BLOCKED_COPY`). */
+  open?: readonly string[]
+  /** The button takes the Host to the fix („Покажи“), not just closes. */
+  leadsToFix?: boolean
+  /** How many transfers wait for the Host: points to „Потвърди“ below. */
+  waiting?: number
+}): ConfirmOptions {
+  const waiting = blocked.waiting ?? 0
+  return withDefaults({
+    title: CLOSE_BLOCKED_COPY.title,
+    reasons: [
+      ...(blocked.open ?? []),
+      ...(waiting > 0 ? [CLOSE_BLOCKED_COPY.confirmBelow(waiting)] : []),
+    ],
+    confirmLabel: blocked.leadsToFix
+      ? CLOSE_BLOCKED_COPY.show
+      : CLOSE_BLOCKED_COPY.understood,
+    cancelLabel: null,
+    variant: 'default',
+  })
+}
+
+export const CLOSE_WITH_MONEY_BACK_COPY = {
+  title: 'Има пари за връщане',
+  /** „Да върнеш: 8,80 € на Ани, 3,30 € на Боби.“ */
+  toGiveBack: (text: string) => `Да върнеш: ${text}.`,
+  leftWithHost: 'Ако са ги оставили у теб, приключи все пак.',
+  /** Takes the Host to the first „Върнах ги“. */
+  show: 'Покажи',
+  closeAnyway: 'Приключи все пак',
+} as const
+
+/**
+ * Приключи with overpay still to give back: asked once, never blocked. The
+ * Guest may have left the money with the Host; closing records nothing.
+ */
+export function getCloseWithMoneyBackCopy(giveBack: GiveBack): ConfirmOptions {
+  return withDefaults({
+    title: CLOSE_WITH_MONEY_BACK_COPY.title,
+    reasons: [
+      CLOSE_WITH_MONEY_BACK_COPY.toGiveBack(giveBack.text),
+      CLOSE_WITH_MONEY_BACK_COPY.leftWithHost,
+    ],
+    confirmLabel: CLOSE_WITH_MONEY_BACK_COPY.show,
+    secondaryLabel: CLOSE_WITH_MONEY_BACK_COPY.closeAnyway,
+    cancelLabel: null,
+    variant: 'default',
   })
 }

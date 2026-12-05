@@ -3,7 +3,10 @@ import { ConvexError } from 'convex/values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
-import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
+import {
+  GUEST_FLOW_MESSAGES,
+  SEAT_MERGE_MESSAGES,
+} from '../shared/guest-flow-messages'
 import {
   BILL_PARTICIPANTS_MAX,
   GUEST_ADDED_SEATS_MAX,
@@ -634,29 +637,54 @@ describe('coming back after the TTL', () => {
     })
 
     // Ани sits in the Revolut app long enough for the session to lapse, then
-    // comes back on the same tab — and once more from a fresh tab.
-    for (const sessionToken of [ani.sessionToken, 'session-new-phone-token']) {
-      vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1_000)
-      await t.mutation(api.guestSessions.claim, {
+    // comes back on the same tab.
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1_000)
+    await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: bill.seats['Ани'],
+      sessionToken: ani.sessionToken,
+    })
+    const pending = await t.query(api.combinedPayments.getPendingForGuest, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+    })
+    expect(pending?._id).toBe(sent.requestId)
+    // Opening Revolut again records nothing new: the same transfer waits.
+    await expect(
+      t.mutation(api.combinedPayments.recordTransfer, {
         billId: bill.billId,
-        shareToken: bill.shareToken,
-        participantId: bill.seats['Ани'],
-        sessionToken,
-      })
-      const pending = await t.query(api.combinedPayments.getPendingForGuest, {
+        sessionToken: ani.sessionToken,
+        otherParticipantIds: [],
+      }),
+    ).resolves.toEqual(sent)
+  })
+
+  it('another phone taking the seat does not inherit its sent transfer', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    await hostTakesUnits(bill, bill.itemIds[0], Object.values(bill.seats))
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const sent = await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [],
+    })
+
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1_000)
+    const other = await joinAsGuest(t, bill, bill.seats['Ани'])
+
+    expect(
+      await t.query(api.combinedPayments.getPendingForGuest, {
         billId: bill.billId,
-        sessionToken,
-      })
-      expect(pending?._id).toBe(sent.requestId)
-      // Opening Revolut again records nothing new: the same transfer waits.
-      await expect(
-        t.mutation(api.combinedPayments.recordTransfer, {
-          billId: bill.billId,
-          sessionToken,
-          otherParticipantIds: [],
-        }),
-      ).resolves.toEqual(sent)
-    }
+        sessionToken: other.sessionToken,
+      }),
+    ).toBeNull()
+    // The transfer still waits for the Host, on the phone that sent it.
+    expect(await t.run((ctx) => ctx.db.get(sent.requestId))).toMatchObject({
+      status: 'pending',
+    })
   })
 
   it('an expired phone cannot send, change or cancel a pay request', async () => {
@@ -1780,5 +1808,184 @@ describe('the Host frees a seat („Освободи мястото“)', () => 
     await expect(free(bill, ani)).rejects.toThrow(
       GUEST_FLOW_MESSAGES.billFinalNoEdit,
     )
+  })
+})
+
+describe('a Self-added seat and the money rules', () => {
+  function addPaymentRow(
+    t: TestConvex,
+    bill: SeededBill,
+    row: {
+      participantId: Id<'participants'>
+      amountCents: number
+      paidByParticipantId?: Id<'participants'>
+      refundToParticipantId?: Id<'participants'>
+    },
+  ) {
+    return t.run((ctx) =>
+      ctx.db.insert('payments', {
+        billId: bill.billId,
+        paidAt: Date.now(),
+        ...row,
+      }),
+    )
+  }
+
+  async function balances(t: TestConvex, bill: SeededBill) {
+    // Any Host edit refreshes the bill's own summary.
+    await bill.host.mutation(api.bills.update, {
+      billId: bill.billId,
+      restaurantName: 'Механа',
+    })
+    const row = await t.run((ctx) => ctx.db.get(bill.billId))
+    return Object.fromEntries(
+      (row?.listGuestBalances ?? []).map((b) => [b.participantId, b.owedCents]),
+    )
+  }
+
+  it('its tip follows its own food, and nobody else’s Share moves when it joins', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      guests: ['Ани'],
+      items: [
+        { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+        { name: 'Салата', unitPriceCents: 900, quantity: 1 },
+      ],
+      tipCents: 120,
+    })
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await t.mutation(api.assignments.takeUnit, {
+      itemIds: [bill.itemIds[0]],
+      ...ani,
+    })
+    // Bill food 15,00 €: Ани's 3,00 € carries round(300 × 120 ÷ 1500) = 24.
+    expect((await balances(t, bill))[ani.participantId]).toBe(324)
+
+    const ivan = await addSelf(t, bill, 'Иван')
+    expect((await balances(t, bill))[ani.participantId]).toBe(324)
+    await t.mutation(api.assignments.takeUnit, {
+      itemIds: [bill.itemIds[1]],
+      ...ivan,
+    })
+    const after = await balances(t, bill)
+    expect(after[ivan.participantId]).toBe(900 + 72)
+    expect(after[ani.participantId]).toBe(324)
+  })
+
+  it('„Не съм“ on a seat that paid for someone only lets go: the seat and the money stay', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const paymentId = await addPaymentRow(t, bill, {
+      participantId: bill.seats['Ани'],
+      amountCents: 330,
+      paidByParticipantId: ivan.participantId,
+    })
+
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: ivan.sessionToken,
+    })
+
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+    expect(await t.run((ctx) => ctx.db.get(paymentId))).not.toBeNull()
+    expect(await activeSeats(t, bill)).toEqual([])
+  })
+
+  it('freeing a seat with money on it, or money it sent, keeps the seat and the money', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const own = await addPaymentRow(t, bill, {
+      participantId: ivan.participantId,
+      amountCents: 330,
+    })
+    const sent = await addPaymentRow(t, bill, {
+      participantId: bill.seats['Ани'],
+      amountCents: 220,
+      paidByParticipantId: ivan.participantId,
+    })
+
+    expect(
+      await bill.host.mutation(api.guestSessions.freeSeat, {
+        participantId: ivan.participantId,
+      }),
+    ).toEqual({ freed: true })
+
+    expect(await seat(t, ivan.participantId)).not.toBeNull()
+    expect(await t.run((ctx) => ctx.db.get(own))).not.toBeNull()
+    expect(await t.run((ctx) => ctx.db.get(sent))).not.toBeNull()
+    // And the Host cannot make it vanish either while that money counts.
+    await expect(
+      bill.host.mutation(api.participants.remove, {
+        participantId: ivan.participantId,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('a merge carries the money the seat sent and got back to the kept seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const sent = await addPaymentRow(t, bill, {
+      participantId: bill.seats['Ани'],
+      amountCents: 330,
+      paidByParticipantId: ivan.participantId,
+    })
+    const back = await addPaymentRow(t, bill, {
+      participantId: bill.seats['Ани'],
+      amountCents: -110,
+      refundToParticipantId: ivan.participantId,
+    })
+
+    await bill.host.mutation(api.participants.merge, {
+      fromId: ivan.participantId,
+      intoId: bill.seats['Боби'],
+    })
+
+    const [sentRow, backRow] = await t.run(async (ctx) => [
+      await ctx.db.get(sent),
+      await ctx.db.get(back),
+    ])
+    expect(sentRow?.paidByParticipantId).toBe(bill.seats['Боби'])
+    expect(backRow?.refundToParticipantId).toBe(bill.seats['Боби'])
+  })
+
+  it('money a seat sent for the merged-away seat becomes its own', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    const sent = await addPaymentRow(t, bill, {
+      participantId: ivan.participantId,
+      amountCents: 330,
+      paidByParticipantId: bill.seats['Ани'],
+    })
+
+    await bill.host.mutation(api.participants.merge, {
+      fromId: ivan.participantId,
+      intoId: bill.seats['Ани'],
+    })
+
+    const row = await t.run((ctx) => ctx.db.get(sent))
+    expect(row?.participantId).toBe(bill.seats['Ани'])
+    expect(row?.paidByParticipantId).toBeUndefined()
+  })
+
+  it('a seat that only sent money for others never merges into the Host seat', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'] })
+    const ivan = await addSelf(t, bill, 'Иван')
+    await addPaymentRow(t, bill, {
+      participantId: bill.seats['Ани'],
+      amountCents: 330,
+      paidByParticipantId: ivan.participantId,
+    })
+
+    await expect(
+      bill.host.mutation(api.participants.merge, {
+        fromId: ivan.participantId,
+        intoId: bill.hostSeat,
+      }),
+    ).rejects.toThrow(SEAT_MERGE_MESSAGES.paidIntoHost('Иван'))
   })
 })

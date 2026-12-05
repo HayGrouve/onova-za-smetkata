@@ -11,9 +11,12 @@ import {
   endCreatorRights,
   mergeSeats,
   removeSeat,
+  removeSeats,
   renameSeat,
+  seatHasPaymentRows,
 } from './lib/seats'
 import { SEAT_MERGE_MESSAGES } from '../shared/guest-flow-messages'
+import { PARTICIPANT_MESSAGES } from '../shared/participant-messages'
 import { nextSortOrder } from '../shared/sort-order'
 
 const RECENT_NAMES_BILL_SCAN_LIMIT = 24
@@ -102,8 +105,13 @@ export const remove = mutation({
 
     const bill = await requireBillOwner(ctx, participant.billId)
     assertBillDraft(bill)
+    // The Host seat stays: a bill without it has nobody to own the tip of
+    // unpriced food or the free Units once every Guest paid.
+    if (participant._id === bill.hostParticipantId) {
+      throw new ConvexError(PARTICIPANT_MESSAGES.hostSeatStays)
+    }
 
-    await removeSeat(ctx, args.participantId, bill)
+    await removeSeat(ctx, participant, bill)
     await touchBill(ctx, participant.billId)
   },
 })
@@ -126,9 +134,7 @@ export const removeAllGuests = mutation({
       throw new ConvexError('Няма гости за премахване.')
     }
 
-    for (const guest of guests) {
-      await removeSeat(ctx, guest._id, bill)
-    }
+    await removeSeats(ctx, guests, bill)
 
     await touchBill(ctx, args.billId)
     return { removedCount: guests.length }
@@ -175,14 +181,13 @@ export const merge = mutation({
     if (from._id === bill.hostParticipantId) {
       throw new ConvexError(SEAT_MERGE_MESSAGES.hostSeatAway)
     }
-    if (into._id === bill.hostParticipantId) {
-      const payment = await ctx.db
-        .query('payments')
-        .withIndex('by_participantId', (q) => q.eq('participantId', from._id))
-        .first()
-      if (payment) {
-        throw new ConvexError(SEAT_MERGE_MESSAGES.paidIntoHost(from.name))
-      }
+    // Money on the Host seat is not „collected“, and the Host never sends
+    // money for others or gets it back: any payment row naming `from` stops it.
+    if (
+      into._id === bill.hostParticipantId &&
+      (await seatHasPaymentRows(ctx, from))
+    ) {
+      throw new ConvexError(SEAT_MERGE_MESSAGES.paidIntoHost(from.name))
     }
     await mergeSeats(ctx, bill, from, into)
   },

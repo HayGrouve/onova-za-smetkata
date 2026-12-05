@@ -96,6 +96,32 @@ export function validatePaymentAddForm(
   }
 }
 
+/**
+ * A transfer the Host confirmed: what the Guest actually sent, uncapped. If
+ * the Share shrank after sending, the seat ends up Overpaid instead of the
+ * transfer getting stuck.
+ */
+export function validateReceivedTransfer(
+  args: PaymentAddArgs,
+): { ok: true; data: PaymentAddData } | { ok: false; message: string } {
+  const validatedAmount = validatePaymentAmountCents(args.amountCents)
+  if (!validatedAmount.ok) {
+    return { ok: false, message: validatedAmount.message }
+  }
+  const validatedNote = validatePaymentNote(args.note)
+  if (!validatedNote.ok) {
+    return { ok: false, message: validatedNote.message }
+  }
+  return {
+    ok: true,
+    data: {
+      amountCents: validatedAmount.amountCents,
+      ...(validatedNote.note !== undefined ? { note: validatedNote.note } : {}),
+    },
+  }
+}
+
+/** Cash or any payment the Host records by hand: capped at what is owed. */
 export function validatePaymentAdd(
   args: PaymentAddArgs,
   context: PaymentAddServerContext,

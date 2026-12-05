@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useMutation } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import { CheckCircleIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -17,14 +17,21 @@ import { calculateBillTotals } from '../../shared/bill-calculations.ts'
 import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot.ts'
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
-import { getBillDeleteCopy } from '#/lib/destructive-action-copy.ts'
+import {
+  CLOSE_BLOCKED_COPY,
+  getBillDeleteCopy,
+  getCloseBlockedCopy,
+  getCloseWithMoneyBackCopy,
+} from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
+import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { shareLink } from '#/lib/share-link.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
+import type { GiveBack } from '../../shared/overpay.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
 
@@ -66,16 +73,28 @@ export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
   unpaidCount: number
+  /** Free Units and the like: the bill cannot close yet. */
+  finalizeValidationPasses: boolean
+  /** Overpay still to give back: Приключи asks once before closing. */
+  giveBack?: GiveBack | null
 }
 
 export function useBillHeaderMenuActions({
   billId,
   billData,
   unpaidCount,
+  finalizeValidationPasses,
+  giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
-  const { confirm } = useConfirmAction()
+  const { confirm, choose } = useConfirmAction()
   const finalizeBill = useMutation(api.bills.finalize)
+  // A waiting transfer blocks closing before any give-back question, as in
+  // the footer.
+  const pendingRequests = useQuery(
+    api.combinedPayments.listPendingForBill,
+    billId && billData?.bill.status === 'draft' ? { billId } : 'skip',
+  )
   const removeBill = useMutation(api.bills.remove)
   const rotateShareToken = useMutation(api.bills.rotateShareToken)
   const setGuestsMayAdd = useMutation(api.bills.setGuestsMayAdd)
@@ -224,7 +243,27 @@ export function useBillHeaderMenuActions({
         setRotateOpen(true)
         break
       case 'finalizeBill':
-        setFinalizeOpen(true)
+        // Nothing may sit on top of either dialog.
+        toast.dismiss()
+        if (pendingRequests && pendingRequests.length > 0 && billData) {
+          const labels = buildParticipantLabels(billData.participants)
+          void confirm(
+            getCloseBlockedCopy({
+              open: pendingRequests.map((request) =>
+                CLOSE_BLOCKED_COPY.waits(
+                  labels[request.payerParticipantId] ?? 'Участник',
+                ),
+              ),
+              waiting: pendingRequests.length,
+            }),
+          )
+        } else if (giveBack && unpaidCount === 0 && finalizeValidationPasses) {
+          // Money still to give back is asked once, then closing goes on.
+          void choose(getCloseWithMoneyBackCopy(giveBack)).then((choice) => {
+            if (choice === 'confirm') scrollToFirstGiveBack()
+            if (choice === 'secondary') void handleFinalize()
+          })
+        } else setFinalizeOpen(true)
         break
       case 'deleteBill':
         void handleDeleteWithConfirm()

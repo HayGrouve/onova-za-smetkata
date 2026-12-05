@@ -2,6 +2,7 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { buildListSummaryFields, loadBillRelations } from './billListSummary'
 import type { BillListSummaryFields } from './billListSummary'
+import { clearSettledRejections } from './rejectionNotice'
 
 /**
  * A touch that changes no stored summary field skips the write while the bill
@@ -58,10 +59,9 @@ export async function touchBill(ctx: MutationCtx, billId: Id<'bills'>) {
     await ctx.db.patch(billId, { updatedAt: now })
     return
   }
-  const summary = buildListSummaryFields(
-    bill,
-    await loadBillRelations(ctx, billId),
-  )
+  const relations = await loadBillRelations(ctx, billId)
+  await clearSettledRejections(ctx, bill, relations)
+  const summary = buildListSummaryFields(bill, relations)
   if (
     now - bill.updatedAt < TOUCH_BILL_DEBOUNCE_MS &&
     storesSummary(bill, summary)

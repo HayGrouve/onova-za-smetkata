@@ -10,6 +10,12 @@ import {
   SendIcon,
 } from 'lucide-react'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
+import {
+  OverpaidNote,
+  ReturnedNote,
+  TransferRejectedNotice,
+} from '#/components/guest/guest-money-notes.tsx'
+import { moneyBackForPhone, settledBigNumber } from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { Perforation } from '#/components/receipt/paper.tsx'
 import { SeatsProvider } from '#/components/receipt/seats.tsx'
@@ -94,15 +100,50 @@ export function GuestPayView({
     (sum, id) => sum + payment.remainingOf(id),
     0,
   )
-  const nothingClaimed = owed === 0
-  const settled = owed > 0 && remaining === 0
+  // The server shows this phone only the overpay that goes back to it.
+  const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
+    receipt.seats,
+    payerId,
+  )
+  const moneyMoved = overpaidCents > 0 || returnedCents > 0
+  const nothingClaimed = owed === 0 && !moneyMoved
+  const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
+  const stamped = settled || pending
   const seatNames = mySeatIds.map((id) =>
     id === payerId ? 'теб' : (labels[id] ?? 'Участник'),
   )
+  // Another seat stays in the header only while it owes something or still
+  // holds this phone's money; once that went back it is just „за теб“.
+  const headerNames = seatNames.filter((_, index) => {
+    const id = mySeatIds[index]
+    const seat = receipt.seat(id)
+    return (
+      id === payerId ||
+      (seat?.owedCents ?? 0) > 0 ||
+      (seat?.overpaidCents ?? 0) > 0
+    )
+  })
   const hostName = data.hostParticipantId
     ? (labels[data.hostParticipantId] ?? 'Домакинът')
     : 'Домакинът'
+  const settledNumber = settled
+    ? settledBigNumber({
+        sentByMeCents: data.sentByMeCents,
+        returnedCents,
+        seats: mySeatIds.map((id, index) => ({
+          name: seatNames[index],
+          owedCents: receipt.seat(id)?.owedCents ?? 0,
+        })),
+      })
+    : null
+  const bigLabel = settledNumber
+    ? settledNumber.label
+    : pending
+      ? 'Преведе'
+      : readOnly
+        ? 'Твоят дял'
+        : 'За плащане'
 
   function backToReceipt() {
     // The slip was torn off the receipt: step back to it rather than stacking
@@ -139,6 +180,15 @@ export function GuestPayView({
           Обратно към бележката
         </Button>
 
+        {!readOnly ? (
+          <div className="mb-4 empty:hidden">
+            <TransferRejectedNotice
+              billId={billId}
+              sessionToken={sessionToken}
+              hostName={hostName}
+            />
+          </div>
+        ) : null}
         {pendingCover ? (
           <div className="mb-4">
             <CombinedCoverNotice
@@ -159,26 +209,44 @@ export function GuestPayView({
               <span className="min-w-0 truncate">
                 {data.bill.restaurantName.trim() || 'Сметка'}
               </span>
-              <span className="shrink-0">за {joinLabels(seatNames)}</span>
+              <span className="shrink-0">за {joinLabels(headerNames)}</span>
             </div>
             <Perforation className="-mx-5 my-2" />
 
-            <p className="text-[12px] text-ink-muted">
-              {settled
-                ? 'Плати'
-                : pending
-                  ? 'Преведе'
-                  : readOnly
-                    ? 'Твоят дял'
-                    : 'За плащане'}
-            </p>
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <p
-                className="font-display text-[48px] leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]"
-                data-testid="pay-total"
-              >
-                {formatEur(settled || readOnly ? owed : payment.amountCents)}
-              </p>
+            {/* With a stamp, the label goes under the number and the stamp
+                sits in the row beside them (wrapping under when there is no
+                room), so it never covers the number or the label. */}
+            {stamped ? null : (
+              <p className="text-[12px] text-ink-muted">{bigLabel}</p>
+            )}
+            <div
+              className={cn(
+                'flex flex-wrap items-center justify-between gap-x-3 gap-y-1',
+                stamped ? 'mt-3' : 'mt-1',
+              )}
+            >
+              <div className="min-w-0">
+                <p
+                  className="font-display text-[48px] leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]"
+                  data-testid="pay-total"
+                >
+                  {formatEur(
+                    settledNumber
+                      ? settledNumber.cents
+                      : readOnly
+                        ? owed
+                        : payment.amountCents,
+                  )}
+                </p>
+                {stamped ? (
+                  <p
+                    className="mt-1.5 text-[12px] text-ink-muted"
+                    data-testid="pay-total-label"
+                  >
+                    {bigLabel}
+                  </p>
+                ) : null}
+              </div>
               {!readOnly &&
               !settled &&
               !nothingClaimed &&
@@ -198,19 +266,22 @@ export function GuestPayView({
                   Копирай сумата
                 </Button>
               ) : null}
-            </div>
-            <div className="pointer-events-none absolute top-11 right-4">
-              <AnimatePresence initial={false}>
-                {settled ? (
-                  <Stamp key="paid" className="text-[22px]">
-                    Платено
-                  </Stamp>
-                ) : pending ? (
-                  <Stamp key="wait" kind="wait" className="text-[18px]">
-                    Чака
-                  </Stamp>
-                ) : null}
-              </AnimatePresence>
+              {stamped ? (
+                <div
+                  className="pointer-events-none shrink-0 px-1 py-1"
+                  data-testid="pay-stamp"
+                >
+                  {settled ? (
+                    <Stamp key="paid" className="text-[18px]">
+                      Платено
+                    </Stamp>
+                  ) : (
+                    <Stamp key="wait" kind="wait" className="text-[16px]">
+                      Чака
+                    </Stamp>
+                  )}
+                </div>
+              ) : null}
             </div>
 
             {nothingClaimed ? (
@@ -300,10 +371,29 @@ export function GuestPayView({
 
             {settled ? (
               <div className="space-y-3 text-[12px]">
-                <p className="leading-relaxed">
-                  {hostName} потвърди плащането. Сметката ти е чиста, можеш да
-                  затвориш страницата.
-                </p>
+                {moneyMoved ? (
+                  <>
+                    <p className="leading-relaxed">
+                      {hostName} потвърди плащането.
+                    </p>
+                    {overpaidCents > 0 ? (
+                      <OverpaidNote items={overpaid} hostName={hostName} />
+                    ) : null}
+                    {returnedCents > 0 ? (
+                      <ReturnedNote
+                        cents={returnedCents}
+                        sentCents={data.sentByMeCents}
+                        settled={overpaidCents === 0}
+                        hostName={hostName}
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="leading-relaxed">
+                    {hostName} потвърди плащането. Сметката ти е чиста, можеш да
+                    затвориш страницата.
+                  </p>
+                )}
                 <Button
                   type="button"
                   variant="outline"

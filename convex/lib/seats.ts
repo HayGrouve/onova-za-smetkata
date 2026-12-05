@@ -1,7 +1,7 @@
 import { ConvexError } from 'convex/values'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
-import { shouldClearHostParticipantId } from '../../shared/host-bill-participant'
+import { PAYMENT_MESSAGES } from '../../shared/payment-messages'
 import { validateParticipantRename } from '../../shared/participant-schema'
 import {
   dropSeatFromGuestSessions,
@@ -16,33 +16,91 @@ import { forgetFreedSeats, rememberMerge } from './seatHandoff'
 import { hashSessionToken } from './sessionTokenHash'
 import { touchBill } from './touchBill'
 
-/** A seat leaves the bill with its Units and payments; phones holding it let go. */
-export async function removeSeat(
+/**
+ * A seat with money still counted on the bill cannot be removed: its own
+ * payments net of refunds, or money it sent for other seats net of what came
+ * back to it. The Host undoes the payment or gives the money back first.
+ */
+function assertSeatHoldsNoMoney(
+  participant: Doc<'participants'>,
+  billPayments: readonly Doc<'payments'>[],
+) {
+  let own = 0
+  let sent = 0
+  for (const p of billPayments) {
+    if (p.participantId === participant._id) {
+      own += p.amountCents
+      continue
+    }
+    if (p.paidByParticipantId === participant._id) sent += p.amountCents
+    if (p.refundToParticipantId === participant._id) sent += p.amountCents
+  }
+  if (own !== 0) {
+    throw new ConvexError(PAYMENT_MESSAGES.seatHasPayments(participant.name))
+  }
+  if (sent !== 0) {
+    throw new ConvexError(PAYMENT_MESSAGES.seatPaidForOthers(participant.name))
+  }
+}
+
+async function billPaymentsOf(
+  ctx: QueryCtx | MutationCtx,
+  billId: Id<'bills'>,
+) {
+  return await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .collect()
+}
+
+/** A payment row names the seat: on it, sent by it, or given back to it. */
+function namesSeat(payment: Doc<'payments'>, seatId: string) {
+  return (
+    payment.participantId === seatId ||
+    payment.paidByParticipantId === seatId ||
+    payment.refundToParticipantId === seatId
+  )
+}
+
+/**
+ * Seats leave the bill with their Units; phones holding them let go. Refused
+ * while any of them holds money still counted (checked for all of them before
+ * anything goes); the payment rows naming them cancel out, so they go too.
+ */
+export async function removeSeats(
   ctx: MutationCtx,
-  participantId: Id<'participants'>,
+  seats: readonly Doc<'participants'>[],
   bill: Doc<'bills'>,
 ) {
-  const assignments = await ctx.db
-    .query('itemAssignments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', participantId))
-    .collect()
-  for (const a of assignments) await ctx.db.delete(a._id)
-
-  const payments = await ctx.db
-    .query('payments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', participantId))
-    .collect()
-  for (const p of payments) {
-    await ctx.db.delete(p._id)
+  const billPayments = await billPaymentsOf(ctx, bill._id)
+  for (const seat of seats) assertSeatHoldsNoMoney(seat, billPayments)
+  const leaving = new Set<string>(seats.map((seat) => seat._id))
+  for (const p of billPayments) {
+    if ([...leaving].some((seatId) => namesSeat(p, seatId))) {
+      await ctx.db.delete(p._id)
+    }
   }
 
-  await onSeatRemoved(ctx, bill._id, participantId)
-  await dropSeatFromGuestSessions(ctx, bill._id, participantId)
-  await ctx.db.delete(participantId)
+  for (const seat of seats) {
+    const assignments = await ctx.db
+      .query('itemAssignments')
+      .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
+      .collect()
+    for (const a of assignments) await ctx.db.delete(a._id)
 
-  if (shouldClearHostParticipantId(participantId, bill.hostParticipantId)) {
-    await ctx.db.patch(bill._id, { hostParticipantId: undefined })
+    await onSeatRemoved(ctx, bill._id, seat._id)
+    await dropSeatFromGuestSessions(ctx, bill._id, seat._id)
+    await ctx.db.delete(seat._id)
   }
+}
+
+/** One seat leaves the bill: see `removeSeats`. */
+export async function removeSeat(
+  ctx: MutationCtx,
+  seat: Doc<'participants'>,
+  bill: Doc<'bills'>,
+) {
+  await removeSeats(ctx, [seat], bill)
 }
 
 /**
@@ -122,12 +180,24 @@ export async function mergeSeats(
     }
   }
 
-  const payments = await ctx.db
-    .query('payments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', from._id))
-    .collect()
-  for (const payment of payments) {
-    await ctx.db.patch(payment._id, { participantId: into._id })
+  // Every row naming `from` names `into` now: money on it, money it sent for
+  // others, money given back to it. Money `into` sent for `from` becomes
+  // `into`'s own (a sender is only named for someone else's seat).
+  for (const payment of await billPaymentsOf(ctx, bill._id)) {
+    if (!namesSeat(payment, from._id)) continue
+    const participantId =
+      payment.participantId === from._id ? into._id : payment.participantId
+    const paidBy =
+      payment.paidByParticipantId === from._id
+        ? into._id
+        : payment.paidByParticipantId
+    await ctx.db.patch(payment._id, {
+      participantId,
+      paidByParticipantId: paidBy === participantId ? undefined : paidBy,
+      ...(payment.refundToParticipantId === from._id
+        ? { refundToParticipantId: into._id }
+        : {}),
+    })
   }
 
   await forgetFreedSeats(ctx, bill, [from._id, into._id])
@@ -142,6 +212,15 @@ export async function mergeSeats(
   await touchBill(ctx, bill._id)
 }
 
+/** Some payment row names the seat (on it, sent by it, or given back to it). */
+export async function seatHasPaymentRows(
+  ctx: QueryCtx | MutationCtx,
+  seat: Doc<'participants'>,
+) {
+  const payments = await billPaymentsOf(ctx, seat.billId)
+  return payments.some((payment) => namesSeat(payment, seat._id))
+}
+
 /** The seat holds nothing yet: no Units, payments or pay requests. */
 export async function isUntouchedSeat(
   ctx: QueryCtx | MutationCtx,
@@ -152,11 +231,7 @@ export async function isUntouchedSeat(
     .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
     .first()
   if (unit) return false
-  const payment = await ctx.db
-    .query('payments')
-    .withIndex('by_participantId', (q) => q.eq('participantId', seat._id))
-    .first()
-  if (payment) return false
+  if (await seatHasPaymentRows(ctx, seat)) return false
   return !(await seatHasPendingPayRequest(ctx, seat.billId, seat._id))
 }
 

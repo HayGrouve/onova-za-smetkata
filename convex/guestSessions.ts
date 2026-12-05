@@ -278,11 +278,14 @@ async function openGuestSession(
     { _id: sessionId, billId: args.billId },
     args.now,
   )
-  await onSeatClaimed(ctx, {
-    billId: args.billId,
-    participantId: args.participantId,
-    sessionId,
-  })
+  const session = await ctx.db.get(sessionId)
+  if (session) {
+    await onSeatClaimed(ctx, {
+      billId: args.billId,
+      participantId: args.participantId,
+      session,
+    })
+  }
 }
 
 type ActiveSeat = {
@@ -697,7 +700,7 @@ export const release = mutation({
     await endGuestSession(ctx, guest.session)
     if (!dropSeat) return null
 
-    await removeSeat(ctx, seat._id, guest.bill)
+    await removeSeat(ctx, seat, guest.bill)
     await touchBill(ctx, args.billId)
     return null
   },

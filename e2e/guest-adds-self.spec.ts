@@ -95,7 +95,7 @@ test('guests add themselves to a bill with no names, claim and pay; the Host see
   await expect(hostSeat(hostPage, pepi).first()).toBeVisible()
   await expect(hostPage.getByTestId('self-added-mark')).toHaveCount(0)
   await expect(
-    hostPage.getByText(new RegExp(`${iva} плати 4,00`)).first(),
+    hostPage.getByText(new RegExp(`${iva} отбеляза превод 4,00`)).first(),
   ).toBeVisible({ timeout: 15_000 })
 
   await first.context.close()
