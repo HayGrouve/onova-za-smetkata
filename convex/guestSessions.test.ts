@@ -18,6 +18,8 @@ import {
 import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
 import { FREED_SESSION_MS } from './lib/seatHandoff'
 import { hashSessionToken } from './lib/sessionTokenHash'
+import { loadBillRelations } from './lib/billListSummary'
+import { senderMoney } from '../shared/seat-merge-money'
 import {
   hostTakesUnits,
   joinAsGuest,
@@ -1820,6 +1822,7 @@ describe('a Self-added seat and the money rules', () => {
       amountCents: number
       paidByParticipantId?: Id<'participants'>
       refundToParticipantId?: Id<'participants'>
+      paidAt?: number
     },
   ) {
     return t.run((ctx) =>
@@ -1828,6 +1831,36 @@ describe('a Self-added seat and the money rules', () => {
         paidAt: Date.now(),
         ...row,
       }),
+    )
+  }
+
+  /** Every sender's open give-back and owed shortfall, as the Slips show it. */
+  function senders(t: TestConvex, bill: SeededBill) {
+    return t.run(async (ctx) => {
+      const row = await ctx.db.get(bill.billId)
+      const relations = await loadBillRelations(ctx, bill.billId)
+      return Object.fromEntries(
+        senderMoney(relations, {
+          tipCents: row?.tipCents ?? 0,
+          hostParticipantId: row?.hostParticipantId,
+        }),
+      )
+    })
+  }
+
+  /** What each Guest seat still owes, settled. */
+  async function owing(t: TestConvex, bill: SeededBill) {
+    await bill.host.mutation(api.bills.update, {
+      billId: bill.billId,
+      restaurantName: 'Механа',
+    })
+    const row = await t.run((ctx) => ctx.db.get(bill.billId))
+    return Object.fromEntries(
+      (row?.listGuestBalances ?? []).map((b) => [
+        b.participantId,
+        // Always written now; a missing one fails the comparisons loudly.
+        b.balanceCents ?? Number.NaN,
+      ]),
     )
   }
 
@@ -1937,11 +1970,22 @@ describe('a Self-added seat and the money rules', () => {
       amountCents: -110,
       refundToParticipantId: ivan.participantId,
     })
+    // Ани owes nothing: 2,20 € of Иван's are still to give back to him.
+    expect(await senders(t, bill)).toEqual({
+      [ivan.participantId]: { backCents: 220, shortCents: 0 },
+    })
+    const aniOwes = (await owing(t, bill))[bill.seats['Ани']]
 
     await bill.host.mutation(api.participants.merge, {
       fromId: ivan.participantId,
       intoId: bill.seats['Боби'],
     })
+
+    // Иван is Боби: the same 2,20 € go back to Боби; Ани's balance stays.
+    expect(await senders(t, bill)).toEqual({
+      [bill.seats['Боби']]: { backCents: 220, shortCents: 0 },
+    })
+    expect((await owing(t, bill))[bill.seats['Ани']]).toBe(aniOwes)
 
     const [sentRow, backRow] = await t.run(async (ctx) => [
       await ctx.db.get(sent),
@@ -1960,15 +2004,144 @@ describe('a Self-added seat and the money rules', () => {
       amountCents: 330,
       paidByParticipantId: bill.seats['Ани'],
     })
+    // Иван owes nothing: Ани's 3,30 € for him are hers to get back.
+    expect(await senders(t, bill)).toEqual({
+      [bill.seats['Ани']]: { backCents: 330, shortCents: 0 },
+    })
+    const owedBefore = await owing(t, bill)
 
     await bill.host.mutation(api.participants.merge, {
       fromId: ivan.participantId,
       intoId: bill.seats['Ани'],
     })
 
+    expect(await senders(t, bill)).toEqual({
+      [bill.seats['Ани']]: { backCents: 330, shortCents: 0 },
+    })
+    // The two seats' balances, now on one seat.
+    expect((await owing(t, bill))[bill.seats['Ани']]).toBe(
+      owedBefore[bill.seats['Ани']] + owedBefore[ivan.participantId],
+    )
+
     const row = await t.run((ctx) => ctx.db.get(sent))
     expect(row?.participantId).toBe(bill.seats['Ани'])
     expect(row?.paidByParticipantId).toBeUndefined()
+  })
+
+  /** Ани (K) and Мария (her second seat) owe 10 € each; Боби, Вики too. */
+  async function twoSeatsOfOne(t: TestConvex) {
+    const bill = await seedBill(t, {
+      guests: ['Ани', 'Мария', 'Боби', 'Вики'],
+      items: [
+        { name: 'Пица', unitPriceCents: 1000, quantity: 1 },
+        { name: 'Паста', unitPriceCents: 1000, quantity: 1 },
+        { name: 'Бира', unitPriceCents: 400, quantity: 1 },
+      ],
+      tipCents: 0,
+    })
+    await hostTakesUnits(bill, bill.itemIds[0], [bill.seats['Ани']])
+    await hostTakesUnits(bill, bill.itemIds[1], [bill.seats['Мария']])
+    await hostTakesUnits(bill, bill.itemIds[2], [bill.seats['Вики']])
+    return bill
+  }
+
+  it('A: Ани’s 5 € back would go to Боби, who covered Мария: refused, nothing moves', async () => {
+    const t = setupConvex()
+    const bill = await twoSeatsOfOne(t)
+    const { Ани: ani, Мария: maria, Боби: bobi } = bill.seats
+    await addPaymentRow(t, bill, {
+      participantId: ani,
+      amountCents: 1500,
+      paidAt: 1,
+    })
+    await addPaymentRow(t, bill, {
+      participantId: maria,
+      amountCents: 1000,
+      paidAt: 2,
+      paidByParticipantId: bobi,
+    })
+    const before = await senders(t, bill)
+    expect(before[ani]).toEqual({ backCents: 500, shortCents: 0 })
+    expect(before[bobi]).toBeUndefined()
+    const owedBefore = await owing(t, bill)
+
+    await expect(
+      bill.host.mutation(api.participants.merge, {
+        fromId: maria,
+        intoId: ani,
+      }),
+    ).rejects.toThrow(SEAT_MERGE_MESSAGES.movesOthersMoney('Боби'))
+
+    expect(await senders(t, bill)).toEqual(before)
+    expect(await owing(t, bill)).toEqual(owedBefore)
+    expect(await seat(t, maria)).not.toBeNull()
+  })
+
+  it('B: Боби’s 5 € back would pay Ани’s food: refused, nothing moves', async () => {
+    const t = setupConvex()
+    const bill = await twoSeatsOfOne(t)
+    const { Ани: ani, Мария: maria, Боби: bobi } = bill.seats
+    await addPaymentRow(t, bill, {
+      participantId: maria,
+      amountCents: 1500,
+      paidAt: 1,
+      paidByParticipantId: bobi,
+    })
+    const before = await senders(t, bill)
+    expect(before[bobi]).toEqual({ backCents: 500, shortCents: 0 })
+    const owedBefore = await owing(t, bill)
+
+    await expect(
+      bill.host.mutation(api.participants.merge, {
+        fromId: maria,
+        intoId: ani,
+      }),
+    ).rejects.toThrow(SEAT_MERGE_MESSAGES.movesOthersMoney('Боби'))
+
+    expect(await senders(t, bill)).toEqual(before)
+    expect(await owing(t, bill)).toEqual(owedBefore)
+    expect(await seat(t, maria)).not.toBeNull()
+  })
+
+  it('a merge that moves only the person’s own money goes through, and every other sender stays the same', async () => {
+    const t = setupConvex()
+    const bill = await twoSeatsOfOne(t)
+    const { Ани: ani, Мария: maria, Боби: bobi, Вики: viki } = bill.seats
+    await addPaymentRow(t, bill, {
+      participantId: ani,
+      amountCents: 1500,
+      paidAt: 1,
+    })
+    await addPaymentRow(t, bill, {
+      participantId: maria,
+      amountCents: 200,
+      paidAt: 2,
+    })
+    // Боби covered Вики with 6 €: 2 € to give back to him.
+    await addPaymentRow(t, bill, {
+      participantId: viki,
+      amountCents: 600,
+      paidAt: 3,
+      paidByParticipantId: bobi,
+    })
+    const before = await senders(t, bill)
+    expect(before[bobi]).toEqual({ backCents: 200, shortCents: 0 })
+    expect(before[ani]).toEqual({ backCents: 500, shortCents: 0 })
+    const owedBefore = await owing(t, bill)
+
+    await bill.host.mutation(api.participants.merge, {
+      fromId: maria,
+      intoId: ani,
+    })
+
+    const after = await senders(t, bill)
+    expect(after[bobi]).toEqual(before[bobi])
+    // One person, one seat: 20 € owed, 17 € paid, 3 € still to pay.
+    expect(after[ani]).toEqual({ backCents: 0, shortCents: 300 })
+    const owedAfter = await owing(t, bill)
+    expect(owedAfter[viki]).toBe(owedBefore[viki])
+    expect(owedAfter[bobi]).toBe(owedBefore[bobi])
+    expect(owedAfter[ani]).toBe(300)
   })
 
   it('a seat that only sent money for others never merges into the Host seat', async () => {

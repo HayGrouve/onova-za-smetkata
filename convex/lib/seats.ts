@@ -2,6 +2,12 @@ import { ConvexError } from 'convex/values'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { PAYMENT_MESSAGES } from '../../shared/payment-messages'
+import { SEAT_MERGE_MESSAGES } from '../../shared/guest-flow-messages'
+import {
+  mergeMovesOthersMoney,
+  remapPaymentForMerge,
+} from '../../shared/seat-merge-money'
+import { loadBillRelations } from './billListSummary'
 import { validateParticipantRename } from '../../shared/participant-schema'
 import {
   dropSeatFromGuestSessions,
@@ -149,7 +155,9 @@ export async function endCreatorRights(
 /**
  * One person ended up with two seats: `from`'s Units and payments move to
  * `into` and `from` leaves the bill. A Unit both already share keeps `into`
- * once. Refused while a Sent transfer pays for either seat.
+ * once. Refused while a Sent transfer pays for either seat, and while
+ * pooling the two seats' money would move anyone else's: their give-back or
+ * the shortfall they owe (`mergeMovesOthersMoney`).
  */
 export async function mergeSeats(
   ctx: MutationCtx,
@@ -158,6 +166,19 @@ export async function mergeSeats(
   into: Doc<'participants'>,
 ) {
   await onSeatsMerging(ctx, bill._id, from._id, into._id)
+  const relations = await loadBillRelations(ctx, bill._id)
+  const moved = mergeMovesOthersMoney(
+    relations,
+    { tipCents: bill.tipCents ?? 0, hostParticipantId: bill.hostParticipantId },
+    from._id,
+    into._id,
+  )
+  if (moved !== null) {
+    const sender = relations.participants.find((p) => p._id === moved)
+    throw new ConvexError(
+      SEAT_MERGE_MESSAGES.movesOthersMoney(sender?.name ?? ''),
+    )
+  }
 
   const moving = await ctx.db
     .query('itemAssignments')
@@ -180,24 +201,13 @@ export async function mergeSeats(
     }
   }
 
-  // Every row naming `from` names `into` now: money on it, money it sent for
-  // others, money given back to it. Money `into` sent for `from` becomes
-  // `into`'s own (a sender is only named for someone else's seat).
-  for (const payment of await billPaymentsOf(ctx, bill._id)) {
+  // Every row naming `from` names `into` now (`remapPaymentForMerge`).
+  for (const payment of relations.payments) {
     if (!namesSeat(payment, from._id)) continue
-    const participantId =
-      payment.participantId === from._id ? into._id : payment.participantId
-    const paidBy =
-      payment.paidByParticipantId === from._id
-        ? into._id
-        : payment.paidByParticipantId
-    await ctx.db.patch(payment._id, {
-      participantId,
-      paidByParticipantId: paidBy === participantId ? undefined : paidBy,
-      ...(payment.refundToParticipantId === from._id
-        ? { refundToParticipantId: into._id }
-        : {}),
-    })
+    await ctx.db.patch(
+      payment._id,
+      remapPaymentForMerge(payment, from._id, into._id),
+    )
   }
 
   await forgetFreedSeats(ctx, bill, [from._id, into._id])

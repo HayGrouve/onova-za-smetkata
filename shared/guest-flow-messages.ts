@@ -49,4 +49,7 @@ export const SEAT_MERGE_MESSAGES = {
   /** Payments on the Host seat are not „collected“, so the money would vanish. */
   paidIntoHost: (name: string) =>
     `${name} има записано плащане, затова не може да се слее с твоето място.`,
+  /** Pooling the two seats' money would move another person's money. */
+  movesOthersMoney: (sender: string) =>
+    `Сливането ще размести парите на ${sender}. Първо върни или отмени плащането, после слей.`,
 } as const

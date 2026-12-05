@@ -1493,6 +1493,40 @@ describe('giving overpay back', () => {
     expect(await paymentsFor(t, bill.seats['Вики'])).toHaveLength(2)
   })
 
+  it('„Премахни всички гости“ checks every guest, not just the first, before removing any', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани', 'Боби'] })
+    await hostTakesUnits(bill, bill.itemIds[0], [bill.seats['Ани']])
+    // The money is on the second guest only.
+    await t.run((ctx) =>
+      ctx.db.insert('payments', {
+        billId: bill.billId,
+        participantId: bill.seats['Боби'],
+        amountCents: 300,
+        paidAt: Date.now(),
+      }),
+    )
+    await expect(
+      bill.host.mutation(api.participants.removeAllGuests, {
+        billId: bill.billId,
+      }),
+    ).rejects.toThrow(PAYMENT_MESSAGES.seatHasPayments('Боби'))
+    const left = await t.run(async (ctx) => ({
+      ani: await ctx.db.get(bill.seats['Ани']),
+      bobi: await ctx.db.get(bill.seats['Боби']),
+      aniUnits: await ctx.db
+        .query('itemAssignments')
+        .withIndex('by_participantId', (q) =>
+          q.eq('participantId', bill.seats['Ани']),
+        )
+        .collect(),
+    }))
+    expect(left.ani).not.toBeNull()
+    expect(left.bobi).not.toBeNull()
+    expect(left.aniUnits).toHaveLength(1)
+    expect(await paymentsFor(t, bill.seats['Боби'])).toHaveLength(1)
+  })
+
   it('a seat whose money paid for someone else cannot be removed', async () => {
     const t = setupConvex()
     const { bill } = await overpaidByTwo(t)
