@@ -6,9 +6,11 @@ import {
   nextReceiptToScan,
   planReceiptUploads,
   receiptPosition,
+  receiptLinesGapCents,
   receiptsCheckTotal,
+  sameReceiptAlreadyAdded,
   scanningReceiptId,
-  shouldUpdateRestaurantNameByDefault,
+  shortReceipts,
 } from './bill-receipts'
 
 const unread = (id: string) => ({ _id: id })
@@ -37,6 +39,14 @@ describe('nextReceiptToScan', () => {
 
   it('is nothing once every receipt is imported', () => {
     expect(nextReceiptToScan([imported('a'), imported('b')])).toBeNull()
+  })
+
+  it('passes over a photo whose read the Host turned down', () => {
+    const dismissed = { _id: 'b', dismissedAt: 1 }
+    expect(
+      nextReceiptToScan([imported('a'), dismissed, unread('c')])?.receipt._id,
+    ).toBe('c')
+    expect(nextReceiptToScan([imported('a'), dismissed])).toBeNull()
   })
 })
 
@@ -258,24 +268,6 @@ describe('receiptPosition', () => {
   })
 })
 
-describe('shouldUpdateRestaurantNameByDefault', () => {
-  it('updates the name from the first receipt imported', () => {
-    expect(
-      shouldUpdateRestaurantNameByDefault([unread('a'), unread('b')], 'a'),
-    ).toBe(true)
-  })
-
-  it('updates the name when the same receipt is scanned again', () => {
-    expect(shouldUpdateRestaurantNameByDefault([imported('a')], 'a')).toBe(true)
-  })
-
-  it('keeps the name once another receipt is imported', () => {
-    expect(
-      shouldUpdateRestaurantNameByDefault([imported('a'), unread('b')], 'b'),
-    ).toBe(false)
-  })
-})
-
 describe('importModeForUnrequestedScan', () => {
   it('replaces the lines of a receipt already imported', () => {
     expect(importModeForUnrequestedScan([imported('a')], 'a')).toBe(
@@ -286,5 +278,202 @@ describe('importModeForUnrequestedScan', () => {
   it('adds the lines of a receipt not imported yet', () => {
     expect(importModeForUnrequestedScan([unread('a')], 'a')).toBe('add')
     expect(importModeForUnrequestedScan([], undefined)).toBe('add')
+  })
+})
+
+describe('receiptLinesGapCents', () => {
+  const lines = [
+    { receiptId: 'a', unitPriceCents: 700, quantity: 1 },
+    { receiptId: 'a', unitPriceCents: 300, quantity: 2 },
+    { receiptId: 'b', unitPriceCents: 999, quantity: 1 },
+  ]
+
+  it("is how far a receipt's own lines miss its printed total", () => {
+    expect(receiptLinesGapCents(imported('a', 1800), lines)).toBe(-500)
+    expect(receiptLinesGapCents(imported('a', 1300), lines)).toBe(0)
+  })
+
+  it('is null while a line typed by hand belongs to no receipt (it may be the missing one)', () => {
+    const typed = [...lines, { unitPriceCents: 500, quantity: 1 }]
+    expect(receiptLinesGapCents(imported('a', 1800), typed)).toBeNull()
+  })
+
+  it('is null for a receipt not imported or with no printed total', () => {
+    expect(receiptLinesGapCents(unread('a'), lines)).toBeNull()
+    expect(receiptLinesGapCents(imported('a'), lines)).toBeNull()
+  })
+})
+
+describe('shortReceipts', () => {
+  const lines = [
+    { receiptId: 'a', unitPriceCents: 700, quantity: 1 },
+    { receiptId: 'b', unitPriceCents: 500, quantity: 1 },
+    { receiptId: 'c', unitPriceCents: 900, quantity: 1 },
+  ]
+
+  it('lists each imported receipt whose own lines miss its total, with how much', () => {
+    expect(
+      shortReceipts(
+        [imported('a', 1500), imported('b', 500), imported('c', 1200)],
+        lines,
+      ),
+    ).toEqual([
+      { receiptId: 'a', missingCents: 800 },
+      { receiptId: 'c', missingCents: 300 },
+    ])
+  })
+
+  it('lists none while a line belongs to no receipt, as the totals check does', () => {
+    // Receipt a is 8,00 € short; „Хляб 8,00“ typed from the list may be it.
+    const typed = [...lines, { unitPriceCents: 800, quantity: 1 }]
+    expect(
+      shortReceipts([imported('a', 1500), imported('c', 1200)], typed),
+    ).toEqual([])
+  })
+
+  it('skips receipts that are unread, over their total, or have no total', () => {
+    expect(
+      shortReceipts([unread('a'), imported('b', 400), imported('c')], lines),
+    ).toEqual([])
+  })
+})
+
+describe('sameReceiptAlreadyAdded', () => {
+  const lines = [
+    { receiptId: 'a', name: 'Бира', unitPriceCents: 300, quantity: 2 },
+    { receiptId: 'a', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+    { receiptId: 'a', name: 'Хляб', unitPriceCents: 150, quantity: 1 },
+  ]
+  const read = [
+    { name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+    { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+    { name: 'Хляб', unitPriceCents: 150, quantity: 1 },
+  ]
+
+  it('finds an imported receipt with the same total and the same lines', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1450, items: read },
+        [imported('a', 1450), unread('b')],
+        lines,
+      ),
+    ).toBe('a')
+  })
+
+  it('is null when the printed total differs', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1400, items: read },
+        [imported('a', 1450), unread('b')],
+        lines,
+      ),
+    ).toBeNull()
+  })
+
+  it('ignores names: a second read spells lines differently', () => {
+    const respelled = [
+      { name: 'ШОПСКА САЛ.', unitPriceCents: 700, quantity: 1 },
+      { name: 'Бира 0,5', unitPriceCents: 300, quantity: 2 },
+      { name: 'ХЛЯБ', unitPriceCents: 150, quantity: 1 },
+    ]
+    expect(
+      sameReceiptAlreadyAdded(
+        {
+          receiptId: 'b',
+          receiptTotalCents: 1450,
+          items: respelled,
+        },
+        [imported('a', 1450), unread('b')],
+        lines,
+      ),
+    ).toBe('a')
+  })
+
+  describe('with five lines', () => {
+    const five = [100, 200, 300, 400, 500].map((cents, i) => ({
+      receiptId: 'a',
+      name: `ред ${i}`,
+      unitPriceCents: cents,
+      quantity: 1,
+    }))
+    const readOf = (prices: number[]) =>
+      prices.map((cents) => ({ name: 'x', unitPriceCents: cents, quantity: 1 }))
+
+    it('matches when 4 of 5 lines cost the same (80 %)', () => {
+      expect(
+        sameReceiptAlreadyAdded(
+          {
+            receiptId: 'b',
+            receiptTotalCents: 1500,
+            items: readOf([100, 200, 300, 400, 990]),
+          },
+          [imported('a', 1500), unread('b')],
+          five,
+        ),
+      ).toBe('a')
+    })
+
+    it('does not match when only 3 of 5 do', () => {
+      expect(
+        sameReceiptAlreadyAdded(
+          {
+            receiptId: 'b',
+            receiptTotalCents: 1500,
+            items: readOf([100, 200, 300, 880, 990]),
+          },
+          [imported('a', 1500), unread('b')],
+          five,
+        ),
+      ).toBeNull()
+    })
+
+    it('compares price × quantity, so 2 × 1,00 € matches one 2,00 € line', () => {
+      expect(
+        sameReceiptAlreadyAdded(
+          {
+            receiptId: 'b',
+            receiptTotalCents: 1500,
+            items: [
+              { name: 'x', unitPriceCents: 100, quantity: 1 },
+              { name: 'x', unitPriceCents: 100, quantity: 2 },
+              ...readOf([300, 400, 500]),
+            ],
+          },
+          [imported('a', 1500), unread('b')],
+          five,
+        ),
+      ).toBe('a')
+    })
+  })
+
+  it('leaves receipts of fewer than 3 lines alone: short ones match by chance', () => {
+    const two = lines.slice(0, 2)
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1300, items: read.slice(0, 2) },
+        [imported('a', 1300), unread('b')],
+        two,
+      ),
+    ).toBeNull()
+  })
+
+  it('leaves a held receipt of only 2 lines alone, even against a read of 3', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'b', receiptTotalCents: 1300, items: read },
+        [imported('a', 1300), unread('b')],
+        lines.slice(0, 2),
+      ),
+    ).toBeNull()
+  })
+
+  it('never matches the receipt against itself', () => {
+    expect(
+      sameReceiptAlreadyAdded(
+        { receiptId: 'a', receiptTotalCents: 1450, items: read },
+        [imported('a', 1450)],
+        lines,
+      ),
+    ).toBeNull()
   })
 })

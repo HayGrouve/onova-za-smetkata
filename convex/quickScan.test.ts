@@ -4,6 +4,7 @@ import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { HOST_IDENTITY, setupConvex } from './test.setup'
 import type { TestConvex } from './test.setup'
+import { RECEIPT_SCAN_MIN_BYTES } from '../shared/receipt-image'
 
 const OTHER_HOST = { subject: 'user_other', name: 'Друг' }
 const MINUTE_MS = 60 * 1000
@@ -25,7 +26,12 @@ afterEach(() => {
 
 async function storePhoto(t: TestConvex) {
   return await t.run((ctx) =>
-    ctx.storage.store(new Blob(['receipt'], { type: 'image/jpeg' })),
+    // Big enough that a bill scan of it is really started.
+    ctx.storage.store(
+      new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
+        type: 'image/jpeg',
+      }),
+    ),
   )
 }
 

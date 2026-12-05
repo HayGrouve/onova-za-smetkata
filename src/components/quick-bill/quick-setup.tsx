@@ -128,7 +128,7 @@ export function QuickSetup({
 
         {reading ? (
           <div className="flex items-start gap-3 py-2" role="status">
-            <div className="receipt-scan-image-active w-20 shrink-0 overflow-hidden border-2 border-dashed border-rule">
+            <div className="receipt-scan-image-active w-20 shrink-0 overflow-hidden border-2">
               {photoUrl ? (
                 <img
                   src={photoUrl}

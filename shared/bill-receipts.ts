@@ -14,20 +14,28 @@ export interface ReceiptState {
   importedAt?: number
   /** The total printed on the receipt, from the scan last imported. */
   receiptTotalCents?: number
+  /** Set when the Host turned its read down; cleared when it is read again. */
+  dismissedAt?: number
 }
 
 function isImported(receipt: ReceiptState): boolean {
   return receipt.importedAt !== undefined
 }
 
+/** Not read yet, and its read not turned down by the Host. */
+export function isWaitingToRead(receipt: ReceiptState): boolean {
+  return !isImported(receipt) && receipt.dismissedAt === undefined
+}
+
 /**
  * The receipt the main scan button reads: the oldest one whose lines are not
- * imported yet. Null once every receipt is imported (or there is none).
+ * imported yet, past any whose read the Host turned down. Null once every
+ * receipt is imported or turned down (or there is none).
  */
 export function nextReceiptToScan<T extends ReceiptState>(
   receipts: readonly T[],
 ): { receipt: T; othersImported: boolean } | null {
-  const receipt = receipts.find((r) => !isImported(r))
+  const receipt = receipts.find(isWaitingToRead)
   if (!receipt) return null
   return { receipt, othersImported: receipts.some(isImported) }
 }
@@ -142,17 +150,6 @@ export function receiptPosition(
 }
 
 /**
- * Whether the scan review offers to rename the bill by default: only while no
- * other receipt is imported. Several shops should not overwrite the name.
- */
-export function shouldUpdateRestaurantNameByDefault(
-  receipts: readonly ReceiptState[],
-  receiptId: string | undefined,
-): boolean {
-  return !receipts.some((r) => r._id !== receiptId && isImported(r))
-}
-
-/**
  * The import mode for a finished scan this phone did not start (a reload, or
  * another tab): its receipt's lines are swapped when already imported.
  */
@@ -162,4 +159,116 @@ export function importModeForUnrequestedScan(
 ): 'add' | 'replaceReceipt' {
   const receipt = receipts.find((r) => r._id === receiptId)
   return receipt && isImported(receipt) ? 'replaceReceipt' : 'add'
+}
+
+/**
+ * How far an imported receipt's own lines miss the total printed on it
+ * (negative: lines are missing). Null when it is not imported, no total
+ * was read, or a line on the bill belongs to no receipt.
+ */
+export function receiptLinesGapCents(
+  receipt: ReceiptState,
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+): number | null {
+  if (!isImported(receipt) || receipt.receiptTotalCents === undefined) {
+    return null
+  }
+  // A line typed by hand belongs to no receipt and may be the missing one:
+  // no gap to show (or fill) until it is linked, as in receiptsCheckTotal.
+  if (lines.some((line) => line.receiptId === undefined)) return null
+  let cents = 0
+  for (const line of lines) {
+    if (line.receiptId === receipt._id)
+      cents += line.unitPriceCents * line.quantity
+  }
+  return cents - receipt.receiptTotalCents
+}
+
+/**
+ * Each imported receipt whose own lines come to less than its printed total,
+ * with how much is missing: one „Добави ред“ per receipt, linked to it.
+ */
+export function shortReceipts<TReceipt extends ReceiptState>(
+  receipts: readonly TReceipt[],
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+): Array<{ receiptId: TReceipt['_id']; missingCents: number }> {
+  return receipts.flatMap((receipt) => {
+    const gap = receiptLinesGapCents(receipt, lines)
+    return gap !== null && gap < 0
+      ? [{ receiptId: receipt._id, missingCents: -gap }]
+      : []
+  })
+}
+
+/** Fewer lines than this match another receipt by chance too easily. */
+const SAME_RECEIPT_MIN_LINES = 3
+
+/** Share of a read's lines that must match to call it the same receipt. */
+const SAME_RECEIPT_LINE_SHARE = 0.8
+
+/** Lines matched by what they cost (price × quantity), names aside. */
+function matchingLineCount(
+  read: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+  held: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+): number {
+  const left = new Map<number, number>()
+  for (const line of held) {
+    const cents = line.unitPriceCents * line.quantity
+    left.set(cents, (left.get(cents) ?? 0) + 1)
+  }
+  let matched = 0
+  for (const line of read) {
+    const cents = line.unitPriceCents * line.quantity
+    const count = left.get(cents) ?? 0
+    if (count > 0) {
+      left.set(cents, count - 1)
+      matched++
+    }
+  }
+  return matched
+}
+
+/**
+ * Another imported receipt on the bill that this read repeats (e.g. one photo
+ * added twice): the same printed total, and at least 80 % of the lines cost
+ * the same (price × quantity). Names are ignored: a second read may spell
+ * them differently. Its id, or null.
+ */
+export function sameReceiptAlreadyAdded(
+  read: {
+    receiptId: string | undefined
+    receiptTotalCents: number | undefined
+    items: ReadonlyArray<{ unitPriceCents: number; quantity: number }>
+  },
+  receipts: readonly ReceiptState[],
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+): string | null {
+  if (
+    read.receiptTotalCents === undefined ||
+    read.items.length < SAME_RECEIPT_MIN_LINES
+  ) {
+    return null
+  }
+  for (const other of receipts) {
+    if (other._id === read.receiptId || !isImported(other)) continue
+    if (other.receiptTotalCents !== read.receiptTotalCents) continue
+    const held = lines.filter((line) => line.receiptId === other._id)
+    const out = Math.max(read.items.length, held.length)
+    if (matchingLineCount(read.items, held) >= SAME_RECEIPT_LINE_SHARE * out) {
+      return other._id
+    }
+  }
+  return null
 }

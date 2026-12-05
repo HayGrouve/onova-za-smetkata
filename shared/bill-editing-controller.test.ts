@@ -182,6 +182,18 @@ describe('resolveOcrRestaurantApply', () => {
       }),
     ).toBeNull()
   })
+
+  it('never overwrites a name the Host is still typing', () => {
+    expect(
+      resolveOcrRestaurantApply({
+        scanId: 'scan_1',
+        extractedRestaurantName: 'Механа',
+        appliedScanId: null,
+        currentRestaurantName: '',
+        restaurantNameDraft: 'Бар',
+      }),
+    ).toBeNull()
+  })
 })
 
 describe('isReceiptUploadedForEditor', () => {

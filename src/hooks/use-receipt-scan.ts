@@ -11,6 +11,7 @@ import {
 import {
   getReceiptRemoveCopy,
   getReceiptRescanCopy,
+  getScanDismissCopy,
   getScanReplaceAllCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { prepareReceiptImage } from '#/lib/prepare-receipt-image.ts'
@@ -23,22 +24,63 @@ import {
   nextReceiptToScan,
   planReceiptUploads,
   receiptPosition,
+  sameReceiptAlreadyAdded,
   scanningReceiptId,
-  shouldUpdateRestaurantNameByDefault,
 } from '../../shared/bill-receipts.ts'
+import {
+  RECEIPT_IMAGE_MESSAGES,
+  receiptScanProblem,
+} from '../../shared/receipt-image.ts'
+import {
+  decideFailedScan,
+  decideFinishedScan,
+  failedReadOf,
+  isCheckFirstRefusal,
+  nextQueueStep,
+  planRetake,
+  queueStepReads,
+  readHeldBy,
+  readStatus,
+  undoStillFits,
+} from '../../shared/receipt-scan-status.ts'
+import type {
+  ScanImportMode,
+  ScanRequest,
+  UndoNote,
+} from '../../shared/receipt-scan-status.ts'
 import { api } from '../../convex/_generated/api'
 import type { Doc, Id } from '../../convex/_generated/dataModel'
 
-export type ScanImportMode = 'add' | 'replace' | 'replaceReceipt'
+export type { ScanImportMode }
 
 export type BillReceipt = FunctionReturnType<
   typeof api.billReceipts.listReceipts
 >[number]
 
+/** A line a read put on the bill, as it went in (for „Махни редовете“). */
+export type ImportedLine = FunctionReturnType<
+  typeof api.receiptScan.importScannedItems
+>['lines'][number]
+
+type Scan = NonNullable<
+  FunctionReturnType<typeof api.receiptScan.getLatestScan>
+>
+
 const NO_RECEIPTS: BillReceipt[] = []
 
-function uploadedCopy(count: number): string {
-  return count === 1 ? 'Снимката е качена' : `Качени са ${count} снимки`
+/** One photo's lines a read put on the bill. */
+interface ImportPart {
+  receiptId: Id<'billReceipts'> | undefined
+  lines: ImportedLine[]
+}
+
+/**
+ * The lines reads put in since the Host's last own action. Added lines from
+ * photos read one after another stay together, so „Махни редовете“ takes back all.
+ */
+interface ImportBatch {
+  mode: ScanImportMode
+  parts: ImportPart[]
 }
 
 function overflowCopy(count: number): string {
@@ -65,6 +107,9 @@ export function useReceiptScan({
   const addReceipt = useMutation(api.billReceipts.addReceipt)
   const removeReceipt = useMutation(api.billReceipts.removeReceipt)
   const startScan = useMutation(api.receiptScan.startScan)
+  const importScannedItems = useMutation(api.receiptScan.importScannedItems)
+  const undoImport = useMutation(api.receiptScan.undoImport)
+  const dismissScan = useMutation(api.receiptScan.dismissScan)
   const { handleMutationError } = useSubscriptionPaywall()
   const { confirm } = useConfirmAction()
 
@@ -77,7 +122,20 @@ export function useReceiptScan({
   const [scanRequested, setScanRequested] = useState(false)
   const [requestedReceiptId, setRequestedReceiptId] =
     useState<Id<'billReceipts'> | null>(null)
-  const [preScanDialogOpen, setPreScanDialogOpen] = useState(false)
+  const [preScanDialogOpen, setPreScanDialogOpenState] = useState(false)
+  /** Photos this phone uploaded, oldest first, still to be read by itself. */
+  const [autoReadQueue, setAutoReadQueue] = useState<Id<'billReceipts'>[]>([])
+  /** Photos too small to read: not sent for reading; why, per receipt. */
+  const [unreadable, setUnreadable] = useState<
+    ReadonlyMap<Id<'billReceipts'>, string>
+  >(() => new Map())
+  /** What „Махни редовете“ did last, said under the photos until the next action. */
+  const [undoNote, setUndoNote] = useState<UndoNote | null>(null)
+  /**
+   * A confirm about how to read is open: the queue holds, so no second
+   * question stacks and no photo is passed over meanwhile.
+   */
+  const [confirming, setConfirming] = useState(false)
   const [preScanReceiptId, setPreScanReceiptId] =
     useState<Id<'billReceipts'> | null>(null)
   const [importMode, setImportMode] = useState<ScanImportMode>('add')
@@ -85,15 +143,76 @@ export function useReceiptScan({
   const [activeScanId, setActiveScanId] = useState<Id<'receiptScans'> | null>(
     null,
   )
-  const handledScanIdRef = useRef<Id<'receiptScans'> | null>(null)
+  const [activeReceiptId, setActiveReceiptId] = useState<
+    Id<'billReceipts'> | undefined
+  >(undefined)
+  /** The receipt on the bill the reviewed read looks like, if any. */
+  const [reviewDuplicateOf, setReviewDuplicateOf] =
+    useState<Id<'billReceipts'> | null>(null)
+  /**
+   * The lines reads put in, said under the photos (with „Махни редовете“ for added
+   * ones) until the Host's next action or until the Host touches them.
+   */
+  const [lastImport, setLastImport] = useState<ImportBatch | null>(null)
+  /** „Махни редовете“ is taking lines off. */
+  const [undoing, setUndoing] = useState(false)
+  /** A retake removed the old photo, then the new one did not go up. */
+  const [lostRetake, setLostRetake] = useState(false)
+  /**
+   * Bumped by every action that makes the batch „Махни редовете“ works on stale: a
+   * failed undo puts its lines back only when nothing happened meanwhile.
+   */
+  const undoEraRef = useRef(0)
+  /**
+   * A read reopened here: its duplicate check, against the receipts in by
+   * now, waits for the read itself to load.
+   */
+  const [duplicateCheckScanId, setDuplicateCheckScanId] =
+    useState<Id<'receiptScans'> | null>(null)
+  const duplicateCheckScan = useQuery(
+    api.receiptScan.getScan,
+    duplicateCheckScanId ? { scanId: duplicateCheckScanId } : 'skip',
+  )
+  /** How each scan's review was opened, so reopening keeps it. */
+  const reviewsRef = useRef(
+    new Map<
+      Id<'receiptScans'>,
+      { mode: ScanImportMode; duplicateOf: Id<'billReceipts'> | null }
+    >(),
+  )
+  /** The scan this phone's request turned into, once seen reading. */
+  const requestScanIdRef = useRef<Id<'receiptScans'> | null>(null)
+  const handledScanIdsRef = useRef(new Set<Id<'receiptScans'>>())
   const erroredScanIdRef = useRef<Id<'receiptScans'> | null>(null)
+  /** Receipt ids the list has shown: one missing later was removed. */
+  const listedIdsRef = useRef(new Set<Id<'billReceipts'>>())
+  /** A photo „Снимай пак“ replaces once the new one is up. */
+  const retakeRef = useRef<Id<'billReceipts'> | null>(null)
   /** Set while the add/replace choice is being acted on (double taps). */
   const choosingRef = useRef(false)
-  /** The receipt and mode this phone asked to read, until its scan lands. */
-  const requestRef = useRef<{
-    receiptId: Id<'billReceipts'>
-    mode: ScanImportMode
-  } | null>(null)
+  /**
+   * The receipt and mode this phone asked to read, until its scan lands (and,
+   * when it goes onto the bill by itself, until its lines are in).
+   */
+  const requestRef = useRef<
+    (NonNullable<ScanRequest> & { receiptId: Id<'billReceipts'> }) | null
+  >(null)
+  const latestScanRef = useRef(latestScan)
+  latestScanRef.current = latestScan
+  const listedReceiptsRef = useRef(listedReceipts)
+  listedReceiptsRef.current = listedReceipts
+  /**
+   * The list as it stood when `startScan` said another photo's read waits
+   * (from another phone, not listed here yet): the queue pauses until the
+   * list catches up, then holds on that read as usual.
+   */
+  const [pausedOnList, setPausedOnList] = useState<
+    typeof listedReceipts | null
+  >(null)
+
+  if (listedReceipts) {
+    for (const receipt of listedReceipts) listedIdsRef.current.add(receipt._id)
+  }
 
   const isScanning =
     scanRequested ||
@@ -102,64 +221,302 @@ export function useReceiptScan({
 
   function clearRequest() {
     requestRef.current = null
+    requestScanIdRef.current = null
     setScanRequested(false)
     setRequestedReceiptId(null)
+  }
+
+  function stopAutoReading() {
+    setAutoReadQueue([])
+  }
+
+  /**
+   * The Host's own next action (a new photo, a read they start, a removal):
+   * what „Махни редовете“ offered or did is no longer current. Reads the queue
+   * starts by itself are not such an action.
+   */
+  function settleUndo() {
+    undoEraRef.current++
+    setLastImport(null)
+    setUndoNote(null)
+    setLostRetake(false)
+  }
+
+  /**
+   * „Махни редовете“: takes off every photo's lines in the batch, and the status
+   * under the photos says it is at work, then what it did (no toast). What
+   * it could not take off stays offered.
+   */
+  async function undoAddedLines(batch: ImportBatch) {
+    const era = undoEraRef.current
+    setLastImport(null)
+    setUndoNote(null)
+    setUndoing(true)
+    const done: ImportPart[] = []
+    let removed = 0
+    let kept = 0
+    try {
+      for (const part of batch.parts) {
+        const result = await undoImport({
+          billId,
+          receiptId: part.receiptId,
+          lines: part.lines,
+        })
+        removed += result.removed
+        kept += result.kept
+        done.push(part)
+      }
+    } catch (error) {
+      toast.error(getConvexErrorMessage(error))
+    } finally {
+      setUndoing(false)
+    }
+    if (era !== undoEraRef.current) return
+    const left = batch.parts.filter((part) => !done.includes(part))
+    if (left.length > 0) setLastImport({ mode: batch.mode, parts: left })
+    if (done.length > 0) {
+      setUndoNote({
+        receiptIds: done.map((part) => part.receiptId),
+        removed,
+        kept,
+      })
+    }
+  }
+
+  /**
+   * Lines are in: the status under the photos says so (no toast). Added
+   * lines join the batch since the Host's last action, so the one „Махни редовете“
+   * there takes back every photo read in a row; replaced ones stand alone.
+   */
+  function announceImport(
+    lines: ImportedLine[],
+    mode: ScanImportMode,
+    receiptId: Id<'billReceipts'> | undefined,
+  ) {
+    undoEraRef.current++
+    setUndoNote(null)
+    const part = { receiptId, lines }
+    setLastImport((prev) =>
+      mode === 'add' && prev?.mode === 'add'
+        ? { mode, parts: [...prev.parts, part] }
+        : { mode, parts: [part] },
+    )
+  }
+
+  function openReview(
+    scan: Pick<Scan, '_id' | 'receiptId'>,
+    mode: ScanImportMode,
+    duplicateOf: Id<'billReceipts'> | null = null,
+  ) {
+    reviewsRef.current.set(scan._id, { mode, duplicateOf })
+    setImportMode(mode)
+    setActiveScanId(scan._id)
+    setActiveReceiptId(scan.receiptId)
+    setReviewDuplicateOf(duplicateOf)
+    setReviewSheetOpen(true)
+  }
+
+  /** A scan to trust goes straight onto the bill, with „Махни редовете“ at hand. */
+  async function importByItself(scan: Scan) {
+    const read = scan.extractedItems ?? []
+    try {
+      const { lines } = await importScannedItems({
+        scanId: scan._id,
+        mode: 'add',
+        selectedIndexes: read.map((_, index) => index),
+        updateRestaurantName: false,
+      })
+      clearRequest()
+      announceImport(lines, 'add', scan.receiptId)
+    } catch {
+      clearRequest()
+      // The Host can still take the lines in by hand.
+      if (latestScanRef.current?._id === scan._id) openReview(scan, 'add')
+    }
   }
 
   useEffect(() => {
     if (!latestScan) return
     if (
       latestScan.status === 'done' &&
-      handledScanIdRef.current !== latestScan._id
+      !handledScanIdsRef.current.has(latestScan._id)
     ) {
       // The import mode of a scan this phone did not start depends on
       // whether its receipt is imported: wait for the list.
       if (listedReceipts === undefined) return
-      handledScanIdRef.current = latestScan._id
-      const request = requestRef.current
-      const receipt = listedReceipts.find((r) => r._id === latestScan.receiptId)
-      if (
-        !request &&
-        receipt?.importedAt !== undefined &&
-        receipt.importedAt > latestScan.createdAt
-      ) {
-        // Read before the receipt's last import: nothing new to review.
+      handledScanIdsRef.current.add(latestScan._id)
+      const decision = decideFinishedScan({
+        scan: {
+          receiptId: latestScan.receiptId,
+          createdAt: latestScan.createdAt,
+          items: latestScan.extractedItems ?? [],
+          receiptTotalCents: latestScan.receiptTotalCents,
+        },
+        request: requestRef.current,
+        receipts: listedReceipts,
+        lines: items,
+      })
+      if (decision.action === 'ignore') return
+      if (latestScan.receiptId) {
+        const read = latestScan.receiptId
+        // Read after all: no longer the photo too small to read.
+        setUnreadable((prev) => {
+          if (!prev.has(read)) return prev
+          const next = new Map(prev)
+          next.delete(read)
+          return next
+        })
+      }
+      if (decision.action === 'import') {
+        void importByItself(latestScan)
         return
       }
-      setImportMode(
-        request && request.receiptId === latestScan.receiptId
-          ? request.mode
-          : importModeForUnrequestedScan(listedReceipts, latestScan.receiptId),
-      )
       clearRequest()
-      setActiveScanId(latestScan._id)
-      setReviewSheetOpen(true)
+      openReview(
+        latestScan,
+        decision.mode,
+        decision.duplicateOf as Id<'billReceipts'> | null,
+      )
     }
     if (
       latestScan.status === 'failed' &&
       erroredScanIdRef.current !== latestScan._id
     ) {
+      // An unread photo shows its failure under it, and the other photos
+      // wait for a tap. Reading an imported one again leaves no such place.
       erroredScanIdRef.current = latestScan._id
-      clearRequest()
-      toast.error(
-        latestScan.errorMessage ?? 'Неуспешно разпознаване на бележката',
-      )
+      // An older failure that surfaces again (its later read consumed) is
+      // not this phone's request and does not hold the photos still waiting.
+      const failed = decideFailedScan({
+        scanReceiptId: latestScan.receiptId,
+        request: requestRef.current,
+        receipts: listedReceipts ?? [],
+      })
+      if (failed.mine) {
+        clearRequest()
+        stopAutoReading()
+      }
+      if (failed.toast) {
+        toast.error(
+          latestScan.errorMessage ?? RECEIPT_IMAGE_MESSAGES.scanFailed,
+        )
+      }
     }
   }, [latestScan, listedReceipts])
 
+  // A reopened read: once it loads, check whether it repeats a receipt
+  // already in, as a read seen finishing here would be.
+  useEffect(() => {
+    if (duplicateCheckScanId === null || duplicateCheckScan === undefined)
+      return
+    if (listedReceipts === undefined) return
+    setDuplicateCheckScanId(null)
+    const opened = reviewsRef.current.get(duplicateCheckScanId)
+    if (
+      !duplicateCheckScan ||
+      duplicateCheckScan._id !== duplicateCheckScanId ||
+      duplicateCheckScan.status !== 'done' ||
+      opened?.mode !== 'add'
+    ) {
+      return
+    }
+    const duplicateOf = sameReceiptAlreadyAdded(
+      {
+        receiptId: duplicateCheckScan.receiptId,
+        receiptTotalCents: duplicateCheckScan.receiptTotalCents,
+        items: duplicateCheckScan.extractedItems ?? [],
+      },
+      listedReceipts,
+      items,
+    ) as Id<'billReceipts'> | null
+    reviewsRef.current.set(duplicateCheckScanId, { ...opened, duplicateOf })
+    if (activeScanId === duplicateCheckScanId) setReviewDuplicateOf(duplicateOf)
+  }, [
+    duplicateCheckScanId,
+    duplicateCheckScan,
+    listedReceipts,
+    items,
+    activeScanId,
+  ])
+
+  // A request whose photo or scan went away (removed on another phone) will
+  // never land: stop waiting for it.
+  useEffect(() => {
+    const request = requestRef.current
+    if (!request || listedReceipts === undefined) return
+    if (
+      latestScan?.receiptId === request.receiptId &&
+      (latestScan.status === 'pending' || latestScan.status === 'processing')
+    ) {
+      requestScanIdRef.current = latestScan._id
+    }
+    const photoGone =
+      listedIdsRef.current.has(request.receiptId) &&
+      !listedReceipts.some((r) => r._id === request.receiptId)
+    const scanGone =
+      requestScanIdRef.current !== null &&
+      latestScan?._id !== requestScanIdRef.current
+    if (photoGone || scanGone) clearRequest()
+  }, [latestScan, listedReceipts])
+
+  // A photo's lines leave the note and „Махни редовете“ once the Host adds or edits
+  // a line on that receipt: the undo would no longer take the bill back to
+  // how it was. The other photos' lines stay.
+  useEffect(() => {
+    if (!lastImport) return
+    const parts = lastImport.parts.filter((part) =>
+      undoStillFits({
+        imported: part.lines,
+        receiptId: part.receiptId,
+        lines: items,
+      }),
+    )
+    if (parts.length === lastImport.parts.length) return
+    setLastImport(parts.length > 0 ? { ...lastImport, parts } : null)
+  }, [items, lastImport])
+
   const isOcrBusy = isUploading || isScanning
+
+  /**
+   * Another photo's read waits for its check: this photo waits at the front
+   * of the queue, and is read once that check is done.
+   */
+  function holdForCheck(receiptId: Id<'billReceipts'>) {
+    setAutoReadQueue((queue) => [
+      receiptId,
+      ...queue.filter((id) => id !== receiptId),
+    ])
+  }
 
   function beginScan(receiptId: Id<'billReceipts'>, mode: ScanImportMode) {
     // A second tap before the first scan lands must not start (and, once
     // refused, clear) the request that carries the Host's chosen mode.
     if (requestRef.current) return
-    const request = { receiptId, mode }
+    // The add-or-replace choice comes here too, after the list may have
+    // caught up with a read waiting elsewhere.
+    if (readHeldBy({ receipts, receiptId }) !== null) {
+      holdForCheck(receiptId)
+      return
+    }
+    const request = {
+      receiptId,
+      mode,
+      receiptWasUnread:
+        receipts.find((r) => r._id === receiptId)?.importedAt === undefined,
+    }
     requestRef.current = request
-    setImportMode(mode)
     setRequestedReceiptId(receiptId)
     setScanRequested(true)
     void startScan({ billId, receiptId }).catch((error: unknown) => {
       if (requestRef.current === request) clearRequest()
+      if (isCheckFirstRefusal(getConvexErrorData(error))) {
+        // The status says so once the list shows that read: the queue
+        // pauses with this photo first, and goes on after the check.
+        setPausedOnList(listedReceiptsRef.current ?? null)
+        holdForCheck(receiptId)
+        return
+      }
+      stopAutoReading()
       if (!handleMutationError(error)) {
         toast.error(
           getConvexErrorData(error) ?? 'Неуспешно стартиране на разпознаването',
@@ -168,11 +525,23 @@ export function useReceiptScan({
     })
   }
 
-  /** Read one receipt: asks or confirms first when the bill calls for it. */
-  async function scanReceipt(receiptId: Id<'billReceipts'>) {
+  /**
+   * Read one receipt: asks or confirms first when the bill calls for it. A
+   * read the Host starts settles „Махни редовете“; one the queue starts does not.
+   */
+  async function scanReceipt(
+    receiptId: Id<'billReceipts'>,
+    { byHost = true }: { byHost?: boolean } = {},
+  ) {
     if (isOcrBusy) return
+    // At most one read waits for its check: another photo's holds this one.
+    if (readHeldBy({ receipts, receiptId }) !== null) {
+      holdForCheck(receiptId)
+      return
+    }
     const receipt = receipts.find((r) => r._id === receiptId)
     if (!receipt) return
+    if (byHost) settleUndo()
     const start = chooseReceiptScanStart({
       receipt,
       receipts,
@@ -181,34 +550,150 @@ export function useReceiptScan({
     })
     if (start.mode === 'ask') {
       setPreScanReceiptId(receiptId)
-      setPreScanDialogOpen(true)
+      setPreScanDialogOpenState(true)
       return
     }
     if (start.mode === 'replaceReceipt' && start.confirm) {
-      if (!(await confirm(getReceiptRescanCopy()))) return
+      setConfirming(true)
+      try {
+        if (!(await confirm(getReceiptRescanCopy()))) return
+      } finally {
+        setConfirming(false)
+      }
     }
     beginScan(receiptId, start.mode)
   }
 
   const nextScan = nextReceiptToScan(receipts)
+  const completedScan = latestScan?.status === 'done' ? latestScan : undefined
 
-  function handleScanButtonClick() {
-    if (nextScan) void scanReceipt(nextScan.receipt._id)
+  /**
+   * A finished read whose review was closed without taking the lines in, as
+   * the list names it (`waitingReadOf`, on the server): the latest read when
+   * it waits, else the first photo's, even under a later failed read.
+   */
+  const waitingPhoto =
+    receipts.find(
+      (r) =>
+        completedScan !== undefined && r.waitingScanId === completedScan._id,
+    ) ?? receipts.find((r) => r.waitingScanId !== undefined)
+  const waitingRead: Pick<Scan, '_id' | 'receiptId'> | undefined =
+    waitingPhoto?.waitingScanId
+      ? { _id: waitingPhoto.waitingScanId, receiptId: waitingPhoto._id }
+      : undefined
+  const unreviewedScan = reviewSheetOpen ? undefined : waitingRead
+
+  const queueHead = autoReadQueue.at(0)
+  const queueStep = nextQueueStep({
+    head: queueHead,
+    receipts,
+    wasListed: (id) => listedIdsRef.current.has(id as Id<'billReceipts'>),
+    busy: isUploading || isScanning,
+    held:
+      reviewSheetOpen ||
+      preScanDialogOpen ||
+      confirming ||
+      unreviewedScan !== undefined ||
+      (pausedOnList !== null && pausedOnList === listedReceipts),
+  })
+  /** The next photo is about to be read (no „not read“ flash meanwhile). */
+  const readingNext = queueStepReads(queueStep)
+
+  // Read each photo this phone uploaded, one at a time, as soon as nothing
+  // else is going on.
+  useEffect(() => {
+    if (listedReceipts === undefined || queueHead === undefined) return
+    if (queueStep === 'skip' || queueStep === 'drop') {
+      setAutoReadQueue((queue) => queue.slice(1))
+    } else if (queueStep === 'read') {
+      setAutoReadQueue((queue) => queue.slice(1))
+      void scanReceipt(queueHead, { byHost: false })
+    }
+  })
+
+  const failedRead = failedReadOf({
+    scanning: isScanning,
+    latestScan,
+    receipts,
+    unreadable,
+  })
+
+  /** „Опитай пак“ / „Прочети пак“: read the photo that failed, else the next. */
+  function retryRead() {
+    const receiptId = failedRead?.receiptId ?? nextScan?.receipt._id
+    if (!receiptId) return
+    if (unreadable.has(receiptId)) {
+      setUnreadable((prev) => {
+        const next = new Map(prev)
+        next.delete(receiptId)
+        return next
+      })
+    }
+    void scanReceipt(receiptId)
+  }
+
+  /** „Снимай пак“: a new photo takes the place of the one that failed. */
+  function retakePhoto(receiptId: Id<'billReceipts'>) {
+    retakeRef.current = receiptId
+    const input = cameraInputRef.current
+    // Closing the camera without a photo keeps the failed one for good.
+    input?.addEventListener(
+      'cancel',
+      () => {
+        if (retakeRef.current === receiptId) retakeRef.current = null
+      },
+      { once: true },
+    )
+    input?.click()
+  }
+
+  /** Any other camera or gallery pick only adds photos. */
+  function openCamera() {
+    retakeRef.current = null
+    cameraInputRef.current?.click()
+  }
+
+  function openGallery() {
+    retakeRef.current = null
+    galleryInputRef.current?.click()
+  }
+
+  /** „Не добавяй“ on a read waiting for its check: drop it, after a confirm. */
+  async function dismissUnreviewed() {
+    const scan = unreviewedScan
+    if (!scan) return
+    if (!(await confirm(getScanDismissCopy()))) return
+    try {
+      await dismissScan({ scanId: scan._id })
+    } catch (error) {
+      toast.error(getConvexErrorMessage(error))
+    }
+  }
+
+  /** Closing the add-or-replace question also stops reading further photos. */
+  function setPreScanDialogOpen(open: boolean) {
+    setPreScanDialogOpenState(open)
+    if (!open && !choosingRef.current) stopAutoReading()
   }
 
   async function handlePreScanChoice(mode: 'add' | 'replace') {
-    setPreScanDialogOpen(false)
+    setPreScanDialogOpenState(false)
     const receiptId = preScanReceiptId
     if (!receiptId || choosingRef.current) return
     choosingRef.current = true
     setPreScanReceiptId(null)
     try {
       if (mode === 'replace' && assignments.length > 0) {
-        if (!(await confirm(getScanReplaceAllCopy()))) return
+        setConfirming(true)
+        if (!(await confirm(getScanReplaceAllCopy()))) {
+          stopAutoReading()
+          return
+        }
       }
       beginScan(receiptId, mode)
     } finally {
       choosingRef.current = false
+      setConfirming(false)
     }
   }
 
@@ -223,10 +708,12 @@ export function useReceiptScan({
   ): Promise<boolean> {
     if (!(await confirm(getReceiptRemoveCopy()))) return false
     onConfirmed?.()
+    settleUndo()
+    setAutoReadQueue((queue) => queue.filter((id) => id !== receiptId))
     const wasLast = receipts.length === 1 && receipts[0]._id === receiptId
     try {
       await removeReceipt({ receiptId })
-      toast.success('Снимката е премахната')
+      // The strip shows it gone: no toast.
       if (wasLast) onLastReceiptRemoved?.()
       return true
     } catch (error) {
@@ -238,8 +725,20 @@ export function useReceiptScan({
   async function handleReceiptChange(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target
     const files = Array.from(input.files ?? [])
+    // Any pick settles a pending „Снимай пак“.
+    const { replace: retake, removeFirst } = planRetake({
+      retakeId: retakeRef.current,
+      fromCamera: input === cameraInputRef.current,
+      receipts,
+      lines: items,
+    })
+    retakeRef.current = null
     if (files.length === 0) return
-    const plan = planReceiptUploads(files.length, receipts.length)
+    settleUndo()
+    const plan = planReceiptUploads(
+      files.length,
+      receipts.length - (retake ? 1 : 0),
+    )
     if (plan.upload === 0) {
       toast.error(BILL_RECEIPT_MESSAGES.tooMany)
       input.value = ''
@@ -248,31 +747,73 @@ export function useReceiptScan({
     setIsUploading(true)
     let uploaded = 0
     let failed = false
+    const toRead: Id<'billReceipts'>[] = []
+    const tooSmall = new Map<Id<'billReceipts'>, string>()
+    // The failed photo has no lines: it goes without asking, once the new
+    // one is safely up.
+    let toReplace = retake
+    const replaceOld = async () => {
+      if (!toReplace) return
+      const old = toReplace
+      toReplace = null
+      setAutoReadQueue((queue) => queue.filter((id) => id !== old))
+      await removeReceipt({ receiptId: old })
+    }
+    /** The old photo went to make room, and the new one is not in yet. */
+    let oldGone = false
     try {
       // One by one, so a failure keeps what already went up.
       for (const file of files.slice(0, plan.upload)) {
         const { blob, contentType } = await prepareReceiptImage(file)
         const uploadUrl = await generateUploadUrl({ billId })
         const storageId = await uploadReceiptPhoto(uploadUrl, blob, contentType)
-        await addReceipt({ billId, storageId })
+        // A full bill: upload, remove the old photo, add the new one.
+        if (removeFirst && toReplace) {
+          await replaceOld()
+          oldGone = true
+        }
+        const receiptId = await addReceipt({ billId, storageId })
+        oldGone = false
         uploaded++
+        // A file too small to read would only spend an OCR call.
+        const problem = receiptScanProblem({
+          size: blob.size,
+          type: contentType,
+        })
+        if (problem) tooSmall.set(receiptId, problem)
+        else toRead.push(receiptId)
+        // Any other bill: upload, add the new photo, then remove the old one.
+        // The new one is queued already: a failed removal only keeps the old.
+        try {
+          await replaceOld()
+        } catch (error) {
+          toast.error(getConvexErrorMessage(error))
+        }
       }
     } catch (error) {
       failed = true
-      toast.error(getConvexErrorMessage(error))
+      // Said under the photos, with „Снимай пак“.
+      if (oldGone) setLostRetake(true)
+      else toast.error(getConvexErrorMessage(error))
     } finally {
       setIsUploading(false)
       input.value = ''
     }
-    if (uploaded > 0) {
-      toast.success(uploadedCopy(uploaded))
-      onReceiptUploaded?.()
+    // No „uploaded“ toast: reading starts right away and says so in place.
+    if (uploaded > 0) onReceiptUploaded?.()
+    if (tooSmall.size > 0) {
+      setUnreadable((prev) => new Map([...prev, ...tooSmall]))
     }
+    if (toRead.length > 0) setAutoReadQueue((queue) => [...queue, ...toRead])
     if (!failed && plan.overflow > 0) toast.error(overflowCopy(plan.overflow))
   }
 
-  const completedScan = latestScan?.status === 'done' ? latestScan : undefined
-  const reviewReceiptId = completedScan?.receiptId
+  const activeReceipt = receipts.find((r) => r._id === activeReceiptId)
+  const isReading = isOcrBusy || readingNext
+  /** The photo being read, or about to be. */
+  const readingReceiptId =
+    scanningReceiptId({ isScanning, requestedReceiptId, latestScan }) ??
+    (readingNext ? (queueHead ?? null) : null)
 
   return {
     galleryInputRef,
@@ -290,9 +831,85 @@ export function useReceiptScan({
     isUploading,
     isScanning,
     isOcrBusy,
+    /** Uploading, reading, or about to read the next photo. */
+    isReading,
+    readingReceiptId,
+    openCamera,
+    openGallery,
+    dismissUnreviewed,
+    /** „Махни редовете“ for the last added lines, until the next action. */
+    undoLastImport:
+      lastImport?.mode === 'add'
+        ? () => {
+            void undoAddedLines(lastImport)
+          }
+        : null,
     completedScan,
     handleReceiptChange,
-    handleScanButtonClick,
+    failedRead,
+    retryRead,
+    retakePhoto,
+    unreviewedScan,
+    /** What the status under the photos says and offers. */
+    status: readStatus({
+      receipts,
+      lines: items,
+      uploading: isUploading,
+      reading: isReading,
+      readingReceiptId,
+      unreviewedReceiptId: unreviewedScan?.receiptId ?? null,
+      queuedReads: autoReadQueue.length,
+      failedRead,
+      undoNote,
+      importNote: lastImport && {
+        receiptIds: lastImport.parts.map((part) => part.receiptId),
+        count: lastImport.parts.reduce(
+          (sum, part) => sum + part.lines.length,
+          0,
+        ),
+        mode: lastImport.mode,
+      },
+      canUndo: lastImport?.mode === 'add',
+      undoing,
+      lostRetake,
+    }),
+    /** The photo whose read failed (⚠ on its tile). */
+    failedReceiptId: failedRead?.receiptId ?? null,
+    /**
+     * The photo whose read waits for the Host's check („?“ on its tile), not
+     * while this phone's own request for it is still open (a trusted read
+     * going in by itself).
+     */
+    waitingReceiptId:
+      unreviewedScan?.receiptId !== undefined &&
+      unreviewedScan.receiptId !== requestedReceiptId
+        ? unreviewedScan.receiptId
+        : null,
+    /** Photos waiting to be read by themselves. */
+    queuedReads: autoReadQueue.length,
+    reopenReview: () => {
+      if (!unreviewedScan) return
+      // In the mode it was opened with here, if it was. Its duplicate check
+      // runs again once the read loads: a receipt that went in meanwhile
+      // (from another photo of it) may be the same one.
+      const opened = reviewsRef.current.get(unreviewedScan._id)
+      openReview(
+        unreviewedScan,
+        opened?.mode ??
+          importModeForUnrequestedScan(receipts, unreviewedScan.receiptId),
+      )
+      setDuplicateCheckScanId(unreviewedScan._id)
+    },
+    /** The review's „Махни снимката“ (a receipt added twice). */
+    removeReviewedPhoto: () => {
+      const receiptId = activeReceiptId
+      if (!receiptId) return
+      void removeReceiptPhoto(receiptId, () => setReviewSheetOpen(false))
+    },
+    /** Lines the review took in: said under the photos, „Махни редовете“ included. */
+    handleReviewImported: (lines: ImportedLine[]) => {
+      announceImport(lines, importMode, activeReceiptId)
+    },
     scanReceipt,
     removeReceiptPhoto,
     preScanDialogOpen,
@@ -302,10 +919,12 @@ export function useReceiptScan({
     setReviewSheetOpen,
     activeScanId,
     importMode,
-    reviewReceiptPosition: receiptPosition(receipts, reviewReceiptId),
-    reviewUpdatesRestaurantByDefault: shouldUpdateRestaurantNameByDefault(
-      receipts,
-      reviewReceiptId,
-    ),
+    /** „Същата сума и редове като бележка 1.“: the number of the receipt it looks like. */
+    reviewDuplicateNumber:
+      reviewDuplicateOf === null
+        ? null
+        : (receiptPosition(receipts, reviewDuplicateOf)?.number ?? null),
+    reviewReceiptUrl: activeReceipt?.url ?? null,
+    reviewReceiptPosition: receiptPosition(receipts, activeReceiptId),
   }
 }

@@ -86,7 +86,6 @@ export function useBillEditorController({
   } = useHostOnboarding()
 
   const relations = useMemo(() => mapBillRelations(data), [data])
-  const queueStepFocusRef = useRef<(stepId: string) => void>(() => {})
   // Bridges an upload until the receipt list shows it.
   const [receiptUploadedForGuidance, setReceiptUploadedForGuidance] =
     useState(false)
@@ -95,10 +94,8 @@ export function useBillEditorController({
     billId,
     items,
     assignments,
-    onReceiptUploaded: () => {
-      setReceiptUploadedForGuidance(true)
-      queueStepFocusRef.current('scan-run-ocr')
-    },
+    // Reading starts by itself: no step to point at until it fails.
+    onReceiptUploaded: () => setReceiptUploadedForGuidance(true),
     onLastReceiptRemoved: () => setReceiptUploadedForGuidance(false),
   })
 
@@ -196,6 +193,7 @@ export function useBillEditorController({
         receiptScan.completedScan.extractedRestaurantName,
       appliedScanId: appliedRestaurantFromScanRef.current,
       currentRestaurantName: bill.restaurantName,
+      restaurantNameDraft: metadata.restaurantName,
     })
     if (!apply) return
 
@@ -235,6 +233,7 @@ export function useBillEditorController({
     itemCount: items.length,
   })
 
+  const unreviewedScanId = receiptScan.unreviewedScan?._id
   const guidanceInput = useMemo(
     () =>
       buildBillEditorGuidanceInput({
@@ -246,8 +245,10 @@ export function useBillEditorController({
         guestCount: derived.guestCount,
         relations,
         receiptUploaded,
-        receiptScanning: receiptScan.isScanning,
-        scanReviewOpen: receiptScan.reviewSheetOpen,
+        // Uploading counts as reading; a read closed unchecked still waits.
+        receiptScanning: receiptScan.isReading,
+        scanReviewOpen:
+          receiptScan.reviewSheetOpen || unreviewedScanId !== undefined,
       }),
     [
       billId,
@@ -258,8 +259,9 @@ export function useBillEditorController({
       derived.guestCount,
       relations,
       receiptUploaded,
-      receiptScan.isScanning,
+      receiptScan.isReading,
       receiptScan.reviewSheetOpen,
+      unreviewedScanId,
     ],
   )
 
@@ -335,7 +337,6 @@ export function useBillEditorController({
     blockAutoNavigation: addGuestFocused,
     canShowNextButtonPop: !receiptScan.reviewSheetOpen && !reviewSheetSettling,
   })
-  queueStepFocusRef.current = guidanceFocus.queueStepFocus
 
   useEffect(() => {
     if (step !== 2) {

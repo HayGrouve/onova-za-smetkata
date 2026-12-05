@@ -4,6 +4,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import { internalAction } from './_generated/server'
 import { readReceiptPhoto } from './lib/readReceiptPhoto'
+import { RECEIPT_IMAGE_MESSAGES } from '../shared/receipt-image'
 
 export const runScan = internalAction({
   args: { scanId: v.id('receiptScans') },
@@ -22,10 +23,13 @@ export const runScan = internalAction({
         }),
     })
 
-    if (!reading.ok) {
+    // A photo with no lines on it is a failed read: nothing to review.
+    if (!reading.ok || reading.items.length === 0) {
       await ctx.runMutation(internal.receiptScan.markFailed, {
         scanId: args.scanId,
-        errorMessage: reading.errorMessage,
+        errorMessage: reading.ok
+          ? RECEIPT_IMAGE_MESSAGES.noLines
+          : reading.errorMessage,
       })
       return
     }
