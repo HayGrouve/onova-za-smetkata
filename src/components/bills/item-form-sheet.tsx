@@ -37,6 +37,9 @@ export function ItemFormSheet({
   itemKey,
   onSave,
   onDelete,
+  defaultPriceCents,
+  defaultName,
+  receiptLine = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -54,6 +57,15 @@ export function ItemFormSheet({
   ) => Promise<boolean>
   /** Offered when editing; the sheet closes before it runs. */
   onDelete?: () => void
+  /** A new line starts with this price (e.g. what the receipt is missing). */
+  defaultPriceCents?: number
+  /** A new line starts with this name, selected to type over. */
+  defaultName?: string
+  /**
+   * A line of the receipt, added from the photos: titled „Нов ред“, and one
+   * at a time (no „Добави и още един“).
+   */
+  receiptLine?: boolean
 }) {
   const nameRef = useRef<HTMLInputElement>(null)
 
@@ -67,8 +79,14 @@ export function ItemFormSheet({
 
   useEffect(() => {
     if (!open) return
-    setName(item?.name ?? '')
-    setPrice(item ? formatEurInputValue(item.unitPriceCents) : '')
+    setName(item?.name ?? defaultName ?? '')
+    setPrice(
+      item
+        ? formatEurInputValue(item.unitPriceCents)
+        : defaultPriceCents !== undefined
+          ? formatEurInputValue(defaultPriceCents)
+          : '',
+    )
     setQuantity(String(item?.quantity ?? 1))
     setFieldErrors({})
     openedWithRef.current = item
@@ -140,10 +158,24 @@ export function ItemFormSheet({
         side="bottom"
         className="mx-auto max-h-[90dvh] max-w-lg overflow-y-auto rounded-t-xl"
         data-testid="item-edit-sheet"
+        {...(!item && defaultName
+          ? {
+              // The name is a stand-in: open on it, selected to type over.
+              onOpenAutoFocus: (event: Event) => {
+                event.preventDefault()
+                nameRef.current?.focus()
+                nameRef.current?.select()
+              },
+            }
+          : {})}
       >
         <SheetHeader>
           <SheetTitle>
-            {item ? 'Редакция на артикул' : 'Нов артикул'}
+            {item
+              ? 'Редакция на артикул'
+              : receiptLine
+                ? 'Нов ред'
+                : 'Нов артикул'}
           </SheetTitle>
           <SheetDescription>
             Цената е за една бройка, бройките я умножават.
@@ -165,7 +197,7 @@ export function ItemFormSheet({
               value={name}
               autoComplete="off"
               placeholder="Напр. Бира Загорка"
-              className="h-11"
+              className="h-11 focus-visible:border-ink focus-visible:shadow-[0_2px_0_0_var(--ink)]"
               aria-invalid={Boolean(fieldErrors.name)}
               aria-describedby={
                 fieldErrors.name ? 'item-name-error' : undefined
@@ -288,7 +320,7 @@ export function ItemFormSheet({
               <Trash2Icon className={ICON.button} aria-hidden />
               Изтрий артикула
             </Button>
-          ) : !item ? (
+          ) : !item && !receiptLine ? (
             <Button
               type="button"
               variant="outline"

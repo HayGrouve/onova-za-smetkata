@@ -1,4 +1,5 @@
 import { ConvexError, v } from 'convex/values'
+import type { Infer } from 'convex/values'
 import { internal } from './_generated/api'
 import {
   internalMutation,
@@ -6,7 +7,9 @@ import {
   mutation,
   query,
 } from './_generated/server'
-import { extractedItemValidator } from './schema'
+import type { MutationCtx } from './_generated/server'
+import type { Id } from './_generated/dataModel'
+import schema, { extractedItemValidator } from './schema'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
 import { restaurantNameSchema } from '../shared/validation/fields'
@@ -15,14 +18,26 @@ import { assertRateLimit } from './lib/rateLimit'
 import { touchBill } from './lib/touchBill'
 import { nextSortOrder } from '../shared/sort-order'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
-import { receiptsOfBill } from './lib/billReceipts'
+import { receiptsOfBill, receiptsWithWaitingReads } from './lib/billReceipts'
 import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
+import {
+  RECEIPT_IMAGE_MESSAGES,
+  receiptScanProblem,
+} from '../shared/receipt-image'
+import {
+  checkFirstCopy,
+  lineChangedSinceImport,
+  readHeldBy,
+} from '../shared/receipt-scan-status'
 
-/** A scan still pending/processing after this long is treated as dead. */
-const SCAN_IN_FLIGHT_MS = 3 * 60 * 1000
+/**
+ * A scan still pending/processing after this long is dead: `expireScan`
+ * marks it failed then, so it never holds the bill's other reads for good.
+ */
+export const SCAN_IN_FLIGHT_MS = 3 * 60 * 1000
 
 const editedItemValidator = v.object({
   name: v.string(),
@@ -49,13 +64,53 @@ export const startScan = mutation({
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .order('desc')
       .first()
-    const inFlight =
-      (latest?.status === 'pending' || latest?.status === 'processing') &&
-      Date.now() - latest.createdAt < SCAN_IN_FLIGHT_MS
-    if (inFlight) {
-      // A second tap must not pay for (or count against quota) a second scan.
-      // A scan whose action died is stale after a while and blocks nothing.
+    const unfinished =
+      latest?.status === 'pending' || latest?.status === 'processing'
+    const age = latest ? Date.now() - latest.createdAt : 0
+    if (unfinished && age >= 2 * SCAN_IN_FLIGHT_MS) {
+      // Long dead, with no `expireScan` to end it (started before reads
+      // had one): fail it now, as that job would have, and go on.
+      await failUnfinishedScan(ctx, latest._id)
+    } else if (
+      unfinished &&
+      (age < SCAN_IN_FLIGHT_MS || latest.receiptId !== args.receiptId)
+    ) {
+      // A second tap must not pay for (or count against quota) a second
+      // scan. A scan whose action died is stale after a while: a read of its
+      // own photo may replace it. Another photo's read waits until
+      // `expireScan` ends it, since a slow read that lands later would make
+      // a second check.
       throw new ConvexError('Бележката вече се разпознава.')
+    }
+
+    const receipt = await ctx.db.get(args.receiptId)
+    if (receipt?.billId !== bill._id) {
+      throw new ConvexError(BILL_RECEIPT_MESSAGES.notFound)
+    }
+    // At most one read waits for its check per bill: another photo's read
+    // waiting holds this one (it would end as a second check).
+    const held = readHeldBy({
+      receipts: await receiptsWithWaitingReads(ctx, bill._id),
+      receiptId: receipt._id,
+    })
+    if (held) throw new ConvexError(checkFirstCopy(held.number))
+
+    // A photo the scanner cannot read fails here, before it costs an OCR call
+    // or counts against the quota: the phone reads every upload by itself.
+    const photo = await ctx.db.system.get('_storage', receipt.storageId)
+    const problem = photo
+      ? receiptScanProblem({
+          size: photo.size,
+          type: photo.contentType ?? 'image/jpeg',
+        })
+      : null
+    if (problem) {
+      return await replaceScans(ctx, bill._id, {
+        receiptId: receipt._id,
+        storageId: receipt.storageId,
+        status: 'failed',
+        errorMessage: problem,
+      })
     }
 
     const now = Date.now()
@@ -67,37 +122,62 @@ export const startScan = mutation({
       2 * MAX_RECEIPTS_PER_BILL,
       3_600_000,
     )
-    const receipt = await ctx.db.get(args.receiptId)
-    if (receipt?.billId !== bill._id) {
-      throw new ConvexError(BILL_RECEIPT_MESSAGES.notFound)
-    }
 
-    // Only the newest scan of a bill is ever shown. An older one left behind
-    // (a review closed without import) would come back once this one is
-    // imported and reopen the review, possibly replacing lines.
-    const earlier = await ctx.db
-      .query('receiptScans')
-      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
-      .collect()
-    for (const scan of earlier) await ctx.db.delete(scan._id)
-
-    const scanId = await ctx.db.insert('receiptScans', {
-      billId: args.billId,
+    const scanId = await replaceScans(ctx, bill._id, {
       receiptId: receipt._id,
       storageId: receipt.storageId,
       status: 'pending',
-      createdAt: Date.now(),
     })
+    // Read again: no longer a photo whose read was dropped.
+    if (receipt.dismissedAt !== undefined) {
+      await ctx.db.patch(receipt._id, { dismissedAt: undefined })
+    }
 
     await ctx.scheduler.runAfter(0, internal.receiptScanAction.runScan, {
       scanId,
     })
+    await ctx.scheduler.runAfter(
+      SCAN_IN_FLIGHT_MS,
+      internal.receiptScan.expireScan,
+      { scanId },
+    )
 
     await recordOcrStart(ctx, bill.ownerId, now)
 
     return scanId
   },
 })
+
+/**
+ * Make `scan` its receipt's only scan. Another receipt's scan stays: a read
+ * waiting for the Host's check is not lost when the next photo is read.
+ * Scans that name no receipt (from before several receipts) go too.
+ */
+async function replaceScans(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  scan: {
+    receiptId: Id<'billReceipts'>
+    storageId: Id<'_storage'>
+    status: 'pending' | 'failed'
+    errorMessage?: string
+  },
+): Promise<Id<'receiptScans'>> {
+  const earlier = await ctx.db
+    .query('receiptScans')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .collect()
+  for (const old of earlier) {
+    if (old.receiptId === undefined || old.receiptId === scan.receiptId) {
+      await ctx.db.delete(old._id)
+    }
+  }
+  return await ctx.db.insert('receiptScans', {
+    billId,
+    ...scan,
+    createdAt: Date.now(),
+  })
+}
 
 export const getLatestScan = query({
   args: { billId: v.id('bills') },
@@ -109,6 +189,31 @@ export const getLatestScan = query({
       .order('desc')
       .first()
   },
+})
+
+const scanDocValidator = v.object({
+  ...schema.tables.receiptScans.validator.fields,
+  _id: v.id('receiptScans'),
+  _creationTime: v.number(),
+})
+
+/** One scan of the bill, for its review (a later scan may be the latest). */
+export const getScan = query({
+  args: { scanId: v.id('receiptScans') },
+  returns: v.union(v.null(), scanDocValidator),
+  handler: async (ctx, args) => {
+    const scan = await ctx.db.get(args.scanId)
+    if (!scan) return null
+    await requireBillOwner(ctx, scan.billId)
+    return scan
+  },
+})
+
+const importedLineValidator = v.object({
+  itemId: v.id('items'),
+  name: v.string(),
+  unitPriceCents: v.number(),
+  quantity: v.number(),
 })
 
 export const importScannedItems = mutation({
@@ -129,6 +234,7 @@ export const importScannedItems = mutation({
     restaurantName: v.optional(v.string()),
     items: v.optional(v.array(editedItemValidator)),
   },
+  returns: v.object({ lines: v.array(importedLineValidator) }),
   handler: async (ctx, args) => {
     // The scan is consumed by its import: a second tap finds nothing, so the
     // same lines cannot be added twice.
@@ -184,14 +290,21 @@ export const importScannedItems = mutation({
       existing.filter((item) => !replacedIds.has(item._id)),
     )
 
+    const lines: Array<Infer<typeof importedLineValidator>> = []
     for (const [index, item] of validated.data.entries()) {
-      await ctx.db.insert('items', {
+      const itemId = await ctx.db.insert('items', {
         billId: scan.billId,
         name: item.name,
         unitPriceCents: item.unitPriceCents,
         quantity: item.quantity,
         sortOrder: sortOrderOffset + index,
         ...(receipt ? { receiptId: receipt._id } : {}),
+      })
+      lines.push({
+        itemId,
+        name: item.name,
+        unitPriceCents: item.unitPriceCents,
+        quantity: item.quantity,
       })
     }
 
@@ -216,6 +329,7 @@ export const importScannedItems = mutation({
       await ctx.db.patch(receipt._id, {
         importedAt: now,
         receiptTotalCents: scan.receiptTotalCents,
+        dismissedAt: undefined,
       })
     }
 
@@ -234,6 +348,63 @@ export const importScannedItems = mutation({
 
     await ctx.db.delete(scan._id)
     await touchBill(ctx, scan.billId)
+    // What went in, so „Махни редовете“ can tell a line the Host changed since.
+    return { lines }
+  },
+})
+
+/**
+ * „Махни редовете“ on lines a scan added: take them off again and mark their receipt
+ * unread. A line someone has taken a Unit of, or the Host has changed since,
+ * stays (nobody's claim disappears behind their back); the result says how
+ * many stayed. Lines already gone or on another bill are skipped, so a second
+ * tap does nothing. The receipt stays read while any of its lines remain, and
+ * a line added by hand is never in `lines`, so it is never taken off.
+ */
+export const undoImport = mutation({
+  args: {
+    billId: v.id('bills'),
+    receiptId: v.optional(v.id('billReceipts')),
+    lines: v.array(importedLineValidator),
+  },
+  returns: v.object({ removed: v.number(), kept: v.number() }),
+  handler: async (ctx, args) => {
+    const bill = await requireBillOwner(ctx, args.billId)
+    assertBillDraft(bill)
+    let removed = 0
+    let kept = 0
+    for (const line of args.lines) {
+      const item = await ctx.db.get(line.itemId)
+      if (item?.billId !== bill._id) continue
+      const claimed = await ctx.db
+        .query('itemAssignments')
+        .withIndex('by_itemId', (q) => q.eq('itemId', item._id))
+        .first()
+      if (claimed || lineChangedSinceImport(item, line)) {
+        kept++
+        continue
+      }
+      await ctx.db.delete(item._id)
+      removed++
+    }
+    const receipt = args.receiptId ? await ctx.db.get(args.receiptId) : null
+    if (receipt?.billId === bill._id) {
+      const left = await ctx.db
+        .query('items')
+        .withIndex('by_receiptId', (q) => q.eq('receiptId', receipt._id))
+        .first()
+      // Unread again only when this undo took its lines off: an undo that
+      // found nothing (lines deleted by hand, or read again since) changes
+      // nothing.
+      if (!left && removed > 0) {
+        await ctx.db.patch(receipt._id, {
+          importedAt: undefined,
+          receiptTotalCents: undefined,
+        })
+      }
+    }
+    if (removed > 0) await touchBill(ctx, bill._id)
+    return { removed, kept }
   },
 })
 
@@ -244,6 +415,11 @@ export const dismissScan = mutation({
     if (!scan) return
     await requireBillOwner(ctx, scan.billId)
     await ctx.db.delete(args.scanId)
+    // Its photo stays, but no longer counts as waiting to be read.
+    const receipt = scan.receiptId ? await ctx.db.get(scan.receiptId) : null
+    if (receipt && receipt.importedAt === undefined) {
+      await ctx.db.patch(receipt._id, { dismissedAt: Date.now() })
+    }
   },
 })
 
@@ -263,14 +439,48 @@ export const getScanInternal = internalQuery({
   },
 })
 
+/**
+ * Still going: the read has not landed or been given up on. The Host may
+ * dismiss the scan (or remove the receipt) mid-flight, and a read past
+ * `SCAN_IN_FLIGHT_MS` is failed for good: a late result changes nothing.
+ */
+async function unfinishedScan(ctx: MutationCtx, scanId: Id<'receiptScans'>) {
+  const scan = await ctx.db.get(scanId)
+  return scan?.status === 'pending' || scan?.status === 'processing'
+    ? scan
+    : null
+}
+
 export const markProcessing = internalMutation({
   args: { scanId: v.id('receiptScans') },
   handler: async (ctx, args) => {
-    // The Host may dismiss the scan (or remove the receipt) mid-flight.
-    if (!(await ctx.db.get(args.scanId))) return
+    if (!(await unfinishedScan(ctx, args.scanId))) return
     await ctx.db.patch(args.scanId, { status: 'processing' })
   },
 })
+
+/**
+ * A read whose action died (or hangs) fails after `SCAN_IN_FLIGHT_MS`,
+ * with the usual failure copy: every phone then offers the failed state's
+ * ways forward, and the photos it held may be read.
+ */
+export const expireScan = internalMutation({
+  args: { scanId: v.id('receiptScans') },
+  handler: async (ctx, args) => {
+    await failUnfinishedScan(ctx, args.scanId)
+  },
+})
+
+async function failUnfinishedScan(
+  ctx: MutationCtx,
+  scanId: Id<'receiptScans'>,
+) {
+  if (!(await unfinishedScan(ctx, scanId))) return
+  await ctx.db.patch(scanId, {
+    status: 'failed',
+    errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+  })
+}
 
 export const markDone = internalMutation({
   args: {
@@ -283,7 +493,7 @@ export const markDone = internalMutation({
   },
   handler: async (ctx, args) => {
     const { scanId, ...rest } = args
-    if (!(await ctx.db.get(scanId))) return
+    if (!(await unfinishedScan(ctx, scanId))) return
     await ctx.db.patch(scanId, { status: 'done', ...rest })
   },
 })
@@ -294,7 +504,7 @@ export const markFailed = internalMutation({
     errorMessage: v.string(),
   },
   handler: async (ctx, args) => {
-    if (!(await ctx.db.get(args.scanId))) return
+    if (!(await unfinishedScan(ctx, args.scanId))) return
     await ctx.db.patch(args.scanId, {
       status: 'failed',
       errorMessage: args.errorMessage,

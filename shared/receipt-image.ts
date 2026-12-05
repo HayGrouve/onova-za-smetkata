@@ -13,9 +13,18 @@ const RECEIPT_IMAGE_TYPES = new Set([
   'image/heif',
 ])
 
+/**
+ * A smaller file cannot hold a legible receipt (a phone photo is hundreds of
+ * KB): reading it would only spend an OCR call.
+ */
+export const RECEIPT_SCAN_MIN_BYTES = 2 * 1024
+
 export const RECEIPT_IMAGE_MESSAGES = {
   unsupported: 'Поддържат се само изображения (JPEG, PNG, HEIC).',
   tooLarge: 'Снимката е по-голяма от 12 MB. Избери по-малка снимка.',
+  tooSmall: 'Снимката е твърде малка, за да се прочете. Снимай я пак отблизо.',
+  noLines:
+    'Не намерихме редове на снимката. Снимай бележката отблизо и изцяло.',
   scanFailed:
     'Неуспешно разпознаване на бележката. Опитай отново или с по-ясна снимка.',
 } as const
@@ -32,4 +41,37 @@ export function receiptImageProblem(image: {
     return RECEIPT_IMAGE_MESSAGES.tooLarge
   }
   return null
+}
+
+/**
+ * Why a stored receipt photo is not worth reading, or null when it is: what
+ * the upload refuses, plus a file too small to be a photo of a receipt.
+ */
+export function receiptScanProblem(image: {
+  size: number
+  type: string
+}): string | null {
+  const problem = receiptImageProblem(image)
+  if (problem) return problem
+  if (image.size < RECEIPT_SCAN_MIN_BYTES)
+    return RECEIPT_IMAGE_MESSAGES.tooSmall
+  return null
+}
+
+/**
+ * Whether a failed read is the photo's fault (another photo is needed) or a
+ * passing error (reading the same photo again may work).
+ */
+export function scanFailureKind(
+  errorMessage: string | undefined,
+): 'photo' | 'transient' {
+  const photoProblems: readonly string[] = [
+    RECEIPT_IMAGE_MESSAGES.unsupported,
+    RECEIPT_IMAGE_MESSAGES.tooLarge,
+    RECEIPT_IMAGE_MESSAGES.tooSmall,
+    RECEIPT_IMAGE_MESSAGES.noLines,
+  ]
+  return errorMessage !== undefined && photoProblems.includes(errorMessage)
+    ? 'photo'
+    : 'transient'
 }

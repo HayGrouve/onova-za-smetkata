@@ -111,7 +111,7 @@ describe('deriveHostOnboardingGuidance', () => {
     })
     expect(guidanceForEditorStep(steps, 1, [])).toMatchObject({
       id: 'scan-processing',
-      title: 'Разпознаване на бележката…',
+      title: 'Четем бележката…',
     })
   })
 })

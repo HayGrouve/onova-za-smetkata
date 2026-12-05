@@ -118,10 +118,10 @@ export function getStopGuidanceCopy(): ConfirmOptions {
 
 export function getScanDismissCopy(): ConfirmOptions {
   return withDefaults({
-    title: 'Отказ от сканирането?',
+    title: 'Да не добавяме редовете?',
     description:
-      'Разпознатите артикули няма да бъдат добавени. За да ги върнеш, ще трябва да снимаш бележката отново.',
-    confirmLabel: 'Откажи сканирането',
+      'Прочетените редове няма да влязат в сметката. Снимката остава и можеш да я прочетеш пак.',
+    confirmLabel: 'Не добавяй',
     cancelLabel: 'Назад',
   })
 }
@@ -142,7 +142,7 @@ export function getReceiptRescanCopy(): ConfirmOptions {
     title: 'Ще замениш редовете от тази бележка',
     description:
       'Някои от тях вече са разпределени между хората. Новите редове ще ги заменят и отметките по тях ще се изтрият. Продължаваш ли?',
-    confirmLabel: 'Разпознай отново',
+    confirmLabel: 'Прочети отново',
   })
 }
 

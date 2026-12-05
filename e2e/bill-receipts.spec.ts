@@ -3,11 +3,13 @@ import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
+import { RECEIPT_IMAGE_MESSAGES } from '../shared/receipt-image'
 import { addBillItem, expectBillItemVisible } from './helpers/bill-editor'
 import { expect, openHostContext, test } from './helpers/host-auth'
 
-// No OCR here: photos go up and come off, nothing is read, so the run is free
-// and deterministic. Scanning is covered in convex/receiptScan.test.ts.
+// No OCR here: every upload is read by itself, but these 1×1 photos are too
+// small to be worth an OCR call, so nothing is sent and the run stays free and
+// deterministic. Scanning is covered in convex/receiptScan.test.ts.
 
 /** A 1×1 PNG: the app uploads it as is; nothing decodes it but the browser. */
 const PNG = Buffer.from(
@@ -71,11 +73,19 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
       receiptStrip(page).getByRole('button', { name: `Бележка ${n} от 3` }),
     ).toBeVisible()
   }
-  // One toast for the whole batch.
-  await expect(page.getByText('Качени са 3 снимки')).toHaveCount(1)
+  // No upload toast: reading starts by itself and says so under the photos.
+  await expect(page.getByText(/^Качени са|^Снимката е качена/)).toHaveCount(0)
+  // The photo could not be read: another photo, no photo, or typing the
+  // lines in. No empty receipt box.
+  await expect(page.getByText(RECEIPT_IMAGE_MESSAGES.tooSmall)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Снимай пак' })).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Разпознай редовете' }),
+    page.getByRole('button', { name: 'Махни снимката' }),
   ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Добави ред на ръка' }),
+  ).toBeVisible()
+  await expect(page.getByText('Празна бележка')).toHaveCount(0)
   await addBillItem(page, { name: 'Бира', price: '4.00', quantity: 2 })
 
   // Отказ keeps the photo and the viewer open.
@@ -83,19 +93,26 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
     .getByRole('button', { name: 'Бележка 2 от 3' })
     .click()
   const viewer = page.getByRole('dialog', { name: 'Бележка 2 от 3' })
-  await expect(viewer.getByText('Още не е разпозната.')).toBeVisible()
-  await viewer.getByRole('button', { name: 'Премахни снимката' }).click()
+  await expect(viewer.getByText('Още не е прочетена.')).toBeVisible()
+  await viewer.getByRole('button', { name: 'Махни снимката' }).click()
   const confirm = page.getByRole('alertdialog')
   await expect(confirm).toContainText('Редовете от нея остават в сметката.')
   await confirm.getByRole('button', { name: 'Отказ' }).click()
   await expect(confirm).toBeHidden()
   await expect(viewer).toBeVisible()
 
-  await viewer.getByRole('button', { name: 'Премахни снимката' }).click()
+  await viewer.getByRole('button', { name: 'Махни снимката' }).click()
   await confirm.getByRole('button', { name: 'Премахни снимката' }).click()
   await expect(viewer).toBeHidden()
-  await expect(page.getByText('Снимката е премахната')).toBeVisible()
+  // The strip shows it gone; no toast.
   await expect(thumbnails(page, 2)).toHaveCount(2)
+  await expect(page.getByText('Снимката е премахната')).toHaveCount(0)
+  await expectBillItemVisible(page, 'Бира')
+
+  // „Махни снимката“ under the failed photo takes it off, after a confirm.
+  await page.getByRole('button', { name: 'Махни снимката' }).click()
+  await confirm.getByRole('button', { name: 'Премахни снимката' }).click()
+  await expect(thumbnails(page, 1)).toHaveCount(1)
   await expectBillItemVisible(page, 'Бира')
 
   await context.close()
@@ -124,7 +141,6 @@ test('„Още бележка“ offers camera and gallery, and stops at the ca
     MAX_RECEIPTS_PER_BILL,
     { timeout: 60_000 },
   )
-  await expect(page.getByText(`Качени са ${room} снимки`)).toBeVisible()
   await expect(
     page.getByText(`2 снимки не се събраха. ${BILL_RECEIPT_MESSAGES.tooMany}`),
   ).toBeVisible()

@@ -235,7 +235,6 @@ function BillEditorContent({
         items={items}
         receiptScan={receiptScan}
         receiptUploaded={receiptUploaded}
-        itemsSubtotalCents={derived.itemsSubtotalCents}
         guidanceFocus={guidanceFocus}
       />
       <Rule />
@@ -339,6 +338,7 @@ function BillEditorContent({
                   label: 'Към хората',
                   onClick: () => goToStep(2, { resetScroll: false }),
                   ready: true,
+                  quiet: receiptScan.status.quietDock,
                 }
               : {
                   label: 'Сложи я на масата',
@@ -385,12 +385,12 @@ function BillEditorContent({
         <ReceiptScanReviewSheet
           open={receiptScan.reviewSheetOpen}
           onOpenChange={receiptScan.setReviewSheetOpen}
-          billId={billId}
           importMode={receiptScan.importMode}
           receiptPosition={receiptScan.reviewReceiptPosition}
-          updateRestaurantNameByDefault={
-            receiptScan.reviewUpdatesRestaurantByDefault
-          }
+          receiptUrl={receiptScan.reviewReceiptUrl}
+          duplicateOfNumber={receiptScan.reviewDuplicateNumber}
+          onImportSuccess={receiptScan.handleReviewImported}
+          onRemovePhoto={receiptScan.removeReviewedPhoto}
           scanId={receiptScan.activeScanId}
           scanReviewGuidance={onboardingActive ? guidanceFocus : undefined}
         />

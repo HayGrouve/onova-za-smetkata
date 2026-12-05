@@ -83,7 +83,13 @@ export interface AssembleSlots {
   /** Lines, tip and the people at the table. */
   body: ReactNode
   /** The phase's main action (step-aware: Към хората, Сложи я на масата). */
-  primary: { label: string; onClick: () => void; ready: boolean }
+  primary: {
+    label: string
+    onClick: () => void
+    ready: boolean
+    /** Outlined while something above needs the Host first; still works. */
+    quiet?: boolean
+  }
   blockers: string[]
   /** Increments to replay the onboarding "next" pop on the primary button. */
   popToken?: number
@@ -437,7 +443,9 @@ function HostBillTable({
         className={cn(
           'mx-auto grid w-full max-w-[1180px] items-start gap-6 px-3 pt-3 sm:px-6',
           'md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[240px_minmax(0,460px)_300px] lg:justify-center lg:gap-10 lg:pt-8',
-          dockCollapsed ? 'pb-24' : 'pb-[240px] md:pb-24',
+          // Clear of the pinned dock however tall it grows, so the last
+          // control on the page scrolls into view above it.
+          'pb-[calc(var(--dock-height,240px)+24px)] md:pb-24',
         )}
       >
         <aside className="sticky top-20 hidden space-y-6 lg:block">
@@ -781,7 +789,11 @@ function PhaseActions({
         <div className="flex items-center gap-2">
           <Button
             type="button"
-            variant={assemble.primary.ready ? 'default' : 'outline'}
+            variant={
+              assemble.primary.ready && !assemble.primary.quiet
+                ? 'default'
+                : 'outline'
+            }
             className={cn(
               'w-full',
               (assemble.popToken ?? 0) > 0 && 'content-route-choice-pop',
