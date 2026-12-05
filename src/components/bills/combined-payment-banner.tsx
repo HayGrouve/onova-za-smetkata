@@ -98,9 +98,12 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
   ) {
     const confirmed = await confirmAction({
       title: 'Не виждаш превода?',
-      description: COMBINED_PAYMENT_MESSAGES.hostRejectHint
-        .replace('{payer}', payerName)
-        .replace('{amount}', formatEur(totalCents)),
+      // Left-aligned, like the other money dialogs.
+      reasons: [
+        COMBINED_PAYMENT_MESSAGES.hostRejectHint
+          .replace('{payer}', payerName)
+          .replace('{amount}', formatEur(totalCents)),
+      ],
       confirmLabel: 'Отхвърли превода',
       cancelLabel: 'Назад',
     })

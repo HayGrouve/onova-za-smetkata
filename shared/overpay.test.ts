@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { calculateBillTotals } from './bill-calculations'
 import type { BillTotals } from './bill-calculations'
@@ -454,14 +455,68 @@ describe('shortfalls settle per sender, the mirror of overpay', () => {
     expect(after.get('x')?.forgivenCents).toBe(9)
   })
 
-  it('leaves what the overpay cannot cover still owed', () => {
-    // B 0,05 € over on his seat, X 0,40 € short: 0,35 € still owed on X.
-    const settled = settle({ b: 495, x: 540 }, [
+  it('does not net a sender who still owes', () => {
+    // B 0,20 € over on his seat, X 0,40 € short: X owes all 0,40 € and B
+    // gets his 0,20 € back.
+    const settled = settle({ b: 480, x: 540 }, [
       own('b', 500),
       by('b', 'x', 500),
     ])
-    expect(settled.get('b')?.open).toEqual([])
-    expect(settled.get('x')?.forgivenCents).toBe(5)
+    expect(settled.get('b')?.open).toEqual([{ toId: 'b', cents: 20 }])
+    expect(settled.get('x')?.forgivenCents).toBe(0)
+    // 0,05 € over is rounding on its own; X still owes all 0,40 €.
+    const tiny = settle({ b: 495, x: 540 }, [own('b', 500), by('b', 'x', 500)])
+    expect(tiny.get('b')?.open).toEqual([])
+    expect(tiny.get('x')?.forgivenCents).toBe(0)
+  })
+
+  it('paying what a seat shows never moves the other numbers', () => {
+    // Боби sent 30 € for himself (Share 20 €) and Мария (10 €). Then Боби
+    // drops a 6 € item (Share 14 €: 6 € over) and Мария claims an 8 €
+    // dessert (Share 18 €: 8 € short).
+    const owed = { bobi: 1400, maria: 1800 }
+    const sent = [own('bobi', 2000), by('bobi', 'maria', 1000)]
+    const state = (payments: PaymentRecord[]) => {
+      const settled = settle(owed, payments)
+      const paid = (id: string) =>
+        payments
+          .filter((row) => row.participantId === id)
+          .reduce((sum, row) => sum + row.amountCents, 0)
+      return {
+        mariaLeft:
+          owed.maria - paid('maria') - settled.get('maria')!.forgivenCents,
+        bobiBack: moneyStillToGiveBack({ totals: owing(owed), payments }),
+      }
+    }
+    expect(state(sent)).toEqual({
+      mariaLeft: 800,
+      bobiBack: [{ toId: 'bobi', cents: 600 }],
+    })
+    // Мария pays 2,00 €: 6,00 € left, Боби still gets 6,00 € back.
+    const two = [...sent, { ...own('maria', 200), paidAt: 2 }]
+    expect(state(two)).toEqual({
+      mariaLeft: 600,
+      bobiBack: [{ toId: 'bobi', cents: 600 }],
+    })
+    // She pays the rest she was shown: nothing left, Боби's 6,00 € unchanged.
+    expect(state([...two, { ...own('maria', 600), paidAt: 3 }])).toEqual({
+      mariaLeft: 0,
+      bobiBack: [{ toId: 'bobi', cents: 600 }],
+    })
+  })
+
+  it('a refunded payment does not make its sender own the shortfall', () => {
+    // X paid 10,00 €; Боби covered X for 5,00 € and got it back; X's Share
+    // rose to 10,50 €. Боби is also 0,60 € over on his own seat.
+    const payments: PaymentRecord[] = [
+      own('x', 1000),
+      { ...by('bobi', 'x', 500), paidAt: 2 },
+      { ...refund('bobi', 500, 3), participantId: 'x' },
+      own('bobi', 560),
+    ]
+    const settled = settle({ x: 1050, bobi: 500 }, payments)
+    expect(settled.get('x')?.forgivenCents).toBe(0)
+    expect(settled.get('bobi')?.open).toEqual([{ toId: 'bobi', cents: 60 }])
   })
 
   it('puts a shortfall on the newest sender with money on the seat', () => {
@@ -526,5 +581,143 @@ describe('newestRefund', () => {
     ]
     expect(newestRefund(payments, 'bobi')).toEqual({ paidAt: 2, cents: 230 })
     expect(newestRefund(payments, 'vicky')).toBeNull()
+  })
+})
+
+describe('settleBySender, for any bill', () => {
+  const SEATS = ['a', 'b', 'c', 'd']
+  const arbitraryBill = fc.record({
+    owed: fc.array(fc.integer({ min: 0, max: 2000 }), {
+      minLength: SEATS.length,
+      maxLength: SEATS.length,
+    }),
+    rows: fc.array(
+      fc.record({
+        seat: fc.integer({ min: 0, max: SEATS.length - 1 }),
+        sender: fc.integer({ min: 0, max: SEATS.length - 1 }),
+        cents: fc.integer({ min: 1, max: 1500 }),
+      }),
+      { maxLength: 8 },
+    ),
+    refundTo: fc.option(fc.integer({ min: 0, max: SEATS.length - 1 })),
+    payAt: fc.integer({ min: 0, max: SEATS.length - 1 }),
+  })
+  const seatsOf = (owed: number[]) =>
+    SEATS.map((seatId, i) => ({ seatId, owedCents: owed[i] }))
+  const toPayments = (
+    rows: Array<{ seat: number; sender: number; cents: number }>,
+  ): PaymentRecord[] =>
+    rows.map((row, i) => ({
+      participantId: SEATS[row.seat],
+      amountCents: row.cents,
+      paidAt: i + 1,
+      ...(row.sender === row.seat
+        ? {}
+        : { paidByParticipantId: SEATS[row.sender] }),
+    }))
+  const remainingOf = (
+    owed: number[],
+    payments: readonly PaymentRecord[],
+    settled: ReturnType<typeof settleBySender>,
+  ) =>
+    SEATS.map(
+      (id, i) =>
+        owed[i] -
+        payments
+          .filter((row) => row.participantId === id)
+          .reduce((sum, row) => sum + row.amountCents, 0) -
+        settled.get(id)!.forgivenCents,
+    )
+  const giveBackOfAll = (settled: ReturnType<typeof settleBySender>) => {
+    const by: Record<string, number> = {}
+    for (const seat of settled.values()) {
+      for (const back of seat.open)
+        by[back.toId] = (by[back.toId] ?? 0) + back.cents
+    }
+    return by
+  }
+  /** The Host's „Върнах ги“: one refund row per seat for the open lines. */
+  const giveBackTo = (
+    to: string,
+    settled: ReturnType<typeof settleBySender>,
+    paidAt: number,
+  ): PaymentRecord[] =>
+    [...settled].flatMap(([seatId, seat]) =>
+      seat.open
+        .filter((back) => back.toId === to)
+        .map((back) => ({
+          participantId: seatId,
+          amountCents: -back.cents,
+          paidAt,
+          refundToParticipantId: to,
+        })),
+    )
+
+  it('keeps every rule', () => {
+    fc.assert(
+      fc.property(arbitraryBill, ({ owed, rows, refundTo, payAt }) => {
+        let payments = toPayments(rows)
+        let settled = settleBySender({ seats: seatsOf(owed), payments })
+        if (refundTo !== null) {
+          payments = [
+            ...payments,
+            ...giveBackTo(SEATS[refundTo], settled, rows.length + 1),
+          ]
+          settled = settleBySender({ seats: seatsOf(owed), payments })
+          // Nothing stays open after a full refund.
+          expect(giveBackOfAll(settled)[SEATS[refundTo]] ?? 0).toBe(0)
+        }
+
+        // No seat is forgiven more than it is short.
+        const remaining = remainingOf(owed, payments, settled)
+        for (const [i, id] of SEATS.entries()) {
+          const seat = settled.get(id)!
+          expect(seat.forgivenCents).toBeGreaterThanOrEqual(0)
+          expect(seat.forgivenCents).toBeLessThanOrEqual(
+            Math.max(0, remaining[i] + seat.forgivenCents),
+          )
+        }
+
+        // Per sender, money hidden either way stays within ±9 cents.
+        const rawOver: Record<string, number> = {}
+        for (const { seatId, owedCents } of seatsOf(owed)) {
+          for (const back of seatOverpay({ seatId, owedCents, payments }).open)
+            rawOver[back.toId] = (rawOver[back.toId] ?? 0) + back.cents
+        }
+        const shown = giveBackOfAll(settled)
+        for (const sender of SEATS) {
+          const forgiven = [...settled.values()]
+            .filter((seat) => seat.shortfall?.toId === sender)
+            .reduce((sum, seat) => sum + seat.forgivenCents, 0)
+          const hidden =
+            (rawOver[sender] ?? 0) - (shown[sender] ?? 0) - forgiven
+          expect(Math.abs(hidden)).toBeLessThan(ROUNDING_OVERPAY_CENTS)
+        }
+
+        // Paying exactly what a seat shows never raises another number.
+        const due = remaining[payAt]
+        if (due > 0) {
+          const paid = [
+            ...payments,
+            {
+              participantId: SEATS[payAt],
+              amountCents: due,
+              paidAt: rows.length + 2,
+            },
+          ]
+          const after = settleBySender({ seats: seatsOf(owed), payments: paid })
+          const left = remainingOf(owed, paid, after)
+          expect(left[payAt]).toBe(0)
+          for (const i of SEATS.keys()) {
+            expect(left[i]).toBeLessThanOrEqual(Math.max(0, remaining[i]))
+          }
+          const back = giveBackOfAll(after)
+          for (const sender of SEATS) {
+            expect(back[sender] ?? 0).toBeLessThanOrEqual(shown[sender] ?? 0)
+          }
+        }
+      }),
+      { numRuns: 400 },
+    )
   })
 })

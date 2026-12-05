@@ -50,16 +50,10 @@ export interface BillEditorAssignment {
   unitIndex: number
 }
 
-export interface BillEditorPayment {
-  participantId: string
-  amountCents: number
-}
-
 export interface BillEditorRelations {
   participants: BillEditorParticipant[]
   items: BillEditorItem[]
   assignments: BillEditorAssignment[]
-  payments: BillEditorPayment[]
 }
 
 export interface BillEditorDerivedInput {

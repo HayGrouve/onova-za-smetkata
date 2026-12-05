@@ -247,9 +247,19 @@ export const EVEN_SPLIT_COPY = {
         ? `${names[0]} прати превод`
         : `${joinLabels(names)} пратиха превод`,
   },
-  /** A seat in the split someone's overpay already pays for. */
-  alreadyGave: (from: string, amount: string, seat: string) =>
-    `${from} вече даде ${amount} за ${seat}.`,
+  /**
+   * A seat in the split someone's overpay already pays for, and roughly what
+   * that seat still adds („Мария доплаща около 4,40 €.“), or nothing.
+   */
+  alreadyGave: (
+    from: string,
+    amount: string,
+    seat: string,
+    toAdd: string | null = null,
+  ) =>
+    `${from} вече даде ${amount} за ${seat}. ${
+      toAdd ? `${seat} доплаща около ${toAdd}.` : `${seat} не доплаща нищо.`
+    }`,
 } as const
 
 /**
@@ -347,7 +357,7 @@ export const CLOSE_BLOCKED_COPY = {
   waits: (name: string) => `${name} чака твоето потвърждение.`,
   /** After the waiting transfers: the dock's „Потвърди“ is right below. */
   confirmBelow: (count: number) =>
-    count === 1 ? 'Потвърди го долу.' : 'Потвърди ги долу.',
+    count === 1 ? 'Потвърди превода долу.' : 'Потвърди преводите долу.',
   owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
 } as const
 

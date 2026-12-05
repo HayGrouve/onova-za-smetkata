@@ -36,13 +36,21 @@ describe('getEvenSplitCopy', () => {
       includedNames: ['теб', 'Мария', 'Вики'],
       paidNames: ['Ани'],
       sentNames: ['Деси'],
-      alreadyGave: [EVEN_SPLIT_COPY.alreadyGave('Боби', '3,30 €', 'Мария')],
+      alreadyGave: [
+        EVEN_SPLIT_COPY.alreadyGave('Боби', '3,30 €', 'Мария', '4,40 €'),
+      ],
     })
     expect(copy.reasons).toEqual([
       '3 ничии бройки между теб, Мария и Вики.',
       'Ани вече плати, Деси прати превод.',
-      'Боби вече даде 3,30 € за Мария.',
+      'Боби вече даде 3,30 € за Мария. Мария доплаща около 4,40 €.',
     ])
+  })
+
+  it('says when the overpay already covers the seat’s part', () => {
+    expect(EVEN_SPLIT_COPY.alreadyGave('Боби', '9,00 €', 'Мария', null)).toBe(
+      'Боби вече даде 9,00 € за Мария. Мария не доплаща нищо.',
+    )
   })
 
   it('gives it all to the one seat in the split', () => {
@@ -146,11 +154,11 @@ describe('getCloseBlockedCopy', () => {
     })
     expect(one.reasons).toEqual([
       'Вики чака твоето потвърждение.',
-      'Потвърди го долу.',
+      'Потвърди превода долу.',
     ])
     expect(
       getCloseBlockedCopy({ open: ['x', 'y'], waiting: 2 }).reasons,
-    ).toEqual(['x', 'y', 'Потвърди ги долу.'])
+    ).toEqual(['x', 'y', 'Потвърди преводите долу.'])
     expect(getCloseBlockedCopy({ open: ['x'] }).reasons).toEqual(['x'])
   })
 

@@ -253,6 +253,53 @@ describe('HostSlip money back', () => {
     expect(screen.getByTestId('slip-subtitle').textContent).not.toMatch(/5,50/)
   })
 
+  it('leaves „даде общо“ to the red line while money is to go back', () => {
+    renderSlip(
+      slip({
+        paidCents: 220,
+        sentCents: 550,
+        totals: {
+          owedCents: 220,
+          paidCents: 220,
+          balanceCents: 0,
+          status: 'paid',
+        },
+        myMoneyBack: {
+          open: [part('maria', 'Мария', 330)],
+          returned: [],
+          newestRefundCents: 0,
+        },
+      }),
+    )
+    expect(screen.queryByTestId('slip-sent')).toBeNull()
+    expect(screen.getByTestId('slip-subtitle').textContent).toContain(
+      C.share(formatEur(220)),
+    )
+  })
+
+  it('drops „дял“ once the money went back', () => {
+    renderSlip(
+      slip({
+        paidCents: 220,
+        sentCents: 220,
+        totals: {
+          owedCents: 220,
+          paidCents: 220,
+          balanceCents: 0,
+          status: 'paid',
+        },
+        myMoneyBack: {
+          open: [],
+          returned: [part('maria', 'Мария', 330)],
+          newestRefundCents: 330,
+        },
+      }),
+    )
+    expect(screen.getByTestId('slip-subtitle').textContent).toBe(
+      C.paid(formatEur(220)),
+    )
+  })
+
   it('keeps each label with its figure, net of refunds', () => {
     renderSlip(
       slip({

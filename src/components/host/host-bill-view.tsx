@@ -58,7 +58,7 @@ import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
-import { buildParticipantLabels } from '#/lib/participant-labels.ts'
+import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
 import {
   CLOSE_BLOCKED_COPY,
   getCloseBlockedCopy,
@@ -943,28 +943,34 @@ function PhaseActions({
       split.excluded
         .filter((seat) => seat.reason === reason)
         .map((seat) => name(seat.id))
+    const eachCents = Math.round(
+      freeWithTipCents / Math.max(1, split.includedIds.length),
+    )
     const confirmed = await confirm(
       getEvenSplitCopy({
         freeUnits,
         foodAmount: formatEur(freeCents),
         withTipAmount: formatEur(freeWithTipCents),
         freeUnitName,
-        eachAmount: formatEur(
-          Math.round(freeWithTipCents / Math.max(1, split.includedIds.length)),
-        ),
+        eachAmount: formatEur(eachCents),
         includedNames: split.includedIds.map(name),
         paidNames: left('paid'),
         sentNames: left('sent'),
-        // Боби's 3,30 € on Мария's seat pays for what she gets now.
-        alreadyGave: split.includedIds.flatMap((id) =>
-          (othersOpenOn[id] ?? []).map((note) =>
+        // Боби's 3,30 € on Мария's seat pays for what she gets now; she adds
+        // roughly the rest of her part.
+        alreadyGave: split.includedIds.flatMap((id) => {
+          const notes = othersOpenOn[id] ?? []
+          if (notes.length === 0) return []
+          const given = notes.reduce((sum, note) => sum + note.cents, 0)
+          return [
             EVEN_SPLIT_COPY.alreadyGave(
-              note.fromLabel,
-              formatEur(note.cents),
+              joinLabels(notes.map((note) => note.fromLabel)),
+              formatEur(given),
               name(id),
+              eachCents > given ? formatEur(eachCents - given) : null,
             ),
-          ),
-        ),
+          ]
+        }),
         onlyHostLeft:
           split.excluded.length > 0 &&
           split.includedIds.length === 1 &&

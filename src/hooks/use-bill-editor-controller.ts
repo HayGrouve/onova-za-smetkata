@@ -52,10 +52,6 @@ function mapBillRelations(data: BillData): BillEditorRelations {
       participantId: assignment.participantId,
       unitIndex: assignment.unitIndex,
     })),
-    payments: data.payments.map((payment) => ({
-      participantId: payment.participantId,
-      amountCents: payment.amountCents,
-    })),
   }
 }
 

@@ -119,11 +119,11 @@ function slipSubtitle(
   }
   if (status === 'host') return [C.hostShare(formatEur(totals.owedCents))]
   if (status === 'paid') {
-    // Net of refunds; the Share beside it only when money goes back.
+    // Net of refunds; the Share beside it only while money is to go back.
     const paid = slip.paidByLabel
       ? C.paidBy(slip.paidByLabel, formatEur(totals.paidCents))
       : C.paid(formatEur(totals.paidCents))
-    return slip.myMoneyBack && totals.owedCents > 0
+    return slip.myMoneyBack?.open.length && totals.owedCents > 0
       ? [paid, C.share(formatEur(totals.owedCents))]
       : [paid]
   }
@@ -173,10 +173,14 @@ export function HostSlip({
     (status === 'paid' || status === 'empty') &&
     totals.owedCents === 0 &&
     slip.paidCents > 0
-  // Paid for others too: what they sent net of refunds, on a line of its own.
-  // Once the refund takes back what they paid for others, the line goes.
+  // Paid for others too: what they sent net of refunds, on a line of its own,
+  // unless the red overpay line already explains the gap. Once the refund
+  // takes back what they paid for others, the line goes.
   const gaveInAll =
-    slip.sentCents > slip.paidCents && status !== 'pending' && status !== 'host'
+    slip.sentCents > slip.paidCents &&
+    !open &&
+    status !== 'pending' &&
+    status !== 'host'
       ? C.gaveInAll(formatEur(slip.sentCents))
       : null
 

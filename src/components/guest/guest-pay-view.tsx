@@ -113,6 +113,17 @@ export function GuestPayView({
   const seatNames = mySeatIds.map((id) =>
     id === payerId ? 'теб' : (labels[id] ?? 'Участник'),
   )
+  // Another seat stays in the header only while it owes something or still
+  // holds this phone's money; once that went back it is just „за теб“.
+  const headerNames = seatNames.filter((_, index) => {
+    const id = mySeatIds[index]
+    const seat = receipt.seat(id)
+    return (
+      id === payerId ||
+      (seat?.owedCents ?? 0) > 0 ||
+      (seat?.overpaidCents ?? 0) > 0
+    )
+  })
   const hostName = data.hostParticipantId
     ? (labels[data.hostParticipantId] ?? 'Домакинът')
     : 'Домакинът'
@@ -198,7 +209,7 @@ export function GuestPayView({
               <span className="min-w-0 truncate">
                 {data.bill.restaurantName.trim() || 'Сметка'}
               </span>
-              <span className="shrink-0">за {joinLabels(seatNames)}</span>
+              <span className="shrink-0">за {joinLabels(headerNames)}</span>
             </div>
             <Perforation className="-mx-5 my-2" />
 

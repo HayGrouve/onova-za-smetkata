@@ -84,70 +84,77 @@ export function seatOverpay(input: {
   /** Any payments; only this seat's rows count. */
   payments: readonly PaymentRecord[]
 }): SeatOverpay {
-  const rows = input.payments.filter(
-    (payment) => payment.participantId === input.seatId,
-  )
-  const received = rows
-    .filter((payment) => !isRefund(payment) && payment.amountCents > 0)
-    .sort(newestFirst)
+  const rows = rowsOf(input.payments, input.seatId)
   const returned: MoneyBack[] = []
   for (const refund of rows.filter(isRefund)) {
     addTo(returned, refund.refundToParticipantId!, -refund.amountCents)
   }
+  const paidCents = rows
+    .filter((payment) => !isRefund(payment) && payment.amountCents > 0)
+    .reduce((sum, payment) => sum + payment.amountCents, 0)
 
-  const paidCents = received.reduce((sum, p) => sum + p.amountCents, 0)
-  const returnedCents = returned.reduce((sum, r) => sum + r.cents, 0)
-  let over = Math.max(0, paidCents - returnedCents - input.owedCents)
-
-  // Money already given back counts against that sender's newest payments
-  // first, so it is not offered again.
-  const refundLeft = new Map(returned.map((back) => [back.toId, back.cents]))
+  const money = moneyOnSeat(rows)
+  let over = Math.max(
+    0,
+    money.reduce((sum, part) => sum + part.cents, 0) - input.owedCents,
+  )
   const open: MoneyBack[] = []
-  for (const payment of received) {
+  for (const part of money) {
     if (over <= 0) break
-    const sender = senderOf(payment)
-    const refunded = Math.min(refundLeft.get(sender) ?? 0, payment.amountCents)
-    refundLeft.set(sender, (refundLeft.get(sender) ?? 0) - refunded)
-    const take = Math.min(over, payment.amountCents - refunded)
-    if (take <= 0) continue
-    addTo(open, sender, take)
+    const take = Math.min(over, part.cents)
+    addTo(open, part.toId, take)
     over -= take
   }
   return { open, returned, paidCents }
 }
 
+function rowsOf(
+  payments: readonly PaymentRecord[],
+  seatId: string,
+): PaymentRecord[] {
+  return payments.filter((payment) => payment.participantId === seatId)
+}
+
+/**
+ * The money still on a seat, one entry per payment, newest first. Each
+ * refund takes back its recipient's newest money on the seat first, so
+ * money already given back is never counted again.
+ */
+function moneyOnSeat(rows: readonly PaymentRecord[]): MoneyBack[] {
+  const refundLeft = new Map<string, number>()
+  for (const refund of rows.filter(isRefund)) {
+    const toId = refund.refundToParticipantId!
+    refundLeft.set(toId, (refundLeft.get(toId) ?? 0) - refund.amountCents)
+  }
+  const money: MoneyBack[] = []
+  const received = rows
+    .filter((payment) => !isRefund(payment) && payment.amountCents > 0)
+    .sort(newestFirst)
+  for (const payment of received) {
+    const sender = senderOf(payment)
+    const refunded = Math.min(refundLeft.get(sender) ?? 0, payment.amountCents)
+    refundLeft.set(sender, (refundLeft.get(sender) ?? 0) - refunded)
+    const left = payment.amountCents - refunded
+    if (left > 0) money.push({ toId: sender, cents: left })
+  }
+  return money
+}
+
 /**
  * Who a seat's shortfall belongs to: the newest sender whose money is still
- * on the seat (net of refunds to them). Null when the seat is not short or
- * has no money on it: a seat that paid nothing simply owes.
+ * on the seat. Null when the seat is not short or has no money on it: a
+ * seat that paid nothing simply owes.
  */
 function seatShortfall(input: {
   seatId: string
   owedCents: number
   payments: readonly PaymentRecord[]
 }): MoneyBack | null {
-  const rows = input.payments.filter(
-    (payment) => payment.participantId === input.seatId,
-  )
-  const netPaid = rows.reduce((sum, payment) => sum + payment.amountCents, 0)
-  const short = input.owedCents - netPaid
-  if (short <= 0 || netPaid <= 0) return null
-  const refundLeft = new Map<string, number>()
-  for (const refund of rows.filter(isRefund)) {
-    const toId = refund.refundToParticipantId!
-    refundLeft.set(toId, (refundLeft.get(toId) ?? 0) - refund.amountCents)
-  }
-  const received = rows
-    .filter((payment) => !isRefund(payment) && payment.amountCents > 0)
-    .sort(newestFirst)
-  for (const payment of received) {
-    const sender = senderOf(payment)
-    const refunded = Math.min(refundLeft.get(sender) ?? 0, payment.amountCents)
-    refundLeft.set(sender, (refundLeft.get(sender) ?? 0) - refunded)
-    if (payment.amountCents - refunded > 0)
-      return { toId: sender, cents: short }
-  }
-  return null
+  const rows = rowsOf(input.payments, input.seatId)
+  const short =
+    input.owedCents - rows.reduce((sum, row) => sum + row.amountCents, 0)
+  const newest = moneyOnSeat(rows).at(0)
+  return short > 0 && newest ? { toId: newest.toId, cents: short } : null
 }
 
 /** One seat's money, settled per sender across the bill. */
@@ -157,6 +164,8 @@ export interface SeatSettlement extends SeatOverpay {
    * other seats covers it, or the sender's net is rounding.
    */
   forgivenCents: number
+  /** The seat's shortfall and the sender it belongs to, if it is short. */
+  shortfall: MoneyBack | null
 }
 
 /**
@@ -169,9 +178,10 @@ export interface SeatSettlement extends SeatOverpay {
  *   back, and the shortfall counts as paid (the Host absorbs it);
  * - above it: that net is the overpay to give back, and the shortfall is
  *   paid out of it („Върнах ги“ asks for 0,38 €, not 0,47 €);
- * - below it: still owed. The overpay pays part of the shortfall and the
- *   rest stays on the seats. So one phone 0,09 € short on twelve seats owes
- *   1,08 €, not nothing.
+ * - below it: no netting. Every short seat owes all of its shortfall and the
+ *   whole overpay stays to give back, so paying the amount a seat shows
+ *   never raises another seat's or the give-back. One phone 0,09 € short on
+ *   twelve seats owes 1,08 €, not nothing.
  */
 export function settleBySender(input: {
   seats: ReadonlyArray<{ seatId: string; owedCents: number }>
@@ -181,8 +191,12 @@ export function settleBySender(input: {
   const shortfalls: Array<MoneyBack & { seatId: string }> = []
   for (const seat of input.seats) {
     const args = { ...seat, payments: input.payments }
-    bySeat.set(seat.seatId, { ...seatOverpay(args), forgivenCents: 0 })
     const short = seatShortfall(args)
+    bySeat.set(seat.seatId, {
+      ...seatOverpay(args),
+      forgivenCents: 0,
+      shortfall: short,
+    })
     if (short) shortfalls.push({ ...short, seatId: seat.seatId })
   }
   const overBy = new Map(
@@ -196,17 +210,26 @@ export function settleBySender(input: {
     const over = overBy.get(sender) ?? 0
     const short = shortBy.get(sender) ?? 0
     const net = over - short
-    // The shortfall: all of it is paid unless the sender still owes, then
-    // only as much as their overpay covers.
-    let forgive = net > -ROUNDING_OVERPAY_CENTS ? short : over
+    // Rounding (|net| under the limit) settles both ways. Above it the
+    // shortfall is paid out of the overpay and the net goes back. Below it
+    // nothing nets: every short seat owes all of its shortfall and the whole
+    // overpay stays to give back, so paying what a seat shows never moves
+    // another number.
+    const rounding = Math.abs(net) < ROUNDING_OVERPAY_CENTS
+    let forgive = net > -ROUNDING_OVERPAY_CENTS ? short : 0
     for (const entry of shortfalls) {
       if (entry.toId !== sender || forgive <= 0) continue
       const take = Math.min(forgive, entry.cents)
       bySeat.get(entry.seatId)!.forgivenCents += take
       forgive -= take
     }
-    // The overpay: only a net above rounding is given back.
-    let cut = net >= ROUNDING_OVERPAY_CENTS ? short : over
+    // An overpay under the limit is rounding on its own, as it always was.
+    let cut =
+      rounding || over < ROUNDING_OVERPAY_CENTS
+        ? over
+        : net >= ROUNDING_OVERPAY_CENTS
+          ? short
+          : 0
     for (const seat of bySeat.values()) {
       if (cut <= 0) break
       for (const back of seat.open) {

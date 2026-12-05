@@ -157,21 +157,30 @@ export function TipField({
           })}
         </div>
       ) : null}
-      <Input
-        id="tip"
-        inputMode="decimal"
-        autoComplete="off"
-        value={value}
-        onChange={(e) => handleCustomChange(e.target.value)}
-        placeholder="0,00"
-        className={cn(
-          'h-11',
-          // 0 % is lit: the empty field reads as the tip, 0,00 €.
-          tipCents === 0 && 'placeholder:text-foreground',
-        )}
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? 'tip-error' : undefined}
-      />
+      {/* The amount reads as money: „2,10 €“, not a bare number. */}
+      <div className="relative">
+        <Input
+          id="tip"
+          inputMode="decimal"
+          autoComplete="off"
+          value={value}
+          onChange={(e) => handleCustomChange(e.target.value)}
+          placeholder="0,00"
+          className={cn(
+            'h-11 pr-8',
+            // 0 % is lit: the empty field reads as the tip, 0,00 €.
+            tipCents === 0 && 'placeholder:text-foreground',
+          )}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? 'tip-error' : undefined}
+        />
+        <span
+          className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
+          aria-hidden
+        >
+          €
+        </span>
+      </div>
       {error ? (
         <p id="tip-error" className="text-xs text-destructive">
           {error}

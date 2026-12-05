@@ -733,6 +733,23 @@ describe('a rejected transfer', () => {
     expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
   })
 
+  it('counts cash in the same millisecond as the rejection as after it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(5_000)
+      const t = setupConvex()
+      const { bill, ani } = await sentAndRejected(t)
+      await bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: bill.seats['Ани'],
+        amountCents: 100,
+      })
+      expect(await rejectedFor(t, bill, ani.sessionToken)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows when the transfer only paid for someone else', async () => {
     const t = setupConvex()
     const bill = await seedClaimedBill(t)
@@ -1380,6 +1397,78 @@ describe('giving overpay back', () => {
     expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
       status: 'final',
     })
+  })
+
+  it('„Върнах ги“ gives back the whole overpay of a sender who still owes', async () => {
+    // Боби sent 30 € for himself and Мария; then his Share fell to 14 € and
+    // Мария's rose to 18 €. Боби gets 6 € back and Мария owes 8 €.
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      guests: ['Боби', 'Мария'],
+      items: [
+        { name: 'Пържола', unitPriceCents: 1400, quantity: 1 },
+        { name: 'Десерт', unitPriceCents: 1800, quantity: 1 },
+      ],
+    })
+    await hostTakesUnits(bill, bill.itemIds[0], [bill.seats['Боби']])
+    await hostTakesUnits(bill, bill.itemIds[1], [bill.seats['Мария']])
+    await t.run(async (ctx) => {
+      await ctx.db.insert('payments', {
+        billId: bill.billId,
+        participantId: bill.seats['Боби'],
+        amountCents: 2000,
+        paidAt: 1,
+      })
+      await ctx.db.insert('payments', {
+        billId: bill.billId,
+        participantId: bill.seats['Мария'],
+        amountCents: 1000,
+        paidAt: 1,
+        paidByParticipantId: bill.seats['Боби'],
+      })
+    })
+    const giveBack = (amountCents: number) =>
+      bill.host.mutation(api.payments.refund, {
+        billId: bill.billId,
+        toParticipantId: bill.seats['Боби'],
+        amountCents,
+      })
+    const cash = (amountCents: number) =>
+      bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: bill.seats['Мария'],
+        amountCents,
+      })
+    const close = () =>
+      bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+    const giveBackUndo = () =>
+      bill.host.mutation(api.payments.undoRefund, {
+        billId: bill.billId,
+        toParticipantId: bill.seats['Боби'],
+      })
+    // The bill's own summary (the home screen reads it) has Мария at 8 €.
+    await bill.host.mutation(api.bills.update, {
+      billId: bill.billId,
+      restaurantName: 'Механа',
+    })
+    const summary = await t.run((ctx) => ctx.db.get(bill.billId))
+    expect(
+      summary?.listGuestBalances?.find(
+        (row) => row.participantId === bill.seats['Мария'],
+      )?.balanceCents,
+    ).toBe(800)
+    expect((await giveBack(600)).amountCents).toBe(600)
+    await giveBackUndo()
+    // 2 € in cash does not close the bill, and Боби's 6 € are still all his.
+    await cash(200)
+    await expect(close()).rejects.toThrow()
+    await expect(giveBack(400)).rejects.toThrow(
+      PAYMENT_MESSAGES.refundAmountChanged,
+    )
+    expect((await giveBack(600)).amountCents).toBe(600)
+    await expect(close()).rejects.toThrow()
+    await cash(600)
+    await close()
   })
 
   it('a seat whose payment still counts cannot be removed', async () => {
