@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   AlertTriangleIcon,
   CameraIcon,
@@ -7,7 +7,9 @@ import {
   ImageIcon,
   Loader2Icon,
   PlusIcon,
-  ScanLineIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+  Undo2Icon,
 } from 'lucide-react'
 import { ItemEditSheet } from '#/components/bills/item-edit-sheet.tsx'
 import { ReceiptStrip } from '#/components/host/receipt-strip.tsx'
@@ -17,7 +19,8 @@ import { formatEur } from '#/lib/format-currency.ts'
 import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { cn } from '#/lib/utils.ts'
-import { receiptsCheckTotal } from '../../../shared/bill-receipts.ts'
+import type { StatusAction } from '../../../shared/receipt-scan-status.ts'
+import { MISSING_LINE_NAME } from '#/components/bills/receipt-scan-review-sheet.tsx'
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 /**
@@ -29,40 +32,29 @@ export function AssembleLines({
   items,
   receiptScan,
   receiptUploaded,
-  itemsSubtotalCents,
   guidanceFocus,
 }: {
   billId: Id<'bills'>
   items: Doc<'items'>[]
   receiptScan: ReturnType<typeof useReceiptScan>
   receiptUploaded: boolean
-  itemsSubtotalCents: number
   guidanceFocus: GuidanceFocusHandle
 }) {
   const [editing, setEditing] = useState<Doc<'items'> | null>(null)
   const [adding, setAdding] = useState(false)
+  /**
+   * How the new line opens: from the photos (a receipt line, „Нов ред“), and
+   * for a missing sum with that price, on that receipt.
+   */
+  const [addFor, setAddFor] = useState<AddLineFor>({})
+  const addLine = (options: AddLineFor = {}) => {
+    setAddFor(options)
+    setAdding(true)
+  }
   const sorted = [...items].sort((a, b) => a.sortOrder - b.sortOrder)
   const hasItems = sorted.length > 0
   const receipts = receiptScan.receipts
-  const nextScan = receiptScan.nextScan
-  const checkTotal = receiptsCheckTotal(receipts, items)
-  const unreadCount = receipts.filter((r) => r.importedAt === undefined).length
-  const showScanButton =
-    receiptScan.isScanning || nextScan !== null || receipts.length === 0
-
-  const receiptStatus = receiptScan.isScanning
-    ? 'Четем бележката. Редовете ще се отпечатат тук.'
-    : receipts.length > 0 && nextScan === null
-      ? receipts.length === 1
-        ? 'Редовете от бележката са добавени. Докосни снимката, за да я провериш.'
-        : 'Редовете от бележките са добавени. Докосни снимка, за да я провериш.'
-      : nextScan?.othersImported
-        ? unreadCount === 1
-          ? 'Още една бележка чака да я разпознаеш.'
-          : `Още ${unreadCount} бележки чакат да ги разпознаеш.`
-        : receipts.length > 1
-          ? 'Снимките са качени. Разпознай ги една по една.'
-          : 'Снимката е качена. Разпознай редовете.'
+  const reading = receiptScan.isReading
 
   const fileInputs = (
     <>
@@ -90,7 +82,7 @@ export function AssembleLines({
       <Button
         type="button"
         disabled={receiptScan.isOcrBusy}
-        onClick={() => receiptScan.cameraInputRef.current?.click()}
+        onClick={receiptScan.openCamera}
       >
         <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
         {receiptScan.isUploading ? 'Качване...' : 'Снимай бележката'}
@@ -99,7 +91,7 @@ export function AssembleLines({
         type="button"
         variant="outline"
         disabled={receiptScan.isOcrBusy}
-        onClick={() => receiptScan.galleryInputRef.current?.click()}
+        onClick={receiptScan.openGallery}
       >
         <ImageIcon className="size-4" strokeWidth={1.75} aria-hidden />
         От галерията
@@ -115,59 +107,42 @@ export function AssembleLines({
         <div className="mb-3">
           <ReceiptStrip
             receipts={receipts}
+            lines={items}
             scanningReceiptId={receiptScan.scanningReceiptId}
+            waitingReceiptId={receiptScan.waitingReceiptId}
+            failedReceiptId={receiptScan.failedReceiptId}
             busy={receiptScan.isOcrBusy}
             canAdd={receiptScan.canAddReceipt}
             onScan={(receiptId) => void receiptScan.scanReceipt(receiptId)}
+            onReview={() => receiptScan.reopenReview()}
             onRemove={receiptScan.removeReceiptPhoto}
-            onTakePhoto={() => receiptScan.cameraInputRef.current?.click()}
-            onPickFromGallery={() =>
-              receiptScan.galleryInputRef.current?.click()
-            }
+            onTakePhoto={receiptScan.openCamera}
+            onPickFromGallery={receiptScan.openGallery}
           />
-          <div className="mt-2 text-[12px] leading-relaxed">
-            <p className="text-ink-muted">{receiptStatus}</p>
-            {showScanButton ? (
-              <GuidanceTarget stepId="scan-run-ocr" focus={guidanceFocus}>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={
-                    hasItems && !nextScan?.othersImported
-                      ? 'outline'
-                      : 'default'
-                  }
-                  className="mt-2"
-                  disabled={receiptScan.isOcrBusy || nextScan === null}
-                  aria-busy={receiptScan.isOcrBusy}
-                  onClick={receiptScan.handleScanButtonClick}
-                >
-                  {receiptScan.isScanning ? (
-                    <Loader2Icon
-                      className="size-4 animate-spin motion-reduce:animate-none"
-                      aria-hidden
-                    />
-                  ) : (
-                    <ScanLineIcon
-                      className="size-4"
-                      strokeWidth={1.75}
-                      aria-hidden
-                    />
-                  )}
-                  {receiptScan.isScanning
-                    ? 'Разпознаване...'
-                    : nextScan?.othersImported
-                      ? 'Разпознай следващата бележка'
-                      : 'Разпознай редовете'}
-                </Button>
-              </GuidanceTarget>
-            ) : null}
-          </div>
+          <ReceiptReadStatus
+            receiptScan={receiptScan}
+            hasItems={hasItems}
+            guidanceFocus={guidanceFocus}
+            onAddLine={addLine}
+          />
         </div>
       ) : null}
 
-      {receiptScan.isScanning && !hasItems ? (
+      {reading && !hasItems ? (
         <PrintingSkeleton />
+      ) : receiptScan.status.manualLine && receiptUploaded ? (
+        // No lines and nothing being read: typing them in is always at hand,
+        // as a link under the photo's own buttons.
+        <GuidanceTarget stepId="items" focus={guidanceFocus}>
+          <Button
+            type="button"
+            variant="link"
+            className="mt-1 h-11 px-0 text-ink underline decoration-dotted underline-offset-4"
+            onClick={() => addLine({ receiptLine: true })}
+          >
+            Добави ред на ръка
+          </Button>
+        </GuidanceTarget>
       ) : !hasItems ? (
         <GuidanceTarget stepId="scan-upload" focus={guidanceFocus}>
           <div className="my-2 border-2 border-dashed border-rule px-4 py-8 text-center">
@@ -177,15 +152,13 @@ export function AssembleLines({
               въведи на ръка.
             </p>
             <div className="mt-5 flex flex-col items-center gap-2">
-              {receiptUploaded || receiptScan.receiptsLoading
-                ? null
-                : uploadButtons}
+              {receiptScan.receiptsLoading ? null : uploadButtons}
               <GuidanceTarget stepId="items" focus={guidanceFocus}>
                 <Button
                   type="button"
                   variant="link"
                   className="mt-1"
-                  onClick={() => setAdding(true)}
+                  onClick={() => addLine()}
                 >
                   Добави ред на ръка
                 </Button>
@@ -239,11 +212,7 @@ export function AssembleLines({
           </ul>
           <div className="mt-2 flex flex-wrap gap-2">
             <GuidanceTarget stepId="items" focus={guidanceFocus}>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setAdding(true)}
-              >
+              <Button type="button" variant="outline" onClick={() => addLine()}>
                 <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
                 Добави ред
               </Button>
@@ -253,20 +222,13 @@ export function AssembleLines({
                 type="button"
                 variant="outline"
                 disabled={receiptScan.isOcrBusy}
-                onClick={() => receiptScan.cameraInputRef.current?.click()}
+                onClick={receiptScan.openCamera}
               >
                 <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
                 Снимай бележката
               </Button>
             ) : null}
           </div>
-          {checkTotal ? (
-            <ScanCheck
-              linesCents={itemsSubtotalCents}
-              receiptCents={checkTotal.totalCents}
-              receiptCount={checkTotal.receiptCount}
-            />
-          ) : null}
           <p className="mt-3 text-[11px] text-ink-muted">
             Данък или такса за обслужване? Добави ги като отделен ред.
           </p>
@@ -283,53 +245,302 @@ export function AssembleLines({
         }}
         billId={billId}
         item={editing ?? undefined}
+        defaultPriceCents={editing ? undefined : addFor.priceCents}
+        defaultName={
+          editing || addFor.priceCents === undefined
+            ? undefined
+            : MISSING_LINE_NAME
+        }
+        receiptId={editing ? undefined : addFor.receiptId}
+        receiptLine={!editing && addFor.receiptLine === true}
       />
     </section>
   )
 }
 
-/** Sum of the lines against the totals printed on the imported receipts. */
-function ScanCheck({
-  linesCents,
-  receiptCents,
-  receiptCount,
+interface AddLineFor {
+  priceCents?: number
+  receiptId?: Id<'billReceipts'>
+  /** Opened from the photos: a line of the receipt. */
+  receiptLine?: boolean
+}
+
+/**
+ * Under the receipt photos: carries out `receiptScan.status` (decided in
+ * `shared/receipt-scan-status.ts`): its message, the state's own buttons,
+ * one „+ Добави ред“ per short receipt, and „Махни редовете“ for the last trusted
+ * import. The live region stays mounted; only its text changes.
+ */
+export function ReceiptReadStatus({
+  receiptScan,
+  hasItems,
+  guidanceFocus,
+  onAddLine,
 }: {
-  linesCents: number
-  receiptCents: number
-  receiptCount: number
+  receiptScan: ReturnType<typeof useReceiptScan>
+  hasItems: boolean
+  guidanceFocus: GuidanceFocusHandle
+  /** Opens a new line, with the missing sum as its price when given. */
+  onAddLine: (options: AddLineFor) => void
 }) {
-  const diff = linesCents - receiptCents
-  const onPaper = receiptCount === 1 ? 'на бележката' : 'на бележките'
+  const { status } = receiptScan
+  const statusRef = useRef<HTMLParagraphElement>(null)
+  // The first button leads (filled) while the bill has no lines yet.
+  const lead = (index: number) =>
+    index === 0 && !hasItems ? 'default' : 'outline'
+
+  const actionButton = (action: StatusAction, index: number) => {
+    switch (action.kind) {
+      case 'review':
+        return (
+          <GuidanceTarget
+            key="review"
+            stepId="scan-review"
+            focus={guidanceFocus}
+          >
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => receiptScan.reopenReview()}
+            >
+              Провери редовете
+            </Button>
+          </GuidanceTarget>
+        )
+      case 'dismiss':
+        return (
+          <Button
+            key="dismiss"
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => void receiptScan.dismissUnreviewed()}
+          >
+            Не добавяй
+          </Button>
+        )
+      case 'retake':
+        return (
+          <GuidanceTarget
+            key="retake"
+            stepId="scan-run-ocr"
+            focus={guidanceFocus}
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant={lead(index)}
+              onClick={() =>
+                receiptScan.retakePhoto(action.receiptId as Id<'billReceipts'>)
+              }
+            >
+              <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
+              Снимай пак
+            </Button>
+          </GuidanceTarget>
+        )
+      case 'removePhoto':
+        return (
+          <Button
+            key="removePhoto"
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void receiptScan.removeReceiptPhoto(
+                action.receiptId as Id<'billReceipts'>,
+              )
+            }
+          >
+            <Trash2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+            Махни снимката
+          </Button>
+        )
+      case 'retry':
+        return (
+          <GuidanceTarget
+            key="retry"
+            stepId="scan-run-ocr"
+            focus={guidanceFocus}
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant={lead(index)}
+              onClick={receiptScan.retryRead}
+            >
+              <RotateCcwIcon
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              Опитай пак
+            </Button>
+          </GuidanceTarget>
+        )
+      case 'readAgain':
+        return (
+          <Button
+            key="readAgain"
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void receiptScan.scanReceipt(
+                action.receiptId as Id<'billReceipts'>,
+              )
+            }
+          >
+            <RotateCcwIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            Прочети пак
+          </Button>
+        )
+      case 'camera':
+        return (
+          <Button
+            key="camera"
+            type="button"
+            size="sm"
+            variant={lead(index)}
+            onClick={receiptScan.openCamera}
+          >
+            <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            Снимай пак
+          </Button>
+        )
+      case 'readUnread':
+        return (
+          <GuidanceTarget
+            key="readUnread"
+            stepId="scan-run-ocr"
+            focus={guidanceFocus}
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant={lead(index)}
+              onClick={receiptScan.retryRead}
+            >
+              <RotateCcwIcon
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              {action.othersImported
+                ? 'Прочети следващата'
+                : 'Прочети бележката'}
+            </Button>
+          </GuidanceTarget>
+        )
+    }
+  }
+
+  const undo = receiptScan.undoLastImport
+  const undoButton =
+    status.showUndo && undo ? (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          undo()
+          // The button goes with the lines: keep focus on what happened.
+          statusRef.current?.focus()
+        }}
+      >
+        <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+        {status.undoLabel}
+      </Button>
+    ) : null
+  // Right under „2 реда … добавени.“, before how the totals compare; after
+  // a state's own buttons otherwise.
+  const undoFirst = status.state === 'imported'
+  const hasActions =
+    status.actions.length > 0 ||
+    status.addMissing.length > 0 ||
+    (undoButton !== null && !undoFirst)
+
   return (
-    <p
-      className={cn(
-        'mt-3 flex items-start gap-2 text-[11px] leading-snug',
-        diff === 0 ? 'text-ink-muted' : 'font-semibold text-ink',
-      )}
-    >
-      {diff === 0 ? (
-        <CheckIcon
-          className="mt-px size-3.5 shrink-0"
-          strokeWidth={2.25}
-          aria-hidden
-        />
-      ) : (
-        <AlertTriangleIcon
-          className="mt-px size-3.5 shrink-0 text-stamp"
-          strokeWidth={2}
-          aria-hidden
-        />
-      )}
-      {diff === 0
-        ? `Редовете дават ${formatEur(receiptCents)}, колкото е и ${onPaper}.`
-        : `Редовете дават ${formatEur(linesCents)}, а ${onPaper} пише ${formatEur(receiptCents)}. Провери ${diff > 0 ? 'за излишен ред' : 'дали липсва ред'}.`}
-    </p>
+    <div className="mt-3">
+      <p
+        ref={statusRef}
+        role="status"
+        tabIndex={-1}
+        className={cn(
+          'flex items-start gap-2 text-[13px] leading-snug outline-none',
+          status.tone === 'muted' && 'text-ink-muted',
+          (status.tone === 'busy' || status.tone === 'warn') &&
+            'font-semibold text-ink',
+          status.tone === 'ok' && 'text-ink-muted',
+        )}
+      >
+        {status.tone === 'busy' ? (
+          <Loader2Icon
+            className="mt-px size-4 shrink-0 animate-spin motion-reduce:animate-none"
+            aria-hidden
+          />
+        ) : status.tone === 'warn' ? (
+          <AlertTriangleIcon
+            className="mt-0.5 size-3.5 shrink-0 text-stamp"
+            strokeWidth={2}
+            aria-hidden
+          />
+        ) : status.tone === 'ok' ? (
+          <CheckIcon
+            className="mt-0.5 size-3.5 shrink-0"
+            strokeWidth={2.25}
+            aria-hidden
+          />
+        ) : null}
+        {status.message}
+      </p>
+      {undoFirst && undoButton ? (
+        <div className="mt-2">{undoButton}</div>
+      ) : null}
+      {status.hint ? (
+        <p
+          className={cn(
+            'text-[12px] text-ink-muted',
+            undoFirst && undoButton ? 'mt-2' : 'mt-1',
+          )}
+        >
+          {status.hint}
+        </p>
+      ) : null}
+      {hasActions ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {status.actions.map(actionButton)}
+          {status.addMissing.map(({ receiptId, missingCents, number }) => (
+            <Button
+              key={receiptId}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                onAddLine({
+                  priceCents: missingCents,
+                  receiptId: receiptId as Id<'billReceipts'>,
+                  receiptLine: true,
+                })
+              }
+            >
+              <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+              {number
+                ? `Добави ред за ${formatEur(missingCents)} в бележка ${number}`
+                : `Добави ред за ${formatEur(missingCents)}`}
+            </Button>
+          ))}
+          {undoFirst ? null : undoButton}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
 function PrintingSkeleton() {
   return (
-    <div className="py-2" role="status" aria-label="Четем бележката">
+    // Decoration only: the status line above already says it is reading.
+    <div className="py-2" aria-hidden>
       {[78, 52, 66, 44, 70, 38].map((width, index) => (
         <motion.div
           key={index}

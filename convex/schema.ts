@@ -136,6 +136,12 @@ export default defineSchema({
     importedAt: v.optional(v.number()),
     /** The total printed on the receipt, from the scan last imported. */
     receiptTotalCents: v.optional(v.number()),
+    /**
+     * When the Host dropped this photo's read without taking its lines (e.g.
+     * a receipt added twice): no longer waiting to be read. A new read or an
+     * import clears it.
+     */
+    dismissedAt: v.optional(v.number()),
   })
     .index('by_billId', ['billId', 'createdAt'])
     .index('by_storageId', ['storageId']),

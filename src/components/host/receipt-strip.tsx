@@ -1,7 +1,9 @@
 import {
+  AlertTriangleIcon,
   CameraIcon,
   CheckIcon,
   ImageIcon,
+  ListChecksIcon,
   PlusIcon,
   ScanLineIcon,
   Trash2Icon,
@@ -17,28 +19,46 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
 import { cn } from '#/lib/utils.ts'
+import { receiptTileView } from '../../../shared/receipt-scan-status.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * The bill's receipt photos in a row, oldest first. Tap one to see it full
- * size, read it (again) or take it off the bill; the last tile adds another.
+ * size, read it (again), check its waiting read or take it off the bill; the
+ * last tile adds another.
  */
 export function ReceiptStrip({
   receipts,
+  lines,
   scanningReceiptId,
+  waitingReceiptId = null,
+  failedReceiptId = null,
   busy,
   canAdd,
   onScan,
+  onReview,
   onRemove,
   onTakePhoto,
   onPickFromGallery,
 }: {
   receipts: BillReceipt[]
+  /** The bill's lines: an imported photo whose lines miss its total warns. */
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>
   scanningReceiptId: string | null
+  /** A read of this photo waits for the Host's check: a „?“ on its tile. */
+  waitingReceiptId?: string | null
+  /** The read of this photo failed: a ⚠ on its tile. */
+  failedReceiptId?: string | null
   /** Uploading or reading: no receipt may change meanwhile. */
   busy: boolean
   canAdd: boolean
   onScan: (receiptId: Id<'billReceipts'>) => void
+  /** Opens the waiting read's check (the status's „Провери редовете“). */
+  onReview: () => void
   /** Confirms first, then calls `onConfirmed`; true once the photo is gone. */
   onRemove: (
     receiptId: Id<'billReceipts'>,
@@ -47,7 +67,6 @@ export function ReceiptStrip({
   onTakePhoto: () => void
   onPickFromGallery: () => void
 }) {
-  const count = receipts.length
   const listRef = useRef<HTMLUListElement>(null)
 
   /** The removed tile took focus with it: hand it to the strip's first tile. */
@@ -70,46 +89,73 @@ export function ReceiptStrip({
         </li>
       ) : null}
       {receipts.map((receipt, index) => {
-        const imported = receipt.importedAt !== undefined
         const scanning = scanningReceiptId === receipt._id
-        const position = `Бележка ${index + 1} от ${count}`
-        const label = imported ? `${position}, редовете са добавени` : position
+        const view = receiptTileView({
+          receipts,
+          index,
+          lines,
+          waitingReceiptId,
+          failedReceiptId,
+        })
         return (
           <li key={receipt._id} className="relative shrink-0">
             <div
               className={cn(
-                'w-20 overflow-hidden border-2 border-dashed border-rule',
-                scanning && 'receipt-scan-image-active',
+                'w-20 overflow-hidden border-2',
+                // Being read: a solid stamp outline instead of the dashes.
+                scanning
+                  ? 'receipt-scan-image-active'
+                  : 'border-dashed border-rule',
               )}
             >
               <ReceiptTapToFullscreen
                 receiptUrl={receipt.url}
-                label={label}
+                label={view.label}
                 showHint={false}
                 thumbnailClassName="block h-24 w-full border-0 object-cover object-top"
                 actions={(close) => (
                   <div className="flex flex-col gap-3">
                     <p className="text-center text-[12px] text-ink-muted">
-                      {imported
-                        ? `${position}. Редовете от нея са добавени.`
-                        : `${position}. Още не е разпозната.`}
+                      {view.caption}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
-                      <Button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          close()
-                          onScan(receipt._id)
-                        }}
-                      >
-                        <ScanLineIcon
-                          className="size-4"
-                          strokeWidth={1.75}
-                          aria-hidden
-                        />
-                        {imported ? 'Разпознай отново' : 'Разпознай бележката'}
-                      </Button>
+                      {view.action === 'review' ? (
+                        // Reading it (again) would spend a read and drop the
+                        // one waiting, or hold a second one: check that first.
+                        <Button
+                          type="button"
+                          disabled={view.reviewDisabled}
+                          onClick={() => {
+                            close()
+                            onReview()
+                          }}
+                        >
+                          <ListChecksIcon
+                            className="size-4"
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                          Провери редовете
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            close()
+                            onScan(receipt._id)
+                          }}
+                        >
+                          <ScanLineIcon
+                            className="size-4"
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                          {view.action === 'readAgain'
+                            ? 'Прочети отново'
+                            : 'Прочети бележката'}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -125,14 +171,28 @@ export function ReceiptStrip({
                           strokeWidth={1.75}
                           aria-hidden
                         />
-                        Премахни снимката
+                        Махни снимката
                       </Button>
                     </div>
                   </div>
                 )}
               />
             </div>
-            {imported ? (
+            {view.badge === 'waiting' ? (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-ink text-[12px] leading-none font-bold text-paper"
+              >
+                ?
+              </span>
+            ) : view.badge === 'warn' ? (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-stamp text-white"
+              >
+                <AlertTriangleIcon className="size-3" strokeWidth={2.5} />
+              </span>
+            ) : view.badge === 'done' ? (
               <span
                 aria-hidden
                 className="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground"

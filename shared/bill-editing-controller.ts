@@ -191,12 +191,17 @@ export function resolveOcrRestaurantApply(input: {
   scanId: string
   extractedRestaurantName?: string | null
   appliedScanId: string | null
+  /** The name saved on the bill. */
   currentRestaurantName: string
+  /** What the name field holds now, typed but maybe not saved yet. */
+  restaurantNameDraft?: string
 }): OcrRestaurantApplyResult | null {
   const extracted = input.extractedRestaurantName?.trim()
   if (!extracted) return null
   if (input.appliedScanId === input.scanId) return null
+  // The name fills in only while the bill has none and the Host typed none.
   if (input.currentRestaurantName.trim()) return null
+  if (input.restaurantNameDraft?.trim()) return null
   return { restaurantName: extracted, appliedScanId: input.scanId }
 }
 

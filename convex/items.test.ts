@@ -44,3 +44,66 @@ describe('changing how many of a line there are', () => {
     expect(members.has(2)).toBe(false)
   })
 })
+
+describe('adding the line a receipt is missing', () => {
+  async function receiptOn(
+    t: ReturnType<typeof setupConvex>,
+    bill: Awaited<ReturnType<typeof seedBill>>,
+  ) {
+    const storageId = await t.run((ctx) =>
+      ctx.storage.store(
+        new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
+      ),
+    )
+    return await bill.host.mutation(api.billReceipts.addReceipt, {
+      billId: bill.billId,
+      storageId,
+    })
+  }
+
+  it('links the new line to that receipt', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {})
+    const receiptId = await receiptOn(t, bill)
+    await t.run((ctx) => ctx.db.patch(receiptId, { importedAt: Date.now() }))
+    const itemId = await bill.host.mutation(api.items.add, {
+      billId: bill.billId,
+      name: 'Пърленка',
+      unitPriceCents: 750,
+      receiptId,
+    })
+    const line = await t.run((ctx) => ctx.db.get(itemId))
+    expect(line?.receiptId).toBe(receiptId)
+  })
+
+  it('refuses a receipt that has not been read yet', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {})
+    const receiptId = await receiptOn(t, bill)
+    await expect(
+      bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Пърленка',
+        unitPriceCents: 750,
+        receiptId,
+      }),
+    ).rejects.toThrow('Бележката още не е прочетена.')
+  })
+
+  it('refuses a receipt from another bill', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {})
+    const other = await seedBill(t, {})
+    const receiptId = await receiptOn(t, other)
+    // Read, so only the bill check can refuse it.
+    await t.run((ctx) => ctx.db.patch(receiptId, { importedAt: Date.now() }))
+    await expect(
+      bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Пърленка',
+        unitPriceCents: 750,
+        receiptId,
+      }),
+    ).rejects.toThrow('Бележката не е в тази сметка.')
+  })
+})

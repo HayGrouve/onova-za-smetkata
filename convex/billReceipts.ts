@@ -2,7 +2,7 @@ import { v } from 'convex/values'
 import { mutation, query } from './_generated/server'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
-import { addBillReceipt, receiptsOfBill } from './lib/billReceipts'
+import { addBillReceipt, receiptsWithWaitingReads } from './lib/billReceipts'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { touchBill } from './lib/touchBill'
 
@@ -55,7 +55,12 @@ export const removeReceipt = mutation({
   },
 })
 
-/** The bill's receipt photos, oldest first, for the Host. */
+/**
+ * The bill's receipt photos, oldest first, for the Host. A photo whose
+ * finished read waits for the Host's check (`waitingReadOf`: unread, or read
+ * again since its import) names that read, even when a later read of another
+ * photo is the latest scan (e.g. one that failed).
+ */
 export const listReceipts = query({
   args: { billId: v.id('bills') },
   returns: v.array(
@@ -64,12 +69,14 @@ export const listReceipts = query({
       createdAt: v.number(),
       importedAt: v.optional(v.number()),
       receiptTotalCents: v.optional(v.number()),
+      dismissedAt: v.optional(v.number()),
+      waitingScanId: v.optional(v.id('receiptScans')),
       url: v.union(v.string(), v.null()),
     }),
   ),
   handler: async (ctx, args) => {
     await requireBillOwner(ctx, args.billId)
-    const receipts = await receiptsOfBill(ctx, args.billId)
+    const receipts = await receiptsWithWaitingReads(ctx, args.billId)
     return await Promise.all(
       receipts.map(async (receipt) => ({
         _id: receipt._id,
@@ -79,6 +86,12 @@ export const listReceipts = query({
           : {}),
         ...(receipt.receiptTotalCents !== undefined
           ? { receiptTotalCents: receipt.receiptTotalCents }
+          : {}),
+        ...(receipt.dismissedAt !== undefined
+          ? { dismissedAt: receipt.dismissedAt }
+          : {}),
+        ...(receipt.waitingScanId !== undefined
+          ? { waitingScanId: receipt.waitingScanId }
           : {}),
         url: await ctx.storage.getUrl(receipt.storageId),
       })),
