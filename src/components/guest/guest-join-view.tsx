@@ -453,9 +453,30 @@ function AddSelfForm({
     }
   }, [offer, offerTaken, offerRemoved])
 
+  const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey
+  // The typed name is a free seat now — the Host freed the one on another
+  // phone, or adding is off and the name is on the list: „Влез“ asks „Ти ли
+  // си…?“ as for any free seat (never while typing: the field stays). Never
+  // for a name the Guest said „Не“ to.
+  const typedSeat = findSeatNamed(participants, name)
+  const freeTypedSeat =
+    typedSeat &&
+    typedSeat._id !== hostParticipantId &&
+    !takenSeats.has(typedSeat._id) &&
+    !declined.current.has(participantNameKey(name)) &&
+    (addingOff || (sameAsClash && clashOnPhone))
+      ? typedSeat._id
+      : null
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     onTyping()
+    if (freeTypedSeat) {
+      setMessage(null)
+      setClashKey(null)
+      setOffer(freeTypedSeat)
+      return
+    }
     if (addingOff) {
       setMessage({ text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' })
       return
@@ -486,21 +507,7 @@ function AddSelfForm({
       )
   }
 
-  const sameAsClash = clashKey !== null && participantNameKey(name) === clashKey
-  // The typed name is a free seat now — the Host freed the one on another
-  // phone, or adding is off and the name is on the list: ask „Ти ли си…?“
-  // as for any free seat. Never for a name the Guest said „Не“ to.
-  const typedSeat = findSeatNamed(participants, name)
-  const freeTypedSeat =
-    typedSeat &&
-    typedSeat._id !== hostParticipantId &&
-    !takenSeats.has(typedSeat._id) &&
-    !declined.current.has(participantNameKey(name)) &&
-    (addingOff || (sameAsClash && clashOnPhone))
-      ? typedSeat._id
-      : null
-  const promptSeat =
-    offer && !offerTaken && !offerRemoved ? offer : freeTypedSeat
+  const promptSeat = offer && !offerTaken && !offerRemoved ? offer : null
 
   if (promptSeat) {
     const label = labels[promptSeat] ?? ''
@@ -534,10 +541,13 @@ function AddSelfForm({
     )
   }
 
-  // Adding switched off is news from the Host, not a mistake: a hint.
+  // Adding switched off is news from the Host, not a mistake: a hint. A
+  // „taken“ hint goes once that seat is free.
   const shown = addingOff
     ? { text: GUEST_FLOW_MESSAGES.guestsMayNotAdd, tone: 'hint' as const }
-    : message
+    : freeTypedSeat
+      ? null
+      : message
   const isError = shown?.tone === 'error'
   return (
     <form className="flex flex-col gap-1.5" onSubmit={(e) => void submit(e)}>
@@ -565,7 +575,11 @@ function AddSelfForm({
         />
         <Button
           type="submit"
-          disabled={joining || addingOff || !name.trim() || sameAsClash}
+          disabled={
+            joining ||
+            !name.trim() ||
+            (!freeTypedSeat && (addingOff || sameAsClash))
+          }
         >
           {joining ? 'Влизаме…' : 'Влез'}
         </Button>

@@ -170,7 +170,7 @@ describe('news about this phone’s seat', () => {
 })
 
 describe('a typed name whose seat is free now', () => {
-  it('after the Host frees it: asks „Ти ли си Ани?“, and „Да“ takes the seat', () => {
+  it('after the Host frees it: „Влез“ asks „Ти ли си Ани?“, and „Да“ takes the seat', () => {
     const view = renderPage([host, ani, bobi], ['ani'])
     fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
     typeAndGo('Ани')
@@ -179,8 +179,14 @@ describe('a typed name whose seat is free now', () => {
     )
 
     view.update([host, ani, bobi], [])
+    // The field stays (the Guest may be typing a letter); the stale „taken“
+    // hint goes and „Влез“ wakes up.
+    expect(screen.queryByText('Ти ли си Ани?')).toBeNull()
+    expect(formMessage()).toBeNull()
+    expect(goButton().disabled).toBe(false)
+
+    fireEvent.click(goButton())
     expect(screen.getByText('Ти ли си Ани?')).toBeTruthy()
-    // No field with a greyed-out „Влез“ beside a hint any more.
     expect(screen.queryByRole('textbox', { name: 'Твоето име' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Да, аз съм' }))
     expect(flow.join).toHaveBeenCalledWith('ani')
@@ -191,24 +197,53 @@ describe('a typed name whose seat is free now', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
     typeAndGo('Ани')
     view.update([host, ani, bobi], [])
+    fireEvent.click(goButton())
 
     fireEvent.click(screen.getByRole('button', { name: 'Не' }))
     expect(formMessage()?.textContent).toBe(
       'Ани вече е на масата. Добави буква: „Ани\u00a0К.“',
     )
     expect(nameField().value).toBe('Ани ')
+    expect(goButton().disabled).toBe(true)
     expect(screen.queryByText('Ти ли си Ани?')).toBeNull()
     expect(flow.join).not.toHaveBeenCalled()
   })
 
-  it('with adding switched off: asks „Ти ли си Ани?“ instead', () => {
+  function addingOffPage() {
     const view = renderPage([host, ani, bobi])
     fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
-    fireEvent.change(nameField(), { target: { value: 'ани' } })
     flow = joinFlow([host, ani, bobi])
     flow.data.bill.guestsMayAdd = false
     view.rerender()
+    return view
+  }
+
+  it('with adding switched off: typing a listed name keeps the field; „Влез“ asks', () => {
+    addingOffPage()
+    // „Ани“ on the way to „Анита“: the field and the keyboard stay.
+    fireEvent.change(nameField(), { target: { value: 'ани' } })
+    expect(screen.queryByText('Ти ли си Ани?')).toBeNull()
+    expect(document.activeElement).toBe(nameField())
+    fireEvent.change(nameField(), { target: { value: 'анита' } })
+    expect(goButton().disabled).toBe(true)
+
+    fireEvent.change(nameField(), { target: { value: 'ани' } })
+    fireEvent.click(goButton())
     expect(screen.getByText('Ти ли си Ани?')).toBeTruthy()
+  })
+
+  it('with adding switched off: after „Не“ the field comes back, never the question', () => {
+    addingOffPage()
+    typeAndGo('ани')
+    fireEvent.click(screen.getByRole('button', { name: 'Не' }))
+
+    expect(nameField()).toBeTruthy()
+    expect(screen.queryByText('Ти ли си Ани?')).toBeNull()
+    // Adding is off and the name was declined: nothing for „Влез“ to do.
+    expect(goButton().disabled).toBe(true)
+    expect(formMessage()?.textContent).toBe(
+      'Домакинът спря добавянето. Помоли домакина да те добави.',
+    )
   })
 
   it('never for a name the Guest said „Не“ to', () => {
