@@ -187,8 +187,9 @@ function sameMoney(a: unknown, b: unknown): boolean {
  * It looks at money, not Shares: when K, M and X share a Unit, the merge
  * leaves K once on it and X's part of it grows (a 9 € beer: 3 € → 4,50 €).
  * That goes through, and X owes the difference, unless it changes X's money
- * otherwise (X had paid more than the new part, say, and had some to get
- * back).
+ * otherwise: X had paid more than the old part (a give-back that would shrink
+ * or vanish, so 4,49 € is refused), or a few cents short of it (a shortfall
+ * forgiven as rounding that would come back, so 2,95 € is refused).
  */
 export function mergeMovesOthersMoney(
   relations: LoadedBillRelations,
