@@ -11,7 +11,14 @@ const receipts = [
   { _id: 'r2', url: 'https://img/2' },
 ] as unknown as BillReceipt[]
 
-function renderStrip(waitingReceiptId: string | null) {
+/**
+ * `waitingReceiptId` shows „?“; the list names `listedWaiting` (by default
+ * the same photo) as waiting, as the server does.
+ */
+function renderStrip(
+  waitingReceiptId: string | null,
+  listedWaiting: string | null = waitingReceiptId,
+) {
   const handlers = {
     onScan: vi.fn(),
     onReview: vi.fn(),
@@ -19,7 +26,7 @@ function renderStrip(waitingReceiptId: string | null) {
   }
   // The list names the waiting read on its photo, as the server does.
   const listed = receipts.map((r) =>
-    r._id === waitingReceiptId ? { ...r, waitingScanId: 's1' } : r,
+    r._id === listedWaiting ? { ...r, waitingScanId: 's1' } : r,
   ) as BillReceipt[]
   render(
     <ReceiptStrip
@@ -67,6 +74,14 @@ describe('ReceiptStrip viewer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Провери редовете' }))
     expect(onReview).toHaveBeenCalledTimes(1)
     expect(onScan).not.toHaveBeenCalled()
+  })
+
+  it('waits to offer the check while this phone’s own read of photo 1 goes in', () => {
+    // The list names photo 1's read; no „?“ while it goes in by itself.
+    renderStrip(null, 'r1')
+    fireEvent.click(screen.getByRole('button', { name: /^Бележка 2 от 2/ }))
+    const check = screen.getByRole('button', { name: 'Провери редовете' })
+    expect(check).toHaveProperty('disabled', true)
   })
 
   it('says the same as a waiting read on a photo already read, read again', () => {

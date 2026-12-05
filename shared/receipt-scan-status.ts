@@ -312,6 +312,11 @@ export interface ReceiptTileView {
    * read or a read again.
    */
   action: 'review' | 'read' | 'readAgain'
+  /**
+   * „Провери редовете“ waits: the read holding this photo is this phone's
+   * own, going in by itself (no „?“ yet), so there is nothing to check.
+   */
+  reviewDisabled: boolean
   badge: 'waiting' | 'warn' | 'done' | null
 }
 
@@ -373,6 +378,7 @@ export function receiptTileView({
     label,
     caption: `${position}. ${caption}`,
     action: waiting || held ? 'review' : imported ? 'readAgain' : 'read',
+    reviewDisabled: held !== null && held.receiptId !== waitingReceiptId,
     badge: waiting
       ? 'waiting'
       : off || failed

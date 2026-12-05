@@ -124,6 +124,7 @@ export function ReceiptStrip({
                         // one waiting, or hold a second one: check that first.
                         <Button
                           type="button"
+                          disabled={view.reviewDisabled}
                           onClick={() => {
                             close()
                             onReview()

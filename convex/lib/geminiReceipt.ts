@@ -49,6 +49,13 @@ export interface ScannedReceiptResult {
   items: ScannedReceiptItem[]
 }
 
+/**
+ * A Gemini call slower than this fails, through the read's normal failure
+ * path. It sits below a read's window (`SCAN_IN_FLIGHT_MS`, 3 minutes), so
+ * a slow call is never paid for and then thrown away by `expireScan`.
+ */
+export const GEMINI_TIMEOUT_MS = 150_000
+
 export async function scanReceiptImage(
   apiKey: string,
   imageBase64: string,
@@ -58,6 +65,7 @@ export async function scanReceiptImage(
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
     {
       method: 'POST',
+      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
       // The key goes in a header: a URL ends up in logs and error messages.
       headers: {
         'Content-Type': 'application/json',

@@ -477,12 +477,25 @@ export function useReceiptScan({
 
   const isOcrBusy = isUploading || isScanning
 
+  /**
+   * Another photo's read waits for its check: this photo waits at the front
+   * of the queue, and is read once that check is done.
+   */
+  function holdForCheck(receiptId: Id<'billReceipts'>) {
+    setAutoReadQueue((queue) => [
+      receiptId,
+      ...queue.filter((id) => id !== receiptId),
+    ])
+  }
+
   function beginScan(receiptId: Id<'billReceipts'>, mode: ScanImportMode) {
     // A second tap before the first scan lands must not start (and, once
     // refused, clear) the request that carries the Host's chosen mode.
-    // Another photo's read waits for its check (the add-or-replace choice
-    // comes here too).
-    if (requestRef.current || readHeldBy({ receipts, receiptId }) !== null) {
+    if (requestRef.current) return
+    // The add-or-replace choice comes here too, after the list may have
+    // caught up with a read waiting elsewhere.
+    if (readHeldBy({ receipts, receiptId }) !== null) {
+      holdForCheck(receiptId)
       return
     }
     const request = {
@@ -500,10 +513,7 @@ export function useReceiptScan({
         // The status says so once the list shows that read: the queue
         // pauses with this photo first, and goes on after the check.
         setPausedOnList(listedReceiptsRef.current ?? null)
-        setAutoReadQueue((queue) => [
-          receiptId,
-          ...queue.filter((id) => id !== receiptId),
-        ])
+        holdForCheck(receiptId)
         return
       }
       stopAutoReading()
@@ -523,8 +533,12 @@ export function useReceiptScan({
     receiptId: Id<'billReceipts'>,
     { byHost = true }: { byHost?: boolean } = {},
   ) {
+    if (isOcrBusy) return
     // At most one read waits for its check: another photo's holds this one.
-    if (isOcrBusy || readHeldBy({ receipts, receiptId }) !== null) return
+    if (readHeldBy({ receipts, receiptId }) !== null) {
+      holdForCheck(receiptId)
+      return
+    }
     const receipt = receipts.find((r) => r._id === receiptId)
     if (!receipt) return
     if (byHost) settleUndo()

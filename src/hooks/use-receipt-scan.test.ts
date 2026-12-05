@@ -911,6 +911,34 @@ describe('useReceiptScan', () => {
     expect(startedFor()).toEqual(['r1', 'r2'])
   })
 
+  it('starts no read from the add-or-replace choice once another photo’s read waits, and keeps the photo first in the queue', async () => {
+    const typed = [
+      { _id: 'i0', name: 'Хляб', unitPriceCents: 200, quantity: 1 },
+    ] as unknown as Items
+    store.receipts = [receipt(0)]
+    const hook = renderScan(typed)
+    // Lines typed in and no photo read: the Host is asked how to read it.
+    await upload(hook, 1)
+    expect(hook.result.current.preScanDialogOpen).toBe(true)
+    // Meanwhile photo 0, read on another phone, waits for its check.
+    await serve(hook, { scans: [doneScan(9, 0)] })
+    await act(async () => {
+      await hook.result.current.handlePreScanChoice('add')
+    })
+    expect(startedFor()).toEqual([])
+    expect(hook.result.current.queuedReads).toBe(1)
+    expect(hook.result.current.status.message).toBe(
+      'Първо провери редовете на бележка 1.',
+    )
+    // Turned down there: photo 1 comes up again, and the Host is asked.
+    await serve(hook, {
+      scans: [],
+      receipts: [receipt(0, { dismissedAt: 10 }), receipt(1)],
+    })
+    expect(hook.result.current.preScanDialogOpen).toBe(true)
+    expect(hook.result.current.queuedReads).toBe(0)
+  })
+
   it('pauses the queue, quietly, when the server says another phone’s read waits', async () => {
     let waitsElsewhere = true
     mutations['receiptScan:startScan'].mockImplementation(() =>

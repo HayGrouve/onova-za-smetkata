@@ -66,15 +66,20 @@ export const startScan = mutation({
       .first()
     const unfinished =
       latest?.status === 'pending' || latest?.status === 'processing'
-    // A second tap must not pay for (or count against quota) a second scan.
-    // A scan whose action died is stale after a while: a read of its own
-    // photo may replace it. Another photo's read waits for it even then,
-    // since a slow read that lands later would make a second check.
-    if (
+    const age = latest ? Date.now() - latest.createdAt : 0
+    if (unfinished && age >= 2 * SCAN_IN_FLIGHT_MS) {
+      // Long dead, with no `expireScan` to end it (started before reads
+      // had one): fail it now, as that job would have, and go on.
+      await failUnfinishedScan(ctx, latest._id)
+    } else if (
       unfinished &&
-      (Date.now() - latest.createdAt < SCAN_IN_FLIGHT_MS ||
-        latest.receiptId !== args.receiptId)
+      (age < SCAN_IN_FLIGHT_MS || latest.receiptId !== args.receiptId)
     ) {
+      // A second tap must not pay for (or count against quota) a second
+      // scan. A scan whose action died is stale after a while: a read of its
+      // own photo may replace it. Another photo's read waits until
+      // `expireScan` ends it, since a slow read that lands later would make
+      // a second check.
       throw new ConvexError('Бележката вече се разпознава.')
     }
 
@@ -462,13 +467,20 @@ export const markProcessing = internalMutation({
 export const expireScan = internalMutation({
   args: { scanId: v.id('receiptScans') },
   handler: async (ctx, args) => {
-    if (!(await unfinishedScan(ctx, args.scanId))) return
-    await ctx.db.patch(args.scanId, {
-      status: 'failed',
-      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
-    })
+    await failUnfinishedScan(ctx, args.scanId)
   },
 })
+
+async function failUnfinishedScan(
+  ctx: MutationCtx,
+  scanId: Id<'receiptScans'>,
+) {
+  if (!(await unfinishedScan(ctx, scanId))) return
+  await ctx.db.patch(scanId, {
+    status: 'failed',
+    errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+  })
+}
 
 export const markDone = internalMutation({
   args: {

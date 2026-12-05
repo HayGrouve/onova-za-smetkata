@@ -18,6 +18,7 @@ import {
 } from '../shared/receipt-image'
 import type { TestConvex } from './test.setup'
 import { SCAN_IN_FLIGHT_MS } from './receiptScan'
+import { GEMINI_TIMEOUT_MS } from './lib/geminiReceipt'
 
 beforeEach(() => {
   // The scheduled OCR action must never reach Gemini from a test: without a
@@ -277,6 +278,16 @@ describe('receipt scans', () => {
       await read(first.receiptId)
       expect(await t.run((ctx) => ctx.db.get(slow))).toBeNull()
     })
+
+    it('is failed and passed over once it is twice that old (stuck before reads timed out)', async () => {
+      const { t, second, slow, read } = await slowRead()
+      vi.advanceTimersByTime(SCAN_IN_FLIGHT_MS)
+      await expect(read(second.receiptId)).resolves.toBeDefined()
+      expect(await t.run((ctx) => ctx.db.get(slow))).toMatchObject({
+        status: 'failed',
+        errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+      })
+    })
   })
 
   it('imports a scan once: a second tap adds nothing', async () => {
@@ -322,6 +333,49 @@ describe('receipt scans', () => {
 })
 
 describe('a photo with no lines on it', () => {
+  it('gives the Gemini call a time limit below the read’s window, and fails the read when it runs out', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'test-key')
+    const clock = new AbortController()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(clock.signal)
+    const gemini = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          )
+        }),
+    )
+    vi.stubGlobal('fetch', gemini)
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const { receiptId } = await addReceipt(t, bill)
+    await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
+      receiptId,
+    })
+    vi.advanceTimersByTime(0)
+    await vi.waitFor(() => expect(gemini).toHaveBeenCalled())
+    expect(timeout).toHaveBeenCalledWith(GEMINI_TIMEOUT_MS)
+    expect(GEMINI_TIMEOUT_MS).toBeLessThan(SCAN_IN_FLIGHT_MS)
+    expect(gemini.mock.calls[0][1].signal).toBe(clock.signal)
+
+    // The time limit runs out: the usual failure, before the read's window.
+    clock.abort(new DOMException('Gemini took too long', 'TimeoutError'))
+    await t.finishInProgressScheduledFunctions()
+    expect(
+      await bill.host.query(api.receiptScan.getLatestScan, {
+        billId: bill.billId,
+      }),
+    ).toMatchObject({
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+    })
+    timeout.mockRestore()
+    vi.unstubAllGlobals()
+  })
+
   it('fails the read instead of opening an empty review', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'test-key')
     vi.stubGlobal(

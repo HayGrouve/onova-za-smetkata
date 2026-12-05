@@ -516,7 +516,7 @@ describe('receiptTileView', () => {
       waiting?: string
       failed?: string
     },
-    Pick<ReceiptTileView, 'caption' | 'action' | 'badge'> & {
+    Pick<ReceiptTileView, 'caption' | 'action' | 'reviewDisabled' | 'badge'> & {
       label?: string
     },
   ]
@@ -529,6 +529,7 @@ describe('receiptTileView', () => {
         label: 'Бележка 2 от 2',
         caption: 'Бележка 2 от 2. Още не е прочетена.',
         action: 'read',
+        reviewDisabled: false,
         badge: null,
       },
     ],
@@ -539,6 +540,7 @@ describe('receiptTileView', () => {
         label: 'Бележка 1 от 2, редовете са добавени',
         caption: 'Бележка 1 от 2. Редовете от нея са добавени.',
         action: 'readAgain',
+        reviewDisabled: false,
         badge: 'done',
       },
     ],
@@ -552,6 +554,7 @@ describe('receiptTileView', () => {
         label: 'Бележка 1 от 2, сумата на редовете не съвпада',
         caption: 'Бележка 1 от 2. Редовете от нея са добавени.',
         action: 'readAgain',
+        reviewDisabled: false,
         badge: 'warn',
       },
     ],
@@ -562,6 +565,7 @@ describe('receiptTileView', () => {
         label: 'Бележка 2 от 2, не се прочете',
         caption: 'Бележка 2 от 2. Не се прочете.',
         action: 'read',
+        reviewDisabled: false,
         badge: 'warn',
       },
     ],
@@ -572,6 +576,7 @@ describe('receiptTileView', () => {
         label: 'Бележка 2 от 2, редовете не са добавени',
         caption: 'Бележка 2 от 2. Редовете от нея не са добавени.',
         action: 'read',
+        reviewDisabled: false,
         badge: null,
       },
     ],
@@ -586,6 +591,7 @@ describe('receiptTileView', () => {
         label: 'Бележка 2 от 2, прочетена, чака проверка',
         caption: 'Бележка 2 от 2. Прочетена, чака проверка.',
         action: 'review',
+        reviewDisabled: false,
         badge: 'waiting',
       },
     ],
@@ -599,6 +605,7 @@ describe('receiptTileView', () => {
       {
         caption: 'Бележка 1 от 2. Първо провери редовете на бележка 2.',
         action: 'review',
+        reviewDisabled: false,
         badge: 'done',
       },
     ],
@@ -611,6 +618,7 @@ describe('receiptTileView', () => {
       {
         caption: 'Бележка 3 от 3. Първо провери редовете на бележка 2.',
         action: 'review',
+        reviewDisabled: true,
         badge: null,
       },
     ],
@@ -623,6 +631,7 @@ describe('receiptTileView', () => {
       {
         caption: 'Бележка 2 от 2. Още не е прочетена.',
         action: 'read',
+        reviewDisabled: false,
         badge: null,
       },
     ],
