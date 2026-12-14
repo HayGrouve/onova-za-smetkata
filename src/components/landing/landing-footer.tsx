@@ -1,5 +1,10 @@
 import { SUPPORT_EMAIL, mailtoHref } from '#/lib/contact.ts'
-import { HUB_PRIVACY_URL, HUB_TERMS_URL } from '#/lib/hub-links.ts'
+import {
+  HUB_HOME_LABEL,
+  HUB_HOME_URL,
+  HUB_PRIVACY_URL,
+  HUB_TERMS_URL,
+} from '#/lib/hub-links.ts'
 
 const footerLinkClass =
   'inline-flex min-h-11 items-center !text-on-table underline decoration-dotted decoration-2 underline-offset-4'
@@ -7,7 +12,8 @@ const footerLinkClass =
 /**
  * The landing page's footer. The app shell renders it after `<main>`, so it is
  * the page's contentinfo landmark rather than a footer inside the content.
- * The legal texts live on the hub, at Сметката's own section.
+ * The legal texts live on the hub, at Сметката's own section, and the last
+ * link goes back to the hub's front page, with the other онова за apps.
  */
 export function LandingFooter() {
   return (
@@ -26,6 +32,9 @@ export function LandingFooter() {
             className={footerLinkClass}
           >
             Пиши ни
+          </a>
+          <a href={HUB_HOME_URL} className={footerLinkClass}>
+            {HUB_HOME_LABEL}
           </a>
         </nav>
       </div>

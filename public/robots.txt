@@ -1,7 +1,11 @@
 # https://www.robotstxt.org/robotstxt.html
+# The landing page is public; everything a Host or a Guest opens is not.
 User-agent: *
 Allow: /
 Disallow: /bills/
 Disallow: /login
+Disallow: /quick-bill
+Disallow: /abonament
+Disallow: /user-profile/
 
 Sitemap: https://smetkata.onovaza.com/sitemap.xml

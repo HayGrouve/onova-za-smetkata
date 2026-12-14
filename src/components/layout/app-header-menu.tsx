@@ -4,6 +4,7 @@ import {
   ChevronDownIcon,
   CogIcon,
   DatabaseIcon,
+  LayoutGridIcon,
   Link2OffIcon,
   MailIcon,
   MoreVerticalIcon,
@@ -50,6 +51,7 @@ import {
 import { Switch } from '#/components/ui/switch.tsx'
 import { ICON } from '#/lib/app-icons.ts'
 import { SUPPORT_EMAIL, mailtoHref } from '#/lib/contact.ts'
+import { HUB_HOME_LABEL, HUB_HOME_URL } from '#/lib/hub-links.ts'
 import { DELETE_MY_DATA_COPY } from '#/lib/destructive-action-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import { ThemeRocker } from '#/components/layout/theme-rocker.tsx'
@@ -326,6 +328,12 @@ export function AppHeaderMenu({
             <a href={mailtoHref(SUPPORT_EMAIL, 'Онова за сметката')}>
               <MailIcon className={ICON.button} aria-hidden />
               Пиши ни
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <a href={HUB_HOME_URL}>
+              <LayoutGridIcon className={ICON.button} aria-hidden />
+              {HUB_HOME_LABEL}
             </a>
           </DropdownMenuItem>
         </DropdownMenuContent>

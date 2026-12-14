@@ -75,9 +75,11 @@ describe('buildJoinShareHead', () => {
 
 describe('page titles', () => {
   it('reach the document through the meta array that HeadContent reads', () => {
-    expect(buildHomeHead('https://example.com').meta).toContainEqual({
-      title: SITE_NAME,
-    })
+    const homeTitles = buildHomeHead('https://example.com').meta.filter(
+      (tag) => 'title' in tag,
+    )
+    expect(homeTitles).toHaveLength(1)
+    expect(homeTitles[0]?.title?.startsWith(`${SITE_NAME}: `)).toBe(true)
     expect(buildNoIndexHead('Вход').meta).toContainEqual({
       title: buildPageTitle('Вход'),
     })
