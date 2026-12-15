@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { getFunctionName } from 'convex/server'
+import { useMutation, useQuery } from 'convex/react'
+import type { FunctionReference } from 'convex/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Id } from '../../convex/_generated/dataModel'
+import { useGuestPayment } from './use-guest-payment.ts'
+
+vi.mock('convex/react', () => ({ useQuery: vi.fn(), useMutation: vi.fn() }))
+vi.mock('sonner', () => ({
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+}))
+const copy = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
+vi.mock('#/lib/copy-to-clipboard.ts', () => ({ copyToClipboard: copy }))
+
+const seat = (id: string) => id as Id<'participants'>
+const call = vi.fn(() => Promise.resolve({}))
+const openWindow = vi.fn()
+/** This phone's own pending request, as the server has it. */
+let pending: Record<string, unknown> | null = null
+
+beforeEach(() => {
+  pending = null
+  vi.clearAllMocks()
+  openWindow.mockReturnValue({})
+  vi.stubGlobal('open', openWindow)
+  vi.mocked(useMutation).mockReturnValue(
+    call as unknown as ReturnType<typeof useMutation>,
+  )
+  vi.mocked(useQuery).mockImplementation(((
+    query: FunctionReference<'query'>,
+  ) =>
+    getFunctionName(query) === 'paymentSettings:getForGuest'
+      ? { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
+      : pending) as typeof useQuery)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+/** Боби's phone, covering Ани; Вики is at the table too. Each owes 3,00 €. */
+function payStep(waitingSeatIds: string[] | undefined, aniOwes = 300) {
+  return renderHook(() =>
+    useGuestPayment({
+      billId: 'bill' as Id<'bills'>,
+      shareToken: 'link',
+      sessionToken: 'token',
+      payerId: seat('bobi'),
+      coveredSeatIds: [seat('ani')],
+      balances: [
+        { participantId: seat('bobi'), name: 'Боби', remainingCents: 300 },
+        { participantId: seat('ani'), name: 'Ани', remainingCents: aniOwes },
+        { participantId: seat('viki'), name: 'Вики', remainingCents: 300 },
+      ],
+      labels: {},
+      restaurantName: 'Механа',
+      locked: false,
+      waitingSeatIds,
+    }),
+  ).result
+}
+
+describe('a transfer from another phone waits for the Host', () => {
+  it.each([['bobi'], ['ani']])(
+    'opens no Revolut and copies no IBAN while one waits for %s',
+    async (waiting) => {
+      const payment = payStep([waiting])
+      expect(payment.current.waitingIds).toEqual([waiting])
+      expect(payment.current.canPay).toBe(false)
+      expect(payment.current.canCopyAmount).toBe(false)
+      await act(async () => {
+        payment.current.payWithRevolut()
+        await payment.current.copyIban()
+        await payment.current.copyAmount()
+      })
+      expect(openWindow).not.toHaveBeenCalled()
+      expect(copy).not.toHaveBeenCalled()
+      expect(call).not.toHaveBeenCalled()
+    },
+  )
+
+  it('someone else at the table only leaves „Можеш да платиш и за“', async () => {
+    const payment = payStep(['viki'])
+    expect(payment.current.extraCandidates).toEqual([])
+    expect(payment.current.canPay).toBe(true)
+    await act(async () => {
+      payment.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    expect(openWindow).toHaveBeenCalledOnce()
+  })
+
+  it('a seat that owes nothing more does not lock the rest', () => {
+    expect(payStep(['ani'], 0).current.canPay).toBe(true)
+  })
+
+  it('this phone’s own transfer reads „Чака“, not locked by another', () => {
+    pending = { transferInitiatedAt: 1, totalCents: 600 }
+    const payment = payStep(['ani'])
+    expect(payment.current.waitingIds).toEqual([])
+    expect(payment.current.transferInitiated).toBe(true)
+  })
+
+  it('a server that does not send the list yet locks nothing', () => {
+    expect(payStep(undefined).current.canPay).toBe(true)
+  })
+})

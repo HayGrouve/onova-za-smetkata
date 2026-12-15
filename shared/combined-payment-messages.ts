@@ -30,6 +30,9 @@ export const COMBINED_PAYMENT_MESSAGES = {
     'Не можеш да промениш избора след изпращане на плащането.',
   duplicateCovered: 'Избран е един и същ участник повече от веднъж.',
   payerCoveredByOther: 'Друг гост вече плаща за теб.',
+  /** This seat's transfer, sent from another phone, waits for the Host. */
+  ownTransferWaiting:
+    'Вече има изпратен превод от това име и чака домакина. Не плащай втори път.',
   participantHasTransfer:
     'За този участник има изпратен превод. Първо го потвърди или отхвърли.',
   transfersAwaitingHost:

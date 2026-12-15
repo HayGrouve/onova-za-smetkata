@@ -124,6 +124,28 @@ export async function sentPayRequestsForBill(
   return (await pendingForBill(ctx, billId)).filter(isAwaitingHostConfirmation)
 }
 
+/**
+ * Seats a Sent transfer from another phone already pays for, until the Host
+ * confirms or rejects it. The Pay step locks on these before Revolut opens;
+ * `priceForPhone` refuses the same seats. Seat ids only, never the amount.
+ */
+export async function seatsWaitingElsewhere(
+  ctx: QueryCtx | MutationCtx,
+  session: Doc<'guestSessions'>,
+): Promise<string[]> {
+  const sent = (await sentPayRequestsForBill(ctx, session.billId)).filter(
+    (request) => request.guestSessionId !== session._id,
+  )
+  return [
+    ...new Set(
+      sent.flatMap((request) => [
+        request.payerParticipantId,
+        ...getCoveredParticipantIds(request),
+      ]),
+    ),
+  ]
+}
+
 /** The live request another phone holds that pays for `participantId`. */
 export async function payRequestCovering(
   ctx: QueryCtx | MutationCtx,
@@ -258,6 +280,17 @@ async function priceForPhone(
 
   const owes = (id: Id<'participants'>) =>
     participantRemainingCents(totals, id) > 0
+  // The seat's transfer is on its way from a phone that has left since: a
+  // new phone on the seat must not send the same Share again.
+  const ownTransferWaiting = holding.some(
+    (request) =>
+      request.guestSessionId !== session._id &&
+      request.payerParticipantId === session.participantId &&
+      isAwaitingHostConfirmation(request),
+  )
+  if (ownTransferWaiting && owes(session.participantId)) {
+    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.ownTransferWaiting)
+  }
   const coveredSeats = guest.seatIds.filter(
     (id) => id !== session.participantId && owes(id),
   )

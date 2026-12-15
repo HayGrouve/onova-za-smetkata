@@ -545,6 +545,180 @@ describe('when a seat leaves the bill', () => {
   })
 })
 
+describe('a transfer waiting for the Host, seen from another phone', () => {
+  /** Ани sends 3,00 €, then her phone goes quiet and loses the seat. */
+  async function aniSentAndLeft(t: TestConvex) {
+    const bill = await seedClaimedBill(t)
+    const first = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: first.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    await t.mutation(api.guestSessions.release, {
+      billId: bill.billId,
+      sessionToken: first.sessionToken,
+    })
+    return { bill, first, requestId }
+  }
+
+  const waitingSeats = async (
+    t: TestConvex,
+    bill: Awaited<ReturnType<typeof seedClaimedBill>>,
+    sessionToken?: string,
+  ) =>
+    (
+      await t.query(api.bills.getForGuest, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        sessionToken,
+      })
+    ).waitingTransferSeatIds
+
+  it('a second phone on the seat sees it and cannot send again', async () => {
+    const t = setupConvex()
+    const { bill, requestId } = await aniSentAndLeft(t)
+    const second = await joinAsGuest(t, bill, bill.seats['Ани'])
+
+    expect(await waitingSeats(t, bill, second.sessionToken)).toEqual([
+      bill.seats['Ани'],
+    ])
+    const send = () =>
+      t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken: second.sessionToken,
+        otherParticipantIds: [],
+      })
+    await expect(send()).rejects.toThrow(
+      COMBINED_PAYMENT_MESSAGES.ownTransferWaiting,
+    )
+    await expect(
+      reserve(t, {
+        billId: bill.billId,
+        sessionToken: second.sessionToken,
+        otherParticipantIds: [bill.seats['Вики']],
+      }),
+    ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.ownTransferWaiting)
+
+    // „Не виждам превода“ clears it: the seat can be paid again.
+    await bill.host.mutation(api.combinedPayments.reject, {
+      billId: bill.billId,
+      requestId,
+    })
+    expect(await waitingSeats(t, bill, second.sessionToken)).toEqual([])
+    expect((await send()).totalCents).toBe(300)
+  })
+
+  it('confirming it leaves nothing to send', async () => {
+    const t = setupConvex()
+    const { bill, requestId } = await aniSentAndLeft(t)
+    const second = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    expect(await waitingSeats(t, bill, second.sessionToken)).toEqual([])
+    await expect(
+      t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken: second.sessionToken,
+        otherParticipantIds: [],
+      }),
+    ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.payerNothingOwed)
+  })
+
+  it('a phone covering the seat sees it and cannot send for both', async () => {
+    const t = setupConvex()
+    const { bill } = await aniSentAndLeft(t)
+    const bobi = await joinAsGuest(t, bill, bill.seats['Боби'], [
+      bill.seats['Ани'],
+    ])
+    expect(await waitingSeats(t, bill, bobi.sessionToken)).toEqual([
+      bill.seats['Ани'],
+    ])
+    const send = () =>
+      t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken: bobi.sessionToken,
+        otherParticipantIds: [],
+      })
+    await expect(send()).rejects.toThrow(
+      COMBINED_PAYMENT_MESSAGES.coveredPendingExists,
+    )
+
+    // Without Ани the phone pays its own Share.
+    await t.mutation(api.guestSessions.updateCoveredSeats, {
+      billId: bill.billId,
+      sessionToken: bobi.sessionToken,
+      coveredParticipantIds: [],
+    })
+    expect((await send()).totalCents).toBe(300)
+  })
+
+  it('a seat another phone sent for is listed too; an unsent pick is not', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const viki = await joinAsGuest(t, bill, bill.seats['Вики'])
+    await reserve(t, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [bill.seats['Боби']],
+    })
+    expect(await waitingSeats(t, bill, viki.sessionToken)).toEqual([])
+    await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: ani.sessionToken,
+      otherParticipantIds: [bill.seats['Боби']],
+    })
+    expect(await waitingSeats(t, bill, viki.sessionToken)).toEqual([
+      bill.seats['Ани'],
+      bill.seats['Боби'],
+    ])
+    // Its own transfer is told by „Чака“, and the link alone tells nothing.
+    expect(await waitingSeats(t, bill, ani.sessionToken)).toEqual([])
+    expect(await waitingSeats(t, bill)).toEqual([])
+  })
+
+  it('a seat that owes nothing may still pay for others meanwhile', async () => {
+    const t = setupConvex()
+    const { bill } = await aniSentAndLeft(t)
+    const second = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 300,
+    })
+    const sent = await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: second.sessionToken,
+      otherParticipantIds: [bill.seats['Вики']],
+    })
+    expect(sent.totalCents).toBe(300)
+  })
+
+  it('the same phone coming back keeps its transfer', async () => {
+    const t = setupConvex()
+    const { bill, first, requestId } = await aniSentAndLeft(t)
+    await t.mutation(api.guestSessions.claim, {
+      billId: bill.billId,
+      shareToken: bill.shareToken,
+      participantId: bill.seats['Ани'],
+      sessionToken: first.sessionToken,
+    })
+    expect(await waitingSeats(t, bill, first.sessionToken)).toEqual([])
+    const again = await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken: first.sessionToken,
+      otherParticipantIds: [],
+    })
+    expect(again.requestId).toBe(requestId)
+  })
+})
+
 describe('a rejected transfer', () => {
   async function sentAndRejected(t: TestConvex) {
     const bill = await seedClaimedBill(t)

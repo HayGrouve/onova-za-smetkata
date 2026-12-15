@@ -24,7 +24,11 @@ import {
   readStoredCollectionSummary,
 } from './lib/homeOverview'
 import type { HomeOverviewDraft } from './lib/homeOverview'
-import { onBillFinalizing, pendingPayRequestOf } from './lib/payRequest'
+import {
+  onBillFinalizing,
+  pendingPayRequestOf,
+  seatsWaitingElsewhere,
+} from './lib/payRequest'
 import { endGuestSessionsForBill, findGuest } from './lib/guestSession'
 import {
   assertShareToken,
@@ -211,6 +215,10 @@ export const getForGuest = query({
       myPayments,
       mySeatIds,
       participantBalances,
+      /** Seats another phone's transfer pays for, until the Host settles it. */
+      waitingTransferSeatIds: guest
+        ? await seatsWaitingElsewhere(ctx, guest.session)
+        : [],
       /** What this phone sent, for itself and for others. */
       sentByMeCents: guest
         ? sentBySeat(payments, guest.session.participantId)
