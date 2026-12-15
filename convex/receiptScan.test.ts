@@ -1128,11 +1128,14 @@ describe('reading a receipt photo', () => {
   async function scanStoredPhoto(t: TestConvex, photo: Blob) {
     const host = t.withIdentity(HOST_IDENTITY)
     const billId = await host.mutation(api.bills.create, {})
-    const storageId = await t.run((ctx) => ctx.storage.store(photo))
-    const receiptId = await host.mutation(api.billReceipts.addReceipt, {
-      billId,
-      storageId,
-    })
+    // Not through `addReceipt`: a receipt from before it checked the file.
+    const receiptId = await t.run(async (ctx) =>
+      ctx.db.insert('billReceipts', {
+        billId,
+        storageId: await ctx.storage.store(photo),
+        createdAt: Date.now(),
+      }),
+    )
     await host.mutation(api.receiptScan.startScan, { billId, receiptId })
     await finishReads(t)
     return await host.query(api.receiptScan.getLatestScan, { billId })

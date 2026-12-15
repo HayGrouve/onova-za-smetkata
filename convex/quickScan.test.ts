@@ -5,7 +5,11 @@ import type { Id } from './_generated/dataModel'
 import { HOST_IDENTITY, setupConvex } from './test.setup'
 import type { TestConvex } from './test.setup'
 import { OCR_DAY_LIMIT_MESSAGE, OCR_SCANS_PER_DAY } from './lib/ocrStart'
-import { RECEIPT_SCAN_MIN_BYTES } from '../shared/receipt-image'
+import {
+  RECEIPT_IMAGE_MAX_BYTES,
+  RECEIPT_IMAGE_MESSAGES,
+  RECEIPT_SCAN_MIN_BYTES,
+} from '../shared/receipt-image'
 
 const OTHER_HOST = { subject: 'user_other', name: 'Друг' }
 const OCR_DAY_KEY = 'usage:all-hosts:ocr:2026-12-15'
@@ -143,6 +147,24 @@ describe('quick bill scans', () => {
     // ...and the next day starts again.
     vi.setSystemTime(Date.UTC(2026, 11, 16, 0, 1))
     await startScan(host, await storePhoto(t))
+  })
+
+  it('refuse a file too big to read and do not keep it', async () => {
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    const storageId = await t.run((ctx) =>
+      ctx.storage.store(
+        new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
+          type: 'image/jpeg',
+        }),
+      ),
+    )
+    expect(await host.mutation(api.quickScan.start, { storageId })).toEqual({
+      ok: false,
+      message: RECEIPT_IMAGE_MESSAGES.tooLarge,
+      quota: false,
+    })
+    expect(await photoExists(t, storageId)).toBe(false)
   })
 
   it('only read a fresh upload, never a file something else holds', async () => {

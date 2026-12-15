@@ -5,6 +5,7 @@ import type { ScannedReceiptItem } from './geminiReceipt'
 import {
   RECEIPT_IMAGE_MESSAGES,
   receiptImageProblem,
+  storedImageProblem,
 } from '../../shared/receipt-image'
 
 export type ReceiptReading =
@@ -43,12 +44,7 @@ export async function readReceiptPhoto(
   // Gemini would refuse these anyway: say why instead of spending a call.
   // The stored size is known before downloading; the type may only be
   // known from the download itself, so the check repeats below.
-  const storedProblem = photo
-    ? receiptImageProblem({
-        size: photo.size,
-        type: photo.contentType ?? 'image/jpeg',
-      })
-    : null
+  const storedProblem = photo ? storedImageProblem(photo) : null
   if (storedProblem) return { ok: false, errorMessage: storedProblem }
 
   try {

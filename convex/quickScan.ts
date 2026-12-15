@@ -73,9 +73,10 @@ export const generateUploadUrl = mutation({
 })
 
 /**
- * Start reading a photo the phone just uploaded. A refusal (monthly quota,
- * hourly cap) deletes the photo and comes back as a value: thrown, it would
- * roll the delete back and leave the photo in storage for good.
+ * Start reading a photo the phone just uploaded. A refusal (a file it cannot
+ * read, monthly quota, hourly or daily limit) deletes the photo and comes back
+ * as a value: thrown, it would roll the delete back and leave the photo in
+ * storage for good.
  */
 export const start = mutation({
   args: { storageId: v.id('_storage') },
@@ -88,9 +89,11 @@ export const start = mutation({
 
     // The scan deletes its photo once read.
     const now = Date.now()
-    await assertFreshUpload(ctx, args.storageId, now)
+    const problem = await assertFreshUpload(ctx, args.storageId, now)
 
-    const refusal = await startRefusal(ctx, owner, now)
+    const refusal = problem
+      ? { message: problem, quota: false }
+      : await startRefusal(ctx, owner, now)
     if (refusal) {
       await deleteStoredPhoto(ctx, args.storageId)
       return { ok: false as const, ...refusal }

@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
-import { RECEIPT_SCAN_MIN_BYTES } from '../shared/receipt-image'
+import {
+  RECEIPT_IMAGE_MAX_BYTES,
+  RECEIPT_IMAGE_MESSAGES,
+  RECEIPT_SCAN_MIN_BYTES,
+} from '../shared/receipt-image'
 import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
@@ -111,6 +115,25 @@ describe('adding a receipt photo', () => {
     ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
 
     expect(await receiptRows(t, bill.billId)).toHaveLength(1)
+  })
+
+  it('takes no file too big to be read as a receipt', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const storageId = await t.run((ctx) =>
+      ctx.storage.store(
+        new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
+          type: 'image/jpeg',
+        }),
+      ),
+    )
+    await expect(
+      bill.host.mutation(api.billReceipts.addReceipt, {
+        billId: bill.billId,
+        storageId,
+      }),
+    ).rejects.toThrow(RECEIPT_IMAGE_MESSAGES.tooLarge)
+    expect(await receiptRows(t, bill.billId)).toEqual([])
   })
 
   it('takes only a fresh upload no other bill holds', async () => {

@@ -1,6 +1,7 @@
 import { ConvexError } from 'convex/values'
 import type { Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
+import { storedImageProblem } from '../../shared/receipt-image'
 
 /** A photo older than this was not uploaded for whatever is taking it now. */
 const UPLOAD_MAX_AGE_MS = 10 * 60 * 1000
@@ -32,17 +33,19 @@ export async function isPhotoHeld(
  * deleted). So only take a fresh upload nothing holds yet: never a bill's
  * receipt or a quick scan's photo. An upload nothing took within a day can
  * never be taken (this check refuses it), so the cleanup cron deletes it.
+ * Returns why the upload cannot be a receipt photo (size, type), or null.
  */
 export async function assertFreshUpload(
   ctx: MutationCtx,
   storageId: Id<'_storage'>,
   nowMs: number,
-): Promise<void> {
+): Promise<string | null> {
   const photo = await ctx.db.system.get('_storage', storageId)
   const taken = await isPhotoHeld(ctx, storageId)
   if (!photo || taken || nowMs - photo._creationTime > UPLOAD_MAX_AGE_MS) {
     throw new ConvexError('Снимката не е качена. Опитай отново.')
   }
+  return storedImageProblem(photo)
 }
 
 export async function deleteReceiptScansForBill(
