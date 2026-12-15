@@ -8,7 +8,6 @@ import { deleteBillWithRelations } from './lib/deleteBill'
 import { noteAkauntDeleted } from './lib/deletedAkaunt'
 import { deleteHostCounters } from './lib/hostCounters'
 import { deleteStoredPhoto } from './lib/receiptStorage'
-import { isLiveSubscriptionStatus } from './lib/stripeSubscription'
 
 /** Cleanup drops quick scans after 24 h, every 6 h; nothing older can remain. */
 const QUICK_SCAN_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000
@@ -87,35 +86,32 @@ export const deleteHostData = internalMutation({
 })
 
 /**
- * The one way a Host is erased (Изтрий данните and `user.deleted`): note a
- * live subscription, delete the `users` row now, erase the rest in the
+ * The one way a Host is erased (Изтрий данните and `user.deleted`): note the
+ * Stripe customer, delete the `users` row now, erase the rest in the
  * background. The Host's counters are the callers' to drop, and only when the
  * whole Акаунт is gone: while it lives, its limits do too.
  */
 async function startErasingHost(ctx: MutationCtx, user: Doc<'users'>) {
-  const stripeSubscriptionId =
-    user.stripeSubscriptionId &&
-    isLiveSubscriptionStatus(user.subscriptionStatus)
-      ? user.stripeSubscriptionId
-      : undefined
   await ctx.db.delete(user._id)
   await ctx.scheduler.runAfter(0, internal.accountDeletion.eraseHostData, {
     userId: user._id,
-    ...(stripeSubscriptionId ? { stripeSubscriptionId } : {}),
+    ...(user.stripeCustomerId
+      ? { stripeCustomerId: user.stripeCustomerId }
+      : {}),
   })
 }
 
 /**
  * Erases what a deleted `users` row left behind: a bill (with its seats,
  * lines, payments, Guest sessions and receipt photo) per run so a big archive
- * stays inside transaction limits, then the Host's own rows, then cancels the
- * subscription noted when the row was deleted (at once, no refund).
+ * stays inside transaction limits, then the Host's own rows, then ends
+ * whatever the noted Stripe customer still pays for (at once, no refund).
  * Reschedules itself until done. Needs no `users` row.
  */
 export const eraseHostData = internalMutation({
   args: {
     userId: v.id('users'),
-    stripeSubscriptionId: v.optional(v.string()),
+    stripeCustomerId: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -137,11 +133,11 @@ export const eraseHostData = internalMutation({
 
     // Stop charging a Host who no longer exists. The webhook that follows
     // finds no user for the customer and is ignored.
-    if (args.stripeSubscriptionId) {
+    if (args.stripeCustomerId) {
       await ctx.scheduler.runAfter(
         0,
-        internal.billingStripe.cancelSubscription,
-        { subscriptionId: args.stripeSubscriptionId },
+        internal.billingStripe.endCustomerBilling,
+        { customerId: args.stripeCustomerId },
       )
     }
     return null

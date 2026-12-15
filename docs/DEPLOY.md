@@ -88,9 +88,10 @@ Billing is off until `BILLING_ENABLED=true`; until then every Host has Pro limit
 1. Stripe Dashboard → **Settings → Managed Payments**: pass the eligibility review and accept the Managed Payments terms.
 2. **Tax settings → Include tax in prices** (or `tax_behavior: inclusive` on each price), so €2.99 / €29 are what customers pay.
 3. Create one product „Онова за сметката Pro“ with tax code `txcd_10103000` (SaaS, personal use) and two EUR prices: €2.99 monthly and €29 yearly.
-4. **Customer Portal** settings: allow cancel at period end, switching between the two prices, payment-method updates and invoice history; set the Bulgarian business details.
-5. **Webhooks**: endpoint `https://<deployment>.convex.site/stripe/webhook` with events `checkout.session.completed`, `customer.subscription.created|updated|deleted|paused|resumed`, `invoice.paid`, `invoice.payment_failed`.
-6. Set the Convex env vars above (`npx convex env set …`, or `--prod`), then `BILLING_ENABLED=true` last.
+4. **Customer Portal** settings: allow cancel at period end, switching between the two prices, payment-method updates and invoice history; set the Bulgarian business details. Turn on its **login link** (step 5 needs it).
+5. **Settings → Checkout and Payment Links → Subscriptions**: limit customers to one subscription, redirecting to the Customer Portal. Stripe stops doing this if the portal's login link is turned off. It covers Hosts who already have a subscription; for payment pages opened before paying, the app closes a Host's older ones when it opens a new one.
+6. **Webhooks**: endpoint `https://<deployment>.convex.site/stripe/webhook` with events `checkout.session.completed`, `customer.subscription.created|updated|deleted|paused|resumed`, `invoice.paid`, `invoice.payment_failed`.
+7. Set the Convex env vars above (`npx convex env set …`, or `--prod`), then `BILLING_ENABLED=true` last.
 
 Local testing: use a Stripe sandbox and `stripe listen --forward-to https://<dev-deployment>.convex.site/stripe/webhook` (the dev deployment URL is public), with `APP_ORIGIN=http://localhost:3000`.
 

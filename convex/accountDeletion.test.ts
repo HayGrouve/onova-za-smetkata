@@ -257,11 +257,11 @@ async function homeBillIds(t: TestConvex, subject: string) {
   )
 }
 
-async function scheduledCancels(t: TestConvex) {
+async function endedCustomers(t: TestConvex) {
   return await t.run(async (ctx) =>
     (await ctx.db.system.query('_scheduled_functions').collect())
-      .filter((job) => job.name.includes('cancelSubscription'))
-      .map((job) => job.args[0] as { subscriptionId: string }),
+      .filter((job) => job.name.includes('endCustomerBilling'))
+      .map((job) => (job.args[0] as { customerId: string }).customerId),
   )
 }
 
@@ -369,27 +369,20 @@ describe('Изтрий данните (deleteMyData)', () => {
       .mutation(api.accountDeletion.deleteMyData, {})
     await t.finishAllScheduledFunctions(vi.runAllTimers)
 
-    expect(await scheduledCancels(t)).toEqual([{ subscriptionId: 'sub_1' }])
+    expect(await endedCustomers(t)).toContain('cus_1')
   })
 
-  it('cancels nothing for a subscription that already ended', async () => {
+  it('asks Stripe nothing about a Host who never opened a payment page', async () => {
     vi.useFakeTimers()
     const t = setupConvex()
-    const host = await seedFullHost(t, HOST_IDENTITY)
-    await giveLiveSubscription(t, host.userId)
-    await t.run((ctx) =>
-      ctx.db.patch(host.userId, {
-        plan: 'free',
-        subscriptionStatus: 'canceled',
-      }),
-    )
+    await seedFullHost(t, HOST_IDENTITY)
 
     await t
       .withIdentity(HOST_IDENTITY)
       .mutation(api.accountDeletion.deleteMyData, {})
     await t.finishAllScheduledFunctions(vi.runAllTimers)
 
-    expect(await scheduledCancels(t)).toEqual([])
+    expect(await endedCustomers(t)).toEqual([])
   })
 
   it('needs a signed in Host', async () => {
@@ -414,7 +407,7 @@ describe('the shared eraser', () => {
     expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
     await t.finishAllScheduledFunctions(vi.runAllTimers)
 
-    expect(await scheduledCancels(t)).toEqual([{ subscriptionId: 'sub_1' }])
+    expect(await endedCustomers(t)).toContain('cus_1')
   })
 
   it('deleteHostData still erases a Host by users id (cutover fallback), with or without the row', async () => {

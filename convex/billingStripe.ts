@@ -10,6 +10,7 @@ import {
   requireStripeSecretKey,
 } from './lib/billingEnv'
 import {
+  isEndedSubscriptionStatus,
   pickCurrentSubscription,
   toSubscriptionSnapshot,
 } from './lib/stripeSubscription'
@@ -41,9 +42,24 @@ async function syncCustomerSubscriptions(
   })
 }
 
+/** Far more payment pages or subscriptions than one Host ever has. */
+const STRIPE_ROWS_MAX = 1_000
+
+/** Closes the customer's unpaid payment pages, so none can be paid later. */
+async function expireOpenCheckouts(
+  stripe: Stripe,
+  customerId: string,
+): Promise<void> {
+  const open = await stripe.checkout.sessions
+    .list({ customer: customerId, status: 'open', limit: 100 })
+    .autoPagingToArray({ limit: STRIPE_ROWS_MAX })
+  for (const session of open) await stripe.checkout.sessions.expire(session.id)
+}
+
 /**
  * Starts a Stripe Managed Payments Checkout for Host Pro. The Host must have
- * agreed to start Pro at once, waiving the 14-day withdrawal right.
+ * agreed to start Pro at once, waiving the 14-day withdrawal right. One page
+ * at a time: an older one left open would sell a second subscription.
  */
 export const createCheckoutSession = action({
   args: {
@@ -71,6 +87,8 @@ export const createCheckoutSession = action({
         stripeCustomerId: customer.id,
       })
     }
+
+    await expireOpenCheckouts(stripe, customerId)
 
     const returnUrl = `${config.appOrigin}${SUBSCRIPTION_PAGE_PATH}`
     const session = await stripe.checkout.sessions.create({
@@ -183,24 +201,37 @@ export const syncCustomer = internalAction({
 })
 
 /**
- * The Host's data was erased (Изтрий данните or a deleted account): end the
- * subscription noted at that moment, at once and without a refund.
+ * The Host's data was erased (Изтрий данните or a deleted account): nothing
+ * may charge them again. Closes the payment pages they left open, then ends
+ * every subscription they have, paid or not, at once and without a refund.
+ * Safe to repeat, so a failed run starts over later.
  */
-export const cancelSubscription = internalAction({
-  args: { subscriptionId: v.string() },
+export const endCustomerBilling = internalAction({
+  args: { customerId: v.string(), attempt: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (_ctx, args) => {
-    const stripe = stripeClient(requireStripeSecretKey())
-    const subscription = await stripe.subscriptions.retrieve(
-      args.subscriptionId,
-    )
-    if (
-      subscription.status === 'canceled' ||
-      subscription.status === 'incomplete_expired'
-    ) {
-      return null
+  handler: async (ctx, args) => {
+    const attempt = args.attempt ?? 0
+    try {
+      const stripe = stripeClient(requireStripeSecretKey())
+      await expireOpenCheckouts(stripe, args.customerId)
+      const subscriptions = await stripe.subscriptions
+        .list({ customer: args.customerId, status: 'all', limit: 100 })
+        .autoPagingToArray({ limit: STRIPE_ROWS_MAX })
+      for (const subscription of subscriptions) {
+        if (isEndedSubscriptionStatus(subscription.status)) continue
+        await stripe.subscriptions.cancel(subscription.id)
+      }
+    } catch (error) {
+      const delayMs = SYNC_RETRY_DELAYS_MS.at(attempt)
+      if (delayMs !== undefined) {
+        await ctx.scheduler.runAfter(
+          delayMs,
+          internal.billingStripe.endCustomerBilling,
+          { customerId: args.customerId, attempt: attempt + 1 },
+        )
+      }
+      throw error
     }
-    await stripe.subscriptions.cancel(subscription.id)
     return null
   },
 })

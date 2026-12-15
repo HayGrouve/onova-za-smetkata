@@ -76,6 +76,10 @@ export function isLiveSubscriptionStatus(status: string | undefined): boolean {
   return status !== undefined && LIVE_STATUSES.has(status)
 }
 
+export function isEndedSubscriptionStatus(status: string): boolean {
+  return ENDED_STATUSES.has(status)
+}
+
 type BillingMirror = Pick<
   Doc<'users'>,
   | 'plan'
@@ -106,7 +110,7 @@ export function billingFieldsFromSubscription(
     }
   }
 
-  const ended = ENDED_STATUSES.has(subscription.status)
+  const ended = isEndedSubscriptionStatus(subscription.status)
   const isPastDue = subscription.status === 'past_due'
   const keepGrace =
     isPastDue &&
