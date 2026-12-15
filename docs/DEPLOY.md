@@ -102,7 +102,7 @@ Local testing: use a Stripe sandbox and `stripe listen --forward-to https://<dev
 - **Guest payment privacy:** `getForGuest` returns `myPayments` only — never the full payments list.
 - **DEV_MODE:** Enables dev-only mutations (e.g. onboarding reset) only when `DEV_MODE=true` on an **explicit dev deployment allowlist** (`striped-shepherd-984` plus optional `CONVEX_DEV_DEPLOYMENTS`). Never set `DEV_MODE=true` on production. Host E2E auth uses **Clerk Testing Tokens**, not `DEV_MODE`.
 - **Guest identity risk:** Guest names are claimable without accounts; if a session expires (~90s without heartbeat), another device can claim the same name. Document as accepted product risk for accountless guests.
-- **Rate limits:** Guest claims are limited per actor and per bill; assignment toggles, heartbeats, releases, and receipt uploads are rate-limited server-side.
+- **Rate limits:** Guest claims are limited per actor and per bill; assignment toggles, heartbeats, releases, and receipt uploads are rate-limited server-side. Receipt scans are limited per Host and hour, and for all Hosts together per day (`OCR_SCANS_PER_DAY` in `convex/lib/ocrStart.ts`).
 - **Cleanup cron:** `cleanup.run` purges expired guest sessions, stale rate-limit buckets, and old terminal receipt scans every 6 hours (registered in `convex/crons.ts`).
 
 ### Clerk (production): the shared Акаунт

@@ -28,14 +28,14 @@ async function dropPhoto(ctx: MutationCtx, scan: Doc<'quickScans'>) {
   await ctx.db.patch(scan._id, { storageId: undefined })
 }
 
-/** Why the Host may not start a scan now, from the quota and hourly cap. */
+/** Why the Host may not start a scan now, from the quota, the day's limit and the hourly cap. */
 async function startRefusal(
   ctx: MutationCtx,
   owner: Doc<'users'>,
   now: number,
 ): Promise<{ message: string; quota: boolean } | null> {
   try {
-    // Both checks throw before writing anything.
+    // Every check throws before writing anything.
     await assertHostMayStartOcr(ctx, owner, now)
     return null
   } catch (error) {

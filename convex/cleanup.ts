@@ -9,8 +9,8 @@ import { deleteStoredPhoto, isPhotoHeld } from './lib/receiptStorage'
 const RATE_LIMIT_MAX_AGE_MS = 2 * 60 * 60 * 1000
 
 /**
- * Monthly usage counters (`usage:…`) only matter for their own month; the
- * quota reads the current month's key. Keep two months for safety.
+ * Usage counters (`usage:…`) only matter for their own month, or day for the
+ * scans of all Hosts; the limits read the current one. Keep two months for safety.
  */
 const USAGE_COUNTER_MAX_AGE_MS = 62 * 24 * 60 * 60 * 1000
 

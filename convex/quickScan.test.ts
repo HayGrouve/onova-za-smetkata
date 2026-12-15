@@ -4,9 +4,11 @@ import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { HOST_IDENTITY, setupConvex } from './test.setup'
 import type { TestConvex } from './test.setup'
+import { OCR_DAY_LIMIT_MESSAGE, OCR_SCANS_PER_DAY } from './lib/ocrStart'
 import { RECEIPT_SCAN_MIN_BYTES } from '../shared/receipt-image'
 
 const OTHER_HOST = { subject: 'user_other', name: 'Друг' }
+const OCR_DAY_KEY = 'usage:all-hosts:ocr:2026-12-15'
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
 
@@ -96,6 +98,51 @@ describe('quick bill scans', () => {
     await expect(
       host.mutation(api.receiptScan.startScan, { billId, receiptId }),
     ).rejects.toThrow()
+  })
+
+  it('stop for every Host once the day’s shared limit is used up', async () => {
+    vi.setSystemTime(Date.UTC(2026, 11, 15, 12))
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    const other = t.withIdentity(OTHER_HOST)
+    await startScan(host, await storePhoto(t))
+    const dayCounter = await t.run((ctx) =>
+      ctx.db
+        .query('rateLimitBuckets')
+        .withIndex('by_key', (q) => q.eq('key', OCR_DAY_KEY))
+        .unique(),
+    )
+    expect(dayCounter?.count).toBe(1)
+    await t.run((ctx) =>
+      ctx.db.patch(dayCounter!._id, { count: OCR_SCANS_PER_DAY - 1 }),
+    )
+    await startScan(other, await storePhoto(t))
+
+    const refused = await storePhoto(t)
+    expect(
+      await host.mutation(api.quickScan.start, { storageId: refused }),
+    ).toEqual({ ok: false, message: OCR_DAY_LIMIT_MESSAGE, quota: false })
+    expect(await photoExists(t, refused)).toBe(false)
+    const billId = await other.mutation(api.bills.create, {})
+    const receiptId = await other.mutation(api.billReceipts.addReceipt, {
+      billId,
+      storageId: await storePhoto(t),
+    })
+    await expect(
+      other.mutation(api.receiptScan.startScan, { billId, receiptId }),
+    ).rejects.toThrow(OCR_DAY_LIMIT_MESSAGE)
+
+    // The cleanup keeps the day's count while the day lasts...
+    vi.setSystemTime(Date.UTC(2026, 11, 15, 23, 30))
+    await t.mutation(internal.cleanup.run, {})
+    expect(
+      await host.mutation(api.quickScan.start, {
+        storageId: await storePhoto(t),
+      }),
+    ).toMatchObject({ ok: false })
+    // ...and the next day starts again.
+    vi.setSystemTime(Date.UTC(2026, 11, 16, 0, 1))
+    await startScan(host, await storePhoto(t))
   })
 
   it('only read a fresh upload, never a file something else holds', async () => {
