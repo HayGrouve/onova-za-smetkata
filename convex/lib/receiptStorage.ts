@@ -1,7 +1,7 @@
 import { ConvexError } from 'convex/values'
 import type { Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
-import { storedImageProblem } from '../../shared/receipt-image'
+import { receiptImageProblem } from '../../shared/receipt-image'
 
 /** A photo older than this was not uploaded for whatever is taking it now. */
 const UPLOAD_MAX_AGE_MS = 10 * 60 * 1000
@@ -45,7 +45,11 @@ export async function assertFreshUpload(
   if (!photo || taken || nowMs - photo._creationTime > UPLOAD_MAX_AGE_MS) {
     throw new ConvexError('Снимката не е качена. Опитай отново.')
   }
-  return storedImageProblem(photo)
+  // The app always names the type (`prepareReceiptImage`), so none is no photo.
+  return receiptImageProblem({
+    size: photo.size,
+    type: photo.contentType ?? '',
+  })
 }
 
 export async function deleteReceiptScansForBill(

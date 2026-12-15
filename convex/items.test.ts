@@ -7,6 +7,7 @@ import {
   seedBill,
   setupConvex,
   unitMembers,
+  uploadFile,
 } from './test.setup'
 
 describe('changing how many of a line there are', () => {
@@ -82,10 +83,9 @@ describe('adding the line a receipt is missing', () => {
     t: ReturnType<typeof setupConvex>,
     bill: Awaited<ReturnType<typeof seedBill>>,
   ) {
-    const storageId = await t.run((ctx) =>
-      ctx.storage.store(
-        new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
-      ),
+    const storageId = await uploadFile(
+      t,
+      new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
     )
     return await bill.host.mutation(api.billReceipts.addReceipt, {
       billId: bill.billId,

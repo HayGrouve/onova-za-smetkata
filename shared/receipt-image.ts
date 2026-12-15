@@ -44,20 +44,6 @@ export function receiptImageProblem(image: {
 }
 
 /**
- * `receiptImageProblem` for a stored file. One without a type may still turn
- * out to be a photo, so it passes: the read checks it again once downloaded.
- */
-export function storedImageProblem(file: {
-  size: number
-  contentType?: string
-}): string | null {
-  return receiptImageProblem({
-    size: file.size,
-    type: file.contentType ?? 'image/jpeg',
-  })
-}
-
-/**
  * Why a stored receipt photo is not worth reading, or null when it is: what
  * the upload refuses, plus a file too small to be a photo of a receipt.
  */

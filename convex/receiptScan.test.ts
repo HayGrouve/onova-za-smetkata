@@ -10,6 +10,7 @@ import {
   setBillStatus,
   setupConvex,
   unitMembers,
+  uploadFile,
 } from './test.setup'
 import { BILL_RECEIPT_MESSAGES } from '../shared/bill-receipts'
 import {
@@ -50,7 +51,7 @@ function receiptPhoto() {
 }
 
 async function storeReceipt(t: TestConvex) {
-  return await t.run((ctx) => ctx.storage.store(receiptPhoto()))
+  return await uploadFile(t, receiptPhoto())
 }
 
 /** A finished scan with two read lines, as the OCR action would leave it. */
@@ -462,8 +463,9 @@ describe('a photo too small to read', () => {
     vi.stubGlobal('fetch', gemini)
     const t = setupConvex()
     const bill = await seedBill(t)
-    const storageId = await t.run((ctx) =>
-      ctx.storage.store(new Blob(['tiny'], { type: 'image/png' })),
+    const storageId = await uploadFile(
+      t,
+      new Blob(['tiny'], { type: 'image/png' }),
     )
     const receiptId = await bill.host.mutation(api.billReceipts.addReceipt, {
       billId: bill.billId,

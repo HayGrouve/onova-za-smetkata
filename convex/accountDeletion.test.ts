@@ -9,6 +9,7 @@ import {
   joinAsGuest,
   seedBill,
   setupConvex,
+  uploadFile,
 } from './test.setup'
 import type { TestConvex } from './test.setup'
 
@@ -332,8 +333,9 @@ describe('Изтрий данните (deleteMyData)', () => {
     for (let index = 0; index < FREE_OCR_PER_MONTH; index++) {
       await host.mutation(api.quickScan.generateUploadUrl, {})
       const started = await host.mutation(api.quickScan.start, {
-        storageId: await t.run((ctx) =>
-          ctx.storage.store(new Blob(['receipt'], { type: 'image/jpeg' })),
+        storageId: await uploadFile(
+          t,
+          new Blob(['receipt'], { type: 'image/jpeg' }),
         ),
       })
       expect(started.ok).toBe(true)

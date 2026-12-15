@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
-import { HOST_IDENTITY, setupConvex } from './test.setup'
+import { HOST_IDENTITY, setupConvex, uploadFile } from './test.setup'
 import type { TestConvex } from './test.setup'
 import { OCR_DAY_LIMIT_MESSAGE, OCR_SCANS_PER_DAY } from './lib/ocrStart'
 import {
@@ -31,13 +31,11 @@ afterEach(() => {
 })
 
 async function storePhoto(t: TestConvex) {
-  return await t.run((ctx) =>
-    // Big enough that a bill scan of it is really started.
-    ctx.storage.store(
-      new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
-        type: 'image/jpeg',
-      }),
-    ),
+  return await uploadFile(
+    t,
+    new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
+      type: 'image/jpeg',
+    }),
   )
 }
 
@@ -152,16 +150,30 @@ describe('quick bill scans', () => {
   it('refuse a file too big to read and do not keep it', async () => {
     const t = setupConvex()
     const host = t.withIdentity(HOST_IDENTITY)
-    const storageId = await t.run((ctx) =>
-      ctx.storage.store(
-        new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
-          type: 'image/jpeg',
-        }),
-      ),
+    const storageId = await uploadFile(
+      t,
+      new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
+        type: 'image/jpeg',
+      }),
     )
     expect(await host.mutation(api.quickScan.start, { storageId })).toEqual({
       ok: false,
       message: RECEIPT_IMAGE_MESSAGES.tooLarge,
+      quota: false,
+    })
+    expect(await photoExists(t, storageId)).toBe(false)
+  })
+
+  it('refuse a file with no type and do not keep it', async () => {
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    const storageId = await uploadFile(
+      t,
+      new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)]),
+    )
+    expect(await host.mutation(api.quickScan.start, { storageId })).toEqual({
+      ok: false,
+      message: RECEIPT_IMAGE_MESSAGES.unsupported,
       quota: false,
     })
     expect(await photoExists(t, storageId)).toBe(false)
