@@ -3,9 +3,9 @@ import { mutation, query } from './_generated/server'
 import { requireAuth } from './lib/auth'
 import { createBillForOwner } from './lib/createBill'
 import {
-  countOwnedBills,
   ensureHostOnboarding,
   getHostOnboardingForUser,
+  ownsAnyBill,
   tryMarkOnboardingComplete,
 } from './lib/hostOnboarding'
 import { isDevModeEnabled } from './lib/devMode'
@@ -19,7 +19,8 @@ export const getForViewer = query({
   handler: async (ctx) => {
     const userId = await requireAuth(ctx)
     const record = await getHostOnboardingForUser(ctx, userId)
-    const billCount = await countOwnedBills(ctx, userId)
+    // 0 or 1: clients only ask whether there are any.
+    const billCount = (await ownsAnyBill(ctx, userId)) ? 1 : 0
 
     if (!record) {
       return {
@@ -52,8 +53,7 @@ export const createFirstBill = mutation({
       throw new ConvexError('Потребителят не е намерен.')
     }
 
-    const billCount = await countOwnedBills(ctx, userId)
-    if (billCount > 0) {
+    if (await ownsAnyBill(ctx, userId)) {
       throw new ConvexError(
         'Първоначалните напътствия са само докато още нямаш сметки.',
       )
@@ -229,8 +229,7 @@ export const startGuidedBillWithExistingBills = mutation({
       throw new ConvexError('Потребителят не е намерен.')
     }
 
-    const billCount = await countOwnedBills(ctx, userId)
-    if (billCount === 0) {
+    if (!(await ownsAnyBill(ctx, userId))) {
       throw new ConvexError(
         'Първоначалните напътствия започват от началния екран, докато още нямаш сметки.',
       )

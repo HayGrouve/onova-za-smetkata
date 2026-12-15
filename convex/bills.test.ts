@@ -151,6 +151,25 @@ describe('creating a bill', () => {
   })
 })
 
+describe('what the home page asks about a Host’s bills', () => {
+  it('is only whether there are any', async () => {
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    await host.mutation(api.bills.create, {})
+    const stranger = t.withIdentity(STRANGER)
+    await stranger.mutation(api.users.ensureCurrent, {})
+    expect(
+      await stranger.query(api.hostOnboarding.getForViewer, {}),
+    ).toMatchObject({ billCount: 0 })
+
+    await host.mutation(api.bills.create, {})
+    await host.mutation(api.bills.create, {})
+    expect(await host.query(api.hostOnboarding.getForViewer, {})).toMatchObject(
+      { billCount: 1 },
+    )
+  })
+})
+
 describe('editing seats and lines', () => {
   it('a seat or line added after a removal never shares a sort order', async () => {
     const t = setupConvex()

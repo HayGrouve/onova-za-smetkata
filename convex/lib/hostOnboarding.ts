@@ -34,15 +34,16 @@ export async function ensureHostOnboarding(
   return created
 }
 
-export async function countOwnedBills(
+/** Reads one bill at most: every signed-in page asks, however long the history. */
+export async function ownsAnyBill(
   ctx: QueryCtx | MutationCtx,
   userId: Id<'users'>,
-): Promise<number> {
-  const bills = await ctx.db
+): Promise<boolean> {
+  const bill = await ctx.db
     .query('bills')
     .withIndex('by_ownerId_updatedAt', (q) => q.eq('ownerId', userId))
-    .collect()
-  return bills.length
+    .first()
+  return bill !== null
 }
 
 export function tryMarkOnboardingComplete(
