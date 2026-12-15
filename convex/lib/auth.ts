@@ -111,6 +111,13 @@ export async function requireAuth(
   return await ctx.db.insert('users', newUserFields(identity))
 }
 
+/** The signed-in Host's own row, made on their first call. */
+export async function requireHost(ctx: MutationCtx): Promise<Doc<'users'>> {
+  const host = await ctx.db.get(await requireAuth(ctx))
+  if (!host) throw new ConvexError('Потребителят не е намерен.')
+  return host
+}
+
 export async function getOptionalAuthUserId(
   ctx: QueryCtx | MutationCtx,
 ): Promise<Id<'users'> | null> {

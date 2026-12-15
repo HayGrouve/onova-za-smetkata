@@ -8,8 +8,8 @@ import {
   getMonthlyOcrLimit,
   getUsageCount,
   formatUsageMonthKey,
-  usageCounterKey,
 } from './lib/hostTier'
+import { hostCounterKey } from './lib/hostCounters'
 
 export const viewer = query({
   args: {
@@ -28,11 +28,11 @@ export const viewer = query({
 
     const billsUsedThisMonth = await getUsageCount(
       ctx,
-      usageCounterKey(userId, 'bills', monthKey),
+      hostCounterKey.usage(user, 'bills', monthKey),
     )
     const ocrUsedThisMonth = await getUsageCount(
       ctx,
-      usageCounterKey(userId, 'ocr', monthKey),
+      hostCounterKey.usage(user, 'ocr', monthKey),
     )
 
     const friendGroups = await ctx.db

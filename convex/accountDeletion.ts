@@ -5,6 +5,7 @@ import { internalMutation, mutation } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import { requireAuth } from './lib/auth'
 import { deleteBillWithRelations } from './lib/deleteBill'
+import { deleteHostCounters } from './lib/hostCounters'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { isLiveSubscriptionStatus } from './lib/stripeSubscription'
 
@@ -37,15 +38,18 @@ export const recordUserDeleted = internalMutation({
       )
       .unique()
     if (user) await startErasingHost(ctx, user)
+    // The Акаунт is gone and its id never comes back, so its limits go too.
+    await deleteHostCounters(ctx, { clerkSubject: args.clerkSubject })
     return true
   },
 })
 
 /**
  * Изтрий данните: the signed in Host wipes everything Сметката holds about
- * them. The Акаунт stays and they stay signed in. The `users` row goes at
- * once, so their next call makes a fresh row (a brand new Host) whose bills
- * the eraser never touches; the rest is erased in the background.
+ * them, except the counters behind the limits (`hostCounterKey`), which run
+ * out by themselves. The Акаунт stays and they stay signed in. The `users`
+ * row goes at once, so their next call makes a fresh row (a brand new Host)
+ * whose bills the eraser never touches; the rest is erased in the background.
  */
 export const deleteMyData = mutation({
   args: {},
@@ -70,6 +74,7 @@ export const deleteHostData = internalMutation({
     const user = await ctx.db.get(args.userId)
     if (user) {
       await startErasingHost(ctx, user)
+      await deleteHostCounters(ctx, user)
     } else {
       await ctx.scheduler.runAfter(0, internal.accountDeletion.eraseHostData, {
         userId: args.userId,
@@ -82,7 +87,8 @@ export const deleteHostData = internalMutation({
 /**
  * The one way a Host is erased (Изтрий данните and `user.deleted`): note a
  * live subscription, delete the `users` row now, erase the rest in the
- * background.
+ * background. The Host's counters are the callers' to drop, and only when the
+ * whole Акаунт is gone: while it lives, its limits do too.
  */
 async function startErasingHost(ctx: MutationCtx, user: Doc<'users'>) {
   const stripeSubscriptionId =
@@ -151,27 +157,6 @@ async function deleteHostRows(ctx: MutationCtx, userId: Id<'users'>) {
       .withIndex('by_userId', (q) => q.eq('userId', userId))
       .collect()
     for (const row of rows) await ctx.db.delete(row._id)
-  }
-
-  const usagePrefix = `usage:${userId}:`
-  const usageCounters = await ctx.db
-    .query('rateLimitBuckets')
-    .withIndex('by_key', (q) =>
-      q.gte('key', usagePrefix).lt('key', `${usagePrefix}￿`),
-    )
-    .collect()
-  for (const counter of usageCounters) await ctx.db.delete(counter._id)
-  for (const key of [
-    `upload:${userId}`,
-    `upload:quick:${userId}`,
-    `ocr:user:${userId}`,
-    `checkout:${userId}`,
-  ]) {
-    const bucket = await ctx.db
-      .query('rateLimitBuckets')
-      .withIndex('by_key', (q) => q.eq('key', key))
-      .first()
-    if (bucket) await ctx.db.delete(bucket._id)
   }
 
   const recentQuickScans = await ctx.db

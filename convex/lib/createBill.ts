@@ -2,12 +2,12 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { planHostParticipantOnBillCreate } from '../../shared/host-bill-participant'
 import { createShareToken } from './shareToken'
+import { hostCounterKey } from './hostCounters'
 import { touchBill } from './touchBill'
 import {
   assertBillCreateQuota,
   formatUsageMonthKey,
   incrementUsageCount,
-  usageCounterKey,
 } from './hostTier'
 
 /**
@@ -20,7 +20,7 @@ export async function createBillForOwner(
   owner: Doc<'users'>,
 ): Promise<Id<'bills'>> {
   const now = Date.now()
-  await assertBillCreateQuota(ctx, owner, owner._id, now)
+  await assertBillCreateQuota(ctx, owner, now)
 
   const billId = await ctx.db.insert('bills', {
     ownerId: owner._id,
@@ -45,7 +45,7 @@ export async function createBillForOwner(
 
   await incrementUsageCount(
     ctx,
-    usageCounterKey(owner._id, 'bills', formatUsageMonthKey(now)),
+    hostCounterKey.usage(owner, 'bills', formatUsageMonthKey(now)),
     now,
   )
 

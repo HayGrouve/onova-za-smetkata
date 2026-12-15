@@ -27,7 +27,7 @@ The Host's онова за **Акаунт**: one sign-in shared by every оно�
 _Avoid_: mixing this with Host Pro or Guest restaurant payments; "Акаунт" for anything that lives in Сметката (the Абонамент page is „Абонамент“); "user settings" as a name for this
 
 **Изтрий данните**:
-Removes everything Сметката holds about the Host: bills, groups („Моите групи“), payment settings, usage counters; a live Host Pro subscription stops at once with no refund. Started from the **Данни** sheet in the kebab's host settings with a typed `ИЗТРИЙ`. The Host account and the other онова за projects stay, and the Host stays signed in as a brand new Host. Deleting the whole Акаунт happens only on the hub's `/akaunt` and reaches Сметката through the `user.deleted` webhook; both use the same eraser.
+Removes everything Сметката holds about the Host: bills, groups („Моите групи“), payment settings; a live Host Pro subscription stops at once with no refund. Only the counters behind the limits (scans, uploads, monthly usage) stay, kept by Акаунт id for up to 2 months, so erasing never starts a limit over; they go too when the whole Акаунт is deleted. Started from the **Данни** sheet in the kebab's host settings with a typed `ИЗТРИЙ`. The Host account and the other онова за projects stay, and the Host stays signed in as a brand new Host. Deleting the whole Акаунт happens only on the hub's `/akaunt` and reaches Сметката through the `user.deleted` webhook; both use the same eraser.
 _Avoid_: "изтрий профила", "изтрий акаунта" for this; an export (portability goes through `privacy@onovaza.com`)
 
 **Host profile**:

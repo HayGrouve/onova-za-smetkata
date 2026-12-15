@@ -9,7 +9,8 @@ import {
 } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import { extractedItemValidator } from './schema'
-import { getOptionalAuthUserId, requireAuth } from './lib/auth'
+import { getOptionalAuthUserId, requireAuth, requireHost } from './lib/auth'
+import { hostCounterKey } from './lib/hostCounters'
 import { assertOcrStartQuota } from './lib/hostTier'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
 import { assertRateLimit } from './lib/rateLimit'
@@ -58,12 +59,15 @@ export const generateUploadUrl = mutation({
   args: {},
   returns: v.string(),
   handler: async (ctx) => {
-    const ownerId = await requireAuth(ctx)
-    const owner = await ctx.db.get(ownerId)
-    if (!owner) throw new ConvexError('Потребителят не е намерен.')
+    const owner = await requireHost(ctx)
     // Over the quota the photo would only be uploaded to be thrown away.
-    await assertOcrStartQuota(ctx, owner, ownerId, Date.now())
-    await assertRateLimit(ctx, `upload:quick:${ownerId}`, 30, 60 * 60 * 1000)
+    await assertOcrStartQuota(ctx, owner, Date.now())
+    await assertRateLimit(
+      ctx,
+      hostCounterKey.quickUpload(owner),
+      30,
+      60 * 60 * 1000,
+    )
     return await ctx.storage.generateUploadUrl()
   },
 })
@@ -80,9 +84,7 @@ export const start = mutation({
     v.object({ ok: v.literal(false), message: v.string(), quota: v.boolean() }),
   ),
   handler: async (ctx, args) => {
-    const ownerId = await requireAuth(ctx)
-    const owner = await ctx.db.get(ownerId)
-    if (!owner) throw new ConvexError('Потребителят не е намерен.')
+    const owner = await requireHost(ctx)
 
     // The scan deletes its photo once read.
     const now = Date.now()
@@ -95,13 +97,13 @@ export const start = mutation({
     }
 
     const scanId = await ctx.db.insert('quickScans', {
-      ownerId,
+      ownerId: owner._id,
       storageId: args.storageId,
       status: 'pending',
       createdAt: now,
     })
     await ctx.scheduler.runAfter(0, internal.quickScanAction.run, { scanId })
-    await recordOcrStart(ctx, ownerId, now)
+    await recordOcrStart(ctx, owner, now)
     return { ok: true as const, scanId }
   },
 })

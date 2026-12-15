@@ -142,7 +142,7 @@ export const startScan = mutation({
       { scanId },
     )
 
-    await recordOcrStart(ctx, bill.ownerId, now)
+    await recordOcrStart(ctx, owner, now)
 
     return scanId
   },

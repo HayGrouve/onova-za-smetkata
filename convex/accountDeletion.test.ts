@@ -1,6 +1,7 @@
 // @vitest-environment edge-runtime
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, internal } from './_generated/api'
+import { FREE_BILLS_PER_MONTH, FREE_OCR_PER_MONTH } from './lib/hostTier'
 import type { Id } from './_generated/dataModel'
 import {
   HOST_IDENTITY,
@@ -14,6 +15,7 @@ import type { TestConvex } from './test.setup'
 const OTHER_HOST = { subject: 'user_other', name: 'Друг' }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
 })
 
@@ -126,7 +128,7 @@ async function seedFullHost(
       updatedAt: Date.now(),
     })
     await ctx.db.insert('rateLimitBuckets', {
-      key: `checkout:${userId}`,
+      key: `checkout:${identity.subject}`,
       windowStart: Date.now(),
       count: 1,
     })
@@ -158,8 +160,10 @@ describe('deleting a Host account', () => {
     const keys = await t.run(async (ctx) =>
       (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
     )
-    expect(keys.filter((key) => key.includes(host.userId))).toEqual([])
-    expect(keys).toContain(`checkout:${other.userId}`)
+    expect(keys.filter((key) => key.includes(HOST_IDENTITY.subject))).toEqual(
+      [],
+    )
+    expect(keys).toContain(`checkout:${OTHER_HOST.subject}`)
     const leftBills = await t.run(async (ctx) =>
       (await ctx.db.query('bills').collect()).map((bill) => bill._id),
     )
@@ -241,10 +245,7 @@ describe('Изтрий данните (deleteMyData)', () => {
     const { rateLimitBuckets: _left, ...after } = await countEverything(t)
     const { rateLimitBuckets: _kept, ...expected } = before
     expect(after).toEqual(expected)
-    const keys = await t.run(async (ctx) =>
-      (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
-    )
-    expect(keys.filter((key) => key.includes(host.userId))).toEqual([])
+    expect(await userIdFor(t, HOST_IDENTITY.subject)).not.toBe(host.userId)
     expect(await homeBillIds(t, OTHER_HOST.subject)).toEqual(
       expect.arrayContaining(other.billIds),
     )
@@ -270,6 +271,43 @@ describe('Изтрий данните (deleteMyData)', () => {
       paymentSettings: 0,
       friendGroups: 0,
     })
+  })
+
+  it('does not start the limits over: they belong to the Акаунт', async () => {
+    vi.stubEnv('BILLING_ENABLED', 'true')
+    vi.useFakeTimers()
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    for (let index = 0; index < FREE_BILLS_PER_MONTH; index++) {
+      await host.mutation(api.bills.create, {})
+    }
+    for (let index = 0; index < FREE_OCR_PER_MONTH; index++) {
+      await host.mutation(api.quickScan.generateUploadUrl, {})
+      const started = await host.mutation(api.quickScan.start, {
+        storageId: await t.run((ctx) =>
+          ctx.storage.store(new Blob(['receipt'], { type: 'image/jpeg' })),
+        ),
+      })
+      expect(started.ok).toBe(true)
+    }
+    const hostCounters = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.query('rateLimitBuckets').collect())
+          .filter((row) => row.key.includes(HOST_IDENTITY.subject))
+          .map(({ key, count }) => ({ key, count })),
+      )
+    const before = await hostCounters()
+
+    await host.mutation(api.accountDeletion.deleteMyData, {})
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+    expect(await hostCounters()).toEqual(before)
+    await expect(host.mutation(api.bills.create, {})).rejects.toMatchObject({
+      data: { code: 'QUOTA_BILLS' },
+    })
+    await expect(
+      host.mutation(api.quickScan.generateUploadUrl, {}),
+    ).rejects.toMatchObject({ data: { code: 'QUOTA_OCR' } })
   })
 
   it('cancels a live subscription by the id noted when the row went', async () => {
