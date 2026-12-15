@@ -76,7 +76,7 @@ export function getQuickBillReplaceCopy(): ConfirmOptions {
 export function getItemDeleteCopy(name: string): ConfirmOptions {
   return withDefaults({
     title: 'Изтриване на артикул?',
-    description: `„${name}“ ще бъде премахнат от сметката.`,
+    description: `„${name}“ ще бъде премахнат от сметката заедно с отметките на хората по него. Не може да се върне.`,
     confirmLabel: 'Изтрий',
   })
 }
