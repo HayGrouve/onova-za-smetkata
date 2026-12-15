@@ -81,14 +81,14 @@ function shareJoinLinkItem(
   }
 }
 
+/** On a closed bill too: the way to withdraw a link that went around. */
 function rotateShareTokenItem(
   input: AppHeaderMenuConfigInput,
 ): AppHeaderMenuItemDescriptor {
-  const hidden = input.billStatus !== 'draft'
   return {
     id: 'rotateShareToken',
     label: 'Обнови линка',
-    hidden,
+    hidden: input.billStatus === undefined,
   }
 }
 
@@ -149,7 +149,11 @@ export function buildAppHeaderMenuConfig(
       return []
     case 'editor':
       if (input.billStatus === 'final') {
-        return [shareBillTextItem(), deleteBillItem()]
+        return [
+          shareBillTextItem(),
+          rotateShareTokenItem(input),
+          deleteBillItem(),
+        ]
       }
       return [
         shareJoinLinkItem(input),
@@ -160,7 +164,11 @@ export function buildAppHeaderMenuConfig(
       ]
     case 'summary':
       if (input.billStatus === 'final') {
-        return [shareBillTextItem(), deleteBillItem()]
+        return [
+          shareBillTextItem(),
+          rotateShareTokenItem(input),
+          deleteBillItem(),
+        ]
       }
       return [
         finalizeItem(input),
@@ -170,7 +178,11 @@ export function buildAppHeaderMenuConfig(
       ]
     case 'hostClaim':
       if (input.billStatus === 'final') {
-        return [shareBillTextItem(), deleteBillItem()]
+        return [
+          shareBillTextItem(),
+          rotateShareTokenItem(input),
+          deleteBillItem(),
+        ]
       }
       return [
         shareJoinLinkItem(input),

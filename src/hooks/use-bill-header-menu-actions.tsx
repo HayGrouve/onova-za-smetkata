@@ -292,8 +292,10 @@ export function useBillHeaderMenuActions({
           <DialogHeader>
             <DialogTitle>Обнови линка за покана?</DialogTitle>
             <DialogDescription>
-              Старите линкове и QR кодове ще спрат да работят. Сподели новия
-              линк с хората на масата.
+              Старите линкове и QR кодове ще спрат да работят.{' '}
+              {billData?.bill.status === 'final'
+                ? 'Никой от масата няма да вижда сметката.'
+                : 'Сподели новия линк с хората на масата.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">

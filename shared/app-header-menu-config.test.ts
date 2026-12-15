@@ -91,7 +91,7 @@ describe('buildAppHeaderMenuConfig', () => {
             billStatus: 'final',
           }),
         ),
-      ).toEqual(['shareBillText', 'deleteBill'])
+      ).toEqual(['shareBillText', 'rotateShareToken', 'deleteBill'])
     })
 
     it('enables finalize when validation passes and all guests paid', () => {
@@ -140,14 +140,14 @@ describe('buildAppHeaderMenuConfig', () => {
   })
 
   describe('summary final', () => {
-    it('lists share bill text and delete only', () => {
+    it('lists share bill text, renew link, and delete', () => {
       expect(
         visibleIds(
           buildAppHeaderMenuConfig(
             input({ routeContext: 'summary', billStatus: 'final' }),
           ),
         ),
-      ).toEqual(['shareBillText', 'deleteBill'])
+      ).toEqual(['shareBillText', 'rotateShareToken', 'deleteBill'])
     })
   })
 
@@ -175,14 +175,14 @@ describe('buildAppHeaderMenuConfig', () => {
   })
 
   describe('host claim (final)', () => {
-    it('lists share bill text and delete only', () => {
+    it('lists share bill text, renew link, and delete', () => {
       expect(
         visibleIds(
           buildAppHeaderMenuConfig(
             input({ routeContext: 'hostClaim', billStatus: 'final' }),
           ),
         ),
-      ).toEqual(['shareBillText', 'deleteBill'])
+      ).toEqual(['shareBillText', 'rotateShareToken', 'deleteBill'])
     })
   })
 })

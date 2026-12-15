@@ -97,7 +97,7 @@ Local testing: use a Stripe sandbox and `stripe listen --forward-to https://<dev
 ### Security notes
 
 - **Share tokens:** Guest join links require `?t={shareToken}` (e.g. `/bills/{id}/join?t=...`). The token is rotatable from the host invite card (“Обнови линка”). After deploying the share-token schema, run `npx convex run backfill:shareTokens` on each environment once.
-- **Capability URLs:** Share join links only with people at the table. Rotating the token invalidates leaked links.
+- **Capability URLs:** Share join links only with people at the table. Rotating the token invalidates leaked links, on a closed bill too (⋮ menu).
 - **Guest sessions:** Assignment mutations require a valid guest session token or host auth. Expired sessions must re-claim a name on the join page.
 - **Guest payment privacy:** `getForGuest` returns `myPayments` only — never the full payments list.
 - **DEV_MODE:** Enables dev-only mutations (e.g. onboarding reset) only when `DEV_MODE=true` on an **explicit dev deployment allowlist** (`striped-shepherd-984` plus optional `CONVEX_DEV_DEPLOYMENTS`). Never set `DEV_MODE=true` on production. Host E2E auth uses **Clerk Testing Tokens**, not `DEV_MODE`.

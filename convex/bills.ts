@@ -318,15 +318,20 @@ export const finalize = mutation({
   },
 })
 
+/**
+ * „Обнови линка“: a new link, and the old one stops at once. Works on a
+ * closed bill too, where it is the way to withdraw a link from everyone who
+ * still has it; nothing else on a closed bill changes, its place in the
+ * history included.
+ */
 export const rotateShareToken = mutation({
   args: { billId: v.id('bills') },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
-    assertBillDraft(bill)
     const shareToken = createShareToken()
     await ctx.db.patch(args.billId, {
       shareToken,
-      updatedAt: Date.now(),
+      ...(bill.status === 'draft' ? { updatedAt: Date.now() } : {}),
     })
     // The old link is revoked now, not when the phones' heartbeats lapse.
     await endGuestSessionsForBill(ctx, args.billId)

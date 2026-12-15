@@ -143,7 +143,7 @@ _Avoid_: a refund for money that was never overpaid; „Върни ги“ for t
 _Avoid_: splitting among everyone at the table regardless of payments
 
 **Bill status**:
-Whether a bill is still being prepared (**draft**, product UI **Чернова** / chip **Чернови**) or locked after the host finishes it (**final**, product chip **Приключени**).
+Whether a bill is still being prepared (**draft**, product UI **Чернова** / chip **Чернови**) or locked after the host finishes it (**final**, product chip **Приключени**). A final bill stays readable from its join link; the one thing the Host may still change is that link („Обнови линка“ in the ⋮ menu), so the old one stops working.
 _Avoid_: completed, closed, settled (settled is about collection, not bill status)
 
 **Prepared bill**:
