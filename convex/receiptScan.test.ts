@@ -1,5 +1,6 @@
 // @vitest-environment edge-runtime
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BILL_ITEMS_MAX } from '../shared/validation/constants'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import {
@@ -309,6 +310,43 @@ describe('receipt scans', () => {
       billId: bill.billId,
     })
     expect(items.map((item) => item.name)).toEqual(['Шопска', 'Бира'])
+  })
+
+  it('refuses lines past what a bill holds, but still replaces on a longer one', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { items: [] })
+    const fill = (count: number) =>
+      t.run(async (ctx) => {
+        for (let line = 0; line < count; line++) {
+          await ctx.db.insert('items', {
+            billId: bill.billId,
+            name: `Ред ${line}`,
+            unitPriceCents: 100,
+            quantity: 1,
+            sortOrder: line,
+          })
+        }
+      })
+    const linesOnBill = async () =>
+      (await bill.host.query(api.bills.get, { billId: bill.billId })).items
+        .length
+    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
+    const importAs = (mode: 'add' | 'replace') =>
+      bill.host.mutation(api.receiptScan.importScannedItems, {
+        scanId,
+        mode,
+        selectedIndexes: [0, 1],
+        updateRestaurantName: false,
+      })
+
+    await fill(BILL_ITEMS_MAX - 1)
+    await expect(importAs('add')).rejects.toThrow('Максимум 300 реда на сметка')
+    expect(await linesOnBill()).toBe(BILL_ITEMS_MAX - 1)
+
+    // A bill from before the limit: it only gets shorter.
+    await fill(20)
+    await importAs('replace')
+    expect(await linesOnBill()).toBe(2)
   })
 
   it('replacing with nothing selected leaves the lines alone', async () => {

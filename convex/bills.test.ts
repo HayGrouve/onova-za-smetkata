@@ -151,6 +151,27 @@ describe('creating a bill', () => {
   })
 })
 
+describe('how many bills a Host may start in an hour', () => {
+  it('has a limit of its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = setupConvex()
+      const host = t.withIdentity(HOST_IDENTITY)
+      for (let index = 0; index < 60; index++) {
+        await host.mutation(api.bills.create, {})
+      }
+      const tooMany = 'Твърде много нови сметки за един час. Опитай по-късно.'
+      await expect(host.mutation(api.bills.create, {})).rejects.toThrow(tooMany)
+      await t.withIdentity(STRANGER).mutation(api.bills.create, {})
+
+      vi.setSystemTime(Date.now() + 3_600_000)
+      await expect(host.mutation(api.bills.create, {})).resolves.toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('what the home page asks about a Host’s bills', () => {
   it('is only whether there are any', async () => {
     const t = setupConvex()

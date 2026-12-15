@@ -1,6 +1,7 @@
 import { mutation } from './_generated/server'
 import { ConvexError, v } from 'convex/values'
 import { assertBillDraft } from './lib/assertBillDraft'
+import { assertLinesFit } from './lib/billLines'
 import { requireBillOwner } from './lib/auth'
 import {
   validateItemAddArgs,
@@ -47,6 +48,7 @@ export const add = mutation({
       .query('items')
       .withIndex('by_billId', (q) => q.eq('billId', args.billId))
       .collect()
+    assertLinesFit(existing.length, existing.length + 1)
     const id = await ctx.db.insert('items', {
       billId: args.billId,
       name: validated.data.name,

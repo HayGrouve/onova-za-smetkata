@@ -7,6 +7,8 @@ export const ITEM_NAME_MAX = 120
 export const QUANTITY_MAX = 999
 export const EUR_CENTS_MAX = 999_900
 export const BILL_PARTICIPANTS_MAX = 50
+/** Lines on one bill: ten long receipts. Past it a bill gets slow to open. */
+export const BILL_ITEMS_MAX = 300
 export const DEVICE_ID_MAX = 64
 /** Guest session tokens are client-made UUIDs (36 chars). */
 export const SESSION_TOKEN_MIN = 16

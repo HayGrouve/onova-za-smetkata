@@ -13,6 +13,7 @@ type HostAkaunt = Pick<Doc<'users'>, 'clerkSubject'>
 export const hostCounterKey = {
   upload: (host: HostAkaunt) => `upload:${host.clerkSubject}`,
   quickUpload: (host: HostAkaunt) => `upload:quick:${host.clerkSubject}`,
+  newBill: (host: HostAkaunt) => `bill:new:${host.clerkSubject}`,
   ocr: (host: HostAkaunt) => `ocr:user:${host.clerkSubject}`,
   checkout: (host: HostAkaunt) => `checkout:${host.clerkSubject}`,
   checkoutSync: (host: HostAkaunt) => `checkout-sync:${host.clerkSubject}`,
@@ -41,6 +42,7 @@ export async function deleteHostCounters(
   for (const key of [
     hostCounterKey.upload(host),
     hostCounterKey.quickUpload(host),
+    hostCounterKey.newBill(host),
     hostCounterKey.ocr(host),
     hostCounterKey.checkout(host),
     hostCounterKey.checkoutSync(host),
