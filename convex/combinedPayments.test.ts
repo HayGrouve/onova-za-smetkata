@@ -700,6 +700,63 @@ describe('a transfer waiting for the Host, seen from another phone', () => {
     expect(sent.totalCents).toBe(300)
   })
 
+  describe('that was only for someone else', () => {
+    /** Ани paid in cash, sent 3,00 € only for Боби, left; now she owes 5,00 €. */
+    async function aniSentForBobi(t: TestConvex) {
+      const bill = await seedClaimedBill(t)
+      const ani = bill.seats['Ани']
+      await bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: ani,
+        amountCents: 300,
+      })
+      const first = await joinAsGuest(t, bill, ani)
+      await t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken: first.sessionToken,
+        otherParticipantIds: [bill.seats['Боби']],
+      })
+      await t.mutation(api.guestSessions.release, {
+        billId: bill.billId,
+        sessionToken: first.sessionToken,
+      })
+      const itemId = await bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Десерт',
+        unitPriceCents: 500,
+      })
+      await hostTakesUnits(bill, itemId, [ani])
+      return { bill, ani }
+    }
+
+    it('does not keep the sender from paying a new line of their own', async () => {
+      const t = setupConvex()
+      const { bill, ani } = await aniSentForBobi(t)
+      const second = await joinAsGuest(t, bill, ani)
+      expect(await waitingSeats(t, bill, second.sessionToken)).toEqual([
+        bill.seats['Боби'],
+      ])
+      const sent = await t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken: second.sessionToken,
+        otherParticipantIds: [],
+      })
+      expect(sent.totalCents).toBe(500)
+    })
+
+    it('nor someone else from paying it for them', async () => {
+      const t = setupConvex()
+      const { bill, ani } = await aniSentForBobi(t)
+      const viki = await joinAsGuest(t, bill, bill.seats['Вики'], [ani])
+      const sent = await t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken: viki.sessionToken,
+        otherParticipantIds: [],
+      })
+      expect(sent.totalCents).toBe(800)
+    })
+  })
+
   it('the same phone coming back keeps its transfer', async () => {
     const t = setupConvex()
     const { bill, first, requestId } = await aniSentAndLeft(t)
