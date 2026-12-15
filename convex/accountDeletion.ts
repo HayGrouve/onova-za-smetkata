@@ -88,11 +88,13 @@ export const deleteHostData = internalMutation({
 /**
  * The one way a Host is erased (Изтрий данните and `user.deleted`): note the
  * Stripe customer, delete the `users` row now, erase the rest in the
- * background. The Host's counters are the callers' to drop, and only when the
+ * background. The Host's current counters are the callers' to drop, and only when the
  * whole Акаунт is gone: while it lives, its limits do too.
  */
 async function startErasingHost(ctx: MutationCtx, user: Doc<'users'>) {
   await ctx.db.delete(user._id)
+  // Counters once had this row's id in their keys; no limit reads those now.
+  await deleteHostCounters(ctx, { clerkSubject: user._id })
   await ctx.scheduler.runAfter(0, internal.accountDeletion.eraseHostData, {
     userId: user._id,
     ...(user.stripeCustomerId

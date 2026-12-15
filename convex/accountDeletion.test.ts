@@ -197,6 +197,52 @@ describe('deleting a Host account', () => {
   })
 })
 
+describe('counters kept by the Host’s row id, from an older version', () => {
+  const FORMER_KEYS = (userId: string) => [
+    `usage:${userId}:bills:2026-12`,
+    `usage:${userId}:ocr:2026-12`,
+    `upload:${userId}`,
+    `upload:quick:${userId}`,
+    `ocr:user:${userId}`,
+    `checkout:${userId}`,
+  ]
+
+  it.each(['the Акаунт', 'the data'])('go with %s', async (what) => {
+    vi.useFakeTimers()
+    const t = setupConvex()
+    const host = await seedFullHost(t, HOST_IDENTITY)
+    const other = await seedFullHost(t, OTHER_HOST)
+    await t.run(async (ctx) => {
+      for (const id of [host.userId, other.userId]) {
+        for (const key of FORMER_KEYS(id)) {
+          await ctx.db.insert('rateLimitBuckets', {
+            key,
+            windowStart: Date.now(),
+            count: 1,
+          })
+        }
+      }
+    })
+
+    if (what === 'the Акаунт') {
+      await t.mutation(internal.accountDeletion.recordUserDeleted, {
+        eventId: 'msg_delete_1',
+        clerkSubject: HOST_IDENTITY.subject,
+      })
+    } else {
+      await t
+        .withIdentity(HOST_IDENTITY)
+        .mutation(api.accountDeletion.deleteMyData, {})
+    }
+
+    const keys = await t.run(async (ctx) =>
+      (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
+    )
+    expect(keys.filter((key) => key.includes(host.userId))).toEqual([])
+    expect(keys).toEqual(expect.arrayContaining(FORMER_KEYS(other.userId)))
+  })
+})
+
 describe('a tab still open after the Акаунт was deleted', () => {
   it('cannot bring the Host back while its token lasts', async () => {
     vi.useFakeTimers()
