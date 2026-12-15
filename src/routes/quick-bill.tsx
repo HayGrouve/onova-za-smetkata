@@ -4,6 +4,7 @@ import { withReducedMotion } from '#/components/motion-root.tsx'
 import { QuickBillView } from '#/components/quick-bill/quick-bill-view.tsx'
 import type { QuickBillScreen } from '#/components/quick-bill/quick-bill-view.tsx'
 import { QuickCameraButton } from '#/components/quick-bill/quick-camera-button.tsx'
+import { QuickPhotoNote } from '#/components/quick-bill/quick-layout.tsx'
 import {
   ReceiptLoading,
   ReceiptMessage,
@@ -62,9 +63,14 @@ function QuickBillPage() {
           </div>
         }
       >
-        Снимаш бележката, подаваш телефона и всеки отбелязва своето. Нищо не се
-        качва никъде: сметката остава само на този телефон, а оставена без
-        промени, изчезва сама след {QUICK_BILL_TTL_MS / 3_600_000} часа.
+        <p>
+          Снимаш бележката, подаваш телефона и всеки отбелязва своето. Самата
+          сметка остава само на този телефон, а оставена без промени, изчезва
+          сама след {QUICK_BILL_TTL_MS / 3_600_000} часа.
+        </p>
+        <p className="mt-2">
+          <QuickPhotoNote />
+        </p>
       </ReceiptMessage>
     )
   }

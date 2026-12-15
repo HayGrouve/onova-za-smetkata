@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
+import { HUB_PRIVACY_URL } from '#/lib/hub-links.ts'
 
 /** Title and one line of help, on the table above the paper. */
 export function QuickPageHeader({
@@ -23,6 +24,28 @@ export function QuickPageHeader({
       ) : null}
       {children}
     </header>
+  )
+}
+
+/**
+ * Where the photo goes, said before and while it is taken. Promises only what
+ * Сметката does with its own copy: Google keeps requests for a while (the
+ * privacy policy says how long).
+ */
+export function QuickPhotoNote() {
+  return (
+    <>
+      Снимката отива при Google, за да се разчетат редовете, а нашето копие се
+      изтрива веднага след това.{' '}
+      <a
+        href={HUB_PRIVACY_URL}
+        target="_blank"
+        rel="noreferrer"
+        className="underline underline-offset-4"
+      >
+        Поверителност
+      </a>
+    </>
   )
 }
 

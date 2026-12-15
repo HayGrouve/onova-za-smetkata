@@ -13,6 +13,7 @@ import { ItemFormSheet } from '#/components/bills/item-form-sheet.tsx'
 import { QuickCameraButton } from '#/components/quick-bill/quick-camera-button.tsx'
 import {
   QuickPageHeader,
+  QuickPhotoNote,
   QuickActionBar,
 } from '#/components/quick-bill/quick-layout.tsx'
 import {
@@ -112,7 +113,12 @@ export function QuickSetup({
     <div className="mx-auto w-full max-w-[480px] px-3 pt-4 pb-40 sm:pt-8">
       <QuickPageHeader
         title="Бърза сметка"
-        hint="Не се качва никъде, остава само на този телефон. Всеки отбелязва своето, виждаш сумите и я затваряш."
+        hint={
+          <>
+            Сметката остава само на този телефон. Всеки отбелязва своето, виждаш
+            сумите и я затваряш. <QuickPhotoNote />
+          </>
+        }
       />
 
       <SeatCount bill={bill} />
