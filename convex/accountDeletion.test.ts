@@ -160,9 +160,10 @@ describe('deleting a Host account', () => {
     const keys = await t.run(async (ctx) =>
       (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
     )
-    expect(keys.filter((key) => key.includes(HOST_IDENTITY.subject))).toEqual(
-      [],
-    )
+    // Only the note that the Акаунт is gone, for a few minutes.
+    expect(keys.filter((key) => key.includes(HOST_IDENTITY.subject))).toEqual([
+      `deleted:${HOST_IDENTITY.subject}`,
+    ])
     expect(keys).toContain(`checkout:${OTHER_HOST.subject}`)
     const leftBills = await t.run(async (ctx) =>
       (await ctx.db.query('bills').collect()).map((bill) => bill._id),
@@ -192,6 +193,53 @@ describe('deleting a Host account', () => {
 
     expect([first, again, stranger]).toEqual([true, false, true])
     expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
+  })
+})
+
+describe('a tab still open after the Акаунт was deleted', () => {
+  it('cannot bring the Host back while its token lasts', async () => {
+    vi.useFakeTimers()
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    await seedFullHost(t, HOST_IDENTITY)
+    await t.mutation(internal.accountDeletion.recordUserDeleted, {
+      eventId: 'msg_delete_1',
+      clerkSubject: HOST_IDENTITY.subject,
+    })
+
+    for (const call of [
+      () => host.mutation(api.users.ensureCurrent, {}),
+      () => host.mutation(api.bills.create, {}),
+    ]) {
+      await expect(call()).rejects.toThrow('Изисква се вход')
+    }
+    expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
+    await t.withIdentity(OTHER_HOST).mutation(api.users.ensureCurrent, {})
+    expect(await userIdFor(t, OTHER_HOST.subject)).not.toBeNull()
+
+    // The note itself goes with the next cleanup.
+    vi.setSystemTime(Date.now() + 3 * 60 * 60 * 1000)
+    await t.mutation(internal.cleanup.run, {})
+    const left = await t.run((ctx) =>
+      ctx.db
+        .query('rateLimitBuckets')
+        .withIndex('by_key', (q) =>
+          q.eq('key', `deleted:${HOST_IDENTITY.subject}`),
+        )
+        .first(),
+    )
+    expect(left).toBeNull()
+  })
+
+  it('also when the Host had never opened Сметката before', async () => {
+    const t = setupConvex()
+    await t.mutation(internal.accountDeletion.recordUserDeleted, {
+      eventId: 'msg_delete_1',
+      clerkSubject: HOST_IDENTITY.subject,
+    })
+    await expect(
+      t.withIdentity(HOST_IDENTITY).mutation(api.users.ensureCurrent, {}),
+    ).rejects.toThrow('Изисква се вход')
   })
 })
 

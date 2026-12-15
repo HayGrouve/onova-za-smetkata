@@ -5,6 +5,7 @@ import { internalMutation, mutation } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import { requireAuth } from './lib/auth'
 import { deleteBillWithRelations } from './lib/deleteBill'
+import { noteAkauntDeleted } from './lib/deletedAkaunt'
 import { deleteHostCounters } from './lib/hostCounters'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { isLiveSubscriptionStatus } from './lib/stripeSubscription'
@@ -40,6 +41,7 @@ export const recordUserDeleted = internalMutation({
     if (user) await startErasingHost(ctx, user)
     // The Акаунт is gone and its id never comes back, so its limits go too.
     await deleteHostCounters(ctx, { clerkSubject: args.clerkSubject })
+    await noteAkauntDeleted(ctx, args.clerkSubject)
     return true
   },
 })

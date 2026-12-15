@@ -3,6 +3,7 @@ import type { UserIdentity } from 'convex/server'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { assertBillOwnedBy } from './bill_ownership'
+import { wasAkauntJustDeleted } from './deletedAkaunt'
 import { nextSyncedAuthName } from '../../shared/host-profile'
 
 export { assertBillOwnedBy } from './bill_ownership'
@@ -104,7 +105,10 @@ export async function requireAuth(
     return existing._id
   }
 
-  if (!isMutationCtx(ctx)) {
+  if (
+    !isMutationCtx(ctx) ||
+    (await wasAkauntJustDeleted(ctx, identity.subject))
+  ) {
     throw new ConvexError('Изисква се вход')
   }
 
