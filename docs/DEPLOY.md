@@ -81,6 +81,16 @@ On Convex prod, `CLERK_AUTHORIZED_PARTIES` is set only after the cutover's `azp`
 
 Never put `GEMINI_API_KEY`, Stripe keys, Clerk secrets, `DEV_MODE`, or deploy keys/tokens in the repo.
 
+### Gemini spending cap
+
+The app stops at `OCR_SCANS_PER_DAY` scans a day for all Hosts together; a cap at Google holds even if that fails. Once, with an account that is owner, editor or admin of the Google Cloud project:
+
+1. [Google AI Studio → API keys](https://aistudio.google.com/api-keys): find the project of the key in Convex prod `GEMINI_API_KEY`.
+2. Open [Google AI Studio → Spend](https://aistudio.google.com/spend) and choose that project.
+3. Under **Monthly spend cap** click **Edit spend cap**, enter the monthly amount and save.
+
+The cap counts every key of the project. Google marks it experimental and applies it with a delay of about 10 minutes, so a little more can be spent ([docs](https://aistudio.google.com/docs/billing#project-spend-caps)). Once it is reached receipt photos are not read, and lines can still be typed by hand.
+
 ### Host Pro billing (Stripe Managed Payments)
 
 Billing is off until `BILLING_ENABLED=true`; until then every Host has Pro limits and no billing UI is shown. To turn it on for an environment ([ADR 0004](./adr/0004-stripe-managed-payments.md)):
@@ -88,8 +98,8 @@ Billing is off until `BILLING_ENABLED=true`; until then every Host has Pro limit
 1. Stripe Dashboard → **Settings → Managed Payments**: pass the eligibility review and accept the Managed Payments terms.
 2. **Tax settings → Include tax in prices** (or `tax_behavior: inclusive` on each price), so €2.99 / €29 are what customers pay.
 3. Create one product „Онова за сметката Pro“ with tax code `txcd_10103000` (SaaS, personal use) and two EUR prices: €2.99 monthly and €29 yearly.
-4. **Customer Portal** settings: allow cancel at period end, switching between the two prices, payment-method updates and invoice history; set the Bulgarian business details. Turn on its **login link** (step 5 needs it).
-5. **Settings → Checkout and Payment Links → Subscriptions**: limit customers to one subscription, redirecting to the Customer Portal. Stripe stops doing this if the portal's login link is turned off. It covers Hosts who already have a subscription; for payment pages opened before paying, the app closes a Host's older ones when it opens a new one.
+4. **Customer Portal** settings: allow cancel at period end, switching between the two prices, payment-method updates and invoice history; set the Bulgarian business details. Then turn on its login link, which step 5 needs: [Settings → Billing → Customer portal](https://dashboard.stripe.com/settings/billing/portal) → **Ways to get started** → **Activate link**.
+5. [Settings → Checkout and Payment Links → Subscriptions](https://dashboard.stripe.com/settings/checkout#subscriptions): under **Multiple subscriptions** turn on **Limit customers to 1 subscription**, and under **Direct customers to manage their subscription on** choose **Customer portal**. Do steps 4 and 5 in live mode too: a sandbox has its own settings. Stripe stops doing this if the portal's login link is turned off. It covers Hosts who already have a subscription; for payment pages opened before paying, the app closes a Host's older ones when it opens a new one.
 6. **Webhooks**: endpoint `https://<deployment>.convex.site/stripe/webhook` with events `checkout.session.completed`, `customer.subscription.created|updated|deleted|paused|resumed`, `invoice.paid`, `invoice.payment_failed`.
 7. Set the Convex env vars above (`npx convex env set …`, or `--prod`), then `BILLING_ENABLED=true` last.
 
@@ -286,6 +296,7 @@ Complete once before calling production “solid”:
 | Google SSO                                       | Hub's Clerk app   | HayGrouve/onova-za#26; **no Clerk Billing**                                 |
 | Stripe Billing (Host Pro)                        | Stripe Dashboard  | When Host Pro ships — [ADR 0003](./adr/0003-stripe-billing-beside-clerk.md) |
 | `GEMINI_API_KEY`                                 | Convex prod       | Receipt OCR                                                                 |
+| Gemini monthly spend cap                         | Google AI Studio  | See [Gemini spending cap](#gemini-spending-cap)                             |
 | Clerk `user.deleted` webhook                     | Clerk + Convex    | `/clerk/webhook` + `CLERK_WEBHOOK_SIGNING_SECRET` — erases deleted Hosts    |
 | `DEV_MODE`                                       | Convex prod       | Must **not** be `true`                                                      |
 | Backfill                                         | Convex prod       | Manual when needed (see release steps); not automated in Actions            |
