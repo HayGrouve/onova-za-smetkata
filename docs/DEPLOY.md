@@ -106,6 +106,7 @@ Local testing: use a Stripe sandbox and `stripe listen --forward-to https://<dev
 - **Guest identity risk:** Guest names are claimable without accounts; if a session expires (~90s without heartbeat), another device can claim the same name. Document as accepted product risk for accountless guests.
 - **Rate limits:** Guest claims are limited per actor and per bill; assignment toggles, heartbeats, releases, and receipt uploads are rate-limited server-side. New bills are limited per Host and hour, and a bill holds at most 300 lines (`BILL_ITEMS_MAX`). Receipt scans are limited per Host and hour, and for all Hosts together per day (`OCR_SCANS_PER_DAY` in `convex/lib/ocrStart.ts`).
 - **Cleanup cron:** `cleanup.run` purges expired guest sessions, stale rate-limit buckets, and old terminal receipt scans every 6 hours (registered in `convex/crons.ts`).
+- **Unattached photos:** `cleanup.sweepOrphanUploads` runs every hour and deletes uploads older than an hour that no bill receipt, receipt scan or quick scan holds. A photo can only be attached in its first 10 minutes (`assertFreshUpload`), so what it deletes can no longer be used.
 
 ### Clerk (production): the shared Акаунт
 

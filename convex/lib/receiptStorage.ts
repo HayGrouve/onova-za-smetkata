@@ -31,8 +31,9 @@ export async function isPhotoHeld(
  * Photo ids come from the phone, and whatever takes one may later delete it
  * (a quick scan once read, a bill when its receipt is removed or the bill is
  * deleted). So only take a fresh upload nothing holds yet: never a bill's
- * receipt or a quick scan's photo. An upload nothing took within a day can
- * never be taken (this check refuses it), so the cleanup cron deletes it.
+ * receipt or a quick scan's photo. An upload nothing took within
+ * `UPLOAD_MAX_AGE_MS` can never be taken, so the cleanup cron deletes it once
+ * it is an hour old.
  * Returns why the upload cannot be a receipt photo (size, type), or null.
  */
 export async function assertFreshUpload(

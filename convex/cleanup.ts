@@ -28,10 +28,11 @@ const WEBHOOK_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 /**
  * A photo is only taken within minutes of its upload (`assertFreshUpload`), so
- * one that is still unheld a day later was abandoned (the phone lost signal,
- * the Host closed the tab) and nothing will ever delete it.
+ * one that is still unheld an hour later was abandoned (the phone lost signal,
+ * the Host closed the tab) and nothing else will ever delete it. Must stay
+ * well above the age `assertFreshUpload` still takes.
  */
-const ORPHAN_UPLOAD_MIN_AGE_MS = 24 * 60 * 60 * 1000
+const ORPHAN_UPLOAD_MIN_AGE_MS = 60 * 60 * 1000
 
 /** Stored files checked per run; each costs a few index reads. */
 const ORPHAN_UPLOAD_BATCH_SIZE = 100
@@ -177,8 +178,8 @@ export const run = internalMutation({
 })
 
 /**
- * Each daily run checks uploads made one to three days ago; the overlap
- * covers a missed run. A photo needs checking only once: whatever holds it
+ * Each hourly run checks uploads made one hour to three days ago; the overlap
+ * covers missed runs. A photo needs checking only once: whatever holds it
  * deletes it on letting go (`deleteStoredPhoto`), so it cannot become an
  * orphan later.
  */
@@ -187,8 +188,8 @@ const ORPHAN_UPLOAD_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
 /**
  * Delete uploaded photos that no bill, receipt scan or quick scan holds, in
  * batches handed to follow-up runs so one run stays far below the
- * per-transaction read limit. `fullBackfill` walks all storage older than a
- * day instead of the window, for a one-off manual run:
+ * per-transaction read limit. `fullBackfill` walks all storage older than an
+ * hour instead of the window, for a one-off manual run:
  * `npx convex run cleanup:sweepOrphanUploads '{"fullBackfill":true}'`.
  */
 export const sweepOrphanUploads = internalMutation({

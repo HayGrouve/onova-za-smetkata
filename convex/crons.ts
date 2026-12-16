@@ -12,7 +12,7 @@ crons.interval(
 
 crons.interval(
   'delete uploaded photos nothing kept',
-  { hours: 24 },
+  { hours: 1 },
   internal.cleanup.sweepOrphanUploads,
   {},
 )
