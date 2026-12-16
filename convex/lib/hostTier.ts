@@ -1,5 +1,5 @@
 import { ConvexError } from 'convex/values'
-import type { Doc, Id } from '../_generated/dataModel'
+import type { Doc } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import {
   isQuotaErrorCode,
@@ -7,6 +7,7 @@ import {
 } from '../../shared/subscription-messages'
 import type { QuotaErrorCode } from '../../shared/subscription-messages'
 import { isBillingEnabled } from './billingEnv'
+import { hostCounterKey } from './hostCounters'
 
 export const FREE_BILLS_PER_MONTH = 5
 export const FREE_OCR_PER_MONTH = 5
@@ -82,14 +83,6 @@ export function formatUsageMonthKey(nowMs: number): string {
   return `${year}-${month}`
 }
 
-export function usageCounterKey(
-  userId: Id<'users'>,
-  kind: 'bills' | 'ocr',
-  monthKey: string,
-): string {
-  return `usage:${userId}:${kind}:${monthKey}`
-}
-
 export async function getUsageCount(
   ctx: QueryCtx | MutationCtx,
   key: string,
@@ -135,7 +128,6 @@ export function throwQuotaError(code: QuotaErrorCode): never {
 export async function assertBillCreateQuota(
   ctx: MutationCtx,
   user: Doc<'users'>,
-  userId: Id<'users'>,
   nowMs: number,
 ): Promise<void> {
   const tier = getEntitledTier(user, nowMs)
@@ -145,7 +137,7 @@ export async function assertBillCreateQuota(
   const monthKey = formatUsageMonthKey(nowMs)
   const used = await getUsageCount(
     ctx,
-    usageCounterKey(userId, 'bills', monthKey),
+    hostCounterKey.usage(user, 'bills', monthKey),
   )
   if (used >= limit) {
     throwQuotaError('QUOTA_BILLS')
@@ -155,7 +147,6 @@ export async function assertBillCreateQuota(
 export async function assertOcrStartQuota(
   ctx: MutationCtx,
   user: Doc<'users'>,
-  userId: Id<'users'>,
   nowMs: number,
 ): Promise<void> {
   const tier = getEntitledTier(user, nowMs)
@@ -165,7 +156,7 @@ export async function assertOcrStartQuota(
   const monthKey = formatUsageMonthKey(nowMs)
   const used = await getUsageCount(
     ctx,
-    usageCounterKey(userId, 'ocr', monthKey),
+    hostCounterKey.usage(user, 'ocr', monthKey),
   )
   if (used >= limit) {
     throwQuotaError('QUOTA_OCR')

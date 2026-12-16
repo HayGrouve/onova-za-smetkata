@@ -81,18 +81,6 @@ export const shareTokens = internalMutation({
   },
 })
 
-/** One-time before per-unit membership deploy: npx convex run backfill:wipeItemAssignments */
-export const wipeItemAssignments = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const assignments = await ctx.db.query('itemAssignments').collect()
-    for (const assignment of assignments) {
-      await ctx.db.delete(assignment._id)
-    }
-    return { removed: assignments.length }
-  },
-})
-
 const GUEST_PRESENCE_BATCH_SIZE = 100
 
 /**

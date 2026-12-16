@@ -2,6 +2,7 @@ import { useMutation } from 'convex/react'
 import { useEffect } from 'react'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
+import { isSessionOver } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { StoredGuestSession } from '#/lib/guest-flow-session/guest-flow-session.ts'
 
 const HEARTBEAT_INTERVAL_MS = 30_000
@@ -25,8 +26,9 @@ export function useGuestSessionHeartbeat(
           participantId: active.participantId as Id<'participants'>,
           sessionToken: active.sessionToken,
         })
-      } catch {
-        if (!cancelled) onSessionLost()
+      } catch (error) {
+        // A server hiccup or a rate limit passes: the next check-in retries.
+        if (!cancelled && isSessionOver(error)) onSessionLost()
       }
     }
 

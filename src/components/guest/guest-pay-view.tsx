@@ -14,6 +14,7 @@ import {
   OverpaidNote,
   ReturnedNote,
   TransferRejectedNotice,
+  TransferWaitingNote,
 } from '#/components/guest/guest-money-notes.tsx'
 import { moneyBackForPhone, settledBigNumber } from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
@@ -88,6 +89,7 @@ export function GuestPayView({
     restaurantName: data.bill.restaurantName,
     locked: readOnly || pendingCover !== null,
     heldElsewhereIds,
+    waitingSeatIds: data.waitingTransferSeatIds,
   })
 
   const receipt = useGuestLiveReceipt(data, activeSeats)
@@ -110,6 +112,7 @@ export function GuestPayView({
   const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
   const stamped = settled || pending
+  const waiting = !readOnly && !settled && payment.waitingIds.length > 0
   const seatNames = mySeatIds.map((id) =>
     id === payerId ? 'теб' : (labels[id] ?? 'Участник'),
   )
@@ -143,7 +146,9 @@ export function GuestPayView({
       ? 'Преведе'
       : readOnly
         ? 'Твоят дял'
-        : 'За плащане'
+        : waiting
+          ? 'Още не е потвърдено'
+          : 'За плащане'
 
   function backToReceipt() {
     // The slip was torn off the receipt: step back to it rather than stacking
@@ -422,6 +427,12 @@ export function GuestPayView({
                   Още не съм превел, отмени
                 </Button>
               </div>
+            ) : waiting ? (
+              <TransferWaitingNote
+                own={payment.waitingIds.includes(payerId)}
+                names={payment.waitingIds.map((id) => labels[id] ?? 'Участник')}
+                hostName={hostName}
+              />
             ) : (
               <div className="space-y-4">
                 {payment.hasRevolut ? (

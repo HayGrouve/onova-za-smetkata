@@ -3,8 +3,9 @@ import { internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { internalMutation, internalQuery, query } from './_generated/server'
 import type { QueryCtx } from './_generated/server'
-import { getOptionalAuthUserId, requireAuth } from './lib/auth'
+import { getOptionalAuthUserId, requireAuth, requireHost } from './lib/auth'
 import { isBillingEnabled } from './lib/billingEnv'
+import { hostCounterKey } from './lib/hostCounters'
 import { getEntitledTier } from './lib/hostTier'
 import { assertRateLimit } from './lib/rateLimit'
 import {
@@ -63,15 +64,13 @@ export const beginCheckout = internalMutation({
     stripeCustomerId: v.optional(v.string()),
   }),
   handler: async (ctx) => {
-    const userId = await requireAuth(ctx)
+    const user = await requireHost(ctx)
     await assertRateLimit(
       ctx,
-      `checkout:${userId}`,
+      hostCounterKey.checkout(user),
       CHECKOUT_RATE_LIMIT.max,
       CHECKOUT_RATE_LIMIT.windowMs,
     )
-    const user = await ctx.db.get('users', userId)
-    if (!user) throw new ConvexError('Изисква се вход')
     if (isLiveSubscriptionStatus(user.subscriptionStatus)) {
       throw new ConvexError({
         code: 'ALREADY_SUBSCRIBED',
@@ -79,7 +78,7 @@ export const beginCheckout = internalMutation({
       })
     }
     return {
-      userId,
+      userId: user._id,
       email: user.email,
       name: user.name,
       stripeCustomerId: user.stripeCustomerId,
@@ -113,14 +112,14 @@ export const beginCheckoutSync = internalMutation({
   args: {},
   returns: billingAccountValidator,
   handler: async (ctx) => {
-    const userId = await requireAuth(ctx)
+    const user = await requireHost(ctx)
     await assertRateLimit(
       ctx,
-      `checkout-sync:${userId}`,
+      hostCounterKey.checkoutSync(user),
       CHECKOUT_SYNC_RATE_LIMIT.max,
       CHECKOUT_SYNC_RATE_LIMIT.windowMs,
     )
-    return readBillingAccount(ctx, userId)
+    return readBillingAccount(ctx, user._id)
   },
 })
 

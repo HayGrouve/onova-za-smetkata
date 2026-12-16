@@ -124,6 +124,34 @@ export async function sentPayRequestsForBill(
   return (await pendingForBill(ctx, billId)).filter(isAwaitingHostConfirmation)
 }
 
+/**
+ * The seats a pending request pays for. A Sent transfer that holds nothing for
+ * its payer (their own Share was settled, they only paid for others) leaves
+ * that seat free: what it owes later is not on its way. A Reservation always
+ * keeps its payer, since it is priced again when sent.
+ */
+function seatsPaidBy(request: PayRequest): Id<'participants'>[] {
+  const covered = getCoveredParticipantIds(request) as Id<'participants'>[]
+  return isAwaitingHostConfirmation(request) && request.payerAmountCents <= 0
+    ? covered
+    : [request.payerParticipantId, ...covered]
+}
+
+/**
+ * Seats a Sent transfer from another phone already pays for, until the Host
+ * confirms or rejects it. The Pay step locks on these before Revolut opens;
+ * `priceForPhone` refuses the same seats. Seat ids only, never the amount.
+ */
+export async function seatsWaitingElsewhere(
+  ctx: QueryCtx | MutationCtx,
+  session: Doc<'guestSessions'>,
+): Promise<string[]> {
+  const sent = (await sentPayRequestsForBill(ctx, session.billId)).filter(
+    (request) => request.guestSessionId !== session._id,
+  )
+  return [...new Set(sent.flatMap(seatsPaidBy))]
+}
+
 /** The live request another phone holds that pays for `participantId`. */
 export async function payRequestCovering(
   ctx: QueryCtx | MutationCtx,
@@ -258,6 +286,18 @@ async function priceForPhone(
 
   const owes = (id: Id<'participants'>) =>
     participantRemainingCents(totals, id) > 0
+  // The seat's transfer is on its way from a phone that has left since: a
+  // new phone on the seat must not send the same Share again.
+  const ownTransferWaiting = holding.some(
+    (request) =>
+      request.guestSessionId !== session._id &&
+      request.payerParticipantId === session.participantId &&
+      isAwaitingHostConfirmation(request) &&
+      seatsPaidBy(request).includes(session.participantId),
+  )
+  if (ownTransferWaiting && owes(session.participantId)) {
+    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.ownTransferWaiting)
+  }
   const coveredSeats = guest.seatIds.filter(
     (id) => id !== session.participantId && owes(id),
   )
@@ -268,8 +308,7 @@ async function priceForPhone(
   const paidElsewhere = new Set<string>()
   for (const request of holding) {
     if (request._id === existing?._id) continue
-    paidElsewhere.add(request.payerParticipantId)
-    for (const id of getCoveredParticipantIds(request)) paidElsewhere.add(id)
+    for (const id of seatsPaidBy(request)) paidElsewhere.add(id)
   }
   const priced = pricePayRequest({
     payerParticipantId: session.participantId,

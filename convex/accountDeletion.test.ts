@@ -1,6 +1,7 @@
 // @vitest-environment edge-runtime
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, internal } from './_generated/api'
+import { FREE_BILLS_PER_MONTH, FREE_OCR_PER_MONTH } from './lib/hostTier'
 import type { Id } from './_generated/dataModel'
 import {
   HOST_IDENTITY,
@@ -8,12 +9,14 @@ import {
   joinAsGuest,
   seedBill,
   setupConvex,
+  uploadFile,
 } from './test.setup'
 import type { TestConvex } from './test.setup'
 
 const OTHER_HOST = { subject: 'user_other', name: 'Друг' }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
 })
 
@@ -126,7 +129,7 @@ async function seedFullHost(
       updatedAt: Date.now(),
     })
     await ctx.db.insert('rateLimitBuckets', {
-      key: `checkout:${userId}`,
+      key: `checkout:${identity.subject}`,
       windowStart: Date.now(),
       count: 1,
     })
@@ -158,8 +161,11 @@ describe('deleting a Host account', () => {
     const keys = await t.run(async (ctx) =>
       (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
     )
-    expect(keys.filter((key) => key.includes(host.userId))).toEqual([])
-    expect(keys).toContain(`checkout:${other.userId}`)
+    // Only the note that the Акаунт is gone, for a few minutes.
+    expect(keys.filter((key) => key.includes(HOST_IDENTITY.subject))).toEqual([
+      `deleted:${HOST_IDENTITY.subject}`,
+    ])
+    expect(keys).toContain(`checkout:${OTHER_HOST.subject}`)
     const leftBills = await t.run(async (ctx) =>
       (await ctx.db.query('bills').collect()).map((bill) => bill._id),
     )
@@ -191,6 +197,99 @@ describe('deleting a Host account', () => {
   })
 })
 
+describe('counters kept by the Host’s row id, from an older version', () => {
+  const FORMER_KEYS = (userId: string) => [
+    `usage:${userId}:bills:2026-12`,
+    `usage:${userId}:ocr:2026-12`,
+    `upload:${userId}`,
+    `upload:quick:${userId}`,
+    `ocr:user:${userId}`,
+    `checkout:${userId}`,
+  ]
+
+  it.each(['the Акаунт', 'the data'])('go with %s', async (what) => {
+    vi.useFakeTimers()
+    const t = setupConvex()
+    const host = await seedFullHost(t, HOST_IDENTITY)
+    const other = await seedFullHost(t, OTHER_HOST)
+    await t.run(async (ctx) => {
+      for (const id of [host.userId, other.userId]) {
+        for (const key of FORMER_KEYS(id)) {
+          await ctx.db.insert('rateLimitBuckets', {
+            key,
+            windowStart: Date.now(),
+            count: 1,
+          })
+        }
+      }
+    })
+
+    if (what === 'the Акаунт') {
+      await t.mutation(internal.accountDeletion.recordUserDeleted, {
+        eventId: 'msg_delete_1',
+        clerkSubject: HOST_IDENTITY.subject,
+      })
+    } else {
+      await t
+        .withIdentity(HOST_IDENTITY)
+        .mutation(api.accountDeletion.deleteMyData, {})
+    }
+
+    const keys = await t.run(async (ctx) =>
+      (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
+    )
+    expect(keys.filter((key) => key.includes(host.userId))).toEqual([])
+    expect(keys).toEqual(expect.arrayContaining(FORMER_KEYS(other.userId)))
+  })
+})
+
+describe('a tab still open after the Акаунт was deleted', () => {
+  it('cannot bring the Host back while its token lasts', async () => {
+    vi.useFakeTimers()
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    await seedFullHost(t, HOST_IDENTITY)
+    await t.mutation(internal.accountDeletion.recordUserDeleted, {
+      eventId: 'msg_delete_1',
+      clerkSubject: HOST_IDENTITY.subject,
+    })
+
+    for (const call of [
+      () => host.mutation(api.users.ensureCurrent, {}),
+      () => host.mutation(api.bills.create, {}),
+    ]) {
+      await expect(call()).rejects.toThrow('Изисква се вход')
+    }
+    expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
+    await t.withIdentity(OTHER_HOST).mutation(api.users.ensureCurrent, {})
+    expect(await userIdFor(t, OTHER_HOST.subject)).not.toBeNull()
+
+    // The note itself goes with the next cleanup.
+    vi.setSystemTime(Date.now() + 3 * 60 * 60 * 1000)
+    await t.mutation(internal.cleanup.run, {})
+    const left = await t.run((ctx) =>
+      ctx.db
+        .query('rateLimitBuckets')
+        .withIndex('by_key', (q) =>
+          q.eq('key', `deleted:${HOST_IDENTITY.subject}`),
+        )
+        .first(),
+    )
+    expect(left).toBeNull()
+  })
+
+  it('also when the Host had never opened Сметката before', async () => {
+    const t = setupConvex()
+    await t.mutation(internal.accountDeletion.recordUserDeleted, {
+      eventId: 'msg_delete_1',
+      clerkSubject: HOST_IDENTITY.subject,
+    })
+    await expect(
+      t.withIdentity(HOST_IDENTITY).mutation(api.users.ensureCurrent, {}),
+    ).rejects.toThrow('Изисква се вход')
+  })
+})
+
 /** What the Host's phone shows on Home: their bills, or null when signed out. */
 async function homeBillIds(t: TestConvex, subject: string) {
   const userId = await userIdFor(t, subject)
@@ -205,11 +304,11 @@ async function homeBillIds(t: TestConvex, subject: string) {
   )
 }
 
-async function scheduledCancels(t: TestConvex) {
+async function endedCustomers(t: TestConvex) {
   return await t.run(async (ctx) =>
     (await ctx.db.system.query('_scheduled_functions').collect())
-      .filter((job) => job.name.includes('cancelSubscription'))
-      .map((job) => job.args[0] as { subscriptionId: string }),
+      .filter((job) => job.name.includes('endCustomerBilling'))
+      .map((job) => (job.args[0] as { customerId: string }).customerId),
   )
 }
 
@@ -241,10 +340,7 @@ describe('Изтрий данните (deleteMyData)', () => {
     const { rateLimitBuckets: _left, ...after } = await countEverything(t)
     const { rateLimitBuckets: _kept, ...expected } = before
     expect(after).toEqual(expected)
-    const keys = await t.run(async (ctx) =>
-      (await ctx.db.query('rateLimitBuckets').collect()).map((row) => row.key),
-    )
-    expect(keys.filter((key) => key.includes(host.userId))).toEqual([])
+    expect(await userIdFor(t, HOST_IDENTITY.subject)).not.toBe(host.userId)
     expect(await homeBillIds(t, OTHER_HOST.subject)).toEqual(
       expect.arrayContaining(other.billIds),
     )
@@ -272,6 +368,44 @@ describe('Изтрий данните (deleteMyData)', () => {
     })
   })
 
+  it('does not start the limits over: they belong to the Акаунт', async () => {
+    vi.stubEnv('BILLING_ENABLED', 'true')
+    vi.useFakeTimers()
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    for (let index = 0; index < FREE_BILLS_PER_MONTH; index++) {
+      await host.mutation(api.bills.create, {})
+    }
+    for (let index = 0; index < FREE_OCR_PER_MONTH; index++) {
+      await host.mutation(api.quickScan.generateUploadUrl, {})
+      const started = await host.mutation(api.quickScan.start, {
+        storageId: await uploadFile(
+          t,
+          new Blob(['receipt'], { type: 'image/jpeg' }),
+        ),
+      })
+      expect(started.ok).toBe(true)
+    }
+    const hostCounters = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.query('rateLimitBuckets').collect())
+          .filter((row) => row.key.includes(HOST_IDENTITY.subject))
+          .map(({ key, count }) => ({ key, count })),
+      )
+    const before = await hostCounters()
+
+    await host.mutation(api.accountDeletion.deleteMyData, {})
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+    expect(await hostCounters()).toEqual(before)
+    await expect(host.mutation(api.bills.create, {})).rejects.toMatchObject({
+      data: { code: 'QUOTA_BILLS' },
+    })
+    await expect(
+      host.mutation(api.quickScan.generateUploadUrl, {}),
+    ).rejects.toMatchObject({ data: { code: 'QUOTA_OCR' } })
+  })
+
   it('cancels a live subscription by the id noted when the row went', async () => {
     vi.useFakeTimers()
     const t = setupConvex()
@@ -283,27 +417,20 @@ describe('Изтрий данните (deleteMyData)', () => {
       .mutation(api.accountDeletion.deleteMyData, {})
     await t.finishAllScheduledFunctions(vi.runAllTimers)
 
-    expect(await scheduledCancels(t)).toEqual([{ subscriptionId: 'sub_1' }])
+    expect(await endedCustomers(t)).toContain('cus_1')
   })
 
-  it('cancels nothing for a subscription that already ended', async () => {
+  it('asks Stripe nothing about a Host who never opened a payment page', async () => {
     vi.useFakeTimers()
     const t = setupConvex()
-    const host = await seedFullHost(t, HOST_IDENTITY)
-    await giveLiveSubscription(t, host.userId)
-    await t.run((ctx) =>
-      ctx.db.patch(host.userId, {
-        plan: 'free',
-        subscriptionStatus: 'canceled',
-      }),
-    )
+    await seedFullHost(t, HOST_IDENTITY)
 
     await t
       .withIdentity(HOST_IDENTITY)
       .mutation(api.accountDeletion.deleteMyData, {})
     await t.finishAllScheduledFunctions(vi.runAllTimers)
 
-    expect(await scheduledCancels(t)).toEqual([])
+    expect(await endedCustomers(t)).toEqual([])
   })
 
   it('needs a signed in Host', async () => {
@@ -328,7 +455,7 @@ describe('the shared eraser', () => {
     expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
     await t.finishAllScheduledFunctions(vi.runAllTimers)
 
-    expect(await scheduledCancels(t)).toEqual([{ subscriptionId: 'sub_1' }])
+    expect(await endedCustomers(t)).toContain('cus_1')
   })
 
   it('deleteHostData still erases a Host by users id (cutover fallback), with or without the row', async () => {

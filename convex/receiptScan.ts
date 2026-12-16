@@ -11,6 +11,7 @@ import type { MutationCtx } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import schema, { extractedItemValidator } from './schema'
 import { assertBillDraft } from './lib/assertBillDraft'
+import { assertLinesFit } from './lib/billLines'
 import { requireBillOwner } from './lib/auth'
 import { restaurantNameSchema } from '../shared/validation/fields'
 import { validateReceiptImportItems } from '../shared/receipt-import-schema'
@@ -142,7 +143,7 @@ export const startScan = mutation({
       { scanId },
     )
 
-    await recordOcrStart(ctx, bill.ownerId, now)
+    await recordOcrStart(ctx, owner, now)
 
     return scanId
   },
@@ -277,6 +278,10 @@ export const importScannedItems = mutation({
         : args.mode === 'replaceReceipt'
           ? existing.filter((item) => item.receiptId === receipt?._id)
           : []
+    assertLinesFit(
+      existing.length,
+      existing.length - replaced.length + validated.data.length,
+    )
     for (const item of replaced) {
       const assignments = await ctx.db
         .query('itemAssignments')

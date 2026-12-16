@@ -1,5 +1,6 @@
 // @vitest-environment edge-runtime
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BILL_ITEMS_MAX } from '../shared/validation/constants'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import {
@@ -9,6 +10,7 @@ import {
   setBillStatus,
   setupConvex,
   unitMembers,
+  uploadFile,
 } from './test.setup'
 import { BILL_RECEIPT_MESSAGES } from '../shared/bill-receipts'
 import {
@@ -49,7 +51,7 @@ function receiptPhoto() {
 }
 
 async function storeReceipt(t: TestConvex) {
-  return await t.run((ctx) => ctx.storage.store(receiptPhoto()))
+  return await uploadFile(t, receiptPhoto())
 }
 
 /** A finished scan with two read lines, as the OCR action would leave it. */
@@ -311,6 +313,43 @@ describe('receipt scans', () => {
     expect(items.map((item) => item.name)).toEqual(['Шопска', 'Бира'])
   })
 
+  it('refuses lines past what a bill holds, but still replaces on a longer one', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { items: [] })
+    const fill = (count: number) =>
+      t.run(async (ctx) => {
+        for (let line = 0; line < count; line++) {
+          await ctx.db.insert('items', {
+            billId: bill.billId,
+            name: `Ред ${line}`,
+            unitPriceCents: 100,
+            quantity: 1,
+            sortOrder: line,
+          })
+        }
+      })
+    const linesOnBill = async () =>
+      (await bill.host.query(api.bills.get, { billId: bill.billId })).items
+        .length
+    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
+    const importAs = (mode: 'add' | 'replace') =>
+      bill.host.mutation(api.receiptScan.importScannedItems, {
+        scanId,
+        mode,
+        selectedIndexes: [0, 1],
+        updateRestaurantName: false,
+      })
+
+    await fill(BILL_ITEMS_MAX - 1)
+    await expect(importAs('add')).rejects.toThrow('Максимум 300 реда на сметка')
+    expect(await linesOnBill()).toBe(BILL_ITEMS_MAX - 1)
+
+    // A bill from before the limit: it only gets shorter.
+    await fill(20)
+    await importAs('replace')
+    expect(await linesOnBill()).toBe(2)
+  })
+
   it('replacing with nothing selected leaves the lines alone', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
@@ -424,8 +463,9 @@ describe('a photo too small to read', () => {
     vi.stubGlobal('fetch', gemini)
     const t = setupConvex()
     const bill = await seedBill(t)
-    const storageId = await t.run((ctx) =>
-      ctx.storage.store(new Blob(['tiny'], { type: 'image/png' })),
+    const storageId = await uploadFile(
+      t,
+      new Blob(['tiny'], { type: 'image/png' }),
     )
     const receiptId = await bill.host.mutation(api.billReceipts.addReceipt, {
       billId: bill.billId,
@@ -1090,11 +1130,14 @@ describe('reading a receipt photo', () => {
   async function scanStoredPhoto(t: TestConvex, photo: Blob) {
     const host = t.withIdentity(HOST_IDENTITY)
     const billId = await host.mutation(api.bills.create, {})
-    const storageId = await t.run((ctx) => ctx.storage.store(photo))
-    const receiptId = await host.mutation(api.billReceipts.addReceipt, {
-      billId,
-      storageId,
-    })
+    // Not through `addReceipt`: a receipt from before it checked the file.
+    const receiptId = await t.run(async (ctx) =>
+      ctx.db.insert('billReceipts', {
+        billId,
+        storageId: await ctx.storage.store(photo),
+        createdAt: Date.now(),
+      }),
+    )
     await host.mutation(api.receiptScan.startScan, { billId, receiptId })
     await finishReads(t)
     return await host.query(api.receiptScan.getLatestScan, { billId })

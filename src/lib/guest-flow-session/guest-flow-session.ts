@@ -135,6 +135,14 @@ export function classifyClaimFailure(
   return 'passing'
 }
 
+/** A check-in's answer means this phone has left the bill for good. */
+export function isSessionOver(error: unknown): boolean {
+  return (
+    getConvexErrorData(error) === GUEST_FLOW_MESSAGES.sessionExpired ||
+    classifyClaimFailure(error) === 'seat-lost'
+  )
+}
+
 /** The join page may resume this phone's seat: it holds one for this link. */
 export function canResume(
   session: StoredGuestSession | null,

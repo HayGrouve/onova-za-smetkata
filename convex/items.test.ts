@@ -1,11 +1,13 @@
 // @vitest-environment edge-runtime
 import { describe, expect, it } from 'vitest'
 import { api } from './_generated/api'
+import { BILL_ITEMS_MAX } from '../shared/validation/constants'
 import {
   hostTakesUnits,
   seedBill,
   setupConvex,
   unitMembers,
+  uploadFile,
 } from './test.setup'
 
 describe('changing how many of a line there are', () => {
@@ -45,15 +47,45 @@ describe('changing how many of a line there are', () => {
   })
 })
 
+describe('how many lines a bill holds', () => {
+  it('stops at the limit, and a line can be swapped in there', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      items: [{ name: 'Бира', unitPriceCents: 300 }],
+    })
+    const add = () =>
+      bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Кафе',
+        unitPriceCents: 200,
+      })
+    await t.run(async (ctx) => {
+      for (let line = 1; line < BILL_ITEMS_MAX - 1; line++) {
+        await ctx.db.insert('items', {
+          billId: bill.billId,
+          name: `Ред ${line}`,
+          unitPriceCents: 100,
+          quantity: 1,
+          sortOrder: line,
+        })
+      }
+    })
+
+    await add()
+    await expect(add()).rejects.toThrow('Максимум 300 реда на сметка')
+    await bill.host.mutation(api.items.remove, { itemId: bill.itemIds[0] })
+    await add()
+  })
+})
+
 describe('adding the line a receipt is missing', () => {
   async function receiptOn(
     t: ReturnType<typeof setupConvex>,
     bill: Awaited<ReturnType<typeof seedBill>>,
   ) {
-    const storageId = await t.run((ctx) =>
-      ctx.storage.store(
-        new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
-      ),
+    const storageId = await uploadFile(
+      t,
+      new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
     )
     return await bill.host.mutation(api.billReceipts.addReceipt, {
       billId: bill.billId,

@@ -59,7 +59,8 @@ export async function addBillReceipt(
   if (held.length >= MAX_RECEIPTS_PER_BILL) {
     throw new ConvexError(BILL_RECEIPT_MESSAGES.tooMany)
   }
-  await assertFreshUpload(ctx, storageId, now)
+  const problem = await assertFreshUpload(ctx, storageId, now)
+  if (problem) throw new ConvexError(problem)
   return await ctx.db.insert('billReceipts', {
     billId,
     storageId,

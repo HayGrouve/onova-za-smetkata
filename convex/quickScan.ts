@@ -9,7 +9,8 @@ import {
 } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import { extractedItemValidator } from './schema'
-import { getOptionalAuthUserId, requireAuth } from './lib/auth'
+import { getOptionalAuthUserId, requireAuth, requireHost } from './lib/auth'
+import { hostCounterKey } from './lib/hostCounters'
 import { assertOcrStartQuota } from './lib/hostTier'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
 import { assertRateLimit } from './lib/rateLimit'
@@ -27,14 +28,14 @@ async function dropPhoto(ctx: MutationCtx, scan: Doc<'quickScans'>) {
   await ctx.db.patch(scan._id, { storageId: undefined })
 }
 
-/** Why the Host may not start a scan now, from the quota and hourly cap. */
+/** Why the Host may not start a scan now, from the quota, the day's limit and the hourly cap. */
 async function startRefusal(
   ctx: MutationCtx,
   owner: Doc<'users'>,
   now: number,
 ): Promise<{ message: string; quota: boolean } | null> {
   try {
-    // Both checks throw before writing anything.
+    // Every check throws before writing anything.
     await assertHostMayStartOcr(ctx, owner, now)
     return null
   } catch (error) {
@@ -58,20 +59,24 @@ export const generateUploadUrl = mutation({
   args: {},
   returns: v.string(),
   handler: async (ctx) => {
-    const ownerId = await requireAuth(ctx)
-    const owner = await ctx.db.get(ownerId)
-    if (!owner) throw new ConvexError('Потребителят не е намерен.')
+    const owner = await requireHost(ctx)
     // Over the quota the photo would only be uploaded to be thrown away.
-    await assertOcrStartQuota(ctx, owner, ownerId, Date.now())
-    await assertRateLimit(ctx, `upload:quick:${ownerId}`, 30, 60 * 60 * 1000)
+    await assertOcrStartQuota(ctx, owner, Date.now())
+    await assertRateLimit(
+      ctx,
+      hostCounterKey.quickUpload(owner),
+      30,
+      60 * 60 * 1000,
+    )
     return await ctx.storage.generateUploadUrl()
   },
 })
 
 /**
- * Start reading a photo the phone just uploaded. A refusal (monthly quota,
- * hourly cap) deletes the photo and comes back as a value: thrown, it would
- * roll the delete back and leave the photo in storage for good.
+ * Start reading a photo the phone just uploaded. A refusal (a file it cannot
+ * read, monthly quota, hourly or daily limit) deletes the photo and comes back
+ * as a value: thrown, it would roll the delete back and leave the photo in
+ * storage for good.
  */
 export const start = mutation({
   args: { storageId: v.id('_storage') },
@@ -80,28 +85,28 @@ export const start = mutation({
     v.object({ ok: v.literal(false), message: v.string(), quota: v.boolean() }),
   ),
   handler: async (ctx, args) => {
-    const ownerId = await requireAuth(ctx)
-    const owner = await ctx.db.get(ownerId)
-    if (!owner) throw new ConvexError('Потребителят не е намерен.')
+    const owner = await requireHost(ctx)
 
     // The scan deletes its photo once read.
     const now = Date.now()
-    await assertFreshUpload(ctx, args.storageId, now)
+    const problem = await assertFreshUpload(ctx, args.storageId, now)
 
-    const refusal = await startRefusal(ctx, owner, now)
+    const refusal = problem
+      ? { message: problem, quota: false }
+      : await startRefusal(ctx, owner, now)
     if (refusal) {
       await deleteStoredPhoto(ctx, args.storageId)
       return { ok: false as const, ...refusal }
     }
 
     const scanId = await ctx.db.insert('quickScans', {
-      ownerId,
+      ownerId: owner._id,
       storageId: args.storageId,
       status: 'pending',
       createdAt: now,
     })
     await ctx.scheduler.runAfter(0, internal.quickScanAction.run, { scanId })
-    await recordOcrStart(ctx, ownerId, now)
+    await recordOcrStart(ctx, owner, now)
     return { ok: true as const, scanId }
   },
 })

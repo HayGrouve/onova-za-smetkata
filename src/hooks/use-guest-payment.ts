@@ -35,6 +35,11 @@ export interface UseGuestPaymentOptions {
   locked: boolean
   /** Seats another phone already claims and pays for. */
   heldElsewhereIds?: string[]
+  /**
+   * Seats another phone's transfer already pays for, until the Host settles
+   * it. Undefined from a server that does not send them yet.
+   */
+  waitingSeatIds?: string[]
 }
 
 /**
@@ -52,6 +57,7 @@ export function useGuestPayment({
   restaurantName,
   locked,
   heldElsewhereIds = [],
+  waitingSeatIds = [],
 }: UseGuestPaymentOptions) {
   const settings = useQuery(api.paymentSettings.getForGuest, {
     billId,
@@ -88,6 +94,14 @@ export function useGuestPayment({
   ]
 
   const payerRemainingCents = remainingOf(payerId)
+  // Revolut opens before the server is asked, so a Share whose transfer is
+  // already on its way locks paying here, not only there.
+  const waitingIds = transferInitiated
+    ? []
+    : [payerId, ...coveredIds].filter(
+        (id) => waitingSeatIds.includes(id) && remainingOf(id) > 0,
+      )
+  const transferWaiting = waitingIds.length > 0
   const amountCents =
     pending && transferInitiated
       ? pending.totalCents
@@ -103,10 +117,11 @@ export function useGuestPayment({
       balance.participantId !== payerId &&
       !coveredSeatIds.includes(balance.participantId) &&
       !heldElsewhereIds.includes(balance.participantId) &&
+      !waitingSeatIds.includes(balance.participantId) &&
       balance.remainingCents > 0,
   )
 
-  const selectionLocked = locked || busy || transferInitiated
+  const selectionLocked = locked || busy || transferInitiated || transferWaiting
 
   async function toggleExtra(id: Id<'participants'>) {
     if (selectionLocked) return
@@ -146,10 +161,11 @@ export function useGuestPayment({
     }
   }
 
-  const canPay = !locked && !transferInitiated && amountCents > 0
+  const canPay =
+    !locked && !transferInitiated && !transferWaiting && amountCents > 0
   // Still useful after „Копирай IBAN“ records the transfer: the bank app
   // needs the amount too, and copying it records nothing.
-  const canCopyAmount = !locked && amountCents > 0
+  const canCopyAmount = !locked && !transferWaiting && amountCents > 0
 
   const paymentNote = buildRevolutPaymentNote(
     restaurantName,
@@ -179,7 +195,7 @@ export function useGuestPayment({
   }
 
   async function copyIban() {
-    if (!iban) return
+    if (!iban || transferWaiting) return
     if (canPay) {
       setBusy(true)
       const recorded = await recordTransfer()
@@ -222,6 +238,7 @@ export function useGuestPayment({
     iban,
     pending,
     transferInitiated,
+    waitingIds,
     coveredIds,
     extraCandidates,
     selectionLocked,

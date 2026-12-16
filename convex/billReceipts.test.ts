@@ -3,12 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
-import { RECEIPT_SCAN_MIN_BYTES } from '../shared/receipt-image'
+import {
+  RECEIPT_IMAGE_MAX_BYTES,
+  RECEIPT_IMAGE_MESSAGES,
+  RECEIPT_SCAN_MIN_BYTES,
+} from '../shared/receipt-image'
 import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
 } from '../shared/bill-receipts'
-import { seedBill, setBillStatus, setupConvex } from './test.setup'
+import { seedBill, setBillStatus, setupConvex, uploadFile } from './test.setup'
 import type { TestConvex } from './test.setup'
 
 const STRANGER = { subject: 'user_stranger' }
@@ -25,13 +29,11 @@ afterEach(() => {
 })
 
 async function storePhoto(t: TestConvex) {
-  return await t.run((ctx) =>
-    // Big enough that a scan of it is really started.
-    ctx.storage.store(
-      new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
-        type: 'image/jpeg',
-      }),
-    ),
+  return await uploadFile(
+    t,
+    new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], {
+      type: 'image/jpeg',
+    }),
   )
 }
 
@@ -112,6 +114,43 @@ describe('adding a receipt photo', () => {
 
     expect(await receiptRows(t, bill.billId)).toHaveLength(1)
   })
+
+  it('takes no file too big to be read as a receipt', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const storageId = await uploadFile(
+      t,
+      new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
+        type: 'image/jpeg',
+      }),
+    )
+    await expect(
+      bill.host.mutation(api.billReceipts.addReceipt, {
+        billId: bill.billId,
+        storageId,
+      }),
+    ).rejects.toThrow(RECEIPT_IMAGE_MESSAGES.tooLarge)
+    expect(await receiptRows(t, bill.billId)).toEqual([])
+  })
+
+  it.each(['application/pdf', ''])(
+    'takes no file that is not said to be a photo (%j)',
+    async (type) => {
+      const t = setupConvex()
+      const bill = await seedBill(t)
+      const storageId = await uploadFile(
+        t,
+        new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], { type }),
+      )
+      await expect(
+        bill.host.mutation(api.billReceipts.addReceipt, {
+          billId: bill.billId,
+          storageId,
+        }),
+      ).rejects.toThrow(RECEIPT_IMAGE_MESSAGES.unsupported)
+      expect(await receiptRows(t, bill.billId)).toEqual([])
+    },
+  )
 
   it('takes only a fresh upload no other bill holds', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

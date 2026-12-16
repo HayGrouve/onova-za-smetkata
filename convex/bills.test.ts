@@ -151,6 +151,46 @@ describe('creating a bill', () => {
   })
 })
 
+describe('how many bills a Host may start in an hour', () => {
+  it('has a limit of its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = setupConvex()
+      const host = t.withIdentity(HOST_IDENTITY)
+      for (let index = 0; index < 60; index++) {
+        await host.mutation(api.bills.create, {})
+      }
+      const tooMany = 'Твърде много нови сметки за един час. Опитай по-късно.'
+      await expect(host.mutation(api.bills.create, {})).rejects.toThrow(tooMany)
+      await t.withIdentity(STRANGER).mutation(api.bills.create, {})
+
+      vi.setSystemTime(Date.now() + 3_600_000)
+      await expect(host.mutation(api.bills.create, {})).resolves.toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('what the home page asks about a Host’s bills', () => {
+  it('is only whether there are any', async () => {
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    await host.mutation(api.bills.create, {})
+    const stranger = t.withIdentity(STRANGER)
+    await stranger.mutation(api.users.ensureCurrent, {})
+    expect(
+      await stranger.query(api.hostOnboarding.getForViewer, {}),
+    ).toMatchObject({ billCount: 0 })
+
+    await host.mutation(api.bills.create, {})
+    await host.mutation(api.bills.create, {})
+    expect(await host.query(api.hostOnboarding.getForViewer, {})).toMatchObject(
+      { billCount: 1 },
+    )
+  })
+})
+
 describe('editing seats and lines', () => {
   it('a seat or line added after a removal never shares a sort order', async () => {
     const t = setupConvex()
@@ -326,7 +366,6 @@ describe('finalizing', () => {
     const { billId, host } = bill
     const edits = [
       host.mutation(api.bills.update, { billId, restaurantName: 'Друго' }),
-      host.mutation(api.bills.rotateShareToken, { billId }),
       host.mutation(api.items.add, {
         billId,
         name: 'Вода',
@@ -388,6 +427,33 @@ describe('who can see and change a bill', () => {
     expect(await rowsOnBill(t, billId)).toMatchObject({
       participants: 3,
       items: 1,
+    })
+  })
+
+  it('the Host renews the link of a closed bill, and the old one stops working', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { guests: ['Ани'], items: [] })
+    await setBillStatus(t, bill.billId, 'final')
+    const before = await t.run((ctx) => ctx.db.get(bill.billId))
+
+    const { shareToken } = await bill.host.mutation(
+      api.bills.rotateShareToken,
+      { billId: bill.billId },
+    )
+
+    const open = (token: string) =>
+      t.query(api.bills.getForGuest, {
+        billId: bill.billId,
+        shareToken: token,
+      })
+    await expect(open(bill.shareToken)).rejects.toThrow(
+      GUEST_FLOW_MESSAGES.invalidShareLink,
+    )
+    expect((await open(shareToken)).bill.status).toBe('final')
+    // Nothing but the link changes: the bill keeps its place in the history.
+    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toEqual({
+      ...before,
+      shareToken,
     })
   })
 

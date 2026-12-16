@@ -3,6 +3,7 @@ import { AlertTriangleIcon, CheckIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { formatEur } from '#/lib/format-currency.ts'
 import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
+import { joinLabels } from '#/lib/participant-labels.ts'
 import { GUEST_MONEY_COPY as C } from '#/lib/money-back-copy.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import { api } from '../../../convex/_generated/api'
@@ -88,6 +89,34 @@ export function ReturnedNote({
         {settled ? ` ${C.settled}` : ''}
       </span>
     </p>
+  )
+}
+
+/**
+ * On the Pay step, instead of the ways to pay: a transfer for one of these
+ * seats, sent from another phone, waits for the Host. `names` are the other
+ * seats it pays for; the phone can still pay without them.
+ */
+export function TransferWaitingNote({
+  own,
+  names,
+  hostName,
+}: {
+  own: boolean
+  names: string[]
+  hostName: string
+}) {
+  return (
+    <div
+      className="space-y-2 text-[12px] leading-relaxed"
+      data-testid="transfer-waiting"
+    >
+      <p className="font-semibold">
+        {own ? C.waitingOwn : C.waitingOther(joinLabels(names))}
+      </p>
+      <p>{C.waitingAsk(hostName)}</p>
+      {own ? null : <p>{C.waitingDrop(joinLabels(names))}</p>}
+    </div>
   )
 }
 

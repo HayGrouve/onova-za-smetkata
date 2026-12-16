@@ -25,6 +25,26 @@ type SeedItem = { name: string; unitPriceCents: number; quantity?: number }
 export type SeededBill = Awaited<ReturnType<typeof seedBill>>
 
 /**
+ * A file as a phone uploads it. convex-test forgets the Content-Type a real
+ * backend keeps, so it is put on the file's record here.
+ */
+export async function uploadFile(
+  t: TestConvex,
+  blob: Blob,
+): Promise<Id<'_storage'>> {
+  return await t.run(async (ctx) => {
+    const storageId = await ctx.storage.store(blob)
+    if (blob.type) {
+      const db = ctx.db as unknown as {
+        patch: (id: string, fields: object) => Promise<void>
+      }
+      await db.patch(storageId, { contentType: blob.type })
+    }
+    return storageId
+  })
+}
+
+/**
  * A draft bill made through the real Host mutations: restaurant, Guest seats,
  * lines. `seats` maps each Guest name to its Participant id.
  */

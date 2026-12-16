@@ -3,6 +3,7 @@ import type { UserIdentity } from 'convex/server'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { assertBillOwnedBy } from './bill_ownership'
+import { wasAkauntJustDeleted } from './deletedAkaunt'
 import { nextSyncedAuthName } from '../../shared/host-profile'
 
 export { assertBillOwnedBy } from './bill_ownership'
@@ -104,11 +105,21 @@ export async function requireAuth(
     return existing._id
   }
 
-  if (!isMutationCtx(ctx)) {
+  if (
+    !isMutationCtx(ctx) ||
+    (await wasAkauntJustDeleted(ctx, identity.subject))
+  ) {
     throw new ConvexError('Изисква се вход')
   }
 
   return await ctx.db.insert('users', newUserFields(identity))
+}
+
+/** The signed-in Host's own row, made on their first call. */
+export async function requireHost(ctx: MutationCtx): Promise<Doc<'users'>> {
+  const host = await ctx.db.get(await requireAuth(ctx))
+  if (!host) throw new ConvexError('Потребителят не е намерен.')
+  return host
 }
 
 export async function getOptionalAuthUserId(
