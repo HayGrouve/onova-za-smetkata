@@ -87,7 +87,7 @@ A Guest phone's hold on its own seat and its Covered seats, kept alive while the
 _Avoid_: Guest flow session (the phone's journey through join, claim and pay); login, account
 
 **Pay step**:
-The guest's torn-off Slip (`/bills/$billId/pay`): its header names the seats it pays for, this phone's own and those that still owe or hold its money, so it reads „за теб“ once nothing is left on the others; the amount first, „Какво плащаш“ (Share lines per seat), „За кого плащаш“ (own seat and Covered seats always; other Guests optional), then Revolut / IBAN. Opening Revolut or copying the IBAN records the transfer; the slip shows „Чака“ until the Host confirms and „Платено“ after. Warns when Units are still unclaimed on the bill.
+The guest's torn-off Slip (`/bills/$billId/pay`): its header names the seats it pays for, this phone's own and those that still owe or hold its money, so it reads „за теб“ once nothing is left on the others; the amount first, „Какво плащаш“ (Share lines per seat), „За кого плащаш“ (own seat and Covered seats always; other Guests optional), then Revolut / IBAN. Opening Revolut or copying the IBAN records the transfer; the slip shows „Чака“ until the Host confirms and „Платено“ after. Warns when Units are still unclaimed on the bill. On a **final** bill it has no Revolut / IBAN.
 _Avoid_: the old pull-up claim drawer
 
 **Pay request**:
@@ -143,7 +143,7 @@ _Avoid_: a refund for money that was never overpaid; „Върни ги“ for t
 _Avoid_: splitting among everyone at the table regardless of payments
 
 **Bill status**:
-Whether a bill is still being prepared (**draft**, product UI **Чернова** / chip **Чернови**) or locked after the host finishes it (**final**, product chip **Приключени**). A final bill stays readable from its join link; the one thing the Host may still change is that link („Обнови линка“ in the ⋮ menu), so the old one stops working.
+Whether a bill is still being prepared (**draft**, product UI **Чернова** / chip **Чернови**) or locked after the host finishes it (**final**, product chip **Приключени**). A final bill stays readable from its join link, without the Host's Revolut and IBAN (there is nothing left to pay); the one thing the Host may still change is that link („Обнови линка“ in the ⋮ menu), so the old one stops working.
 _Avoid_: completed, closed, settled (settled is about collection, not bill status)
 
 **Prepared bill**:

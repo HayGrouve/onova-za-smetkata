@@ -19,6 +19,12 @@ export const get = query({
   },
 })
 
+/**
+ * The Host's Revolut and IBAN for the Pay step, while there is something to
+ * pay: a closed bill has only paid Shares (`assertBillCanFinalize`), so its
+ * link no longer shows them. Empty rather than an error, so a page that was
+ * open when the bill closed goes on working.
+ */
 export const getForGuest = query({
   args: {
     billId: v.id('bills'),
@@ -26,6 +32,9 @@ export const getForGuest = query({
   },
   handler: async (ctx, args) => {
     const bill = await assertShareToken(ctx, args.billId, args.shareToken)
+    if (bill.status === 'final') {
+      return { revolutUsername: undefined, iban: undefined }
+    }
 
     const row = await ctx.db
       .query('paymentSettings')
