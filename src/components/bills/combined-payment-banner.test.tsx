@@ -52,31 +52,35 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function renderWaiting(count: number) {
-  const waiting = (n: number) =>
-    NAMES.slice(0, n).map((name) => ({
+function renderWaiting(count: number, sentAt: Record<string, number> = {}) {
+  const waiting = (names: string[]) =>
+    names.map((name) => ({
       _id: `request-${name}`,
       payerParticipantId: name,
       coveredParticipantIds: [],
       totalCents: 330,
       method: 'cash',
+      transferInitiatedAt: sentAt[name] ?? NAMES.indexOf(name),
     }))
   const ui = () => (
     <SeatsProvider participants={participants} hostParticipantId={undefined}>
       <CombinedPaymentBanner billId={'bill' as Id<'bills'>} />
     </SeatsProvider>
   )
-  pending = waiting(count)
+  pending = waiting(NAMES.slice(0, count))
   const view = render(ui())
+  settle()
   return {
-    left: (names: string[]) => {
-      pending = waiting(NAMES.length).filter((r) =>
-        names.includes(r.payerParticipantId),
-      )
+    /** The server's list now, in its own order (seats picked first, first). */
+    now: (names: string[]) => {
+      pending = waiting(names)
       view.rerender(ui())
     },
   }
 }
+
+/** Past the moment in which a payment that just appeared takes no tap. */
+const settle = () => act(() => vi.advanceTimersByTime(1_000))
 
 const confirms = () =>
   screen.getAllByRole('button', { name: COMBINED_PAYMENT_MESSAGES.confirm })
@@ -102,16 +106,77 @@ describe('payments waiting in the dock', () => {
   })
 
   it('a double tap does not confirm the payment that moves up', async () => {
-    const { left } = renderWaiting(2)
+    const { now } = renderWaiting(2)
     await act(async () => {
       fireEvent.click(confirms()[0])
       await Promise.resolve()
     })
-    left(['Боби'])
+    now(['Боби'])
     fireEvent.click(confirms()[0])
     expect(answer).toHaveBeenCalledTimes(1)
-    await act(() => vi.advanceTimersByTimeAsync(1_000))
+    settle()
     fireEvent.click(confirms()[0])
     expect(answer).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the one sent first, not the one whose seats were picked first', () => {
+    renderWaiting(2, { Ани: 20, Боби: 10 })
+    expect(screen.getByText(/^Боби/)).toBeTruthy()
+  })
+
+  it('a new payment never takes the place of the one on screen', () => {
+    // Боби's list comes first from the server, and even claims an older time.
+    const { now } = renderWaiting(1, { Боби: -5 })
+    now(['Боби', 'Ани'])
+    expect(screen.getByText(/^Ани/)).toBeTruthy()
+    fireEvent.click(confirms()[0])
+    expect(answer).toHaveBeenCalledWith({
+      billId: 'bill',
+      requestId: 'request-Ани',
+    })
+  })
+
+  it('takes no tap right after the payment on screen was taken back', () => {
+    const { now } = renderWaiting(2)
+    now(['Боби'])
+    fireEvent.click(confirms()[0])
+    expect(answer).not.toHaveBeenCalled()
+    settle()
+    fireEvent.click(confirms()[0])
+    expect(answer).toHaveBeenCalledWith({
+      billId: 'bill',
+      requestId: 'request-Боби',
+    })
+  })
+
+  it('takes no tap right after a first payment pops up', () => {
+    const { now } = renderWaiting(0)
+    now(['Ани'])
+    fireEvent.click(confirms()[0])
+    expect(answer).not.toHaveBeenCalled()
+  })
+
+  it('in the open list, rows that moved take no tap at first', () => {
+    const { now } = renderWaiting(3)
+    fireEvent.click(screen.getByText(PAYMENTS_WAITING_COPY.more(2)))
+    now(['Ани', 'Вики'])
+    const row = () =>
+      within(screen.getByRole('dialog')).getAllByRole('button', {
+        name: COMBINED_PAYMENT_MESSAGES.confirm,
+      })[1]
+    fireEvent.click(row())
+    expect(answer).not.toHaveBeenCalled()
+    settle()
+    fireEvent.click(row())
+    expect(answer).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the list with the last payment; the next one opens nothing', () => {
+    const { now } = renderWaiting(2)
+    fireEvent.click(screen.getByText(PAYMENTS_WAITING_COPY.more(1)))
+    now([])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    now(['Вики', 'Гери'])
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

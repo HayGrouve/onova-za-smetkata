@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from 'convex/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -72,10 +72,40 @@ function formatCombinedCopy(
 }
 
 /**
- * The next payment moves into the place of the one just answered: for this
- * long its buttons wait, so a double tap never confirms money nobody saw.
+ * A payment that just came under the Host's finger, by whatever way (the one
+ * before it was answered or taken back, or a first one arrived): for this long
+ * its buttons wait, so no tap ever confirms money nobody saw.
  */
-const NEXT_PAYMENT_GUARD_MS = 700
+const NEW_PAYMENT_GUARD_MS = 700
+
+/** False for a moment after `key` changes, from the very same render. */
+function useSettled(key: string): boolean {
+  const [settledKey, setSettledKey] = useState<string | null>(null)
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setSettledKey(key),
+      NEW_PAYMENT_GUARD_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [key])
+  return settledKey === key
+}
+
+/**
+ * Oldest sent first (the server lists them by when the phone picked its
+ * seats). The one on screen keeps its place while it still waits.
+ */
+function inOrder(
+  pending: PendingRequest[],
+  shownId: PendingRequest['_id'] | null,
+): PendingRequest[] {
+  const sentAt = (request: PendingRequest) => request.transferInitiatedAt ?? 0
+  return [...pending].sort(
+    (a, b) =>
+      Number(b._id === shownId) - Number(a._id === shownId) ||
+      sentAt(a) - sentAt(b),
+  )
+}
 
 const TEXT_BUTTON =
   'min-h-11 shrink-0 text-[11px] whitespace-nowrap underline decoration-dotted decoration-2 underline-offset-4'
@@ -96,6 +126,19 @@ export const PAYMENTS_WAITING_COPY = {
  */
 export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
   const pending = useQuery(api.combinedPayments.listPendingForBill, { billId })
+  // Gone with the last payment, its open list too: the next one starts afresh.
+  return pending?.length ? (
+    <WaitingPayments billId={billId} pending={pending} />
+  ) : null
+}
+
+function WaitingPayments({
+  billId,
+  pending,
+}: {
+  billId: Id<'bills'>
+  pending: PendingRequest[]
+}) {
   const confirmMutation = useMutation(api.combinedPayments.confirm)
   const rejectMutation = useMutation(api.combinedPayments.reject)
   const { confirm: confirmAction } = useConfirmAction()
@@ -104,23 +147,18 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
   const [activeRequestId, setActiveRequestId] =
     useState<Id<'combinedPaymentRequests'> | null>(null)
   const [listOpen, setListOpen] = useState(false)
-  const guardTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(guardTimer.current), [])
-
-  function answered() {
-    window.clearTimeout(guardTimer.current)
-    guardTimer.current = window.setTimeout(
-      () => setActiveRequestId(null),
-      NEXT_PAYMENT_GUARD_MS,
-    )
-  }
+  const [shownId, setShownId] = useState<PendingRequest['_id'] | null>(null)
+  const requests = inOrder(pending, shownId)
+  const [first, ...rest] = requests
+  useEffect(() => setShownId(first._id), [first._id])
+  const dockSettled = useSettled(first._id)
+  // The list grows upwards, so there any change moves the rows.
+  const listSettled = useSettled(requests.map(({ _id }) => _id).join())
 
   const labels = useMemo(
     () => (bill ? buildParticipantLabels(bill.participants) : {}),
     [bill],
   )
-
-  if (!pending?.length) return null
 
   async function handleConfirm(
     requestId: Id<'combinedPaymentRequests'>,
@@ -133,7 +171,7 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
-      answered()
+      setActiveRequestId(null)
     }
   }
 
@@ -165,16 +203,16 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
-      answered()
+      setActiveRequestId(null)
     }
   }
 
-  const busy = activeRequestId !== null
-  const [first, ...rest] = pending
+  const answering = activeRequestId !== null
 
   /** One payment: in the dock, with how many `more` wait, or in the list. */
   function paymentCard(request: PendingRequest, more?: number) {
     const inDock = more !== undefined
+    const busy = answering || !(inDock ? dockSettled : listSettled)
     const payerName = labels[request.payerParticipantId] ?? 'Участник'
     const coveredIds = getCoveredParticipantIds(request)
     const coveredNames = coveredIds.map((id) => labels[id] ?? 'Участник')
@@ -262,7 +300,7 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
             <SheetDescription>{PAYMENTS_WAITING_COPY.hint}</SheetDescription>
           </SheetHeader>
           <div className="min-h-0 overflow-y-auto overscroll-contain px-4">
-            {pending.map((request) => paymentCard(request))}
+            {requests.map((request) => paymentCard(request))}
           </div>
         </SheetContent>
       </Sheet>
