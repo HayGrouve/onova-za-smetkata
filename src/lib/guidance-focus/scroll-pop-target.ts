@@ -1,4 +1,7 @@
-import { GUIDANCE_FOCUS_TIMING } from '../../../shared/guidance-controller.ts'
+import {
+  GUIDANCE_FOCUS_TIMING,
+  isGuidanceTargetInView,
+} from '../../../shared/guidance-controller.ts'
 import type { GuidanceScrollBlock } from '../../../shared/guidance-controller.ts'
 
 export function prefersReducedMotion(): boolean {
@@ -6,10 +9,26 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+const HEADER_PX = 56
+
+/** The page between the header and the dock pinned over it. */
+function visiblePage(): { top: number; bottom: number } {
+  const dock = getComputedStyle(document.documentElement).getPropertyValue(
+    '--dock-height',
+  )
+  return {
+    top: HEADER_PX,
+    bottom: window.innerHeight - (Number.parseFloat(dock) || 0),
+  }
+}
+
 function scrollIntoGuidanceTarget(
   element: HTMLElement,
   block: GuidanceScrollBlock,
 ): void {
+  if (isGuidanceTargetInView(element.getBoundingClientRect(), visiblePage())) {
+    return
+  }
   element.scrollIntoView({
     behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     block,

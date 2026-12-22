@@ -4,6 +4,7 @@ import {
   createNextButtonPopTracker,
   focusPlanForStep,
   GUIDANCE_FOCUS_TIMING,
+  isGuidanceTargetInView,
   planNextButtonPop,
   scrollBlockForStep,
   shouldScrollPopForStep,
@@ -17,6 +18,19 @@ describe('shouldScrollPopForStep', () => {
   it('scrolls interactive steps', () => {
     expect(shouldScrollPopForStep('scan-upload')).toBe(true)
     expect(shouldScrollPopForStep('allocation')).toBe(true)
+  })
+})
+
+describe('isGuidanceTargetInView', () => {
+  const view = { top: 56, bottom: 430 }
+  it('leaves the page alone while the target, or the top of a tall one, shows', () => {
+    expect(isGuidanceTargetInView({ top: 380, height: 44 }, view)).toBe(true)
+    expect(isGuidanceTargetInView({ top: 240, height: 600 }, view)).toBe(true)
+  })
+  it('scrolls to one under the dock or the header', () => {
+    expect(isGuidanceTargetInView({ top: 400, height: 44 }, view)).toBe(false)
+    expect(isGuidanceTargetInView({ top: 380, height: 600 }, view)).toBe(false)
+    expect(isGuidanceTargetInView({ top: 20, height: 44 }, view)).toBe(false)
   })
 })
 

@@ -32,6 +32,23 @@ export function scrollBlockForStep(stepId: string): GuidanceScrollBlock {
   return GUIDANCE_SCROLL_BLOCKS[stepId] ?? 'center'
 }
 
+/** Enough of a tall target (the empty receipt) to count as seen. */
+const TARGET_PEEK_PX = 120
+
+/**
+ * Whether the target can be seen where it is, between the header and the
+ * dock. Then nothing scrolls: the hint and the fields above it stay in view.
+ */
+export function isGuidanceTargetInView(
+  target: { top: number; height: number },
+  view: { top: number; bottom: number },
+): boolean {
+  return (
+    target.top >= view.top &&
+    target.top + Math.min(target.height, TARGET_PEEK_PX) <= view.bottom
+  )
+}
+
 export const GUIDANCE_FOCUS_TIMING = {
   UI_SETTLE_DELAY_MS: 800,
   POP_AFTER_SCROLL_MS: 550,
