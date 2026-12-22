@@ -66,10 +66,12 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
                 key={debtor.key}
                 className="[&+&]:border-t-2 [&+&]:border-dashed [&+&]:border-rule"
               >
-                <div className="flex items-center gap-2 py-2">
+                {/* The button drops to its own line before it squeezes out
+                    the name. */}
+                <div className="flex flex-wrap items-center justify-end gap-x-2 py-2">
                   <button
                     type="button"
-                    className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left"
+                    className="flex min-h-12 min-w-[220px] flex-1 items-center gap-3 text-left"
                     aria-expanded={expanded}
                     aria-controls={detailsId}
                     onClick={() => setExpandedKey(expanded ? null : debtor.key)}

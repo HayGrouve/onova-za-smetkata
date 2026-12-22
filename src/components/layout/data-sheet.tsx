@@ -35,7 +35,6 @@ export interface DataSheetProps {
 export function DataSheet({ open, onOpenChange }: DataSheetProps) {
   const { confirm } = useConfirmAction()
   const deleteMyData = useMutation(api.accountDeletion.deleteMyData)
-  const ensureCurrent = useMutation(api.users.ensureCurrent)
   const navigate = useNavigate()
   const [deleting, setDeleting] = useState(false)
 
@@ -44,8 +43,6 @@ export function DataSheet({ open, onOpenChange }: DataSheetProps) {
     setDeleting(true)
     try {
       await deleteMyData({})
-      // The old users row is gone; start the brand new Host right away.
-      await ensureCurrent({})
       // The quick bill lives only on this phone, out of the server's reach.
       writeQuickBill(null)
       onOpenChange(false)

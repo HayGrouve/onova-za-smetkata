@@ -49,8 +49,9 @@ export const recordUserDeleted = internalMutation({
  * Изтрий данните: the signed in Host wipes everything Сметката holds about
  * them, except the counters behind the limits (`hostCounterKey`), which run
  * out by themselves. The Акаунт stays and they stay signed in. The `users`
- * row goes at once, so their next call makes a fresh row (a brand new Host)
- * whose bills the eraser never touches; the rest is erased in the background.
+ * row is swapped at once for a fresh one (a brand new Host) whose bills the
+ * eraser never touches; the rest is erased in the background. In one step,
+ * because the open page's live queries fail for a Host without a row.
  */
 export const deleteMyData = mutation({
   args: {},
@@ -59,6 +60,7 @@ export const deleteMyData = mutation({
     const userId = await requireAuth(ctx)
     const user = await ctx.db.get(userId)
     if (user) await startErasingHost(ctx, user)
+    await requireAuth(ctx)
     return null
   },
 })

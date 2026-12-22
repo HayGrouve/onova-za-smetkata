@@ -314,9 +314,7 @@ describe('HostSlip money back', () => {
       }),
     )
     const figures = [
-      ...screen
-        .getByTestId('slip-subtitle')
-        .querySelectorAll('.whitespace-nowrap'),
+      ...screen.getByTestId('slip-subtitle').querySelectorAll('.inline-block'),
     ].map((node) => node.textContent)
     expect(figures).toEqual([C.paid(formatEur(330)), C.share(formatEur(330))])
   })

@@ -465,7 +465,7 @@ function HostBillTable({
               transition={{ type: 'spring', stiffness: 380, damping: 18 }}
               className="pointer-events-none mt-6 mb-3 flex justify-center"
             >
-              <span className="stamp rotate-0! px-4 text-[30px] sm:text-[36px]">
+              <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
                 Приключена
               </span>
             </motion.div>

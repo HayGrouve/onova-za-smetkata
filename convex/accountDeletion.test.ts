@@ -326,7 +326,7 @@ async function giveLiveSubscription(t: TestConvex, userId: Id<'users'>) {
 }
 
 describe('Изтрий данните (deleteMyData)', () => {
-  it('drops the users row at once, then erases every bill, setting and row of that Host and nothing else', async () => {
+  it('swaps the users row for a fresh one at once, then erases every bill, setting and row of that Host and nothing else', async () => {
     vi.useFakeTimers()
     const t = setupConvex()
     const other = await seedFullHost(t, OTHER_HOST)
@@ -336,13 +336,19 @@ describe('Изтрий данните (deleteMyData)', () => {
     await t
       .withIdentity(HOST_IDENTITY)
       .mutation(api.accountDeletion.deleteMyData, {})
-    expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
+    const fresh = await userIdFor(t, HOST_IDENTITY.subject)
+    expect(fresh).not.toBeNull()
+    expect(fresh).not.toBe(host.userId)
+    // The page that is still open goes on reading, with nothing left to show.
+    expect(
+      await t.withIdentity(HOST_IDENTITY).query(api.paymentSettings.get, {}),
+    ).toEqual({})
 
     await t.finishAllScheduledFunctions(vi.runAllTimers)
     const { rateLimitBuckets: _left, ...after } = await countEverything(t)
     const { rateLimitBuckets: _kept, ...expected } = before
-    expect(after).toEqual(expected)
-    expect(await userIdFor(t, HOST_IDENTITY.subject)).not.toBe(host.userId)
+    expect(after).toEqual({ ...expected, users: expected.users + 1 })
+    expect(await userIdFor(t, HOST_IDENTITY.subject)).toBe(fresh)
     expect(await homeBillIds(t, OTHER_HOST.subject)).toEqual(
       expect.arrayContaining(other.billIds),
     )

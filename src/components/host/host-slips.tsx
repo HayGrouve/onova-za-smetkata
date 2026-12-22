@@ -280,7 +280,8 @@ export function HostSlip({
             {slipSubtitle(slip).map((part, index) => (
               <span key={part}>
                 {index > 0 ? ', ' : null}
-                <span className="whitespace-nowrap">{part}</span>
+                {/* Drops to its own line, then wraps: never under the stamp. */}
+                <span className="inline-block">{part}</span>
               </span>
             ))}
           </span>
@@ -314,7 +315,12 @@ export function HostSlip({
           ) : null}
           <AnimatePresence initial={false}>
             {status === 'paid' && !owesNothing ? (
-              <Stamp key="paid" className={big ? 'text-[16px]' : 'text-[12px]'}>
+              <Stamp
+                key="paid"
+                className={
+                  big ? 'text-[16px] max-[359px]:text-[13px]' : 'text-[12px]'
+                }
+              >
                 {C.paidStamp}
               </Stamp>
             ) : null}
