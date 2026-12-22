@@ -51,6 +51,9 @@ function isWholeCount(quantity: number): boolean {
 
 const KILO_OR_LITRE = /^(кг|kg|кило|л|l|лт|литър|литра)$/i
 const SMALLER_UNIT = /^(гр?|gr?|грама?|мл|ml|сл|cl|дл|dl)$/i
+const GRAM_OR_ML = /^(гр?|gr?|грама?|мл|ml)$/i
+/** Nobody is served less than this many grams or millilitres. */
+const LEAST_GRAMS = 10
 
 /** The printed unit when it is one of weight or volume, else empty. */
 function weightUnit(unit: string | undefined): string {
@@ -58,6 +61,17 @@ function weightUnit(unit: string | undefined): string {
   return KILO_OR_LITRE.test(printed) || SMALLER_UNIT.test(printed)
     ? printed
     : ''
+}
+
+/** The unit of a weight in the name that is this very number: „Сирене 200 г“. */
+function unitInName(name: string, quantity: number): string {
+  for (const [, amount, word] of name.matchAll(
+    /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(\p{L}+)/gu,
+  )) {
+    const unit = weightUnit(word)
+    if (unit && Number(amount.replace(',', '.')) === quantity) return unit
+  }
+  return ''
 }
 
 /** „0,420 кг“, „200 г“; empty when no unit is printed. */
@@ -101,10 +115,12 @@ function weighedTotals(
  * One line of the bill from one line of the paper. The line's printed total
  * is what was charged, so quantity × price must give it to the cent. A bill
  * counts whole Units: a weight or a volume, whole or not („200 г“), becomes
- * 1 × its line total, with the weight kept in the name. Whole portions whose
- * price does not add up take their price from the line total; when that does
- * not divide into whole cents, the line is one Unit too. The last two are for
- * the Host to check.
+ * 1 × its line total, with the weight kept in the name. So does a number with
+ * no unit that is the weight in the name („Сирене 200 г“ × 200), while a few
+ * „мл“ or „г“ are portions, the unit read off the name („Кола 330 мл“ × 2).
+ * Whole portions whose price does not add up take their price from the line
+ * total; when that does not divide into whole cents, the line is one Unit too.
+ * All but a printed weight are for the Host to check.
  */
 function lineFromRead(raw: RawReceiptLine): ScannedLine {
   const name = raw.name.trim()
@@ -112,8 +128,17 @@ function lineFromRead(raw: RawReceiptLine): ScannedLine {
   const quantity = raw.quantity > 0 ? raw.quantity : 1
   const lineTotalCents =
     raw.lineTotalEur === undefined ? 0 : toCents(raw.lineTotalEur)
-  const confidence = raw.confidence === 'low' ? 'low' : 'high'
-  const unit = weightUnit(raw.quantityUnit)
+  const printedUnit = weightUnit(raw.quantityUnit)
+  const nameUnit = quantity > 1 ? unitInName(name, quantity) : ''
+  const portions =
+    !nameUnit &&
+    GRAM_OR_ML.test(printedUnit) &&
+    isWholeCount(quantity) &&
+    quantity < LEAST_GRAMS
+  const unit = portions ? '' : printedUnit || nameUnit
+  // The unit was worked out, not read.
+  const guessed = unit !== printedUnit
+  const confidence = raw.confidence === 'low' || guessed ? 'low' : 'high'
 
   if (unit || !isWholeCount(quantity)) {
     const options = weighedTotals(quantity, unit, raw.unitPriceEur)
@@ -124,7 +149,7 @@ function lineFromRead(raw: RawReceiptLine): ScannedLine {
         ? options.some((option) => Math.abs(option - total) <= 1)
         : !SMALLER_UNIT.test(unit)
     return {
-      name: withSuffix(name, printedWeight(quantity, unit)),
+      name: nameUnit ? name : withSuffix(name, printedWeight(quantity, unit)),
       unitPriceCents: total,
       quantity: 1,
       confidence: adds ? confidence : 'low',

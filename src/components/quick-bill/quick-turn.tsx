@@ -96,10 +96,16 @@ export function QuickTurn({
     })
   }
 
+  /** Any other change to a line: „Отмени“ is only for the last tap. */
+  function editLine(change: Parameters<typeof editQuickBill>[0]): boolean {
+    clearUndo()
+    return editQuickBill(change).ok
+  }
+
   function lineActions(group: ClaimGroup): LineActions {
     const run = (
       change: Parameters<typeof editQuickBill>[0],
-    ): Promise<boolean> => Promise.resolve(editQuickBill(change).ok)
+    ): Promise<boolean> => Promise.resolve(editLine(change))
     return {
       take: () => run((b) => takeQuickBillUnit(b, group.itemIds, seatId)),
       takeAll: () => {
@@ -219,7 +225,7 @@ export function QuickTurn({
                     setOpenKey(openKey === group.key ? null : group.key)
                   }
                   onReleaseUnit={(unit, holderId) =>
-                    editQuickBill((b) => leaveQuickBillUnit(b, unit, holderId))
+                    editLine((b) => leaveQuickBillUnit(b, unit, holderId))
                   }
                   after={
                     <AnimatePresence initial={false}>

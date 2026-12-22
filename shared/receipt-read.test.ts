@@ -132,6 +132,53 @@ describe('any weight or volume is one Unit', () => {
     ).toBe('Сьомга 200г')
   })
 
+  it.each([
+    ['Сирене 200 г', 200, 0.05, 10],
+    ['Кашкавал пане 150гр.', 150, 0.04, 6],
+    ['Риба 1,5 кг', 1.5, 20, 30],
+    ['Вино 750 мл', 750, 18, 18],
+  ])(
+    '„%s“ × %s with no unit is that weight',
+    (name, quantity, price, total) => {
+      const read = { name, quantity, unitPriceEur: price }
+      const oneUnit = { name, unitPriceCents: total * 100, quantity: 1 }
+      expect(readLine({ ...read, lineTotalEur: total })).toEqual({
+        ...oneUnit,
+        confidence: 'low',
+      })
+      expect(readLine(read)).toEqual({ ...oneUnit, confidence: 'low' })
+    },
+  )
+
+  it('takes only the very number for a weight, not part of it nor another', () => {
+    const portions = (name: string, quantity: number) =>
+      readLine({ name, quantity, unitPriceEur: 2, lineTotalEur: 2 * quantity })
+    expect(portions('Кола 330 мл', 30)).toMatchObject({ quantity: 30 })
+    expect(portions('Бира 0,5 л', 5)).toMatchObject({ quantity: 5 })
+    expect(portions('Кюфте 2 броя', 2)).toMatchObject({ quantity: 2 })
+    expect(portions('Кола 1 л', 1)).toMatchObject({ confidence: 'high' })
+  })
+
+  it.each(['мл', 'г', 'гр.'])(
+    'a few „%s“ are portions: the unit is off the name',
+    (quantityUnit) => {
+      expect(
+        readLine({
+          name: 'Кола 330 мл',
+          quantity: 2,
+          quantityUnit,
+          unitPriceEur: 3.5,
+          lineTotalEur: 7,
+        }),
+      ).toEqual({
+        name: 'Кола 330 мл',
+        unitPriceCents: 350,
+        quantity: 2,
+        confidence: 'low',
+      })
+    },
+  )
+
   it('leaves portions alone, whatever their unit is called', () => {
     expect(
       readLine({
