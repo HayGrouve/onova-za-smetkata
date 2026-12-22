@@ -3,6 +3,11 @@ import type { MutationCtx } from '../_generated/server'
 import { buildListSummaryFields, loadBillRelations } from './billListSummary'
 import type { BillListSummaryFields } from './billListSummary'
 import { clearSettledRejections } from './rejectionNotice'
+import { loadWaitingSeats } from './waitingSeats'
+
+type StoredFields = BillListSummaryFields & {
+  listWaitingSeats: NonNullable<Doc<'bills'>['listWaitingSeats']>
+}
 
 /**
  * A touch that changes no stored summary field skips the write while the bill
@@ -41,12 +46,9 @@ function sameValue(a: unknown, b: unknown): boolean {
   )
 }
 
-function storesSummary(
-  bill: Doc<'bills'>,
-  summary: BillListSummaryFields,
-): boolean {
-  return (Object.keys(summary) as (keyof BillListSummaryFields)[]).every(
-    (key) => sameValue(bill[key], summary[key]),
+function storesSummary(bill: Doc<'bills'>, summary: StoredFields): boolean {
+  return (Object.keys(summary) as (keyof StoredFields)[]).every((key) =>
+    sameValue(bill[key], summary[key]),
   )
 }
 
@@ -61,7 +63,10 @@ export async function touchBill(ctx: MutationCtx, billId: Id<'bills'>) {
   }
   const relations = await loadBillRelations(ctx, billId)
   await clearSettledRejections(ctx, bill, relations)
-  const summary = buildListSummaryFields(bill, relations)
+  const summary = {
+    ...buildListSummaryFields(bill, relations),
+    listWaitingSeats: await loadWaitingSeats(ctx, billId),
+  }
   if (
     now - bill.updatedAt < TOUCH_BILL_DEBOUNCE_MS &&
     storesSummary(bill, summary)

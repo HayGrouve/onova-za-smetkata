@@ -3,6 +3,7 @@ import {
   aggregateDebtors,
   buildBillCollectionFields,
   countPaidGuests,
+  debtToRemind,
   deriveBillNextAction,
   describeMissingForBill,
   normalizeDebtorKey,
@@ -516,5 +517,41 @@ describe('aggregateDebtors', () => {
     ])
 
     expect(debtors.map((d) => d.name)).toEqual(['Борис', 'Ангел', 'Мария'])
+  })
+})
+
+describe('money that already waits for the Host', () => {
+  const owes = (participantId: string, outstandingCents: number) => ({
+    participantId,
+    name: 'Иван',
+    owedCents: outstandingCents,
+    paidCents: 0,
+    outstandingCents,
+  })
+  const bill = (billId: string, sent: number, left: number) => ({
+    billId,
+    restaurantName: 'Механа',
+    date: 1,
+    guestBalances: [owes('p1', left)],
+    waitingSeats: [{ participantId: 'p1', cents: sent }],
+  })
+
+  it('never counts for more than the seat still owes', () => {
+    const [debtor] = aggregateDebtors([bill('b1', 900, 500)])
+    expect(debtor.waitingCents).toBe(500)
+    expect(debtToRemind(debtor)).toBeNull()
+  })
+
+  it('leaves the rest to remind about, bill by bill', () => {
+    const [debtor] = aggregateDebtors([
+      bill('b1', 500, 500),
+      bill('b2', 200, 300),
+    ])
+    expect(debtor).toMatchObject({ outstandingCents: 800, waitingCents: 700 })
+    const rest = debtToRemind(debtor)
+    expect(rest?.outstandingCents).toBe(100)
+    expect(rest?.bills.map((b) => [b.billId, b.outstandingCents])).toEqual([
+      ['b2', 100],
+    ])
   })
 })

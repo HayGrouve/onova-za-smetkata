@@ -64,6 +64,7 @@ export interface HostSlipModel {
     /** Who sent the transfer; a Covered seat's slip points at them. */
     payerId: string
     payerLabel: string
+    cash?: true
   } | null
 }
 
@@ -113,7 +114,9 @@ function slipSubtitle(
   if (status === 'pending' && pending) {
     return [
       pending.payerId === slip.seat.id
-        ? C.transferMarked(formatEur(pending.totalCents))
+        ? (pending.cash ? C.cashPromised : C.transferMarked)(
+            formatEur(pending.totalCents),
+          )
         : C.paysOther(pending.payerLabel),
     ]
   }

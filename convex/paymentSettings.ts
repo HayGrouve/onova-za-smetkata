@@ -15,12 +15,13 @@ export const get = query({
     return {
       revolutUsername: row?.revolutUsername,
       iban: row?.iban,
+      recipientName: row?.recipientName,
     }
   },
 })
 
 /**
- * The Host's Revolut and IBAN for the Pay step, while there is something to
+ * The Host's Revolut, IBAN and recipient name for the Pay step, while there is something to
  * pay: a closed bill has only paid Shares (`assertBillCanFinalize`), so its
  * link no longer shows them. Empty rather than an error, so a page that was
  * open when the bill closed goes on working.
@@ -33,7 +34,11 @@ export const getForGuest = query({
   handler: async (ctx, args) => {
     const bill = await assertShareToken(ctx, args.billId, args.shareToken)
     if (bill.status === 'final') {
-      return { revolutUsername: undefined, iban: undefined }
+      return {
+        revolutUsername: undefined,
+        iban: undefined,
+        recipientName: undefined,
+      }
     }
 
     const row = await ctx.db
@@ -44,6 +49,7 @@ export const getForGuest = query({
     return {
       revolutUsername: row?.revolutUsername,
       iban: row?.iban,
+      recipientName: row?.recipientName,
     }
   },
 })
@@ -52,6 +58,8 @@ export const save = mutation({
   args: {
     revolutUsername: v.optional(v.string()),
     iban: v.optional(v.string()),
+    /** Empty clears it; absent (an older page) keeps what is saved. */
+    recipientName: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const userId = await requireAuth(ctx)
@@ -59,6 +67,7 @@ export const save = mutation({
     const parsed = parsePaymentSettingsInput({
       revolutUsername: args.revolutUsername ?? '',
       iban: args.iban ?? '',
+      recipientName: args.recipientName,
     })
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0]
@@ -68,6 +77,9 @@ export const save = mutation({
     const data = {
       revolutUsername: parsed.data.revolutUsername,
       iban: parsed.data.iban,
+      ...(parsed.data.recipientName === undefined
+        ? {}
+        : { recipientName: parsed.data.recipientName || undefined }),
       updatedAt: Date.now(),
     }
 

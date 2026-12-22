@@ -1,0 +1,20 @@
+/** What the Pay step says about the ways to pay and what waits. */
+export const PAY_COPY = {
+  cash: 'Ще дам в брой',
+  /** Under the big number while the Host has not confirmed yet. */
+  cashLabel: 'Ще дадеш в брой',
+  transferLabel: 'За превод',
+  next: (host: string) =>
+    `Тук ще се появи печат „Платено“, щом ${host} потвърди.`,
+  cashNext: (host: string) =>
+    `Дай парите на ${host}. После тук ще се появи печат „Платено“.`,
+  cancelCash: 'Отмени, ще платя по друг начин',
+  cancelTransfer: 'Отмени, няма превод',
+  noDetails: (host: string) =>
+    `Още няма Revolut или IBAN за плащане. Дай парите в брой или питай ${host}.`,
+  recipient: 'Получател',
+  recipientCopied: 'Получателят е копиран',
+  reason: 'Основание',
+  reasonCopied: 'Основанието е копирано',
+  copyField: (label: string) => `Копирай: ${label}`,
+} as const

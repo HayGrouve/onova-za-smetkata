@@ -107,3 +107,28 @@ describe('a transfer from another phone waits for the Host', () => {
     expect(payStep(undefined).current.canPay).toBe(true)
   })
 })
+
+describe('„Ще дам в брой“', () => {
+  it('marks the payment as cash and opens nothing', async () => {
+    const payment = payStep(undefined)
+    await act(() => payment.current.promiseCash())
+    expect(call).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'cash', otherParticipantIds: [] }),
+    )
+    expect(openWindow).not.toHaveBeenCalled()
+  })
+
+  it('waits like a transfer but reads as cash', async () => {
+    pending = {
+      _id: 'r1',
+      transferInitiatedAt: 1,
+      totalCents: 600,
+      method: 'cash',
+    }
+    const payment = payStep(undefined)
+    expect(payment.current.transferInitiated).toBe(true)
+    expect(payment.current.cashPromised).toBe(true)
+    await act(() => payment.current.promiseCash())
+    expect(call).not.toHaveBeenCalled()
+  })
+})

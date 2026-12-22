@@ -3,6 +3,8 @@ import { joinLabels } from '#/lib/participant-labels.ts'
 export interface PaymentSettings {
   revolutUsername?: string
   iban?: string
+  /** „Получател“: the full name for a bank transfer. */
+  recipientName?: string
 }
 
 function isPaymentConfigured(settings: PaymentSettings | null): boolean {
@@ -41,7 +43,7 @@ export function clearLegacyPaymentSettings(): void {
 /** Revolut caps the payment note at 64 characters. */
 const REVOLUT_NOTE_MAX = 64
 
-/** Revolut transfer note: restaurant + "сметка за" + participant name(s). */
+/** Transfer reason, for Revolut and the bank („Основание“): restaurant + "сметка за" + participant name(s). */
 export function buildRevolutPaymentNote(
   restaurantName: string,
   participantNames: string[],

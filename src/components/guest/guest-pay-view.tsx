@@ -4,6 +4,7 @@ import { useState } from 'react'
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
+  BanknoteIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
@@ -26,6 +27,7 @@ import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { useGuestPayment } from '#/hooks/use-guest-payment.ts'
 import { formatEur } from '#/lib/format-currency.ts'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
 import { cn } from '#/lib/utils.ts'
 import { useGuestLiveReceipt } from '#/hooks/use-guest-live-receipt.ts'
@@ -57,9 +59,9 @@ export interface GuestPayViewProps {
 }
 
 /**
- * The slip the guest tore off the receipt: the amount first, then Revolut or
- * IBAN. Opening Revolut (or copying the IBAN) records the transfer; the Host
- * confirms it and the slip gets its „Платено“ stamp.
+ * The slip the guest tore off the receipt: the amount first, then Revolut,
+ * IBAN or cash. Opening Revolut, copying the IBAN or „Ще дам в брой“ records
+ * the payment; the Host confirms it and the slip gets its „Платено“ stamp.
  */
 export function GuestPayView({
   billId,
@@ -111,6 +113,7 @@ export function GuestPayView({
   const nothingClaimed = owed === 0 && !moneyMoved
   const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
+  const cash = payment.cashPromised
   const stamped = settled || pending
   const waiting = !readOnly && !settled && payment.waitingIds.length > 0
   const seatNames = mySeatIds.map((id) =>
@@ -143,7 +146,9 @@ export function GuestPayView({
   const bigLabel = settledNumber
     ? settledNumber.label
     : pending
-      ? 'Преведе'
+      ? cash
+        ? PAY_COPY.cashLabel
+        : PAY_COPY.transferLabel
       : readOnly
         ? 'Твоят дял'
         : waiting
@@ -255,6 +260,7 @@ export function GuestPayView({
               {!readOnly &&
               !settled &&
               !nothingClaimed &&
+              !cash &&
               payment.hasIban &&
               payment.canCopyAmount ? (
                 <Button
@@ -342,7 +348,7 @@ export function GuestPayView({
               </>
             )}
 
-            {!readOnly && freeUnits > 0 && !settled ? (
+            {!readOnly && freeUnits > 0 && !settled && !pending ? (
               <p
                 className="mt-2 flex items-start gap-2 text-[11px] leading-snug"
                 data-testid="pay-free-units-warning"
@@ -413,10 +419,14 @@ export function GuestPayView({
                 Сметката е приключена. Ако дължиш нещо, {hostName} ще ти пише.
               </p>
             ) : pending ? (
-              <div className="space-y-2 text-[12px]">
+              <div className="space-y-4 text-[12px]">
+                {/* The bank app may still need them after the first copy. */}
+                {!cash && payment.hasIban ? (
+                  <BankDetails payment={payment} />
+                ) : null}
                 <p className="leading-relaxed">
-                  {payment.pendingStatusLabel}. Тук ще се появи печат „Платено“,
-                  щом {hostName} потвърди.
+                  {payment.pendingStatusLabel}.{' '}
+                  {cash ? PAY_COPY.cashNext(hostName) : PAY_COPY.next(hostName)}
                 </p>
                 <Button
                   type="button"
@@ -424,7 +434,7 @@ export function GuestPayView({
                   className="w-full text-[12px]"
                   onClick={() => void payment.cancelPending()}
                 >
-                  Още не съм превел, отмени
+                  {cash ? PAY_COPY.cancelCash : PAY_COPY.cancelTransfer}
                 </Button>
               </div>
             ) : waiting ? (
@@ -458,50 +468,123 @@ export function GuestPayView({
                         ? 'или по банков път'
                         : 'По банков път'}
                     </p>
-                    <div className="mt-1 flex items-center gap-2">
-                      {/* Groups of four, wrapping between groups; the copy stays raw. */}
-                      <span className="min-w-0 flex-1 text-[13px] font-semibold break-words">
-                        {formatIbanGroups(payment.iban)}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="shrink-0"
-                        disabled={payment.busy}
-                        onClick={() => void payment.copyIban()}
-                      >
-                        <CopyIcon
-                          className="size-4"
-                          strokeWidth={1.75}
-                          aria-hidden
-                        />
-                        Копирай IBAN
-                      </Button>
-                    </div>
+                    <BankDetails payment={payment} />
                   </div>
                 ) : null}
                 {payment.settingsLoaded &&
                 !payment.hasRevolut &&
                 !payment.hasIban ? (
                   <p className="text-[12px] leading-relaxed">
-                    Още няма Revolut или IBAN за плащане. Питай {hostName} как
-                    да платиш.
+                    {PAY_COPY.noDetails(hostName)}
                   </p>
                 ) : payment.amountCents <= 0 ? (
                   <p className="text-[11px] text-ink-muted">
                     Няма оставащо за плащане.
                   </p>
-                ) : (
+                ) : null}
+                {payment.settingsLoaded && payment.canPay ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={payment.busy}
+                    onClick={() => void payment.promiseCash()}
+                  >
+                    <BanknoteIcon
+                      className="size-4"
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                    {PAY_COPY.cash}
+                  </Button>
+                ) : null}
+                {payment.amountCents > 0 ? (
                   <p className="text-[11px] leading-relaxed text-ink-muted">
-                    След превода {hostName} потвърждава плащането.
+                    После {hostName} потвърждава плащането.
                   </p>
-                )}
+                ) : null}
               </div>
             )}
           </div>
         </motion.div>
       </div>
     </SeatsProvider>
+  )
+}
+
+/** IBAN, recipient and reason, each copied on its own for the bank's form. */
+function BankDetails({
+  payment,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+}) {
+  const { recipientName, paymentNote } = payment
+  return (
+    <div className="mt-1 space-y-1" data-testid="bank-details">
+      <div className="flex items-center gap-2">
+        {/* Groups of four, wrapping between groups; the copy stays raw. */}
+        <span className="min-w-0 flex-1 text-[13px] font-semibold break-words">
+          {formatIbanGroups(payment.iban)}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          className="shrink-0"
+          disabled={payment.busy}
+          onClick={() => void payment.copyIban()}
+        >
+          <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
+          Копирай IBAN
+        </Button>
+      </div>
+      {recipientName ? (
+        <BankField
+          label={PAY_COPY.recipient}
+          value={recipientName}
+          onCopy={() =>
+            void payment.copyForBank(recipientName, PAY_COPY.recipientCopied)
+          }
+        />
+      ) : null}
+      {paymentNote ? (
+        <BankField
+          label={PAY_COPY.reason}
+          value={paymentNote}
+          onCopy={() =>
+            void payment.copyForBank(paymentNote, PAY_COPY.reasonCopied)
+          }
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function BankField({
+  label,
+  value,
+  onCopy,
+}: {
+  label: string
+  value: string
+  onCopy: () => void
+}) {
+  return (
+    <div className="flex items-center gap-2 text-[12px]">
+      <span className="min-w-0 flex-1 leading-snug break-words">
+        <span className="block text-[11px] text-ink-muted">{label}</span>
+        {value}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="shrink-0"
+        aria-label={PAY_COPY.copyField(label)}
+        onClick={onCopy}
+      >
+        <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
+      </Button>
+    </div>
   )
 }
 

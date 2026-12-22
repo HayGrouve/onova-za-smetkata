@@ -90,6 +90,16 @@ export default defineSchema({
      */
     listGuestAddedNames: v.optional(v.array(v.string())),
     /**
+     * Money marked as sent (or promised in cash) that waits for the Host, per
+     * seat, so home never nags people who already paid. Written by `touchBill`
+     * (`convex/lib/waitingSeats.ts`); absent on a bill not touched since.
+     */
+    listWaitingSeats: v.optional(
+      v.array(
+        v.object({ participantId: v.id('participants'), cents: v.number() }),
+      ),
+    ),
+    /**
      * Whether Guests may add their own seat from the join link. Absent means
      * yes: every bill allows it until the Host turns it off.
      */
@@ -281,6 +291,8 @@ export default defineSchema({
     coveredAmountCents: v.number(),
     coveredAmountsByParticipant: v.optional(v.record(v.string(), v.number())),
     totalCents: v.number(),
+    /** „Ще дам в брой“; absent is a transfer, as on every older request. */
+    method: v.optional(v.literal('cash')),
     status: v.union(
       v.literal('pending'),
       v.literal('confirmed'),
@@ -304,6 +316,8 @@ export default defineSchema({
     userId: v.id('users'),
     revolutUsername: v.optional(v.string()),
     iban: v.optional(v.string()),
+    /** „Получател“: the full name a bank transfer needs. */
+    recipientName: v.optional(v.string()),
     updatedAt: v.number(),
   }).index('by_userId', ['userId']),
 

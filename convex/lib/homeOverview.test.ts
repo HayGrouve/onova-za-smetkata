@@ -28,6 +28,7 @@ function draft(
       listHasPricedItems: false,
       ...summary,
     },
+    waitingSeats: [],
   }
 }
 

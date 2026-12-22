@@ -8,7 +8,7 @@ import {
   describeMissingForBill,
   toGuestBalance,
 } from '../../shared/bill-collection'
-import type { DebtorBillInput } from '../../shared/bill-collection'
+import type { DebtorBillInput, WaitingSeat } from '../../shared/bill-collection'
 import type { BillStepNumber } from '../../shared/bill-step-completion'
 import type { BillListSummaryFields } from './billListSummary'
 
@@ -20,6 +20,7 @@ const debtorBillValidator = v.object({
   restaurantName: v.string(),
   date: v.number(),
   outstandingCents: v.number(),
+  waitingCents: v.optional(v.number()),
   shareToken: v.optional(v.string()),
 })
 
@@ -39,6 +40,7 @@ export const homeOverviewValidator = v.object({
       key: v.string(),
       name: v.string(),
       outstandingCents: v.number(),
+      waitingCents: v.optional(v.number()),
       bills: v.array(debtorBillValidator),
     }),
   ),
@@ -119,6 +121,8 @@ export interface HomeOverviewDraft {
     '_id' | 'restaurantName' | 'date' | 'updatedAt' | 'shareToken'
   >
   summary: StoredCollectionSummary
+  /** Money that waits for the Host's confirmation, per seat. */
+  waitingSeats: readonly WaitingSeat[]
 }
 
 /** Drafts must be ordered most recently updated first. */
@@ -131,7 +135,7 @@ export function buildHomeOverview(
   let owingBillCount = 0
   const owingBills: DebtorBillInput<Id<'bills'>>[] = []
 
-  const openBills = drafts.map(({ bill, summary }) => {
+  const openBills = drafts.map(({ bill, summary, waitingSeats }) => {
     const guestBalances = summary.listGuestBalances.map(toGuestBalance)
     const nextAction = deriveBillNextAction({
       status: 'draft',
@@ -148,6 +152,7 @@ export function buildHomeOverview(
         date: bill.date,
         shareToken: bill.shareToken,
         guestBalances,
+        waitingSeats,
       })
     }
     if (nextAction === 'collect' || nextAction === 'close') {

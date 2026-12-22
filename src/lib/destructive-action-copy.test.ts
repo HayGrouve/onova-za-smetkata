@@ -43,7 +43,7 @@ describe('getEvenSplitCopy', () => {
     })
     expect(copy.reasons).toEqual([
       '3 ничии бройки между теб, Мария и Вики.',
-      'Ани вече плати, Деси прати превод.',
+      'Ани вече плати, Деси чака потвърждение.',
       'Боби вече даде 3,30 € за Мария. Мария доплаща около 4,40 €.',
     ])
   })
@@ -67,7 +67,7 @@ describe('getEvenSplitCopy', () => {
     expect(copy.lead).toBe('3,30 € за Вики')
     expect(copy.reasons).toEqual([
       '1 ничия бройка отива при Вики.',
-      'Мария прати превод.',
+      'Мария чака потвърждение.',
     ])
   })
 
@@ -157,11 +157,11 @@ describe('getCloseBlockedCopy', () => {
     })
     expect(one.reasons).toEqual([
       'Вики чака твоето потвърждение.',
-      'Потвърди превода долу.',
+      'Потвърди плащането долу.',
     ])
     expect(
       getCloseBlockedCopy({ open: ['x', 'y'], waiting: 2 }).reasons,
-    ).toEqual(['x', 'y', 'Потвърди преводите долу.'])
+    ).toEqual(['x', 'y', 'Потвърди плащанията долу.'])
     expect(getCloseBlockedCopy({ open: ['x'] }).reasons).toEqual(['x'])
   })
 

@@ -245,11 +245,11 @@ export const EVEN_SPLIT_COPY = {
       confirmLabel: 'Вземи ги',
     },
   },
-  /** Why nobody else is in; a Sent transfer is not paid until confirmed. */
+  /** Why nobody else is in; sent money is not paid until confirmed. */
   guestsDone: {
     paid: 'Всички гости платиха.',
-    sent: 'Всички гости пратиха превод.',
-    paidOrSent: 'Всички гости платиха или пратиха превод.',
+    sent: 'Плащанията на всички гости чакат потвърждение.',
+    paidOrSent: 'Всички гости платиха или чакат потвърждение.',
   },
   splitTitle: {
     one: 'Раздели ничията бройка поравно?',
@@ -274,8 +274,8 @@ export const EVEN_SPLIT_COPY = {
         : `${joinLabels(names)} вече платиха`,
     sent: (names: string[]) =>
       names.length === 1
-        ? `${names[0]} прати превод`
-        : `${joinLabels(names)} пратиха превод`,
+        ? `${names[0]} чака потвърждение`
+        : `${joinLabels(names)} чакат потвърждение`,
   },
   /**
    * A seat in the split someone's overpay already pays for, and roughly what
@@ -390,7 +390,7 @@ export const CLOSE_BLOCKED_COPY = {
   waits: (name: string) => `${name} чака твоето потвърждение.`,
   /** After the waiting transfers: the dock's „Потвърди“ is right below. */
   confirmBelow: (count: number) =>
-    count === 1 ? 'Потвърди превода долу.' : 'Потвърди преводите долу.',
+    count === 1 ? 'Потвърди плащането долу.' : 'Потвърди плащанията долу.',
   owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
 } as const
 

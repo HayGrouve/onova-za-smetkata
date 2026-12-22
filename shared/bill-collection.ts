@@ -195,11 +195,19 @@ export function normalizeDebtorKey(name: string): string {
   return collapseName(name).toLowerCase()
 }
 
+/** Money for a seat that is on its way: only the Host's confirm is missing. */
+export interface WaitingSeat<TSeatId extends string = string> {
+  participantId: TSeatId
+  cents: number
+}
+
 export interface DebtorBill<TBillId extends string = string> {
   billId: TBillId
   restaurantName: string
   date: number
   outstandingCents: number
+  /** Part of `outstandingCents` that waits for the Host; absent when none. */
+  waitingCents?: number
   shareToken?: string
 }
 
@@ -208,6 +216,8 @@ export interface Debtor<TBillId extends string = string> {
   /** First-seen display name. */
   name: string
   outstandingCents: number
+  /** Sum of the bills' `waitingCents`; absent when none. */
+  waitingCents?: number
   /** Sorted by outstanding desc. */
   bills: DebtorBill<TBillId>[]
 }
@@ -218,6 +228,11 @@ export interface DebtorBillInput<TBillId extends string = string> {
   date: number
   shareToken?: string
   guestBalances: GuestBalance[]
+  waitingSeats?: readonly WaitingSeat[]
+}
+
+function addWaiting(to: { waitingCents?: number }, cents: number) {
+  if (cents > 0) to.waitingCents = (to.waitingCents ?? 0) + cents
 }
 
 /**
@@ -245,10 +260,22 @@ export function aggregateDebtors<TBillId extends string = string>(
         byKey.set(key, debtor)
       }
       debtor.outstandingCents += balance.outstandingCents
+      // A Share that shrank since sending: only what is still owed waits.
+      const waitingCents = Math.min(
+        balance.outstandingCents,
+        sumCents(
+          (bill.waitingSeats ?? []).filter(
+            (seat) => seat.participantId === balance.participantId,
+          ),
+          (seat) => seat.cents,
+        ),
+      )
+      addWaiting(debtor, waitingCents)
 
       const existing = debtor.bills.find((b) => b.billId === bill.billId)
       if (existing) {
         existing.outstandingCents += balance.outstandingCents
+        addWaiting(existing, waitingCents)
         continue
       }
       debtor.bills.push({
@@ -256,6 +283,7 @@ export function aggregateDebtors<TBillId extends string = string>(
         restaurantName: bill.restaurantName,
         date: bill.date,
         outstandingCents: balance.outstandingCents,
+        ...(waitingCents > 0 ? { waitingCents } : {}),
         ...(bill.shareToken !== undefined
           ? { shareToken: bill.shareToken }
           : {}),
@@ -274,4 +302,21 @@ export function aggregateDebtors<TBillId extends string = string>(
       b.outstandingCents - a.outstandingCents ||
       a.name.localeCompare(b.name, 'bg'),
   )
+}
+
+/**
+ * The part of a debtor's debt to remind them of: without the money that
+ * already waits for the Host. Null when all of it waits.
+ */
+export function debtToRemind<TBillId extends string>(
+  debtor: Debtor<TBillId>,
+): Debtor<TBillId> | null {
+  const left = <T extends { outstandingCents: number; waitingCents?: number }>({
+    waitingCents = 0,
+    ...rest
+  }: T) => ({ ...rest, outstandingCents: rest.outstandingCents - waitingCents })
+  const bills = debtor.bills
+    .map(left)
+    .filter((bill) => bill.outstandingCents > 0)
+  return bills.length > 0 ? { ...left(debtor), bills } : null
 }

@@ -43,6 +43,7 @@ export const getRejectedForGuest = query({
     v.object({
       requestId: v.id('combinedPaymentRequests'),
       totalCents: v.number(),
+      method: v.optional(v.literal('cash')),
     }),
     v.null(),
   ),
@@ -51,7 +52,11 @@ export const getRejectedForGuest = query({
     if (!guest) return null
     const rejected = await rejectionForPhone(ctx, guest)
     return rejected
-      ? { requestId: rejected._id, totalCents: rejected.totalCents }
+      ? {
+          requestId: rejected._id,
+          totalCents: rejected.totalCents,
+          ...(rejected.method ? { method: rejected.method } : {}),
+        }
       : null
   },
 })
@@ -124,17 +129,26 @@ export const reserve = mutation({
   },
 })
 
-/** Revolut opened or the IBAN was copied: price the request and mark it Sent. */
+/**
+ * Revolut opened, the IBAN was copied, or the Guest will hand over cash
+ * (`method`): price the request and mark it Sent.
+ */
 export const recordTransfer = mutation({
   args: {
     billId: v.id('bills'),
     sessionToken: v.string(),
     otherParticipantIds: v.array(v.id('participants')),
+    method: v.optional(v.literal('cash')),
   },
   returns: priced,
   handler: async (ctx, args) => {
     const guest = await requireGuest(ctx, args)
-    const request = await sendPayRequest(ctx, guest, args.otherParticipantIds)
+    const request = await sendPayRequest(
+      ctx,
+      guest,
+      args.otherParticipantIds,
+      args.method,
+    )
     return { requestId: request._id, totalCents: request.totalCents }
   },
 })

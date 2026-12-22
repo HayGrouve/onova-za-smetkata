@@ -31,6 +31,8 @@ export interface SentTransfer {
   totalCents: number
   /** Who sent it; a covered seat's Slip points at them. */
   payerId: string
+  /** Cash the payer will hand over; absent for a transfer. */
+  cash?: true
 }
 
 /** What a seat owes and has left, as one phone may know it. */
@@ -68,6 +70,7 @@ export function buildSeatLedger(input: {
   sentRequests: ReadonlyArray<{
     _id: string
     totalCents: number
+    method?: 'cash'
     payerParticipantId: string
     coveredParticipantIds?: string[]
     coveredParticipantId?: string
@@ -83,6 +86,7 @@ export function buildSeatLedger(input: {
       requestId: request._id,
       totalCents: request.totalCents,
       payerId: request.payerParticipantId,
+      ...(request.method === 'cash' ? { cash: true as const } : {}),
     }
     sentBySeat.set(request.payerParticipantId, sent)
     for (const id of getCoveredParticipantIds(request)) {

@@ -48,6 +48,7 @@ import {
 } from '../shared/bill-calculation-snapshot'
 import { markExtrasTyped } from './lib/receiptExtras'
 import { touchBill } from './lib/touchBill'
+import { loadWaitingSeats } from './lib/waitingSeats'
 import { deleteBillWithRelations } from './lib/deleteBill'
 import { createBillForOwner } from './lib/createBill'
 import { mergesOfSeats } from './lib/seatHandoff'
@@ -123,7 +124,16 @@ export const homeOverview = query({
       const summary =
         readStoredCollectionSummary(bill) ??
         buildListSummaryFields(bill, await loadBillRelations(ctx, bill._id))
-      drafts.push({ bill, summary })
+      drafts.push({
+        bill,
+        summary,
+        // Only a bill nobody touched since the field exists needs the read.
+        waitingSeats:
+          bill.listWaitingSeats ??
+          (summary.listOutstandingCents > 0
+            ? await loadWaitingSeats(ctx, bill._id)
+            : []),
+      })
     }
 
     return buildHomeOverview(drafts, recent.length > HOME_OVERVIEW_DRAFT_LIMIT)

@@ -5,6 +5,7 @@ import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
+import { HOST_SLIP_COPY } from '#/lib/money-back-copy.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { getCoveredParticipantIds } from '../../../shared/combined-payment.ts'
 import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
@@ -16,20 +17,27 @@ function formatCombinedCopy(
   payerName: string,
   coveredNames: string[],
   totalCents: number,
-): { banner: string; confirmPrompt: string; toast: string } {
-  const allNames = [payerName, ...coveredNames]
-  const joined = joinLabels(allNames)
+  cash: boolean,
+): { banner: string; toast: string } {
+  const joined = joinLabels([payerName, ...coveredNames])
+  const toastText = HOST_SLIP_COPY.paidToast(joined)
+
+  if (cash) {
+    return {
+      banner: COMBINED_PAYMENT_MESSAGES.hostCashBanner
+        .replace('{payer}', payerName)
+        .replace('{total}', formatEur(totalCents))
+        .replace('{for}', coveredNames.length > 0 ? ` за ${joined}` : ''),
+      toast: toastText,
+    }
+  }
 
   if (coveredNames.length === 0) {
     return {
       banner: COMBINED_PAYMENT_MESSAGES.soloHostBanner
         .replace('{payer}', payerName)
         .replace('{total}', formatEur(totalCents)),
-      confirmPrompt: COMBINED_PAYMENT_MESSAGES.soloHostConfirmPrompt.replace(
-        '{payer}',
-        payerName,
-      ),
-      toast: `${payerName} е маркиран като платен`,
+      toast: toastText,
     }
   }
 
@@ -40,23 +48,19 @@ function formatCombinedCopy(
         .replaceAll('{payer}', payerName)
         .replace('{total}', formatEur(totalCents))
         .replace('{covered}', coveredName),
-      confirmPrompt: COMBINED_PAYMENT_MESSAGES.hostConfirmPrompt
-        .replace('{payer}', payerName)
-        .replace('{covered}', coveredName),
-      toast: `${payerName} и ${coveredName} са маркирани като платени`,
+      toast: toastText,
     }
   }
 
   return {
     banner: `${payerName} отбеляза превод ${formatEur(totalCents)} за ${joined}`,
-    confirmPrompt: `Маркира ${joined} като платени?`,
-    toast: `${joined} са маркирани като платени`,
+    toast: toastText,
   }
 }
 
 /**
- * „Деси отбеляза превод“: guests who opened Revolut or copied the IBAN wait
- * here for the Host. One tap confirms the whole request (payer and Covered
+ * „Деси отбеляза превод“ / „Деси ще даде 3,00 € в брой“: guests who opened
+ * Revolut, copied the IBAN or will pay in cash wait here for the Host. One tap confirms the whole request (payer and Covered
  * seats); a mistake is undone from that person's slip.
  */
 export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
@@ -95,23 +99,27 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     requestId: Id<'combinedPaymentRequests'>,
     payerName: string,
     totalCents: number,
+    cash: boolean,
   ) {
     const confirmed = await confirmAction({
-      title: 'Не виждаш превода?',
+      title: cash ? 'Парите не са при теб?' : 'Не виждаш превода?',
       // Left-aligned, like the other money dialogs.
       reasons: [
-        COMBINED_PAYMENT_MESSAGES.hostRejectHint
+        (cash
+          ? COMBINED_PAYMENT_MESSAGES.hostRejectCashHint
+          : COMBINED_PAYMENT_MESSAGES.hostRejectHint
+        )
           .replace('{payer}', payerName)
           .replace('{amount}', formatEur(totalCents)),
       ],
-      confirmLabel: 'Отхвърли превода',
+      confirmLabel: cash ? 'Отхвърли плащането' : 'Отхвърли превода',
       cancelLabel: 'Назад',
     })
     if (!confirmed) return
     setActiveRequestId(requestId)
     try {
       await rejectMutation({ billId, requestId })
-      toast.success('Заявката е отхвърлена')
+      toast.success('Плащането е отхвърлено')
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
@@ -125,10 +133,12 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
         const payerName = labels[request.payerParticipantId] ?? 'Участник'
         const coveredIds = getCoveredParticipantIds(request)
         const coveredNames = coveredIds.map((id) => labels[id] ?? 'Участник')
+        const cash = request.method === 'cash'
         const copy = formatCombinedCopy(
           payerName,
           coveredNames,
           request.totalCents,
+          cash,
         )
         const isBusy = activeRequestId === request._id
         const seat = seatOf(request.payerParticipantId)
@@ -156,10 +166,15 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
               className="mt-1 ml-[42px] min-h-9 text-[11px] text-on-table-muted underline decoration-dotted decoration-2 underline-offset-4"
               disabled={isBusy}
               onClick={() =>
-                void handleReject(request._id, payerName, request.totalCents)
+                void handleReject(
+                  request._id,
+                  payerName,
+                  request.totalCents,
+                  cash,
+                )
               }
             >
-              Не виждам превода
+              {cash ? 'Парите не са при мен' : 'Не виждам превода'}
             </button>
           </div>
         )

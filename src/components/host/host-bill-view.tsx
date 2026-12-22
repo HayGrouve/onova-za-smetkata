@@ -305,6 +305,7 @@ function HostBillTable({
             totalCents: seat.sent.totalCents,
             payerId: seat.sent.payerId,
             payerLabel: labels[seat.sent.payerId] ?? 'друг',
+            ...(seat.sent.cash ? { cash: true as const } : {}),
           }
         : null,
     }

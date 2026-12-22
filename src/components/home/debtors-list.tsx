@@ -11,12 +11,22 @@ import { formatEur } from '#/lib/format-currency.ts'
 import { buildParticipantInitials } from '#/lib/participant-initials.ts'
 import { buildPaymentReminder } from '#/lib/payment-reminder.ts'
 import { cn } from '#/lib/utils.ts'
+import { debtToRemind } from '../../../shared/bill-collection.ts'
 import type { Debtor, DebtorBill } from '../../../shared/bill-collection.ts'
 
 const shortDate = new Intl.DateTimeFormat('bg-BG', {
   day: 'numeric',
   month: 'short',
 })
+
+export const DEBTORS_COPY = {
+  remind: 'Напомни',
+  remindAria: (name: string) => `Напомни на ${name}`,
+  /** All of it is marked as paid: the Host confirms instead of reminding. */
+  waits: 'Чака потвърждение',
+  waitsAria: (name: string) => `${name} чака потвърждение, към сметката`,
+  waitsPart: (amount: string) => `${amount} чакат потвърждение`,
+} as const
 
 export interface DebtorsListProps {
   debtors: Debtor[]
@@ -49,6 +59,8 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
           {debtors.map((debtor, index) => {
             const expanded = expandedKey === debtor.key
             const detailsId = `home-debtor-${index}`
+            const toRemind = debtToRemind(debtor)
+            const waitingCents = debtor.waitingCents ?? 0
             return (
               <li
                 key={debtor.key}
@@ -78,6 +90,11 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
                           ? debtor.bills[0].restaurantName.trim() || 'Без име'
                           : `в ${debtor.bills.length} сметки`}
                       </span>
+                      {toRemind && waitingCents > 0 ? (
+                        <span className="block text-[11px] text-ink-muted">
+                          {DEBTORS_COPY.waitsPart(formatEur(waitingCents))}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="shrink-0 font-display text-[14px] font-bold">
                       {formatEur(debtor.outstandingCents)}
@@ -90,7 +107,11 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
                       aria-hidden
                     />
                   </button>
-                  <RemindButton debtor={debtor} />
+                  {toRemind ? (
+                    <RemindButton debtor={toRemind} />
+                  ) : (
+                    <WaitingLink debtor={debtor} />
+                  )}
                 </div>
                 {expanded ? (
                   <ul
@@ -109,6 +130,11 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
                             {bill.restaurantName.trim() || 'Без име'},{' '}
                             {shortDate.format(new Date(bill.date))}
                           </span>
+                          {bill.waitingCents ? (
+                            <span className="shrink-0 text-ink-muted">
+                              чака
+                            </span>
+                          ) : null}
                           <span className="leader" aria-hidden />
                           <span className="money shrink-0">
                             {formatEur(bill.outstandingCents)}
@@ -129,6 +155,29 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
         </p>
       ) : null}
     </section>
+  )
+}
+
+/** Straight to the bill whose dock holds „Потвърди“. */
+function WaitingLink({ debtor }: { debtor: Debtor }) {
+  const bill = debtor.bills.find((entry) => entry.waitingCents)
+  if (!bill) return null
+  return (
+    <Button
+      asChild
+      variant="outline"
+      size="sm"
+      className="h-auto min-h-11 max-w-28 shrink-0 text-center leading-tight whitespace-normal"
+    >
+      <Link
+        to="/bills/$billId"
+        params={{ billId: bill.billId }}
+        search={{ step: 4 }}
+        aria-label={DEBTORS_COPY.waitsAria(debtor.name)}
+      >
+        {DEBTORS_COPY.waits}
+      </Link>
+    </Button>
   )
 }
 
@@ -164,11 +213,11 @@ function RemindButton({ debtor }: { debtor: Debtor }) {
       variant="secondary"
       size="sm"
       className="shrink-0"
-      aria-label={`Напомни на ${debtor.name}`}
+      aria-label={DEBTORS_COPY.remindAria(debtor.name)}
       onClick={() => void handleRemind()}
     >
       <BellRingIcon className={ICON.button} aria-hidden />
-      Напомни
+      {DEBTORS_COPY.remind}
     </Button>
   )
 }

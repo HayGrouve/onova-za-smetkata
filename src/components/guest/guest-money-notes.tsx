@@ -172,7 +172,10 @@ export function TransferRejectedNotice({
         aria-hidden
       />
       <p className="text-xs leading-snug">
-        {COMBINED_PAYMENT_MESSAGES.transferRejected
+        {(rejected.method === 'cash'
+          ? COMBINED_PAYMENT_MESSAGES.cashRejected
+          : COMBINED_PAYMENT_MESSAGES.transferRejected
+        )
           .replaceAll('{host}', hostName)
           .replace('{amount}', formatEur(rejected.totalCents))}
       </p>
