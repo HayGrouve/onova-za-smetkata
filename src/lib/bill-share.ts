@@ -2,7 +2,7 @@ import type {
   BillBreakdownInput,
   ParticipantTotals,
 } from '../../shared/bill-calculations.ts'
-import { tipBySeat } from '../../shared/bill-calculations.ts'
+import { extrasBySeat } from '../../shared/bill-calculations.ts'
 import { formatEur } from './format-currency.ts'
 import {
   buildParticipantShareView,
@@ -67,11 +67,11 @@ export function formatBillShareText(input: BillShareInput): string {
   sections.push('')
   sections.push('Участници')
 
-  const tips = tipBySeat(input.breakdown)
+  const extras = extrasBySeat(input.breakdown)
   for (const participant of sortedParticipants) {
     const view = buildParticipantShareView({
       breakdownInput: input.breakdown,
-      tips,
+      extras,
       totals: participant.totals,
       participantId: participant.id,
       participantLabels: labels,

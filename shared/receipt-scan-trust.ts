@@ -1,3 +1,5 @@
+import { withPrintedExtras } from './bill-receipts'
+import type { PrintedExtras } from './bill-receipts'
 import { validateItemAddArgs } from './item-schema'
 
 /** One line as the receipt scan read it. */
@@ -15,26 +17,33 @@ export function scanLinesTotalCents(
 }
 
 /**
- * Whether the lines miss the total printed on the receipt, to the cent (as
- * the check under the lines on the bill). No printed total: nothing to miss.
+ * How far the lines, with the discount and service charge the receipt prints,
+ * miss its total, to the cent (as the check under the lines on the bill). No
+ * printed total: nothing to miss.
  */
-export function scanTotalsDiffer(
+export function scanTotalsGapCents(
   linesCents: number,
   receiptTotalCents: number | undefined,
-): boolean {
-  return receiptTotalCents !== undefined && linesCents !== receiptTotalCents
+  extras: PrintedExtras = {},
+): number {
+  return receiptTotalCents === undefined
+    ? 0
+    : withPrintedExtras(linesCents, extras) - receiptTotalCents
 }
 
 /**
  * Whether a finished scan can go onto the bill without the Host checking it:
  * it read at least one line, every line is read with certainty and could be
  * added by hand as it stands (a name, a price above zero), and the lines add
- * up to the total printed on the receipt. Anything else opens the review.
+ * up to the total printed on the receipt, its discount and service charge
+ * counted. Anything else opens the review.
  */
-export function isScanTrustworthy(scan: {
-  items: readonly ScannedLine[]
-  receiptTotalCents?: number
-}): boolean {
+export function isScanTrustworthy(
+  scan: PrintedExtras & {
+    items: readonly ScannedLine[]
+    receiptTotalCents?: number
+  },
+): boolean {
   const { items, receiptTotalCents } = scan
   if (items.length === 0) return false
   if (receiptTotalCents === undefined || receiptTotalCents <= 0) return false
@@ -43,5 +52,8 @@ export function isScanTrustworthy(scan: {
     if (item.unitPriceCents <= 0) return false
     if (!validateItemAddArgs(item).ok) return false
   }
-  return !scanTotalsDiffer(scanLinesTotalCents(items), receiptTotalCents)
+  return (
+    scanTotalsGapCents(scanLinesTotalCents(items), receiptTotalCents, scan) ===
+    0
+  )
 }

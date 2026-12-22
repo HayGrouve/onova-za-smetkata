@@ -1,5 +1,5 @@
-import { motion } from 'motion/react'
-import { useState } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { MinusIcon, PlusIcon, UsersIcon, XIcon } from 'lucide-react'
 import { SeatAvatar, useSeats } from '#/components/receipt/seats.tsx'
@@ -15,7 +15,11 @@ import type {
 } from '../../../shared/claim-groups.ts'
 import { splitUnitShareAmongAssignees } from '../../../shared/unit-share-allocation.ts'
 
-/** The small panel that opens under a receipt line. */
+/**
+ * The small panel that opens under a receipt line. Once open, the line and
+ * its panel scroll clear of the dock pinned over the page (the root's
+ * `scroll-padding-bottom`); with reduced motion they jump there.
+ */
 export function LinePanel({
   title,
   onClose,
@@ -25,8 +29,21 @@ export function LinePanel({
   onClose: () => void
   children: ReactNode
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const reduceMotion = useReducedMotion()
+  function clearOfDock() {
+    ref.current?.closest('[data-line]')?.scrollIntoView({
+      block: 'nearest',
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    })
+  }
   return (
     <motion.div
+      ref={ref}
+      onAnimationComplete={(target) => {
+        if (typeof target === 'object' && 'height' in target && target.height)
+          clearOfDock()
+      }}
       initial={{ height: 0, opacity: 0 }}
       animate={{ height: 'auto', opacity: 1 }}
       exit={{ height: 0, opacity: 0 }}
@@ -56,13 +73,13 @@ export function LinePanel({
 }
 
 export interface LineActions {
-  busy: boolean
-  take: () => Promise<boolean>
-  takeAll: () => Promise<boolean>
-  release: () => Promise<boolean>
+  take: () => Promise<unknown>
+  takeAll: () => Promise<unknown>
+  release: () => Promise<unknown>
+  /** False when refused: the panel then keeps the people picked. */
   share: (withIds: string[], unit?: UnitRef) => Promise<boolean>
-  join: (unit: UnitRef) => Promise<boolean>
-  leave: (unit: UnitRef) => Promise<boolean>
+  join: (unit: UnitRef) => Promise<unknown>
+  leave: (unit: UnitRef) => Promise<unknown>
 }
 
 /**
@@ -107,10 +124,12 @@ export function ClaimLineDrawer({
     joinLabels(ids.map((id) => labels[id] ?? 'Участник'))
 
   async function submitShare() {
-    const ok = await actions.share(withIds, editing ?? undefined)
-    if (ok) {
-      setWithIds([])
-      setEditing(null)
+    // Cleared at once, so a slow answer never invites a second share.
+    setWithIds([])
+    setEditing(null)
+    if (!(await actions.share(withIds, editing ?? undefined))) {
+      setWithIds(withIds)
+      setEditing(editing)
     }
   }
 
@@ -126,7 +145,7 @@ export function ClaimLineDrawer({
             <button
               type="button"
               aria-label={`Една ${group.name} по-малко`}
-              disabled={actions.busy || view.mySoloUnits.length === 0}
+              disabled={view.mySoloUnits.length === 0}
               onClick={() => void actions.release()}
               className="grid size-11 place-items-center disabled:opacity-30"
             >
@@ -141,7 +160,7 @@ export function ClaimLineDrawer({
             <button
               type="button"
               aria-label={`Още една ${group.name}`}
-              disabled={actions.busy || view.freeUnits.length === 0}
+              disabled={view.freeUnits.length === 0}
               onClick={() => void actions.take()}
               className="grid size-11 place-items-center disabled:opacity-30"
             >
@@ -161,7 +180,6 @@ export function ClaimLineDrawer({
               variant="outline"
               size="sm"
               className="ml-auto"
-              disabled={actions.busy}
               onClick={() => void actions.takeAll()}
             >
               Вземи всички {view.freeUnits.length}
@@ -189,7 +207,6 @@ export function ClaimLineDrawer({
               <button
                 type="button"
                 className="min-h-11 px-1.5 text-[11px] font-semibold underline decoration-dotted decoration-2 underline-offset-4"
-                disabled={actions.busy}
                 onClick={() => {
                   setEditing(shared.unit)
                   setWithIds(shared.coMemberIds)
@@ -200,7 +217,6 @@ export function ClaimLineDrawer({
               <button
                 type="button"
                 className="min-h-11 px-1.5 text-[11px] font-semibold underline decoration-dotted decoration-2 underline-offset-4"
-                disabled={actions.busy}
                 onClick={() => void actions.leave(shared.unit)}
               >
                 Махни ме
@@ -244,7 +260,7 @@ export function ClaimLineDrawer({
           <Button
             type="button"
             variant="secondary"
-            disabled={actions.busy || withIds.length === 0 || !canShare}
+            disabled={withIds.length === 0 || !canShare}
             onClick={() => void submitShare()}
           >
             {editing ? 'Запази' : 'Сподели 1 бройка'}
@@ -274,7 +290,7 @@ export function ClaimLineDrawer({
       {view.joinOptions.length > 0 ? (
         <div className="rule mt-3 pt-2">
           <p className="mb-1 text-[12px] font-semibold">
-            Яде ли от чужда бройка?
+            Дели ли чужда бройка?
           </p>
           {view.joinOptions.slice(0, 3).map((option) => (
             <div
@@ -289,7 +305,6 @@ export function ClaimLineDrawer({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={actions.busy}
                 onClick={() => void actions.join(option.units[0])}
               >
                 Споделихме я

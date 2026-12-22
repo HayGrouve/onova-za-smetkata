@@ -11,10 +11,11 @@ import {
   nextReceiptToScan,
   receiptLinesGapCents,
   receiptsCheckTotal,
+  receiptsGapCents,
   sameReceiptAlreadyAdded,
   shortReceipts,
 } from './bill-receipts'
-import type { ReceiptState } from './bill-receipts'
+import type { PrintedExtras, ReceiptState } from './bill-receipts'
 import { formatEur } from './format-eur'
 import { RECEIPT_IMAGE_MESSAGES, scanFailureKind } from './receipt-image'
 import { isScanTrustworthy } from './receipt-scan-trust'
@@ -118,6 +119,8 @@ export function decideFinishedScan({
     createdAt: number
     items: readonly ScannedLine[]
     receiptTotalCents?: number
+    discountCents?: number
+    serviceCents?: number
   }
   request: ScanRequest
   receipts: readonly ReceiptState[]
@@ -156,10 +159,7 @@ export function decideFinishedScan({
     request.receiptWasUnread &&
     mode === 'add' &&
     duplicateOf === null &&
-    isScanTrustworthy({
-      items: scan.items,
-      receiptTotalCents: scan.receiptTotalCents,
-    })
+    isScanTrustworthy(scan)
   ) {
     return { action: 'import' }
   }
@@ -330,6 +330,7 @@ export function receiptTileView({
   receipts,
   index,
   lines,
+  extras,
   waitingReceiptId,
   failedReceiptId,
 }: {
@@ -340,12 +341,13 @@ export function receiptTileView({
     unitPriceCents: number
     quantity: number
   }>
+  extras: PrintedExtras
   waitingReceiptId: string | null
   failedReceiptId: string | null
 }): ReceiptTileView {
   const receipt = receipts[index]
   const imported = receipt.importedAt !== undefined
-  const gap = receiptLinesGapCents(receipt, lines)
+  const gap = receiptLinesGapCents(receipt, receipts, lines, extras)
   const off = gap !== null && gap !== 0
   const waiting = waitingReceiptId === receipt._id
   const failed = !imported && failedReceiptId === receipt._id
@@ -552,6 +554,8 @@ export interface ReadStatusInput {
     unitPriceCents: number
     quantity: number
   }>
+  /** The bill's discount and service charge. */
+  extras: PrintedExtras
   uploading: boolean
   /** Uploading, reading, or about to read the next photo. */
   reading: boolean
@@ -640,34 +644,34 @@ function importNoteCopy(
 function totalsCheck(
   receipts: ReadStatusInput['receipts'],
   lines: ReadStatusInput['lines'],
+  extras: PrintedExtras,
 ): { tone: 'ok' | 'warn'; message: string } | null {
   const checkTotal = receiptsCheckTotal(receipts, lines)
-  if (!checkTotal) return null
-  const linesCents = lines.reduce(
-    (sum, line) => sum + line.unitPriceCents * line.quantity,
-    0,
-  )
-  const diff = linesCents - checkTotal.totalCents
+  const diff = receiptsGapCents(receipts, lines, extras)
+  if (!checkTotal || diff === null) return null
+  const hasDiscount = (extras.discountCents ?? 0) > 0
+  const hasService = (extras.serviceCents ?? 0) > 0
+  const hasExtras = hasDiscount || hasService
   const onPaper =
     checkTotal.receiptCount === 1 ? 'на бележката' : 'на бележките'
   return {
     tone: diff === 0 ? 'ok' : 'warn',
     message:
       diff === 0
-        ? `Редовете дават ${formatEur(linesCents)}, колкото е и ${onPaper}.`
+        ? `${hasExtras ? 'Сметката дава' : 'Редовете дават'} ${formatEur(checkTotal.totalCents)}, колкото е и ${onPaper}.`
         : diff < 0
-          ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред?`
-          : `Редовете са с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред?`,
+          ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред или ${hasService ? 'по-голяма такса' : 'такса'}?`
+          : `${hasExtras ? 'Сметката е' : 'Редовете са'} с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред или ${hasDiscount ? 'по-голяма отстъпка' : 'отстъпка'}?`,
   }
 }
 
 function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
-  const { receipts, lines } = input
+  const { receipts, lines, extras } = input
   const numberOf = (receiptId: string | null | undefined) => {
     const index = receipts.findIndex((r) => r._id === receiptId)
     return receipts.length > 1 && index !== -1 ? index + 1 : null
   }
-  const short = shortReceipts(receipts, lines)
+  const short = shortReceipts(receipts, lines, extras)
   const undoIds = input.importNote?.receiptIds ?? []
   const undoNumber = undoIds.length === 1 ? numberOf(undoIds[0]) : null
   const base = {
@@ -769,7 +773,7 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
     }
   }
   if (input.importNote) {
-    const check = totalsCheck(receipts, lines)
+    const check = totalsCheck(receipts, lines, extras)
     return {
       ...base,
       state: 'imported',
@@ -797,7 +801,7 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
   if (receipts.length === 0 || lines.length === 0) {
     return { ...base, state: 'none', tone: 'muted', message: null }
   }
-  const check = totalsCheck(receipts, lines)
+  const check = totalsCheck(receipts, lines, extras)
   if (check) {
     return { ...base, state: 'check', ...check }
   }

@@ -59,7 +59,7 @@ export function QuickSeats({
                       <SeatAvatar seat={seat} size="md" />
                       {done ? (
                         <span className="stamp shrink-0 text-[10px]">
-                          Готов
+                          Готово
                         </span>
                       ) : null}
                     </span>

@@ -16,7 +16,10 @@ import {
 import { cn } from '#/lib/utils.ts'
 import { api } from '../../../convex/_generated/api'
 
-/** „Всички сметки“: searchable archive of every bill, newest first. */
+/**
+ * „Предишни бележки“: closed bills, newest first. Open ones are listed above,
+ * so they show here only when a search asks for them.
+ */
 export function BillHistory() {
   // The URL holds the settled query, so back/refresh keep the search.
   const { q } = useSearch({ from: '/' })
@@ -47,7 +50,7 @@ export function BillHistory() {
 
   const { results, status, loadMore } = usePaginatedQuery(
     api.bills.listWithSummary,
-    debouncedSearch ? { search: debouncedSearch } : {},
+    debouncedSearch ? { search: debouncedSearch } : { status: 'final' },
     { initialNumItems: HOME_BILL_PAGE_SIZE },
   )
 

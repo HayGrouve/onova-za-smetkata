@@ -1,7 +1,11 @@
 import type { Doc, Id } from '../_generated/dataModel'
 import type { QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot'
+import type { BillCalculationContext } from '../../shared/bill-calculation-snapshot'
 import { buildBillCollectionFields } from '../../shared/bill-collection'
 
 /**
@@ -77,24 +81,22 @@ export interface BillListSummaryFields {
   listGuestBalances: StoredGuestBalance[]
   listPrepared: boolean
   listFirstIncompleteStep: number
-  listUnassignedItemCount: number
+  listFreeUnitCount: number
+  /** Replaced by `listFreeUnitCount`; the patch removes the old count. */
+  listUnassignedItemCount: undefined
   listHasPricedItems: boolean
   /** Unset (removed by the patch) when no Guest added a seat. */
   listGuestAddedNames: string[] | undefined
 }
 
 export function buildListSummaryFields(
-  bill: {
-    restaurantName: string
-    tipCents?: number
-    hostParticipantId?: string
-  },
+  bill: BillCalculationContext & { restaurantName: string },
   relations: BillRelations,
 ): BillListSummaryFields {
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   const totals = calculateBillTotals(calculationInput)
 
   const collection = buildBillCollectionFields({
@@ -128,7 +130,8 @@ export function buildListSummaryFields(
     })),
     listPrepared: collection.prepared,
     listFirstIncompleteStep: collection.firstIncompleteStep,
-    listUnassignedItemCount: collection.unassignedItemCount,
+    listFreeUnitCount: collection.freeUnitCount,
+    listUnassignedItemCount: undefined,
     listHasPricedItems: collection.hasPricedItems,
     listGuestAddedNames:
       guestAddedNames.length > 0 ? guestAddedNames : undefined,

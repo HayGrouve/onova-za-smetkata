@@ -59,10 +59,7 @@ export function BillAdvancedSettings({
           aria-hidden
         />
       </CollapsibleTrigger>
-      <CollapsibleContent
-        id="bill-advanced-settings"
-        className="flex flex-col gap-3 pt-3 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
-      >
+      <CollapsibleContent className="flex flex-col gap-3 pt-3 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="note">Бележка</Label>
           <Input

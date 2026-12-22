@@ -1,33 +1,25 @@
-import { useMutation } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { BillStep } from '#/lib/bill-steps.ts'
-import { BILL_STEP_LABELS } from '#/lib/bill-steps.ts'
 import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
-import type { BillGuidanceInput } from '#/components/host-onboarding/host-onboarding-provider.tsx'
+import { useNow } from '#/hooks/use-now.ts'
 import { useReceiptScan } from '#/hooks/use-receipt-scan.ts'
 import { useGuidanceFocus } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import type { BillEditorRelations } from '../../shared/bill-editing-controller.ts'
 import {
   buildBillEditorDerivedState,
-  buildBillEditorGuidanceInput,
   createInitialBillEditorMetadata,
   isReceiptUploadedForEditor,
-  isRestaurantFromOcr,
   resolveOcrRestaurantApply,
   shouldResetBillEditorMetadata,
-  shouldShowContentRouteChoice,
 } from '../../shared/bill-editing-controller.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { validateBillMetadataField } from '../../shared/bill-metadata-schema.ts'
 import type { BillMetadataPatchInput } from '../../shared/bill-metadata-schema.ts'
-import { readDismissedHintIds } from '#/lib/host-onboarding-session.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
-import {
-  computeGuidanceState,
-  GUIDANCE_FOCUS_TIMING,
-} from '../../shared/guidance-controller.ts'
+import { GUIDANCE_FOCUS_TIMING } from '../../shared/guidance-controller.ts'
 import { formatEurInputValue } from '../../shared/tip-calculations.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -73,17 +65,12 @@ export function useBillEditorController({
   const recordPreparedIfNeeded = useMutation(
     api.hostOnboarding.recordPreparedIfNeeded,
   )
-  const {
-    guidanceHintsEnabledForBill,
-    resolveEditorGuidancePanel,
-    getStepBarSignal,
-    interceptGuestShare,
-    chooseContentRoute,
-    getContentRoute,
-    refreshBillSession,
-    billSessionVersion,
-    onboardingSharedAt,
-  } = useHostOnboarding()
+  const { guidanceHintsEnabledForBill, guidanceFor } = useHostOnboarding()
+  const pendingRequests = useQuery(
+    api.combinedPayments.listPendingForBill,
+    bill.status === 'final' ? 'skip' : { billId },
+  )
+  const paymentsWaiting = (pendingRequests ?? []).length > 0
 
   const relations = useMemo(() => mapBillRelations(data), [data])
   // Bridges an upload until the receipt list shows it.
@@ -94,6 +81,7 @@ export function useBillEditorController({
     billId,
     items,
     assignments,
+    extras: bill,
     // Reading starts by itself: no step to point at until it fails.
     onReceiptUploaded: () => setReceiptUploadedForGuidance(true),
     onLastReceiptRemoved: () => setReceiptUploadedForGuidance(false),
@@ -108,7 +96,6 @@ export function useBillEditorController({
     tip?: string
     date?: string
   }>({})
-  const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [addGuestFocused, setAddGuestFocused] = useState(false)
   const initializedBillId = useRef(bill._id)
   const appliedRestaurantFromScanRef = useRef<Id<'receiptScans'> | null>(null)
@@ -218,94 +205,59 @@ export function useBillEditorController({
   )
 
   const onboardingActive = guidanceHintsEnabledForBill(billId)
-  const contentRoute = getContentRoute(billId)
   const receiptUploaded = isReceiptUploadedForEditor({
     receiptCount: receiptScan.receipts.length,
     receiptUploadedForGuidance,
   })
-  const restaurantFromOcr = isRestaurantFromOcr({
-    extractedRestaurantName: receiptScan.completedScan?.extractedRestaurantName,
-    restaurantNameDraft: metadata.restaurantName,
-  })
-  const showContentRouteChoice = shouldShowContentRouteChoice({
-    onboardingActive,
-    contentRoute,
-    itemCount: items.length,
-  })
 
   const unreviewedScanId = receiptScan.unreviewedScan?._id
-  const guidanceInput = useMemo(
-    () =>
-      buildBillEditorGuidanceInput({
-        billId,
-        step,
-        restaurantName: metadata.restaurantName,
-        restaurantFromOcr,
-        hostParticipantName: derived.hostParticipantName,
-        guestCount: derived.guestCount,
-        guestsMayAdd: bill.guestsMayAdd,
-        relations,
-        receiptUploaded,
-        // Uploading counts as reading; a read closed unchecked still waits.
-        receiptScanning: receiptScan.isReading,
-        scanReviewOpen:
-          receiptScan.reviewSheetOpen || unreviewedScanId !== undefined,
-      }),
-    [
+  // Only „have the Guests had their chance“ depends on the clock.
+  const now = useNow(onboardingActive && step === 3, 30_000)
+  const guidance = useMemo(() => {
+    const guests = participants.filter(
+      (participant) => participant._id !== bill.hostParticipantId,
+    )
+    return guidanceFor({
       billId,
       step,
-      metadata.restaurantName,
-      restaurantFromOcr,
-      derived.hostParticipantName,
-      derived.guestCount,
-      bill.guestsMayAdd,
-      relations,
+      restaurantName: metadata.restaurantName,
+      guests: guests.map((guest) => ({
+        id: guest._id,
+        seatedAt: guest._creationTime,
+      })),
+      claims: assignments.map((assignment) => ({
+        participantId: assignment.participantId,
+        takenAt: assignment._creationTime,
+      })),
+      linkUsed: guests.some((guest) => guest.addedByGuest),
+      guestsMayAdd: bill.guestsMayAdd,
+      items: relations.items,
+      assignments: relations.assignments,
       receiptUploaded,
-      receiptScan.isReading,
-      receiptScan.reviewSheetOpen,
-      unreviewedScanId,
-    ],
-  )
-
-  const guidancePanel = useMemo(
-    () => resolveEditorGuidancePanel(guidanceInput as BillGuidanceInput),
-    [resolveEditorGuidancePanel, guidanceInput, billSessionVersion],
-  )
-
-  const guidanceState = useMemo(
-    () =>
-      computeGuidanceState({
-        bill: {
-          restaurantName: metadata.restaurantName,
-          restaurantFromOcr,
-          hostParticipantName: derived.hostParticipantName,
-          guestCount: derived.guestCount,
-          guestsMayAdd: guidanceInput.guestsMayAdd,
-          items: guidanceInput.items,
-          assignments: guidanceInput.assignments,
-          contentRoute,
-          receiptUploaded: guidanceInput.receiptUploaded,
-          receiptScanning: guidanceInput.receiptScanning,
-          scanReviewOpen: guidanceInput.scanReviewOpen,
-          sharedAt: onboardingSharedAt,
-        },
-        dismissedHintIds: readDismissedHintIds(billId),
-        editorStep: step,
-        stepLabels: BILL_STEP_LABELS,
-      }),
-    [
-      billId,
-      billSessionVersion,
-      metadata.restaurantName,
-      restaurantFromOcr,
-      derived.hostParticipantName,
-      derived.guestCount,
-      guidanceInput,
-      contentRoute,
-      step,
-      onboardingSharedAt,
-    ],
-  )
+      // Uploading counts as reading; a read closed unchecked still waits.
+      receiptScanning: receiptScan.isReading,
+      scanReviewOpen:
+        receiptScan.reviewSheetOpen || unreviewedScanId !== undefined,
+      paymentsWaiting,
+      now,
+    })
+  }, [
+    guidanceFor,
+    billId,
+    step,
+    metadata.restaurantName,
+    participants,
+    assignments,
+    bill.hostParticipantId,
+    bill.guestsMayAdd,
+    relations,
+    receiptUploaded,
+    receiptScan.isReading,
+    receiptScan.reviewSheetOpen,
+    unreviewedScanId,
+    paymentsWaiting,
+    now,
+  ])
 
   const prevReviewSheetOpenRef = useRef(receiptScan.reviewSheetOpen)
   const [reviewSheetSettling, setReviewSheetSettling] = useState(
@@ -334,9 +286,9 @@ export function useBillEditorController({
 
   const guidanceFocus = useGuidanceFocus({
     enabled: onboardingActive,
-    activeStep: guidanceState.activeStep,
+    activeStep: guidance.state.activeStep,
     currentEditorStep: step,
-    editorStepGuidanceComplete: guidanceState.editorStepGuidanceComplete,
+    editorStepGuidanceComplete: guidance.state.editorStepGuidanceComplete,
     blockAutoNavigation: addGuestFocused,
     canShowNextButtonPop: !receiptScan.reviewSheetOpen && !reviewSheetSettling,
   })
@@ -347,44 +299,34 @@ export function useBillEditorController({
     }
   }, [step])
 
-  const stepBarSignal = useMemo(
-    () => getStepBarSignal(guidanceInput as BillGuidanceInput),
-    [getStepBarSignal, guidanceInput],
-  )
-
   useEffect(() => {
     if (!onboardingActive) return
     void recordPreparedIfNeeded({
       billId,
       restaurantName: metadata.restaurantName,
-      guestCount: derived.guestCount,
-      items: guidanceInput.items,
-      assignments: guidanceInput.assignments,
+      items: relations.items.map(({ id, unitPriceCents, quantity }) => ({
+        id,
+        unitPriceCents,
+        quantity,
+      })),
+      assignments: relations.assignments,
     })
   }, [
     onboardingActive,
     billId,
     metadata.restaurantName,
-    derived.guestCount,
-    guidanceInput.items,
-    guidanceInput.assignments,
+    relations,
     recordPreparedIfNeeded,
-  ])
-
-  useEffect(() => {
-    refreshBillSession()
-  }, [
-    step,
-    items.length,
-    derived.guestCount,
-    metadata.restaurantName,
-    receiptScan.isScanning,
-    receiptScan.reviewSheetOpen,
-    refreshBillSession,
   ])
 
   function handleTipValidCents(cents: number) {
     scheduleSave({ tipCents: cents })
+  }
+
+  function handleExtraCents(kind: 'discount' | 'service', cents: number) {
+    scheduleSave(
+      kind === 'discount' ? { discountCents: cents } : { serviceCents: cents },
+    )
   }
 
   return {
@@ -395,29 +337,19 @@ export function useBillEditorController({
     labels,
     metadata,
     fieldErrors,
-    breakdownOpen,
-    setBreakdownOpen,
-    addGuestFocused,
     setAddGuestFocused,
     derived,
     onboardingActive,
-    contentRoute,
     receiptUploaded,
-    showContentRouteChoice,
-    guidanceInput,
-    guidancePanel,
+    guidanceBar: guidance.bar,
     guidanceFocus,
-    stepBarSignal,
     receiptScan,
-    chooseContentRoute,
-    interceptGuestShare,
     clearFieldError,
     scheduleValidatedSave,
     handleTipValidCents,
+    handleExtraCents,
     setMetadata,
     setFieldErrors,
     goToStep,
-    refreshBillSession,
-    billSessionVersion,
   }
 }

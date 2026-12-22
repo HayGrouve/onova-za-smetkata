@@ -4,6 +4,7 @@ import {
   createNextButtonPopTracker,
   focusPlanForStep,
   GUIDANCE_FOCUS_TIMING,
+  isGuidanceTargetInView,
   planNextButtonPop,
   scrollBlockForStep,
   shouldScrollPopForStep,
@@ -17,6 +18,19 @@ describe('shouldScrollPopForStep', () => {
   it('scrolls interactive steps', () => {
     expect(shouldScrollPopForStep('scan-upload')).toBe(true)
     expect(shouldScrollPopForStep('allocation')).toBe(true)
+  })
+})
+
+describe('isGuidanceTargetInView', () => {
+  const view = { top: 56, bottom: 430 }
+  it('leaves the page alone while the target, or the top of a tall one, shows', () => {
+    expect(isGuidanceTargetInView({ top: 380, height: 44 }, view)).toBe(true)
+    expect(isGuidanceTargetInView({ top: 240, height: 600 }, view)).toBe(true)
+  })
+  it('scrolls to one under the dock or the header', () => {
+    expect(isGuidanceTargetInView({ top: 400, height: 44 }, view)).toBe(false)
+    expect(isGuidanceTargetInView({ top: 380, height: 600 }, view)).toBe(false)
+    expect(isGuidanceTargetInView({ top: 20, height: 44 }, view)).toBe(false)
   })
 })
 
@@ -85,47 +99,43 @@ describe('computeGuidanceState', () => {
     const state = computeGuidanceState({
       bill: {
         restaurantName: '',
-        restaurantFromOcr: false,
-        hostParticipantName: 'Аз',
         guestCount: 0,
         items: [],
         assignments: [],
-        contentRoute: 'manual',
         receiptUploaded: false,
         receiptScanning: false,
         scanReviewOpen: false,
+        shared: false,
+        guestsHadChance: false,
+        paymentsWaiting: false,
       },
       dismissedHintIds: [],
       editorStep: 1,
-      stepLabels: ['Сметка', 'Участници', 'Разпределение', 'Плащания'],
     })
 
-    expect(state.activeStep?.id).toBe('restaurant')
-    expect(state.editorStepGuidance?.anchor).toBe('bill-details')
-    expect(state.stepBarLabel).toEqual({ kind: 'on' })
+    expect(state.activeStep?.id).toBe('scan-upload')
+    expect(state.editorStepGuidance?.id).toBe('scan-upload')
   })
 
   it('reports editor step guidance complete when step 1 hints are done', () => {
     const state = computeGuidanceState({
       bill: {
         restaurantName: 'Механа',
-        restaurantFromOcr: false,
-        hostParticipantName: 'Аз',
         guestCount: 0,
         items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
         assignments: [],
-        contentRoute: 'manual',
         receiptUploaded: false,
         receiptScanning: false,
         scanReviewOpen: false,
+        shared: false,
+        guestsHadChance: false,
+        paymentsWaiting: false,
       },
       dismissedHintIds: [],
       editorStep: 1,
-      stepLabels: ['Сметка', 'Участници', 'Разпределение', 'Плащания'],
     })
 
     expect(state.editorStepGuidanceComplete).toBe(true)
-    expect(state.stepBarLabel?.kind).toBe('pointer')
   })
 })
 
@@ -134,10 +144,7 @@ describe('focusPlanForStep', () => {
     expect(
       focusPlanForStep({
         id: 'restaurant',
-        anchor: 'bill-details',
         step: 1,
-        title: '',
-        body: '',
         done: false,
       }),
     ).toEqual({ shouldScrollPop: true, scrollBlock: 'start' })

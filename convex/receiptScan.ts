@@ -19,6 +19,11 @@ import { assertRateLimit } from './lib/rateLimit'
 import { touchBill } from './lib/touchBill'
 import { nextSortOrder } from '../shared/sort-order'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
+import {
+  importReceiptExtras,
+  takeReceiptExtrasOff,
+  UNREAD_RECEIPT,
+} from './lib/receiptExtras'
 import { receiptsOfBill, receiptsWithWaitingReads } from './lib/billReceipts'
 import {
   BILL_RECEIPT_MESSAGES,
@@ -234,6 +239,13 @@ export const importScannedItems = mutation({
     updateRestaurantName: v.boolean(),
     restaurantName: v.optional(v.string()),
     items: v.optional(v.array(editedItemValidator)),
+    /**
+     * The receipt's discount and service charge as the Host saw them, 0 for
+     * none. A phone from before them sends neither: „Добави“ then leaves the
+     * bill's amounts as they are, „Замени“ clears them with the old lines.
+     */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
   },
   returns: v.object({ lines: v.array(importedLineValidator) }),
   handler: async (ctx, args) => {
@@ -259,7 +271,7 @@ export const importScannedItems = mutation({
       )
     if (itemsToImport.length === 0) {
       // „Замени“ with nothing selected would silently wipe every line.
-      throw new ConvexError('Избери поне един артикул за импортиране.')
+      throw new ConvexError('Избери поне един ред.')
     }
 
     const validated = validateReceiptImportItems(itemsToImport)
@@ -314,26 +326,32 @@ export const importScannedItems = mutation({
     }
 
     const now = Date.now()
+    const others = (await receiptsOfBill(ctx, scan.billId)).filter(
+      (other) => other._id !== receipt?._id,
+    )
+    const part = await importReceiptExtras(ctx, bill, receipt, {
+      printed: { discount: args.discountCents, service: args.serviceCents },
+      replaceAll: args.mode === 'replace',
+      // Nobody else's lines, typed ones included.
+      onlyReceipt: existing.length === replaced.length,
+    })
     if (args.mode === 'replace') {
       // Every other receipt's lines are gone with the rest.
-      for (const other of await receiptsOfBill(ctx, scan.billId)) {
-        if (other._id === receipt?._id) continue
+      for (const other of others) {
         if (
           other.importedAt === undefined &&
           other.receiptTotalCents === undefined
         ) {
           continue
         }
-        await ctx.db.patch(other._id, {
-          importedAt: undefined,
-          receiptTotalCents: undefined,
-        })
+        await ctx.db.patch(other._id, UNREAD_RECEIPT)
       }
     }
     if (receipt) {
       await ctx.db.patch(receipt._id, {
         importedAt: now,
         receiptTotalCents: scan.receiptTotalCents,
+        ...part,
         dismissedAt: undefined,
       })
     }
@@ -402,10 +420,8 @@ export const undoImport = mutation({
       // found nothing (lines deleted by hand, or read again since) changes
       // nothing.
       if (!left && removed > 0) {
-        await ctx.db.patch(receipt._id, {
-          importedAt: undefined,
-          receiptTotalCents: undefined,
-        })
+        await takeReceiptExtrasOff(ctx, bill, receipt)
+        await ctx.db.patch(receipt._id, UNREAD_RECEIPT)
       }
     }
     if (removed > 0) await touchBill(ctx, bill._id)
@@ -493,6 +509,8 @@ export const markDone = internalMutation({
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.array(extractedItemValidator),
     receiptTotalCents: v.optional(v.number()),
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     itemsTotalCents: v.number(),
     totalsMismatch: v.boolean(),
   },

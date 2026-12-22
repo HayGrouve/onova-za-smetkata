@@ -92,7 +92,7 @@ function GuestClaimContent({
 
 /**
  * The Host claims on the bill itself (their seat is a brush on the receipt),
- * so the old „Моите артикули“ page sends them to На масата.
+ * so the old „Моите редове“ page sends them to На масата.
  */
 function HostClaimContent({ billId }: { billId: Id<'bills'> }) {
   const navigate = useNavigate()

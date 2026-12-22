@@ -74,7 +74,7 @@ export const update = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.itemId)
     if (!item) {
-      throw new ConvexError('Артикулът не е намерен.')
+      throw new ConvexError('Редът не е намерен.')
     }
 
     const bill = await requireBillOwner(ctx, item.billId)
@@ -118,7 +118,7 @@ export const remove = mutation({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.itemId)
     if (!item) {
-      throw new ConvexError('Артикулът не е намерен.')
+      throw new ConvexError('Редът не е намерен.')
     }
 
     const bill = await requireBillOwner(ctx, item.billId)

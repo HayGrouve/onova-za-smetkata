@@ -4,7 +4,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ScissorsIcon, UserPlusIcon } from 'lucide-react'
 import type { FormEvent, ReactNode, Ref } from 'react'
-import { toast } from 'sonner'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
   OverpaidNote,
@@ -41,7 +40,7 @@ import {
   ActivityFeed,
   SeatsRail,
   TransientTicker,
-  UndoRow,
+  UndoButton,
   toRailSeats,
   useUndo,
 } from '#/components/receipt/table.tsx'
@@ -89,6 +88,9 @@ export interface GuestClaimViewProps {
   activeSeats: ActiveSeats | undefined
   onSwitchIdentity: () => void
 }
+
+/** Two taps this close on a line are one: the second finds it taken. */
+const DOUBLE_TAP_MS = 500
 
 /**
  * The guest's phone: the same receipt the host sees, with guest permissions.
@@ -146,8 +148,9 @@ function GuestClaimTable({
   const ownRename = useHostRenameToast(meName)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
-  const actions = useClaimActions({ seatId: actorId, sessionToken })
-  const leaveUnit = useMutation(api.assignments.leaveUnit)
+  const actions = useClaimActions({ billId, seatId: actorId, sessionToken })
+  /** The line last taken from: a fast double tap on it is no complaint. */
+  const lastTake = useRef({ key: '', at: 0 })
   const activeIds = useMemo(
     () => (activeSeats ?? []).map((seat) => seat.participantId as string),
     [activeSeats],
@@ -185,63 +188,51 @@ function GuestClaimTable({
     if (readOnly) return
     const view = viewFor(group, actorId)
     if (view.freeUnits.length === 0) {
+      const { key, at } = lastTake.current
+      if (key === group.key && Date.now() - at < DOUBLE_TAP_MS) return
       flashError(
         group.key,
         'Всичко от реда е взето. Дели ли с някого? Задръж реда.',
       )
       return
     }
-    const ok = await actions.take(group.itemIds)
-    if (!ok) return
+    lastTake.current = { key: group.key, at: Date.now() }
+    // Shown right away; a refused tap is taken back and says so.
+    const saved = actions.take(group.itemIds)
     fly(actorId, group.key)
     const who =
       actorId === participantId ? 'Взе' : `За ${labels[actorId] ?? 'друг'}:`
-    pushUndo(`${who} ${group.name}`, () => {
-      void actions.release(group.itemIds)
+    const undoId = pushUndo(`${who} ${group.name}`, () => {
+      void actions.undoTake(saved)
     })
-  }
-
-  /** Give back a Unit held by any of this phone's seats (own or Covered). */
-  async function leaveAs(seatId: string, unit: UnitRef) {
-    try {
-      await leaveUnit({
-        itemId: unit.itemId as Id<'items'>,
-        unitIndex: unit.unitIndex,
-        participantId: seatId as Id<'participants'>,
-        sessionToken,
-      })
-    } catch (error) {
-      toast.error(getConvexErrorMessage(error))
-    }
+    // The toast has the server's reason; here only the undo goes.
+    if (!(await saved)) clearUndo(undoId)
   }
 
   function lineActions(group: ClaimGroup): LineActions {
+    // „Отмени“ is for the last tap only: any other change ends it.
+    const ending =
+      <TArgs extends unknown[], TResult>(act: (...args: TArgs) => TResult) =>
+      (...args: TArgs): TResult => {
+        clearUndo()
+        return act(...args)
+      }
     return {
-      busy: actions.busy,
-      take: () => actions.take(group.itemIds),
+      take: ending(() => actions.take(group.itemIds)),
       takeAll: async () => {
-        // One Unit at a time (the server picks each); undo returns what landed.
         const free = viewFor(group, actorId).freeUnits.length
-        let taken = 0
-        for (let i = 0; i < free; i++) {
-          if (!(await actions.take(group.itemIds))) break
-          taken += 1
-        }
-        if (taken > 0) {
-          pushUndo(`Взе ${taken} × ${group.name}`, () => {
-            void (async () => {
-              for (let i = 0; i < taken; i++) {
-                if (!(await actions.release(group.itemIds))) return
-              }
-            })()
-          })
-        }
-        return taken === free
+        const saved = actions.takeAll(group.itemIds)
+        const undoId = pushUndo(`Взе ${free} × ${group.name}`, () => {
+          void actions.undoTake(saved)
+        })
+        if (!(await saved)) clearUndo(undoId)
       },
-      release: () => actions.release(group.itemIds),
-      share: (withIds, unit) => actions.share(group.itemIds, withIds, unit),
-      join: (unit) => actions.join(unit),
-      leave: (unit) => actions.leave(unit),
+      release: ending(() => actions.release(group.itemIds)),
+      share: ending((withIds, unit) =>
+        actions.share(group.itemIds, withIds, unit),
+      ),
+      join: ending(actions.join),
+      leave: ending((unit: UnitRef) => actions.leave(unit)),
     }
   }
 
@@ -282,6 +273,7 @@ function GuestClaimTable({
       }
       undo={undo}
       clearUndo={clearUndo}
+      slow={actions.slow}
     />
   )
 
@@ -299,10 +291,14 @@ function GuestClaimTable({
       <div
         className={cn(
           'mx-auto grid w-full max-w-[1180px] items-start gap-6 px-3 pt-2 sm:px-6 md:grid-cols-[minmax(0,1fr)_320px] md:pb-24 lg:grid-cols-[240px_minmax(0,460px)_320px] lg:justify-center lg:gap-10 lg:pt-8',
-          dockCollapsed ? 'pb-24' : 'pb-[250px]',
+          // Clear of the pinned slip however tall it is.
+          'pb-[calc(var(--dock-height,240px)+24px)]',
         )}
       >
-        <aside className="sticky top-20 hidden space-y-6 lg:block">
+        <aside
+          aria-label="Хората на масата"
+          className="sticky top-20 hidden space-y-6 lg:block"
+        >
           <section className="space-y-3" aria-label="Масата">
             <h2 className="text-[14px] font-bold">Масата</h2>
             <SeatsRail
@@ -315,8 +311,9 @@ function GuestClaimTable({
           <ActivityFeed events={events} />
         </aside>
 
-        <div className="min-w-0">
-          <div className="mb-2 lg:hidden">
+        <div className="flex min-w-0 flex-col">
+          {/* On a short phone the lines come first, the table after them. */}
+          <div className="mb-2 short:order-last short:mt-3 short:mb-0 lg:hidden">
             <SeatsRail
               seats={railSeats}
               label="Хората на масата"
@@ -371,7 +368,7 @@ function GuestClaimTable({
             <Rule />
             {groups.length === 0 ? (
               <p className="py-6 text-center text-[12px] text-ink-muted">
-                Все още няма артикули. Бележката ще се напечата тук.
+                Още няма редове. Бележката ще се напечата тук.
               </p>
             ) : (
               <ul>
@@ -385,13 +382,15 @@ function GuestClaimTable({
                     countIds={[actorId]}
                     open={openKey === group.key}
                     error={lineError?.key === group.key ? lineError.text : null}
-                    disabled={actions.busy}
                     tapLabel="Мое"
                     onTap={() => void take(group)}
                     onMore={() =>
                       setOpenKey(openKey === group.key ? null : group.key)
                     }
-                    onReleaseUnit={(unit, seatId) => void leaveAs(seatId, unit)}
+                    onReleaseUnit={(unit, seatId) => {
+                      clearUndo()
+                      void actions.leave(unit, seatId)
+                    }}
                     after={
                       <AnimatePresence initial={false}>
                         {openKey === group.key && !readOnly ? (
@@ -420,7 +419,7 @@ function GuestClaimTable({
             <Rule />
             <ReceiptTotals
               subtotalCents={receipt.subtotalCents}
-              tipCents={receipt.tipCents}
+              extras={receipt.extras}
             >
               {freeUnits > 0 ? (
                 <LeaderRow
@@ -434,7 +433,10 @@ function GuestClaimTable({
         </div>
 
         {/* One slip: pinned to the bottom on phones, a column beside the receipt wider up. */}
-        <aside className="space-y-5 md:sticky md:top-20">
+        <aside
+          aria-label="Моята сметка"
+          className="space-y-5 md:sticky md:top-20"
+        >
           <div
             ref={dockRef}
             className="fixed inset-x-0 bottom-0 z-40 bg-gradient-to-t from-background from-60% to-transparent pt-2 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-background md:static md:z-auto md:bg-none md:pt-0 md:after:hidden"
@@ -486,6 +488,7 @@ function MySlip({
   onTear,
   undo,
   clearUndo,
+  slow,
 }: {
   participantId: string
   mySeatIds: string[]
@@ -508,6 +511,8 @@ function MySlip({
   onTear: () => void
   undo: UndoEntry | null
   clearUndo: () => void
+  /** A tap is still on its way to the server. */
+  slow: boolean
 }) {
   const reduce = useReducedMotion()
   const seatOf = useSeatLookup()
@@ -526,6 +531,20 @@ function MySlip({
   const anyPaid = remaining < owed && remaining > 0
   const activeSeat = seatOf(activeId)
   const amount = anyPaid ? remaining : owed
+  // Before the first tap there is nothing to tear off: the slip stays one
+  // row high and leaves the lines in view.
+  const compact = nothingYet && !readOnly
+  const coverButton = canCover ? (
+    <Button
+      type="button"
+      variant="outline"
+      className="size-12 shrink-0 px-0"
+      onClick={onCover}
+      aria-label={hasCovered ? 'Промени за кого плащаш' : 'Плащам и за някого'}
+    >
+      <UserPlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+    </Button>
+  ) : null
 
   function tear() {
     if (reduce) {
@@ -596,13 +615,14 @@ function MySlip({
               })}
             </div>
           ) : null}
-          <div className="flex items-center gap-3">
+          {/* A long amount keeps its €: what stands beside it wraps under. */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-[360px]:gap-x-3">
             {activeSeat ? (
               <span data-seat-src={activeId} className="inline-flex">
                 <SeatAvatar seat={activeSeat} size="md" />
               </span>
             ) : null}
-            <div className="min-w-0 flex-1 leading-tight">
+            <div className="min-w-min flex-1 leading-tight">
               <span className="block text-[11px] text-ink-muted">
                 {mySeatIds.length > 1
                   ? `Общо за ${joinLabels(mySeatIds.map((id) => seatOf(id)?.label ?? 'друг'))}`
@@ -621,54 +641,47 @@ function MySlip({
                 {formatEur(amount)}
               </motion.span>
             </div>
-            <div className="relative">
-              <AnimatePresence initial={false}>
-                {settled ? (
-                  <Stamp key="paid" className="text-[14px]">
-                    Платено
-                  </Stamp>
-                ) : pending ? (
-                  <Stamp key="wait" kind="wait" className="text-[13px]">
-                    Чака
-                  </Stamp>
-                ) : null}
-              </AnimatePresence>
-            </div>
+            {undo ? (
+              <UndoButton
+                entry={undo}
+                onDone={clearUndo}
+                className="ml-auto max-w-fit grow basis-24"
+              />
+            ) : settled || pending ? (
+              <div className="relative ml-auto">
+                <AnimatePresence initial={false}>
+                  {settled ? (
+                    <Stamp key="paid" className="text-[14px]">
+                      Платено
+                    </Stamp>
+                  ) : (
+                    <Stamp key="wait" kind="wait" className="text-[13px]">
+                      Чака
+                    </Stamp>
+                  )}
+                </AnimatePresence>
+              </div>
+            ) : null}
+            {compact ? coverButton : null}
           </div>
+          {slow ? (
+            <p role="status" className="mt-1.5 text-[11px] text-ink-muted">
+              Още се записва. Не затваряй страницата.
+            </p>
+          ) : null}
           {overpaidCents > 0 ? (
             <OverpaidNote items={overpaid} hostName={hostName} />
           ) : null}
           {returnedCents > 0 ? (
             <ReturnedNote cents={returnedCents} hostName={hostName} />
           ) : null}
-          {undo ? (
-            <div className="mt-3">
-              <UndoRow entry={undo} onDone={clearUndo} />
-            </div>
-          ) : (
+          {compact ? null : (
             <div className="mt-3 flex items-center gap-2">
-              {canCover ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="size-12 shrink-0 px-0"
-                  onClick={onCover}
-                  aria-label={
-                    hasCovered ? 'Промени за кого плащаш' : 'Плащам и за някого'
-                  }
-                >
-                  <UserPlusIcon
-                    className="size-4"
-                    strokeWidth={1.75}
-                    aria-hidden
-                  />
-                </Button>
-              ) : null}
+              {coverButton}
               <Button
                 type="button"
                 size="lg"
                 className="min-w-0 flex-1"
-                disabled={nothingYet && !readOnly}
                 onClick={tear}
               >
                 <ScissorsIcon
@@ -684,11 +697,6 @@ function MySlip({
               </Button>
             </div>
           )}
-          {nothingYet && !readOnly ? (
-            <p className="mt-2 text-[11px] text-ink-muted">
-              Докосни ред от бележката, за да започнеш.
-            </p>
-          ) : null}
         </div>
       </motion.div>
     </div>

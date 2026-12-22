@@ -34,7 +34,6 @@ export function ClaimLine({
   countIds = highlightIds,
   open = false,
   error,
-  disabled = false,
   onTap,
   onMore,
   onReleaseUnit,
@@ -50,7 +49,6 @@ export function ClaimLine({
   countIds?: string[]
   open?: boolean
   error?: string | null
-  disabled?: boolean
   onTap?: () => void
   onMore?: () => void
   /** Guest: tapping your own avatar in a slot gives that Unit back. */
@@ -80,7 +78,6 @@ export function ClaimLine({
     ),
   ].map((id) => seatOf(id)?.label ?? 'друг')
   const tappable = mode !== 'readonly' && !!onTap
-  const interactive = tappable && !disabled
   const hold = useLongPress(
     onMore && mode !== 'readonly' ? () => onMore() : undefined,
   )
@@ -106,18 +103,15 @@ export function ClaimLine({
         <div className="relative min-w-0 flex-1">
           <button
             type="button"
-            // While a take is in flight the line ignores taps but stays
-            // focusable: a `disabled` button drops keyboard focus to the page.
             disabled={!tappable}
-            aria-disabled={tappable && disabled ? true : undefined}
             onClick={() => {
               if (hold.endedHold()) return
-              if (interactive) onTap()
+              if (tappable) onTap()
             }}
             {...hold.holdProps(undefined)}
             className={cn(
-              'absolute inset-0 transition-colors disabled:cursor-default aria-disabled:cursor-default',
-              interactive && 'hover:bg-paper-2 active:bg-paper-2',
+              'absolute inset-0 transition-colors disabled:cursor-default',
+              tappable && 'hover:bg-paper-2 active:bg-paper-2',
             )}
             aria-label={`${tapLabel ? `${tapLabel}: ` : ''}${group.name}, ${formatEur(group.unitPriceCents)} за бройка, свободни ${free} от ${count}${mine > 0 ? `, твои ${mine}` : ''}`}
           />
@@ -159,9 +153,7 @@ export function ClaimLine({
                 group={group}
                 members={members}
                 highlightIds={highlightIds}
-                onReleaseUnit={
-                  mode === 'claim' && !disabled ? onReleaseUnit : undefined
-                }
+                onReleaseUnit={mode === 'claim' ? onReleaseUnit : undefined}
               />
             </span>
           </div>
@@ -210,7 +202,9 @@ export function ClaimLine({
 
 /**
  * One slot per Unit: dashed when free, seat avatars when taken (stacked when
- * shared). On a guest phone your own slots are buttons with a minus badge.
+ * shared). On a guest phone your own slots are buttons with a minus badge,
+ * a finger wide each; only where many Units share a line do they sit closer
+ * (the line's panel has the big „−“ for those).
  */
 function Slots({
   group,
@@ -225,10 +219,17 @@ function Slots({
 }) {
   const seatOf = useSeatLookup()
   const many = group.units.length > 6
+  const releasable =
+    !!onReleaseUnit &&
+    members.some((ids) => ids.some((id) => highlightIds.includes(id)))
   return (
     <span
       data-slots
-      className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2"
+      className={cn(
+        'ml-auto flex min-w-0 flex-wrap items-center justify-end',
+        // The buttons' height goes into the line's own padding.
+        releasable ? '-my-[11px] gap-x-1' : 'gap-2',
+      )}
     >
       {group.units.map((unit, unitIdx) => {
         const ids = members[unitIdx] ?? []
@@ -295,14 +296,20 @@ function Slots({
               onClick={() => onReleaseUnit(unit, heldBy)}
               aria-label={`Върни бройка ${unitIdx + 1} от ${group.name}${ids.length > 1 ? ', махни ме от споделената' : ''}`}
               className={cn(
-                slotClass,
-                "pointer-events-auto after:absolute after:-inset-[4px] after:content-['']",
+                'pointer-events-auto grid h-11 place-items-center',
+                many ? 'min-w-8' : 'min-w-11',
               )}
             >
-              {avatars}
-              {share}
-              <span className="absolute -right-1.5 -bottom-1.5 grid size-[14px] place-items-center rounded-full bg-ink text-paper ring-[1.5px] ring-paper">
-                <MinusIcon className="size-2.5" strokeWidth={3.5} aria-hidden />
+              <span className={slotClass}>
+                {avatars}
+                {share}
+                <span className="absolute -right-1.5 -bottom-1.5 grid size-[14px] place-items-center rounded-full bg-ink text-paper ring-[1.5px] ring-paper">
+                  <MinusIcon
+                    className="size-2.5"
+                    strokeWidth={3.5}
+                    aria-hidden
+                  />
+                </span>
               </span>
             </button>
           )

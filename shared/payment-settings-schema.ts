@@ -2,8 +2,19 @@ import { z } from 'zod'
 
 const REVOLUT_USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,30}$/
 
+/** „@name“, „revolut.me/name“ or the whole link the Revolut app shares. */
 export function normalizeRevolutUsername(input: string): string {
-  return input.trim().replace(/^@+/, '')
+  return input
+    .trim()
+    .replace(/^(?:https?:\/\/)?(?:www\.)?revolut\.me\/([^/?#\s]*).*$/i, '$1')
+    .replace(/^@+/, '')
+}
+
+/** What banks take in the recipient field of a SEPA transfer. */
+const RECIPIENT_NAME_MAX = 70
+
+function normalizeRecipientName(input: string): string {
+  return input.normalize('NFC').trim().replace(/\s+/g, ' ')
 }
 
 export function normalizeIban(input: string): string {
@@ -64,6 +75,12 @@ const paymentSettingsFormSchema = z
   .object({
     revolutUsername: z.string(),
     iban: z.string(),
+    /** Absent: a page that does not know the field; nothing changes. */
+    recipientName: z
+      .string()
+      .transform(normalizeRecipientName)
+      .pipe(z.string().max(RECIPIENT_NAME_MAX, 'Името е твърде дълго'))
+      .optional(),
   })
   .superRefine((values, context) => {
     const revolutRaw = values.revolutUsername.trim()
@@ -99,6 +116,8 @@ const paymentSettingsFormSchema = z
         ? normalizeRevolutUsername(revolutRaw)
         : undefined,
       iban: ibanRaw ? normalizeIban(ibanRaw) : undefined,
+      /** Empty when the Host cleared it. */
+      recipientName: values.recipientName,
     }
   })
 
@@ -108,11 +127,12 @@ export function parsePaymentSettingsInput(input: PaymentSettingsFormInput) {
   return paymentSettingsFormSchema.safeParse(input)
 }
 
-export function formatPaymentSettingsErrors(error: z.ZodError): {
-  revolutUsername?: string
-  iban?: string
-} {
-  const fieldErrors: { revolutUsername?: string; iban?: string } = {}
+export type PaymentSettingsField = 'revolutUsername' | 'iban' | 'recipientName'
+
+export function formatPaymentSettingsErrors(
+  error: z.ZodError,
+): Partial<Record<PaymentSettingsField, string>> {
+  const fieldErrors: Partial<Record<PaymentSettingsField, string>> = {}
 
   for (const issue of error.issues) {
     const field = issue.path[0]
@@ -122,7 +142,16 @@ export function formatPaymentSettingsErrors(error: z.ZodError): {
     if (field === 'iban' && !fieldErrors.iban) {
       fieldErrors.iban = issue.message
     }
+    if (field === 'recipientName' && !fieldErrors.recipientName) {
+      fieldErrors.recipientName = issue.message
+    }
   }
 
   return fieldErrors
 }
+
+export const PAYMENT_SETTINGS_COPY = {
+  revolut: 'Revolut име или линк',
+  recipient: 'Получател (по желание)',
+  recipientHint: 'Името на банковата сметка. Гостите го виждат до IBAN.',
+} as const

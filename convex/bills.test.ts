@@ -14,10 +14,17 @@ import {
   seedBill,
   setBillStatus,
   setupConvex,
+  startBill,
 } from './test.setup'
 import type { SeededBill, TestConvex } from './test.setup'
 
 const STRANGER = { subject: 'user_stranger' }
+
+type Host = ReturnType<TestConvex['withIdentity']>
+
+async function nameBill(host: Host, billId: SeededBill['billId']) {
+  await host.mutation(api.bills.update, { billId, restaurantName: 'Механа' })
+}
 
 async function payEveryGuest(bill: SeededBill, amountCents: number) {
   for (const participantId of Object.values(bill.seats)) {
@@ -100,7 +107,7 @@ describe('creating a bill', () => {
     const t = setupConvex()
     const host = t.withIdentity(HOST_IDENTITY)
     for (let index = 0; index < 5; index++) {
-      await host.mutation(api.bills.create, {})
+      await startBill(host)
     }
 
     await expect(host.mutation(api.bills.create, {})).rejects.toMatchObject({
@@ -119,13 +126,17 @@ describe('creating a bill', () => {
       api.hostOnboarding.createFirstBill,
       {},
     )
+    await nameBill(host, firstBillId)
     for (let index = 0; index < 3; index++) {
-      await host.mutation(api.bills.create, {})
+      await startBill(host)
     }
     await host.mutation(api.hostOnboarding.clearGuidedBill, {
       billId: firstBillId,
     })
-    await host.mutation(api.hostOnboarding.startAnotherGuidedBill, {})
+    await nameBill(
+      host,
+      await host.mutation(api.hostOnboarding.startAnotherGuidedBill, {}),
+    )
 
     const overQuota = { data: { code: 'QUOTA_BILLS' } }
     await expect(host.mutation(api.bills.create, {})).rejects.toMatchObject(
@@ -144,10 +155,73 @@ describe('creating a bill', () => {
     const t = setupConvex()
     const host = t.withIdentity(HOST_IDENTITY)
     for (let index = 0; index < 5; index++) {
-      await host.mutation(api.bills.create, {})
+      await startBill(host)
     }
 
     await expect(host.mutation(api.bills.create, {})).resolves.toBeTruthy()
+  })
+})
+
+describe('„Нова сметка“ on a draft nobody has touched', () => {
+  it('opens it again, dated now, and spends nothing', async () => {
+    vi.stubEnv('BILLING_ENABLED', 'true')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = setupConvex()
+      const host = t.withIdentity(HOST_IDENTITY)
+      const first = await host.mutation(api.bills.create, {})
+      vi.setSystemTime(Date.now() + 3 * 86_400_000)
+      for (let index = 0; index < 8; index++) {
+        expect(await host.mutation(api.bills.create, {})).toBe(first)
+      }
+      const { bill } = await host.query(api.bills.get, { billId: first })
+      expect(bill.date).toBe(Date.now())
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each<
+    [string, (host: Host, billId: SeededBill['billId']) => Promise<unknown>]
+  >([
+    ['a name', nameBill],
+    [
+      'a line',
+      (host, billId) =>
+        host.mutation(api.items.add, {
+          billId,
+          name: 'Бира',
+          unitPriceCents: 300,
+          quantity: 1,
+        }),
+    ],
+    [
+      'a Guest',
+      (host, billId) =>
+        host.mutation(api.participants.add, { billId, name: 'Ани' }),
+    ],
+    [
+      'a setting',
+      (host, billId) =>
+        host.mutation(api.bills.setGuestsMayAdd, { billId, allowed: false }),
+    ],
+  ])('leaves a draft with %s alone', async (_, touch) => {
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    const first = await host.mutation(api.bills.create, {})
+    await touch(host, first)
+    expect(await host.mutation(api.bills.create, {})).not.toBe(first)
+  })
+
+  it('is never another Host’s', async () => {
+    const t = setupConvex()
+    const first = await t
+      .withIdentity(HOST_IDENTITY)
+      .mutation(api.bills.create, {})
+    expect(
+      await t.withIdentity(STRANGER).mutation(api.bills.create, {}),
+    ).not.toBe(first)
   })
 })
 
@@ -158,7 +232,7 @@ describe('how many bills a Host may start in an hour', () => {
       const t = setupConvex()
       const host = t.withIdentity(HOST_IDENTITY)
       for (let index = 0; index < 60; index++) {
-        await host.mutation(api.bills.create, {})
+        await startBill(host)
       }
       const tooMany = 'Твърде много нови сметки за един час. Опитай по-късно.'
       await expect(host.mutation(api.bills.create, {})).rejects.toThrow(tooMany)
@@ -183,8 +257,8 @@ describe('what the home page asks about a Host’s bills', () => {
       await stranger.query(api.hostOnboarding.getForViewer, {}),
     ).toMatchObject({ billCount: 0 })
 
-    await host.mutation(api.bills.create, {})
-    await host.mutation(api.bills.create, {})
+    await startBill(host)
+    await startBill(host)
     expect(await host.query(api.hostOnboarding.getForViewer, {})).toMatchObject(
       { billCount: 1 },
     )
@@ -296,7 +370,7 @@ describe('finalizing', () => {
       billId: bill.billId,
       restaurantName: 'Механа',
     })
-    await expect(finalize()).rejects.toThrow('Има 1 неразпределен артикул.')
+    await expect(finalize()).rejects.toThrow('Има 2 ничии бройки.')
     await hostTakesUnits(bill, bill.itemIds[0], Object.values(bill.seats))
     await expect(finalize()).rejects.toThrow(
       'Маркирай всички участници като платили',
@@ -586,7 +660,7 @@ describe('searching the bill archive', () => {
       guests: [],
     })
     for (let i = 0; i < 25; i++) {
-      await old.host.mutation(api.bills.create, {})
+      await startBill(old.host, 'Бистро')
     }
 
     const firstPage = await old.host.query(api.bills.listWithSummary, {
@@ -608,7 +682,7 @@ describe('searching the bill archive', () => {
         billId,
         restaurantName: `Кафе ${i}`,
       })
-      await first.host.mutation(api.bills.create, {})
+      await startBill(first.host, 'Бистро')
       ids.push(billId)
     }
 

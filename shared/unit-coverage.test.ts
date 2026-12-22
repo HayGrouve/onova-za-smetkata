@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  countItemsWithEmptyUnits,
+  countFreeUnits,
   itemHasEmptyUnit,
   itemHasFullUnitCoverage,
 } from './unit-coverage'
@@ -14,7 +14,7 @@ describe('unit coverage', () => {
       { itemId: 'i1', participantId: 'p2', unitIndex: 2 },
     ]
     expect(itemHasEmptyUnit(item, assignments)).toBe(true)
-    expect(countItemsWithEmptyUnits([item], assignments)).toBe(1)
+    expect(countFreeUnits([item], assignments)).toBe(1)
   })
 
   it('passes when every unit index has at least one member', () => {
@@ -24,11 +24,21 @@ describe('unit coverage', () => {
       { itemId: 'i1', participantId: 'p2', unitIndex: 2 },
     ]
     expect(itemHasFullUnitCoverage(item, assignments)).toBe(true)
-    expect(countItemsWithEmptyUnits([item], assignments)).toBe(0)
+    expect(countFreeUnits([item], assignments)).toBe(0)
   })
 
   it('treats an item with no rows as fully empty', () => {
     expect(itemHasEmptyUnit(item, [])).toBe(true)
+    expect(countFreeUnits([item], [])).toBe(3)
+  })
+
+  it('counts a shared Unit once and ignores one the line no longer has', () => {
+    const assignments = [
+      { itemId: 'i1', participantId: 'p1', unitIndex: 0 },
+      { itemId: 'i1', participantId: 'p2', unitIndex: 0 },
+      { itemId: 'i1', participantId: 'p1', unitIndex: 7 },
+    ]
+    expect(countFreeUnits([item], assignments)).toBe(2)
   })
 
   it('ignores rows for other items', () => {

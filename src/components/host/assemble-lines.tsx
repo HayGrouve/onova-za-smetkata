@@ -108,6 +108,7 @@ export function AssembleLines({
           <ReceiptStrip
             receipts={receipts}
             lines={items}
+            extras={receiptScan.extras}
             scanningReceiptId={receiptScan.scanningReceiptId}
             waitingReceiptId={receiptScan.waitingReceiptId}
             failedReceiptId={receiptScan.failedReceiptId}
@@ -147,10 +148,14 @@ export function AssembleLines({
         <GuidanceTarget stepId="scan-upload" focus={guidanceFocus}>
           <div className="my-2 border-2 border-dashed border-rule px-4 py-8 text-center">
             <p className="font-display text-[15px] font-bold">Празна бележка</p>
-            <p className="mx-auto mt-2 max-w-[32ch] text-[12px] leading-relaxed text-ink-muted">
-              Снимай касовата бележка и редовете ще се отпечатат тук. Или ги
-              въведи на ръка.
-            </p>
+            {/* Напътствия already say it above; on short phones the repeat
+                pushed the camera button under the dock. */}
+            {guidanceFocus.activeStepId === 'scan-upload' ? null : (
+              <p className="mx-auto mt-2 max-w-[32ch] text-[12px] leading-relaxed text-ink-muted">
+                Снимай касовата бележка и редовете ще се отпечатат тук. Или ги
+                въведи на ръка.
+              </p>
+            )}
             <div className="mt-5 flex flex-col items-center gap-2">
               {receiptScan.receiptsLoading ? null : uploadButtons}
               <GuidanceTarget stepId="items" focus={guidanceFocus}>
@@ -230,7 +235,7 @@ export function AssembleLines({
             ) : null}
           </div>
           <p className="mt-3 text-[11px] text-ink-muted">
-            Данък или такса за обслужване? Добави ги като отделен ред.
+            Отстъпка, такса и бакшиш се добавят под редовете.
           </p>
         </>
       )}

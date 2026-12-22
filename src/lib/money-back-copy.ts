@@ -30,6 +30,7 @@ export const HOST_SLIP_COPY = {
   tipOnly: (amount: string) => `още нищо, бакшиш ${amount}`,
   nothingYet: 'още нищо не е отбелязано',
   transferMarked: (amount: string) => `отбеляза превод ${amount}`,
+  cashPromised: (amount: string) => `ще даде ${amount} в брой`,
   paysOther: (name: string) => `плаща ${name}`,
   /** What the person sent in all, when they also paid for others. */
   gaveInAll: (amount: string) => `даде общо ${amount}`,
@@ -53,7 +54,7 @@ export const HOST_SLIP_COPY = {
   undoRefund: (amount: string) => `Отмени връщането на ${amount}`,
   refundUndone: 'Връщането е отменено',
   cash: 'В брой',
-  cashAria: (name: string) => `Отбележи ${name} като платил в брой`,
+  cashAria: (name: string) => `${name}: платено в брой`,
   remind: 'Напомни',
   remindTitle: 'Напомняне',
   remindText: (name: string, where: string, amount: string, link: string) =>
@@ -78,12 +79,12 @@ export const GUEST_MONEY_COPY = {
   returnedAfterSent: (sent: string, host: string, amount: string) =>
     `Ти прати ${sent}, ${host} ти върна ${amount}.`,
   settled: 'Сметката ти е чиста.',
-  /** A transfer for this phone's seats, sent from another phone, waits. */
-  waitingOwn: 'Вече има изпратен превод за теб. Не плащай втори път.',
+  /** Money for this phone's seats, marked from another phone, waits. */
+  waitingOwn: 'Вече е отбелязано плащане за теб. Не плащай втори път.',
   waitingOther: (names: string) =>
-    `Вече има изпратен превод за ${names}. Не плащай втори път.`,
+    `Вече е отбелязано плащане за ${names}. Не плащай втори път.`,
   waitingAsk: (host: string) =>
-    `Чака потвърждение от ${host}. Ако преводът не е минал, помоли ${host} да натисне „Не виждам превода“.`,
+    `Чака потвърждение от ${host}. Ако е грешка, помоли ${host} да отхвърли плащането.`,
   waitingDrop: (names: string) =>
     `За да платиш само останалото, върни се при бележката и махни ${names} от хората, за които плащаш.`,
   /** The Pay step's big number once settled (`settledBigNumber`). */

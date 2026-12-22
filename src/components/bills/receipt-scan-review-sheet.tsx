@@ -33,8 +33,10 @@ import {
 } from '../../../shared/receipt-import-schema.ts'
 import {
   scanLinesTotalCents,
-  scanTotalsDiffer,
+  scanTotalsGapCents,
 } from '../../../shared/receipt-scan-trust.ts'
+import { EXTRA_LABELS, billExtraRows } from '../../../shared/bill-extras.ts'
+import type { PrintedExtras } from '../../../shared/bill-receipts.ts'
 import { cn } from '#/lib/utils.ts'
 import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
@@ -96,6 +98,8 @@ export interface ScanProblem {
   text: string
   /** „+ Добави ред за …“: a new line with this price. */
   addCents?: number
+  /** Or the difference is a service charge / a discount for that much. */
+  extra?: { kind: 'discount' | 'service'; cents: number }
   /** Tap opens the photo full size, with this under it (what was read). */
   photoCaption?: string
   /** A reminder, not a problem: it does not hold the import. */
@@ -121,12 +125,15 @@ function readValues(line: DoubtfulLine): string {
 export function scanProblemLines({
   nothingRead,
   linesCents,
+  extras = {},
   receiptTotalCents,
   doubtful,
   unnamedCents = [],
 }: {
   nothingRead: boolean
   linesCents: number
+  /** The discount and service charge read, as the Host left them. */
+  extras?: PrintedExtras
   receiptTotalCents: number | undefined
   doubtful: DoubtfulLine[]
   /** Lines still named „Пропуснат ред“, by what each costs. */
@@ -137,19 +144,28 @@ export function scanProblemLines({
     problems.push({ text: 'Не намерихме редове. Добави ги на ръка.' })
     return problems
   }
+  const diff = scanTotalsGapCents(linesCents, receiptTotalCents, extras)
   if (receiptTotalCents === undefined) {
     problems.push({
       text: 'Няма обща сума на снимката. Сравни редовете с бележката.',
     })
-  } else if (scanTotalsDiffer(linesCents, receiptTotalCents)) {
-    const diff = linesCents - receiptTotalCents
+  } else if (diff !== 0) {
     problems.push(
       diff < 0
         ? {
-            text: `Липсват ${formatEur(-diff)}: има ли пропуснат ред?`,
+            text: `Липсват ${formatEur(-diff)}: има ли пропуснат ред или такса?`,
             addCents: -diff,
+            // One already read is not all of it: a line is likelier.
+            ...((extras.serviceCents ?? 0) === 0
+              ? { extra: { kind: 'service' as const, cents: -diff } }
+              : {}),
           }
-        : { text: `${formatEur(diff)} в повече: има ли излишен ред?` },
+        : {
+            text: `${formatEur(diff)} в повече: има ли отстъпка или излишен ред?`,
+            ...((extras.discountCents ?? 0) === 0
+              ? { extra: { kind: 'discount' as const, cents: diff } }
+              : {}),
+          },
     )
   }
   // A quiet reminder; it does not hold the import.
@@ -161,7 +177,7 @@ export function scanProblemLines({
   }
   if (doubtful.length > 2) {
     problems.push({
-      text: `Сравни ${doubtful.length} реда (?) със снимката.`,
+      text: `Сравни ${linesCopy(doubtful.length)} (?) със снимката.`,
       photoCaption: `Прочетохме: ${doubtful.map(readValues).join('; ')}`,
       confirmIndexes: doubtful.map((line) => line.index),
     })
@@ -198,6 +214,7 @@ export function ReceiptScanReviewSheet({
   const importScannedItems = useMutation(api.receiptScan.importScannedItems)
 
   const [rows, setRows] = useState<ReviewRow[]>([])
+  const [extras, setExtras] = useState({ discountCents: 0, serviceCents: 0 })
   /** The one line open for editing. */
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -239,6 +256,10 @@ export function ReceiptScanReviewSheet({
         }).ok,
     )
     setRows(initial)
+    setExtras({
+      discountCents: scanReady.discountCents ?? 0,
+      serviceCents: scanReady.serviceCents ?? 0,
+    })
     setShowDuplicateLines(false)
     // A line that cannot go in opens ready to fix. A doubtful one stays
     // closed: the box above names it once, with „Вярно е“. The list opens
@@ -274,6 +295,14 @@ export function ReceiptScanReviewSheet({
   useEffect(() => {
     if (open && scan === null) onOpenChange(false)
   }, [open, scan, onOpenChange])
+
+  function setExtra(kind: 'discount' | 'service', cents: number) {
+    setExtras((prev) =>
+      kind === 'discount'
+        ? { ...prev, discountCents: cents }
+        : { ...prev, serviceCents: cents },
+    )
+  }
 
   /** „Вярно е“: read right after all; the „?“ goes without editing. */
   function confirmRows(indexes: readonly number[]) {
@@ -362,6 +391,7 @@ export function ReceiptScanReviewSheet({
       ? scanProblemLines({
           nothingRead,
           linesCents,
+          extras,
           receiptTotalCents,
           doubtful: rows.flatMap((row, index) => {
             if (row.removed || row.confidence !== 'low') return []
@@ -417,6 +447,7 @@ export function ReceiptScanReviewSheet({
         mode: importMode,
         selectedIndexes: importSelection.checkedIndexes,
         updateRestaurantName: false,
+        ...extras,
         items: importSelection.data.map((item) => ({
           name: item.name,
           unitPriceCents: item.unitPriceCents,
@@ -600,11 +631,11 @@ export function ReceiptScanReviewSheet({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="-my-1 min-h-11 shrink-0"
+                        className="min-h-11 shrink-0"
                         aria-label={
                           problem.confirmIndexes.length === 1
                             ? `Вярно е, ред ${problem.confirmIndexes[0] + 1}`
-                            : `Вярно е, всички ${problem.confirmIndexes.length} реда`
+                            : `Вярно е, всички ${linesCopy(problem.confirmIndexes.length)}`
                         }
                         onClick={() =>
                           confirmRows(problem.confirmIndexes ?? [])
@@ -629,6 +660,12 @@ export function ReceiptScanReviewSheet({
                       />
                       Добави ред за {formatEur(problem.addCents)}
                     </Button>
+                  ) : null}
+                  {problem.extra ? (
+                    <ExtraProblemButton
+                      extra={problem.extra}
+                      onAdd={setExtra}
+                    />
                   ) : null}
                 </li>
               ))}
@@ -714,6 +751,34 @@ export function ReceiptScanReviewSheet({
                     {formatEur(linesCents)}
                   </span>
                 </div>
+                {billExtraRows(linesCents, extras).map((row) => (
+                  <div
+                    key={row.kind}
+                    className="flex items-center justify-between"
+                  >
+                    <span className="flex items-center text-muted-foreground">
+                      {row.label}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="-my-3 size-11"
+                        aria-label={`Махни: ${row.label}`}
+                        onClick={() =>
+                          setExtra(
+                            row.kind === 'discount' ? 'discount' : 'service',
+                            0,
+                          )
+                        }
+                      >
+                        <XIcon className="size-3.5" aria-hidden />
+                      </Button>
+                    </span>
+                    <span className="money font-medium">
+                      {formatEur(row.amountCents)}
+                    </span>
+                  </div>
+                ))}
                 {receiptTotalCents !== undefined && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">На бележката</span>
@@ -752,6 +817,28 @@ export function ReceiptScanReviewSheet({
         )}
       </SheetContent>
     </Sheet>
+  )
+}
+
+/** „Това е отстъпка“: the whole difference, in one tap. */
+function ExtraProblemButton({
+  extra,
+  onAdd,
+}: {
+  extra: NonNullable<ScanProblem['extra']>
+  onAdd: (kind: 'discount' | 'service', cents: number) => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="mt-1.5 ml-5.5 min-h-11"
+      onClick={() => onAdd(extra.kind, extra.cents)}
+    >
+      <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+      {EXTRA_LABELS[extra.kind]} {formatEur(extra.cents)}
+    </Button>
   )
 }
 
@@ -901,8 +988,8 @@ function ReviewRowView({
           onKeyDown={doneOnEnter}
           name={`items.${index}.name`}
           autoComplete="off"
-          placeholder="Наименование"
-          aria-label={`Наименование, ред ${index + 1}`}
+          placeholder="Име на реда"
+          aria-label={`Име, ред ${index + 1}`}
           className="h-10 focus-visible:border-ink focus-visible:shadow-[0_2px_0_0_var(--ink)]"
           aria-invalid={Boolean(errors?.name)}
           aria-describedby={errors?.name ? errorId('name') : undefined}

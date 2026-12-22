@@ -4,7 +4,8 @@
  *
  *   Reservation  pending, nothing sent yet; holds the other seats while the
  *                phone stays on the bill
- *   Sent         pending with a transfer recorded („Чака“) until the Host
+ *   Sent         pending with a transfer — or cash the Guest will hand over
+ *                (`method: 'cash'`) — recorded („Чака“) until the Host
  *                confirms (payments recorded) or rejects it
  *
  * Any pending request may also be cancelled. A phone has at most one pending
@@ -16,13 +17,14 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
 import type { BillTotals } from '../../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
 import {
-  getCoveredAmountsFromRequest,
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot'
+import {
   getCoveredParticipantIds,
   holdsCoveredSeats,
   isAwaitingHostConfirmation,
-  isSoloPaymentRequest,
   participantRemainingCents,
   pricePayRequest,
 } from '../../shared/combined-payment'
@@ -37,8 +39,11 @@ import { hashSessionToken } from './sessionTokenHash'
 import type { GuestActor } from './guestSession'
 import { assertRateLimit } from './rateLimit'
 import { touchBill } from './touchBill'
+import { seatAmountsOf } from './waitingSeats'
 
 type PayRequest = Doc<'combinedPaymentRequests'>
+/** „Ще дам в брой“; a transfer has no method. */
+type PayMethod = PayRequest['method']
 
 async function pendingForBill(
   ctx: QueryCtx | MutationCtx,
@@ -65,10 +70,10 @@ async function loadBillTotals(
   bill: Doc<'bills'>,
 ): Promise<BillTotals> {
   const relations = await loadBillRelations(ctx, bill._id)
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   return calculateBillTotals(calculationInput)
 }
 
@@ -325,7 +330,7 @@ async function writePending(
   guest: GuestActor,
   existing: PayRequest | null,
   priced: Awaited<ReturnType<typeof priceForPhone>>,
-  sent: boolean,
+  sent: { method: PayMethod } | null,
 ): Promise<PayRequest> {
   const solo = priced.coveredParticipantIds.length === 0
   const fields = {
@@ -339,6 +344,7 @@ async function writePending(
     ...(sent
       ? {
           transferInitiatedAt: Date.now(),
+          method: sent.method,
           senderTokenHash: await hashSessionToken(guest.session.sessionToken),
         }
       : {}),
@@ -386,23 +392,27 @@ export async function reservePayRequest(
     otherSeatIds,
     'refuse',
   )
-  return await writePending(ctx, guest, existing, priced, false)
+  return await writePending(ctx, guest, existing, priced, null)
 }
 
 /**
- * The phone opened Revolut or copied the IBAN: price the request afresh and
- * mark it Sent, in one step. Guests who paid in the meantime drop out; a
+ * The phone opened Revolut, copied the IBAN or said „Ще дам в брой“: price the
+ * request afresh and mark it Sent, in one step. Guests who paid in the meantime drop out; a
  * request that is already Sent stays as it is.
  */
 export async function sendPayRequest(
   ctx: MutationCtx,
   guest: GuestActor,
   otherSeatIds: Id<'participants'>[],
+  method?: PayMethod,
 ): Promise<PayRequest> {
   const existing = await startGuestIntent(ctx, guest)
   if (existing && isAwaitingHostConfirmation(existing)) return existing
   const priced = await priceForPhone(ctx, guest, existing, otherSeatIds, 'skip')
-  return await writePending(ctx, guest, existing, priced, true)
+  const request = await writePending(ctx, guest, existing, priced, { method })
+  // Home stops nagging these seats at once.
+  await touchBill(ctx, guest.bill._id)
+  return request
 }
 
 /** The phone withdraws its pending request, Sent or not („Отмени“). */
@@ -424,6 +434,7 @@ export async function cancelPayRequest(
     throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotPending)
   }
   await resolve(ctx, request, 'cancelled')
+  if (isAwaitingHostConfirmation(request)) await touchBill(ctx, guest.bill._id)
 }
 
 // ── Host intents ─────────────────────────────────────────────────────────
@@ -444,7 +455,10 @@ async function requirePendingOnBill(
   return request
 }
 
-/** „Не виждам превода“: the Host did not receive it; nothing is recorded. */
+/**
+ * „Не виждам превода“ / „Парите не са при мен“: the Host did not get the
+ * money; nothing is recorded.
+ */
 export async function rejectPayRequest(
   ctx: MutationCtx,
   bill: Doc<'bills'>,
@@ -458,7 +472,7 @@ export async function rejectPayRequest(
 }
 
 /**
- * The Host received the transfer: record what the Guest sent — a payment for
+ * The Host received the money: record what the Guest sent — a payment for
  * the payer and one for each covered seat, at the request's amounts. A Share
  * that shrank since sending does not block it; that seat is Overpaid and the
  * Host gives the difference back to the payer.
@@ -473,31 +487,19 @@ export async function confirmPayRequest(
     throw new ConvexError(COMBINED_PAYMENT_MESSAGES.transferNotInitiated)
   }
 
-  const note = COMBINED_PAYMENT_MESSAGES.combinedPaymentNote
+  const note =
+    request.method === 'cash'
+      ? COMBINED_PAYMENT_MESSAGES.cashPaymentNote
+      : COMBINED_PAYMENT_MESSAGES.combinedPaymentNote
   const now = Date.now()
-  const entries = [
-    {
-      participantId: request.payerParticipantId,
-      amountCents: request.payerAmountCents,
-    },
-    ...(isSoloPaymentRequest(request)
-      ? []
-      : Object.entries(getCoveredAmountsFromRequest(request)).map(
-          ([participantId, amountCents]) => ({
-            participantId: participantId as Id<'participants'>,
-            amountCents,
-          }),
-        )),
-  ]
-  for (const entry of entries) {
-    // A payer who already paid their own Share may still cover others.
-    if (entry.amountCents <= 0) continue
+  // A payer who already paid their own Share may still cover others.
+  for (const entry of seatAmountsOf(request)) {
     const seat = await ctx.db.get(entry.participantId)
     if (!seat || seat.billId !== bill._id) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.participantNotOnBill)
     }
     const validated = validateReceivedTransfer({
-      amountCents: entry.amountCents,
+      amountCents: entry.cents,
       note,
     })
     if (!validated.ok) throw new ConvexError(validated.message)

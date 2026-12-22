@@ -71,7 +71,7 @@ export function CoveredSeatsSheet({
         <SheetHeader>
           <SheetTitle>За кого още отбелязваш?</SheetTitle>
           <SheetDescription>
-            Избери хората, чиито артикули отбелязваш и плащаш от този телефон,
+            Избери хората, за които отбелязваш и плащаш от този телефон,
             например половинката си.
           </SheetDescription>
         </SheetHeader>

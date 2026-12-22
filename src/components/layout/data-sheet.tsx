@@ -20,6 +20,7 @@ import {
 } from '#/lib/destructive-action-copy.ts'
 import { focusContentInsteadOfField } from '#/lib/dialog-focus.ts'
 import { HUB_AKAUNT_URL, HUB_PRIVACY_URL } from '#/lib/hub-links.ts'
+import { writeQuickBill } from '#/lib/quick-bill-storage.ts'
 import { api } from '../../../convex/_generated/api'
 
 export interface DataSheetProps {
@@ -34,7 +35,6 @@ export interface DataSheetProps {
 export function DataSheet({ open, onOpenChange }: DataSheetProps) {
   const { confirm } = useConfirmAction()
   const deleteMyData = useMutation(api.accountDeletion.deleteMyData)
-  const ensureCurrent = useMutation(api.users.ensureCurrent)
   const navigate = useNavigate()
   const [deleting, setDeleting] = useState(false)
 
@@ -42,12 +42,13 @@ export function DataSheet({ open, onOpenChange }: DataSheetProps) {
     if (!(await confirm(getDeleteMyDataCopy()))) return
     setDeleting(true)
     try {
+      // Off an open bill first: its page would go on reading what is erased.
+      await navigate({ to: '/' })
       await deleteMyData({})
-      // The old users row is gone; start the brand new Host right away.
-      await ensureCurrent({})
+      // The quick bill lives only on this phone, out of the server's reach.
+      writeQuickBill(null)
       onOpenChange(false)
       toast.success(DELETE_MY_DATA_COPY.done)
-      await navigate({ to: '/' })
     } catch {
       toast.error(DELETE_MY_DATA_COPY.failed)
     } finally {

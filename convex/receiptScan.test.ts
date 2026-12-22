@@ -362,7 +362,7 @@ describe('receipt scans', () => {
         selectedIndexes: [],
         updateRestaurantName: false,
       }),
-    ).rejects.toThrow('Избери поне един артикул за импортиране.')
+    ).rejects.toThrow('Избери поне един ред.')
 
     const { items } = await bill.host.query(api.bills.get, {
       billId: bill.billId,

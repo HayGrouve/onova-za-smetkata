@@ -74,7 +74,7 @@ export function validateReceiptImportItems(
     if (!validated.ok) {
       return {
         ok: false,
-        message: `Артикул ${index + 1}: ${validated.message}`,
+        message: `Ред ${index + 1}: ${validated.message}`,
         index,
       }
     }

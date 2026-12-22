@@ -5,6 +5,7 @@ import type { Id } from './_generated/dataModel'
 import { computeBillListSummary } from './lib/billListSummary'
 import { backfillGuestPresence } from './lib/guestSession'
 import { createShareToken } from './lib/shareToken'
+import { loadWaitingSeats } from './lib/waitingSeats'
 
 /**
  * Recomputes every `bills.list*` summary field (list + home collection).
@@ -18,7 +19,10 @@ export const refreshBillListSummaries = internalMutation({
     for (const bill of bills) {
       const summary = await computeBillListSummary(ctx, bill._id)
       if (!summary) continue
-      await ctx.db.patch(bill._id, summary)
+      await ctx.db.patch(bill._id, {
+        ...summary,
+        listWaitingSeats: await loadWaitingSeats(ctx, bill._id),
+      })
       patched++
     }
     return { patched }

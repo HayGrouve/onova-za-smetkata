@@ -51,6 +51,14 @@ export default defineSchema({
     note: v.optional(v.string()),
     status: v.union(v.literal('draft'), v.literal('final')),
     tipCents: v.optional(v.number()),
+    /**
+     * Discount („Отстъпка“, a positive amount that comes off) and service
+     * charge („Такса обслужване“) of the whole bill: what the receipts print
+     * plus or instead what the Host typed (`shared/receipt-extras.ts`).
+     * Absent is 0, as on every bill from before them.
+     */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     shareToken: v.optional(v.string()),
     listBillTotalCents: v.optional(v.number()),
     listOutstandingCents: v.optional(v.number()),
@@ -74,6 +82,9 @@ export default defineSchema({
     ),
     listPrepared: v.optional(v.boolean()),
     listFirstIncompleteStep: v.optional(v.number()),
+    /** Units nobody has taken. */
+    listFreeUnitCount: v.optional(v.number()),
+    /** Lines with a free Unit: only on bills not touched since the above. */
     listUnassignedItemCount: v.optional(v.number()),
     listHasPricedItems: v.optional(v.boolean()),
     /**
@@ -81,6 +92,16 @@ export default defineSchema({
      * recent names. Written by `touchBill`; absent when there are none.
      */
     listGuestAddedNames: v.optional(v.array(v.string())),
+    /**
+     * Money marked as sent (or promised in cash) that waits for the Host, per
+     * seat, so home never nags people who already paid. Written by `touchBill`
+     * (`convex/lib/waitingSeats.ts`); absent on a bill not touched since.
+     */
+    listWaitingSeats: v.optional(
+      v.array(
+        v.object({ participantId: v.id('participants'), cents: v.number() }),
+      ),
+    ),
     /**
      * Whether Guests may add their own seat from the join link. Absent means
      * yes: every bill allows it until the Host turns it off.
@@ -138,6 +159,15 @@ export default defineSchema({
     importedAt: v.optional(v.number()),
     /** The total printed on the receipt, from the scan last imported. */
     receiptTotalCents: v.optional(v.number()),
+    /** Its part of the bill's discount and service charge, from that scan. */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
+    /**
+     * The Host typed the bill's amount while this receipt was on it: reading
+     * it again does not add its part on top.
+     */
+    discountTyped: v.optional(v.literal(true)),
+    serviceTyped: v.optional(v.literal(true)),
     /**
      * When the Host dropped this photo's read without taking its lines (e.g.
      * a receipt added twice): no longer waiting to be read. A new read or an
@@ -264,6 +294,8 @@ export default defineSchema({
     coveredAmountCents: v.number(),
     coveredAmountsByParticipant: v.optional(v.record(v.string(), v.number())),
     totalCents: v.number(),
+    /** „Ще дам в брой“; absent is a transfer, as on every older request. */
+    method: v.optional(v.literal('cash')),
     status: v.union(
       v.literal('pending'),
       v.literal('confirmed'),
@@ -287,6 +319,8 @@ export default defineSchema({
     userId: v.id('users'),
     revolutUsername: v.optional(v.string()),
     iban: v.optional(v.string()),
+    /** „Получател“: the full name a bank transfer needs. */
+    recipientName: v.optional(v.string()),
     updatedAt: v.number(),
   }).index('by_userId', ['userId']),
 
@@ -315,6 +349,9 @@ export default defineSchema({
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.optional(v.array(extractedItemValidator)),
     receiptTotalCents: v.optional(v.number()),
+    /** The discount and service charge printed on the receipt. */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     itemsTotalCents: v.optional(v.number()),
     totalsMismatch: v.optional(v.boolean()),
     errorMessage: v.optional(v.string()),
@@ -341,6 +378,8 @@ export default defineSchema({
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.optional(v.array(extractedItemValidator)),
     receiptTotalCents: v.optional(v.number()),
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     errorMessage: v.optional(v.string()),
     createdAt: v.number(),
   })

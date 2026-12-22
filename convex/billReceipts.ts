@@ -3,6 +3,7 @@ import { mutation, query } from './_generated/server'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
 import { addBillReceipt, receiptsWithWaitingReads } from './lib/billReceipts'
+import { takeReceiptExtrasOff } from './lib/receiptExtras'
 import { deleteStoredPhoto } from './lib/receiptStorage'
 import { touchBill } from './lib/touchBill'
 
@@ -47,6 +48,9 @@ export const removeReceipt = mutation({
     for (const line of lines) {
       await ctx.db.patch(line._id, { receiptId: undefined })
     }
+    // Its lines stay and so does what came off them; with no line of it left,
+    // its discount and service charge would be about nothing on the bill.
+    if (lines.length === 0) await takeReceiptExtrasOff(ctx, bill, receipt)
 
     await ctx.db.delete(receipt._id)
     await deleteStoredPhoto(ctx, receipt.storageId)
@@ -69,6 +73,8 @@ export const listReceipts = query({
       createdAt: v.number(),
       importedAt: v.optional(v.number()),
       receiptTotalCents: v.optional(v.number()),
+      discountCents: v.optional(v.number()),
+      serviceCents: v.optional(v.number()),
       dismissedAt: v.optional(v.number()),
       waitingScanId: v.optional(v.id('receiptScans')),
       url: v.union(v.string(), v.null()),
@@ -86,6 +92,12 @@ export const listReceipts = query({
           : {}),
         ...(receipt.receiptTotalCents !== undefined
           ? { receiptTotalCents: receipt.receiptTotalCents }
+          : {}),
+        ...(receipt.discountCents !== undefined
+          ? { discountCents: receipt.discountCents }
+          : {}),
+        ...(receipt.serviceCents !== undefined
+          ? { serviceCents: receipt.serviceCents }
           : {}),
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }

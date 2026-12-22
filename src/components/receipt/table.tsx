@@ -106,10 +106,12 @@ export function SeatsRail({
       className={cn(
         column
           ? 'flex flex-col gap-1'
-          : 'scroll-x-quiet -mx-1 flex items-start gap-1 overflow-x-auto px-1 pt-2',
+          : 'scroll-x-quiet -mx-1 -mt-1 flex items-start gap-1 overflow-x-auto px-1 pt-3',
       )}
       // A label needs a role to be announced, picker or not.
       role={label || onSeat ? 'group' : undefined}
+      // A row with nothing to press still scrolls from a keyboard.
+      tabIndex={column || onSeat || onAdd ? undefined : 0}
       aria-label={label}
       style={{
         ['--ring-offset' as string]: onTable ? 'var(--table)' : 'var(--paper)',
@@ -186,7 +188,7 @@ export function SeatsRail({
                   {presence}
                 </span>
               ) : brush ? (
-                <span className="block text-[10px] leading-tight font-bold text-stamp-ink uppercase">
+                <span className="block text-[10px] leading-tight font-bold text-stamp-ink uppercase short:hidden">
                   избран
                 </span>
               ) : null}
@@ -396,11 +398,15 @@ export interface UndoEntry {
   undo: () => void
 }
 
-/** A five-second undo for the last tap (paint a line, take a Unit). */
+/**
+ * A five-second undo for the last tap (paint a line, take a Unit). `push`
+ * gives the entry's id; `clear(id)` drops only that one, so a tap refused
+ * late never takes a newer tap's undo away.
+ */
 export function useUndo(): [
   UndoEntry | null,
-  (text: string, undo: () => void) => void,
-  () => void,
+  (text: string, undo: () => void) => number,
+  (id?: number) => void,
 ] {
   const [entry, setEntry] = useState<UndoEntry | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -411,40 +417,56 @@ export function useUndo(): [
     setEntry({ id: seq.current, text, undo })
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setEntry(null), 5000)
+    return seq.current
   }, [])
-  const clear = useCallback(() => setEntry(null), [])
+  const clear = useCallback((id?: number) => {
+    setEntry((current) =>
+      id === undefined || current?.id === id ? null : current,
+    )
+  }, [])
   return [entry, push, clear]
 }
 
-/** Undo inside an existing bar (replaces its content for a few seconds). */
-export function UndoRow({
+/**
+ * „Отмени“ next to the main action, never in its place: two quick taps on a
+ * line and then on the button must not undo the second one.
+ */
+export function UndoButton({
   entry,
   onDone,
+  className,
 }: {
   entry: UndoEntry
   onDone: () => void
+  className?: string
 }) {
   return (
     <motion.div
       key={entry.id}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      className="flex min-h-12 items-center gap-2"
-      role="status"
+      className={cn('flex min-w-0', className)}
     >
-      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">
+      <span role="status" className="sr-only">
         {entry.text}
       </span>
       <Button
         type="button"
         variant="outline"
+        className="min-w-0 shrink justify-start px-2.5! py-1 min-[360px]:px-3! text-left"
+        aria-label={`Отмени: ${entry.text}`}
         onClick={() => {
           entry.undo()
           onDone()
         }}
       >
         <Undo2Icon className="size-4" strokeWidth={1.75} aria-hidden />
-        Отмени
+        <span className="flex min-w-0 flex-col leading-tight">
+          Отмени
+          <span className="max-w-28 truncate text-[10px] font-normal opacity-80 max-[359px]:hidden">
+            {entry.text}
+          </span>
+        </span>
       </Button>
     </motion.div>
   )

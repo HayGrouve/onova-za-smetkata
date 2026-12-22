@@ -50,7 +50,7 @@ export function getBillDeleteCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Изтриване на сметка?',
     description:
-      'Това действие е необратимо. Всички участници, артикули и плащания ще бъдат изтрити.',
+      'Това действие е необратимо. Всички участници, редове и плащания ще бъдат изтрити.',
     confirmLabel: 'Изтрий сметката',
   })
 }
@@ -75,7 +75,7 @@ export function getQuickBillReplaceCopy(): ConfirmOptions {
 
 export function getItemDeleteCopy(name: string): ConfirmOptions {
   return withDefaults({
-    title: 'Изтриване на артикул?',
+    title: 'Изтриване на ред?',
     description: `„${name}“ ще бъде премахнат от сметката заедно с отметките на хората по него. Не може да се върне.`,
     confirmLabel: 'Изтрий',
   })
@@ -163,7 +163,7 @@ export function getStopGuidanceCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Спиране на напътствията?',
     description:
-      'Това действие е необратимо. Напътствията и напомнянето за начин на плащане ще спрат на всички твои устройства. Ще останат достъпни от „Помощ и напътствия“.',
+      'Спират на всички твои устройства. Можеш да ги пуснеш пак от „Помощ и напътствия“.',
     confirmLabel: 'Спри напътствията',
     variant: 'default',
   })
@@ -245,11 +245,11 @@ export const EVEN_SPLIT_COPY = {
       confirmLabel: 'Вземи ги',
     },
   },
-  /** Why nobody else is in; a Sent transfer is not paid until confirmed. */
+  /** Why nobody else is in; sent money is not paid until confirmed. */
   guestsDone: {
     paid: 'Всички гости платиха.',
-    sent: 'Всички гости пратиха превод.',
-    paidOrSent: 'Всички гости платиха или пратиха превод.',
+    sent: 'Плащанията на всички гости чакат потвърждение.',
+    paidOrSent: 'Всички гости платиха или чакат потвърждение.',
   },
   splitTitle: {
     one: 'Раздели ничията бройка поравно?',
@@ -257,8 +257,9 @@ export const EVEN_SPLIT_COPY = {
   },
   units: (count: number) =>
     count === 1 ? '1 ничия бройка' : `${count} ничии бройки`,
-  withTip: (amount: string) => `(${amount} с бакшиша)`,
-  /** The bold first line: what each seat in the split gets, tip included. */
+  /** `extras`: „с бакшиша“, „с отстъпката и бакшиша“ (`withExtrasText`). */
+  withExtras: (amount: string, extras: string) => `(${amount} ${extras})`,
+  /** The bold first line: what each seat in the split gets, all included. */
   each: (amount: string) => `По около ${amount} на човек`,
   /** One seat in the split gets it all. */
   all: (amount: string, name: string) => `${amount} за ${name}`,
@@ -266,6 +267,13 @@ export const EVEN_SPLIT_COPY = {
     `${units} между ${joinLabels([...names])}.`,
   goesTo: (units: string, name: string, one: boolean) =>
     `${units} ${one ? 'отива' : 'отиват'} при ${name}.`,
+  /** The toast once they did, when nobody else was left to split with. */
+  hostKept: (units: number) =>
+    units === 1 ? 'Ничията бройка е твоя.' : 'Ничиите бройки са твои.',
+  splitDone: (units: number) =>
+    units === 1
+      ? 'Ничията бройка е разделена поравно.'
+      : 'Ничиите бройки са разделени поравно.',
   leftOut: {
     paid: (names: string[]) =>
       names.length === 1
@@ -273,8 +281,8 @@ export const EVEN_SPLIT_COPY = {
         : `${joinLabels(names)} вече платиха`,
     sent: (names: string[]) =>
       names.length === 1
-        ? `${names[0]} прати превод`
-        : `${joinLabels(names)} пратиха превод`,
+        ? `${names[0]} чака потвърждение`
+        : `${joinLabels(names)} чакат потвърждение`,
   },
   /**
    * A seat in the split someone's overpay already pays for, and roughly what
@@ -293,13 +301,14 @@ export const EVEN_SPLIT_COPY = {
 
 /**
  * „Раздели поравно“ confirm. The food amount matches the bar behind it; the
- * tip the free Units carry is added in brackets. Names are as the Host reads
+ * extras the free Units carry are added in brackets. Names are as the Host reads
  * them, so the Host's own seat is „теб“.
  */
 export function getEvenSplitCopy({
   freeUnits = 0,
   foodAmount = '',
-  withTipAmount = '',
+  withExtrasAmount = '',
+  extrasText = '',
   eachAmount = '',
   includedNames = [],
   paidNames = [],
@@ -311,9 +320,11 @@ export function getEvenSplitCopy({
   freeUnits?: number
   /** Free Units' price, as the bar shows it. */
   foodAmount?: string
-  /** The same plus the tip they carry; omitted when it is the same. */
-  withTipAmount?: string
-  /** Roughly what each included seat gets, tip included. */
+  /** The same with the extras they carry; omitted when it is the same. */
+  withExtrasAmount?: string
+  /** What that includes (`withExtrasText`). */
+  extrasText?: string
+  /** Roughly what each included seat gets, extras included. */
   eachAmount?: string
   includedNames?: string[]
   paidNames?: string[]
@@ -328,8 +339,8 @@ export function getEvenSplitCopy({
   const C = EVEN_SPLIT_COPY
   const one = freeUnits === 1
   const price =
-    withTipAmount && withTipAmount !== foodAmount
-      ? `${foodAmount} ${C.withTip(withTipAmount)}`
+    withExtrasAmount && withExtrasAmount !== foodAmount
+      ? `${foodAmount} ${C.withExtras(withExtrasAmount, extrasText)}`
       : foodAmount
   const money = `за ${price}`
   // „Салата, 2,00 €“: one Unit reads better by name than as „1 бр.“.
@@ -348,7 +359,7 @@ export function getEvenSplitCopy({
     })
   }
   // Two or three short lines: what each gets in bold, among whom, who is
-  // out. The bar behind shows the free Units' price; the tip is in the lead.
+  // out. The bar behind shows the free Units' price; the extras are in the lead.
   const units = one && freeUnitName ? freeUnitName : C.units(freeUnits)
   const single = includedNames.length === 1
   const left = [
@@ -358,7 +369,7 @@ export function getEvenSplitCopy({
   return withDefaults({
     title: one ? C.splitTitle.one : C.splitTitle.many,
     lead: single
-      ? C.all(withTipAmount || foodAmount, includedNames[0])
+      ? C.all(withExtrasAmount || foodAmount, includedNames[0])
       : C.each(eachAmount),
     reasons: [
       single
@@ -386,7 +397,7 @@ export const CLOSE_BLOCKED_COPY = {
   waits: (name: string) => `${name} чака твоето потвърждение.`,
   /** After the waiting transfers: the dock's „Потвърди“ is right below. */
   confirmBelow: (count: number) =>
-    count === 1 ? 'Потвърди превода долу.' : 'Потвърди преводите долу.',
+    count === 1 ? 'Потвърди плащането долу.' : 'Потвърди плащанията долу.',
   owes: (name: string, amount: string) => `${name} дължи ${amount}.`,
 } as const
 

@@ -125,6 +125,8 @@ export const get = query({
       restaurantName: v.optional(v.string()),
       items: v.array(extractedItemValidator),
       receiptTotalCents: v.optional(v.number()),
+      discountCents: v.optional(v.number()),
+      serviceCents: v.optional(v.number()),
       errorMessage: v.optional(v.string()),
     }),
   ),
@@ -137,6 +139,8 @@ export const get = query({
       restaurantName: scan.extractedRestaurantName,
       items: scan.extractedItems ?? [],
       receiptTotalCents: scan.receiptTotalCents,
+      discountCents: scan.discountCents,
+      serviceCents: scan.serviceCents,
       errorMessage: scan.errorMessage,
     }
   },
@@ -187,6 +191,8 @@ export const markDone = internalMutation({
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.array(extractedItemValidator),
     receiptTotalCents: v.optional(v.number()),
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { scanId, ...rest } = args

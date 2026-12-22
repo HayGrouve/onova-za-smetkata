@@ -11,6 +11,7 @@ import {
   takeUnit,
 } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
+import { HOST_SLIP_COPY } from '../src/lib/money-back-copy'
 import { configureRevolut } from './helpers/payment-settings'
 
 test('a bill from the first line to finalized: guest pays by Revolut, host paints and takes cash', async ({
@@ -66,7 +67,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()
   await expect(banner).toBeHidden({ timeout: 15_000 })
   await hostPage
-    .getByRole('button', { name: new RegExp(`Отбележи ${bobi} като платил`) })
+    .getByRole('button', { name: HOST_SLIP_COPY.cashAria(bobi) })
     .first()
     .click()
 

@@ -79,6 +79,7 @@ export function useGuestPayment({
     0
 
   const transferInitiated = pending?.transferInitiatedAt != null
+  const cashPromised = transferInitiated && pending.method === 'cash'
   // The server always adds this phone's Covered seats that still owe; the
   // phone only picks the other Guests.
   const otherIds: string[] =
@@ -110,6 +111,7 @@ export function useGuestPayment({
 
   const revolutUsername = settings?.revolutUsername?.trim() ?? ''
   const iban = settings?.iban?.trim() ?? ''
+  const recipientName = settings?.recipientName?.trim() ?? ''
 
   /** Other guests with something left to pay that this phone may also cover. */
   const extraCandidates = balances.filter(
@@ -146,13 +148,14 @@ export function useGuestPayment({
   }
 
   /** The server prices the request afresh and marks it Sent in one step. */
-  async function recordTransfer(): Promise<boolean> {
+  async function recordTransfer(method?: 'cash'): Promise<boolean> {
     if (transferInitiated) return true
     try {
       await sendTransfer({
         billId,
         sessionToken,
         otherParticipantIds: otherIds as Id<'participants'>[],
+        ...(method ? { method } : {}),
       })
       return true
     } catch (error) {
@@ -182,7 +185,7 @@ export function useGuestPayment({
       copyAmount: () => {
         void copyToClipboard(formatEurInput(amountCents))
       },
-      recordTransfer,
+      recordTransfer: () => recordTransfer(),
     })
       .then((result) => {
         if (result === 'blocked') {
@@ -192,6 +195,14 @@ export function useGuestPayment({
         }
       })
       .finally(() => setBusy(false))
+  }
+
+  /** „Ще дам в брой“: the Host confirms once the money is in hand. */
+  async function promiseCash() {
+    if (!canPay || busy) return
+    setBusy(true)
+    await recordTransfer('cash')
+    setBusy(false)
   }
 
   async function copyIban() {
@@ -222,6 +233,12 @@ export function useGuestPayment({
     }
   }
 
+  /** Recipient and reason for the bank form; copying them records nothing. */
+  async function copyForBank(text: string, done: string) {
+    if (await copyToClipboard(text)) toast.success(done)
+    else toast.error('Неуспешно копиране')
+  }
+
   async function cancelPending() {
     if (!pending) return
     try {
@@ -236,8 +253,12 @@ export function useGuestPayment({
     hasRevolut: Boolean(revolutUsername),
     hasIban: Boolean(iban),
     iban,
+    recipientName,
+    paymentNote,
     pending,
     transferInitiated,
+    /** What waits for the Host is cash this phone promised. */
+    cashPromised,
     waitingIds,
     coveredIds,
     extraCandidates,
@@ -249,8 +270,10 @@ export function useGuestPayment({
     busy,
     toggleExtra,
     payWithRevolut,
+    promiseCash,
     copyIban,
     copyAmount,
+    copyForBank,
     canCopyAmount,
     cancelPending,
     pendingStatusLabel: COMBINED_PAYMENT_MESSAGES.statusPending,

@@ -8,6 +8,8 @@ import {
 import { Toaster as Sonner } from 'sonner'
 import type { ToasterProps } from 'sonner'
 
+const BELOW_HEADER = 'calc(env(safe-area-inset-top, 0px) + 64px)'
+
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
@@ -27,10 +29,14 @@ const Toaster = ({ ...props }: ToasterProps) => {
           '--normal-text': 'var(--ink)',
           '--normal-border': 'var(--rule)',
           '--border-radius': '2px',
+          fontFamily: 'var(--font-sans)',
         } as React.CSSProperties
       }
       {...props}
       position="top-center"
+      // Under the header, which holds the way back and the bill's phases.
+      offset={{ top: BELOW_HEADER }}
+      mobileOffset={{ top: BELOW_HEADER }}
     />
   )
 }

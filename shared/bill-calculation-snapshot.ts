@@ -1,11 +1,27 @@
 import type {
   BillBreakdownInput,
   BillCalculationInput,
+  BillExtras,
 } from './bill-calculations'
 
-export interface BillCalculationContext {
-  tipCents?: number
+/** The bill's own part of the money: its extras and who hosts it. */
+export interface BillCalculationContext extends BillExtras {
   hostParticipantId?: string
+}
+
+/**
+ * That part of a stored bill. Every caller goes through here, so no screen or
+ * server rule can leave an extra out. Older bills lack the fields: 0.
+ */
+export function billContextOf(
+  bill: BillCalculationContext,
+): BillCalculationContext {
+  return {
+    discountCents: bill.discountCents ?? 0,
+    serviceCents: bill.serviceCents ?? 0,
+    tipCents: bill.tipCents ?? 0,
+    hostParticipantId: bill.hostParticipantId,
+  }
 }
 
 export interface LoadedBillRelations {
@@ -69,7 +85,7 @@ export function toBillCalculationSnapshot(
     paidByParticipantId: payment.paidByParticipantId,
     refundToParticipantId: payment.refundToParticipantId,
   }))
-  const tipCents = context.tipCents ?? 0
+  const ownContext = billContextOf(context)
 
   return {
     calculationInput: {
@@ -77,15 +93,13 @@ export function toBillCalculationSnapshot(
       items,
       assignments,
       payments,
-      tipCents,
-      hostParticipantId: context.hostParticipantId,
+      ...ownContext,
     },
     breakdownInput: {
       participants,
       items: breakdownItems,
       assignments,
-      tipCents,
-      hostParticipantId: context.hostParticipantId,
+      ...ownContext,
     },
   }
 }

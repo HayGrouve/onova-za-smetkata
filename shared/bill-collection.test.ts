@@ -3,6 +3,7 @@ import {
   aggregateDebtors,
   buildBillCollectionFields,
   countPaidGuests,
+  debtToRemind,
   deriveBillNextAction,
   describeMissingForBill,
   normalizeDebtorKey,
@@ -149,7 +150,7 @@ describe('buildBillCollectionFields', () => {
 
     expect(fields.prepared).toBe(true)
     expect(fields.firstIncompleteStep).toBe(4)
-    expect(fields.unassignedItemCount).toBe(0)
+    expect(fields.freeUnitCount).toBe(0)
     expect(fields.hasPricedItems).toBe(true)
   })
 
@@ -164,7 +165,7 @@ describe('buildBillCollectionFields', () => {
     )
 
     expect(fields.prepared).toBe(false)
-    expect(fields.unassignedItemCount).toBe(1)
+    expect(fields.freeUnitCount).toBe(1)
     expect(fields.firstIncompleteStep).toBe(3)
   })
 
@@ -212,7 +213,7 @@ describe('buildBillCollectionFields', () => {
       guestBalances: [],
       prepared: false,
       firstIncompleteStep: 1,
-      unassignedItemCount: 0,
+      freeUnitCount: 0,
       hasPricedItems: false,
       guestCount: 0,
       paidGuestCount: 0,
@@ -275,7 +276,7 @@ describe('describeMissingForBill', () => {
   const ready = {
     restaurantName: 'Механа',
     hasPricedItems: true,
-    unassignedItemCount: 0,
+    freeUnitCount: 0,
   }
 
   it('returns null when nothing is missing', () => {
@@ -287,7 +288,7 @@ describe('describeMissingForBill', () => {
       describeMissingForBill({
         restaurantName: ' ',
         hasPricedItems: false,
-        unassignedItemCount: 2,
+        freeUnitCount: 2,
       }),
     ).toBe('Липсва ресторант')
   })
@@ -297,17 +298,17 @@ describe('describeMissingForBill', () => {
       describeMissingForBill({
         ...ready,
         hasPricedItems: false,
-        unassignedItemCount: 2,
+        freeUnitCount: 2,
       }),
-    ).toBe('Няма артикули с цена')
+    ).toBe('Няма редове с цена')
   })
 
   it('reports unassigned item count with Bulgarian agreement', () => {
-    expect(describeMissingForBill({ ...ready, unassignedItemCount: 3 })).toBe(
-      '3 неразпределени',
+    expect(describeMissingForBill({ ...ready, freeUnitCount: 3 })).toBe(
+      '3 ничии',
     )
-    expect(describeMissingForBill({ ...ready, unassignedItemCount: 1 })).toBe(
-      '1 неразпределен',
+    expect(describeMissingForBill({ ...ready, freeUnitCount: 1 })).toBe(
+      '1 ничия',
     )
   })
 })
@@ -516,5 +517,41 @@ describe('aggregateDebtors', () => {
     ])
 
     expect(debtors.map((d) => d.name)).toEqual(['Борис', 'Ангел', 'Мария'])
+  })
+})
+
+describe('money that already waits for the Host', () => {
+  const owes = (participantId: string, outstandingCents: number) => ({
+    participantId,
+    name: 'Иван',
+    owedCents: outstandingCents,
+    paidCents: 0,
+    outstandingCents,
+  })
+  const bill = (billId: string, sent: number, left: number) => ({
+    billId,
+    restaurantName: 'Механа',
+    date: 1,
+    guestBalances: [owes('p1', left)],
+    waitingSeats: [{ participantId: 'p1', cents: sent }],
+  })
+
+  it('never counts for more than the seat still owes', () => {
+    const [debtor] = aggregateDebtors([bill('b1', 900, 500)])
+    expect(debtor.waitingCents).toBe(500)
+    expect(debtToRemind(debtor)).toBeNull()
+  })
+
+  it('leaves the rest to remind about, bill by bill', () => {
+    const [debtor] = aggregateDebtors([
+      bill('b1', 500, 500),
+      bill('b2', 200, 300),
+    ])
+    expect(debtor).toMatchObject({ outstandingCents: 800, waitingCents: 700 })
+    const rest = debtToRemind(debtor)
+    expect(rest?.outstandingCents).toBe(100)
+    expect(rest?.bills.map((b) => [b.billId, b.outstandingCents])).toEqual([
+      ['b2', 100],
+    ])
   })
 })

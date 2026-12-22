@@ -157,7 +157,10 @@ function DemoPaper({
         ))}
       </ul>
       <Rule />
-      <ReceiptTotals subtotalCents={SUBTOTAL_CENTS} tipCents={TIP_CENTS} />
+      <ReceiptTotals
+        subtotalCents={SUBTOTAL_CENTS}
+        extras={{ tipCents: TIP_CENTS }}
+      />
     </Receipt>
   )
 }

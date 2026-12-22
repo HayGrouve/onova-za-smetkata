@@ -10,6 +10,7 @@ import {
   seedBill,
   setupConvex,
   uploadFile,
+  startBill,
 } from './test.setup'
 import type { TestConvex } from './test.setup'
 
@@ -171,7 +172,8 @@ describe('deleting a Host account', () => {
     )
     expect(leftBills.sort()).toEqual([...other.billIds].sort())
     expect(leftBills).not.toContain(host.billIds[0])
-  })
+    // The first test here also loads every Convex module.
+  }, 20_000)
 
   it('handles a repeated delivery once and ignores an unknown account', async () => {
     vi.useFakeTimers()
@@ -324,7 +326,7 @@ async function giveLiveSubscription(t: TestConvex, userId: Id<'users'>) {
 }
 
 describe('Изтрий данните (deleteMyData)', () => {
-  it('drops the users row at once, then erases every bill, setting and row of that Host and nothing else', async () => {
+  it('swaps the users row for a fresh one at once, then erases every bill, setting and row of that Host and nothing else', async () => {
     vi.useFakeTimers()
     const t = setupConvex()
     const other = await seedFullHost(t, OTHER_HOST)
@@ -334,13 +336,19 @@ describe('Изтрий данните (deleteMyData)', () => {
     await t
       .withIdentity(HOST_IDENTITY)
       .mutation(api.accountDeletion.deleteMyData, {})
-    expect(await userIdFor(t, HOST_IDENTITY.subject)).toBeNull()
+    const fresh = await userIdFor(t, HOST_IDENTITY.subject)
+    expect(fresh).not.toBeNull()
+    expect(fresh).not.toBe(host.userId)
+    // The page that is still open goes on reading, with nothing left to show.
+    expect(
+      await t.withIdentity(HOST_IDENTITY).query(api.paymentSettings.get, {}),
+    ).toEqual({})
 
     await t.finishAllScheduledFunctions(vi.runAllTimers)
     const { rateLimitBuckets: _left, ...after } = await countEverything(t)
     const { rateLimitBuckets: _kept, ...expected } = before
-    expect(after).toEqual(expected)
-    expect(await userIdFor(t, HOST_IDENTITY.subject)).not.toBe(host.userId)
+    expect(after).toEqual({ ...expected, users: expected.users + 1 })
+    expect(await userIdFor(t, HOST_IDENTITY.subject)).toBe(fresh)
     expect(await homeBillIds(t, OTHER_HOST.subject)).toEqual(
       expect.arrayContaining(other.billIds),
     )
@@ -374,7 +382,7 @@ describe('Изтрий данните (deleteMyData)', () => {
     const t = setupConvex()
     const host = t.withIdentity(HOST_IDENTITY)
     for (let index = 0; index < FREE_BILLS_PER_MONTH; index++) {
-      await host.mutation(api.bills.create, {})
+      await startBill(host)
     }
     for (let index = 0; index < FREE_OCR_PER_MONTH; index++) {
       await host.mutation(api.quickScan.generateUploadUrl, {})

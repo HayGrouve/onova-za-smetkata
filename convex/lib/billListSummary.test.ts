@@ -34,7 +34,7 @@ describe('buildListSummaryFields', () => {
     expect(summary.listParticipantNames).toEqual(['Иван'])
     expect(summary.listPrepared).toBe(false)
     expect(summary.listFirstIncompleteStep).toBe(1)
-    expect(summary.listUnassignedItemCount).toBe(1)
+    expect(summary.listFreeUnitCount).toBe(2)
     expect(summary.listHasPricedItems).toBe(true)
   })
 
@@ -71,7 +71,7 @@ describe('buildListSummaryFields', () => {
       ],
       listPrepared: true,
       listFirstIncompleteStep: 4,
-      listUnassignedItemCount: 0,
+      listFreeUnitCount: 0,
       listHasPricedItems: true,
     })
   })

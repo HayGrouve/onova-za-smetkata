@@ -28,6 +28,7 @@ import {
 import type { HostSlipModel } from '#/components/host/host-slips.tsx'
 import { HostUnitDrawer } from '#/components/host/host-unit-drawer.tsx'
 import { LinkStub } from '#/components/host/link-stub.tsx'
+import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
 import { FlightLayer, useFly } from '#/components/receipt/flight.tsx'
 import {
@@ -41,7 +42,7 @@ import {
   ActivityFeed,
   SeatsRail,
   TransientTicker,
-  UndoRow,
+  UndoButton,
   toRailSeats,
   useUndo,
 } from '#/components/receipt/table.tsx'
@@ -49,9 +50,11 @@ import type { RailSeat, UndoEntry } from '#/components/receipt/table.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import type { Phase } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { freeUnitsText, freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
+import { useShortPhone } from '#/hooks/use-short-phone.ts'
 import { useFlashError } from '#/hooks/use-flash-error.ts'
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatEur } from '#/lib/format-currency.ts'
@@ -59,7 +62,6 @@ import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
-import { shareLink } from '#/lib/share-link.ts'
 import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
 import {
   CLOSE_BLOCKED_COPY,
@@ -68,12 +70,17 @@ import {
   getEvenSplitCopy,
   EVEN_SPLIT_COPY,
 } from '#/lib/destructive-action-copy.ts'
+import { linesCopy } from '#/lib/scan-lines-toast.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   calculateBillTotals,
   validateBillForFinalize,
 } from '../../../shared/bill-calculations.ts'
-import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../../shared/bill-calculation-snapshot.ts'
+import { withExtrasText } from '../../../shared/bill-extras.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
 import {
   giveBackOf,
@@ -126,8 +133,6 @@ export interface HostBillViewProps {
   onPhase?: (phase: Phase) => void
   /** Present on the editor; absent on the read-only summary. */
   assemble?: AssembleSlots
-  /** Onboarding: sharing is intercepted by the payment checkpoint. */
-  onShareLink?: (joinUrl: string) => Promise<boolean>
   /** Onboarding focus: the share stub and the lines to allocate. */
   guidanceFocus?: GuidanceFocusHandle
   /** Onboarding bar, shown under the header. */
@@ -158,7 +163,6 @@ function HostBillTable({
   phase,
   onPhase,
   assemble,
-  onShareLink,
   guidanceFocus,
   guidance,
 }: HostBillViewProps) {
@@ -167,7 +171,7 @@ function HostBillTable({
   const seatOf = useSeatLookup()
   const fly = useFly()
   const takeUnit = useMutation(api.assignments.takeUnit)
-  const releaseUnit = useMutation(api.assignments.releaseUnit)
+  const leaveUnits = useMutation(api.assignments.leaveUnits)
   const pendingRequests = useQuery(
     api.combinedPayments.listPendingForBill,
     final ? 'skip' : { billId },
@@ -177,12 +181,15 @@ function HostBillTable({
     final ? undefined : bill.shareToken,
   )
   const { openPaymentSettings } = usePaymentSettingsSheet()
+  const { shareJoinLink } = useHostOnboarding()
   const [brushId, setBrushId] = useState<string | null>(null)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const { lineError, flashError } = useFlashError()
   const [undo, pushUndo, clearUndo] = useUndo()
   const [detailId, setDetailId] = useState<string | null>(null)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
+  const shortPhone = useShortPhone()
+  const noRoomForSeats = useShortPhone(SEATS_AND_PAYMENT_MIN_PX)
   const dockRef = useDockInset<HTMLDivElement>()
   const activePhase: Phase | 'final' = final ? 'final' : phase
   const assembling = activePhase === 'assemble' && assemble !== undefined
@@ -195,10 +202,7 @@ function HostBillTable({
     () =>
       toBillCalculationSnapshot(
         { participants, items, assignments, payments },
-        {
-          tipCents: bill.tipCents ?? 0,
-          hostParticipantId: bill.hostParticipantId,
-        },
+        billContextOf(bill),
       ),
     [participants, items, assignments, payments, bill],
   )
@@ -216,8 +220,7 @@ function HostBillTable({
         participants,
         items,
         assignments,
-        tipCents: bill.tipCents,
-        hostParticipantId: bill.hostParticipantId,
+        ...billContextOf(bill),
         seatMoney: buildSeatLedger({
           totals,
           sentRequests: pendingRequests ?? [],
@@ -238,6 +241,7 @@ function HostBillTable({
     ],
   )
   const { membersOf, freeUnits, freeCents } = receipt
+  const paymentsWait = (pendingRequests ?? []).length > 0
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const guestSeats = participants.filter(
     (p) => p._id !== bill.hostParticipantId,
@@ -305,6 +309,7 @@ function HostBillTable({
             totalCents: seat.sent.totalCents,
             payerId: seat.sent.payerId,
             payerLabel: labels[seat.sent.payerId] ?? 'друг',
+            ...(seat.sent.cash ? { cash: true as const } : {}),
           }
         : null,
     }
@@ -363,12 +368,15 @@ function HostBillTable({
       participantId: brush.id as Id<'participants'>,
     }
     try {
-      await takeUnit(args)
+      const unit = await takeUnit(args)
       fly(brush.id, group.key)
+      // Gives back this very Unit, not another one the person had.
       pushUndo(`${brush.label} взе ${group.name}`, () => {
-        void releaseUnit(args).catch((error: unknown) =>
-          toast.error(getConvexErrorMessage(error)),
-        )
+        void leaveUnits({
+          billId,
+          units: [unit],
+          participantId: args.participantId,
+        }).catch((error: unknown) => toast.error(getConvexErrorMessage(error)))
       })
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
@@ -402,6 +410,26 @@ function HostBillTable({
     ? labels[bill.hostParticipantId]
     : undefined
 
+  const linkStub =
+    assembling || final ? null : (
+      <LinkStub
+        billId={billId}
+        shareToken={bill.shareToken}
+        readOnly={final}
+        shareGuidance={guidanceFocus}
+        // While the table waits, the dock's „Сподели линка“ is the one share
+        // button.
+        hideShare={waitingForGuests && activePhase === 'table'}
+      />
+    )
+  // On a short phone the lines come first once someone used the link.
+  const linkBelow = shortPhone && !waitingForGuests
+  // A waiting payment takes the seats' place there, or no line fits above the
+  // dock. A picked person stays in sight, since taps give lines to them.
+  const railInDock =
+    activePhase === 'assemble' ||
+    (activePhase === 'table' && !(noRoomForSeats && paymentsWait && !brushId))
+
   const paper = (
     <div className="relative">
       <div className="paper-shadow">
@@ -417,18 +445,7 @@ function HostBillTable({
               )
             }
           >
-            {!assembling && !final ? (
-              <LinkStub
-                billId={billId}
-                shareToken={bill.shareToken}
-                readOnly={final}
-                onShareLink={onShareLink}
-                shareGuidance={guidanceFocus}
-                // While the table waits, the dock's „Сподели линка“ is the
-                // one share button.
-                hideShare={waitingForGuests && activePhase === 'table'}
-              />
-            ) : null}
+            {linkBelow ? null : linkStub}
             {bill.note && !assembling ? (
               <p className="mt-2 text-[12px] text-ink-muted">{bill.note}</p>
             ) : null}
@@ -447,11 +464,11 @@ function HostBillTable({
           <Rule />
           <ReceiptTotals
             subtotalCents={receipt.subtotalCents}
-            tipCents={receipt.tipCents}
+            extras={receipt.extras}
           >
             {freeUnits > 0 && !assembling ? (
               <div className="flex items-baseline text-ink-muted">
-                <span>Неразпределени</span>
+                <span>{freeUnitsWord(freeUnits)}</span>
                 <span className="leader" aria-hidden />
                 <span>
                   {freeUnits} бр., {formatEur(freeCents)}
@@ -459,20 +476,20 @@ function HostBillTable({
               </div>
             ) : null}
           </ReceiptTotals>
-          <AnimatePresence>
-            {final ? (
-              <motion.div
-                initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
-                animate={{ scale: 1, rotate: -10, opacity: 0.9 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 18 }}
-                className="pointer-events-none absolute inset-x-0 top-24 flex justify-center"
-              >
-                <span className="stamp rotate-0! bg-paper/50 px-4 text-[30px] sm:text-[36px]">
-                  Приключена
-                </span>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+          {linkBelow ? linkStub : null}
+          {final ? (
+            // On its own strip of paper: it must not lie over „Покажи“.
+            <motion.div
+              initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
+              animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+              className="pointer-events-none mt-6 mb-3 flex justify-center"
+            >
+              <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
+                Приключена
+              </span>
+            </motion.div>
+          ) : null}
         </div>
         {/* Slips continue the paper on phones; wider screens give them a column. */}
         <div className={cn('paper', assembling ? 'hidden' : 'md:hidden')}>
@@ -503,9 +520,12 @@ function HostBillTable({
       freeCents={freeCents}
       waitingForGuests={waitingForGuests}
       guestsMayAdd={bill.guestsMayAdd !== false}
-      onShare={() => void shareJoinLink()}
+      onShare={() => {
+        if (joinUrl) void shareJoinLink(billId, joinUrl)
+      }}
       shareGuidance={guidanceFocus}
-      freeWithTipCents={receipt.freeWithTipCents}
+      freeWithExtrasCents={receipt.freeWithExtrasCents}
+      extrasText={withExtrasText(receipt.extras)}
       freeUnitName={
         freeUnits === 1
           ? (receipt.lines.find((line) =>
@@ -550,18 +570,6 @@ function HostBillTable({
     />
   )
 
-  async function shareJoinLink() {
-    if (!joinUrl) return
-    if (onShareLink) {
-      await onShareLink(joinUrl)
-      return
-    }
-    const result = await shareLink({ url: joinUrl, title: 'Онова за сметката' })
-    if (result === 'shared') toast.success('Линкът е споделен')
-    else if (result === 'copied') toast.success('Линкът е копиран')
-    else if (result === 'failed') toast.error('Неуспешно споделяне')
-  }
-
   const brushable = activePhase === 'table'
   const toggleBrush = (id: string) =>
     setBrushId((current) => (current === id ? null : id))
@@ -588,18 +596,19 @@ function HostBillTable({
   return (
     <>
       <BillHeaderSlot>
-        <div className="relative">
-          <Timeline
-            phase={phase}
-            final={final}
-            onPhase={final ? undefined : onPhase}
-          />
-          {activePhase === 'table' ? (
-            <TransientTicker latest={events[0]} className="lg:hidden" />
-          ) : null}
-        </div>
+        <Timeline
+          phase={phase}
+          final={final}
+          onPhase={final ? undefined : onPhase}
+        />
       </BillHeaderSlot>
       {guidance}
+      {activePhase === 'table' ? (
+        // Under the guidance line, then under the header once it scrolls away.
+        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 h-0 lg:hidden">
+          <TransientTicker latest={events[0]} />
+        </div>
+      ) : null}
 
       <div
         className={cn(
@@ -610,7 +619,10 @@ function HostBillTable({
           'pb-[calc(var(--dock-height,240px)+24px)] md:pb-24',
         )}
       >
-        <aside className="sticky top-20 hidden space-y-6 lg:block">
+        <aside
+          aria-label="Хората на масата"
+          className="sticky top-20 hidden space-y-6 lg:block"
+        >
           <TableColumn
             seats={railSeats}
             hostId={bill.hostParticipantId}
@@ -634,10 +646,15 @@ function HostBillTable({
         {/*
           One copy of the actions: a dock pinned to the bottom on phones (with
           the seats as the brush picker), a column beside the receipt wider up.
+          The dock never takes more than about half a phone: its handle and
+          the main action stay put, what is between them scrolls.
           The dock's colour bleeds below its edge: edge-to-edge Android can
           scroll the page behind the gesture bar, under a bottom-0 element.
         */}
-        <aside className="space-y-5 md:sticky md:top-20">
+        <aside
+          aria-label="Действия и дялове"
+          className="space-y-5 md:sticky md:top-20"
+        >
           <div className="hidden md:block lg:hidden">
             <TableColumn
               seats={railSeats}
@@ -657,43 +674,54 @@ function HostBillTable({
             ref={dockRef}
             className="fixed inset-x-0 bottom-0 z-40 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-table-2 md:static md:z-auto md:after:hidden"
           >
-            <div className="space-y-2 rounded-t-[26px] bg-table-2 px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
+            <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
               <DockHandle
                 collapsed={dockCollapsed}
                 onToggle={toggleDock}
                 label="Действия"
+                className="shrink-0"
               />
-              {activePhase === 'table' || activePhase === 'assemble' ? (
-                <div className={cn('md:hidden', dockCollapsed && 'hidden')}>
-                  <SeatsRail
-                    seats={railSeats}
-                    meId={bill.hostParticipantId}
-                    liveIds={liveIds}
-                    brushId={brushable ? brushId : null}
-                    onSeat={seatTap}
-                    seatAction={brushable ? 'brush' : 'open'}
-                    onSeatHold={seatHold}
-                    markSelfAdded={markSelfAdded}
-                    onAdd={
-                      activePhase === 'assemble'
-                        ? () =>
-                            document
-                              .getElementById('bill-people')
-                              ?.scrollIntoView({
-                                behavior: 'smooth',
-                                block: 'start',
-                              })
-                        : undefined
-                    }
-                    addNote="(по желание)"
-                    label={brushable ? 'Избери човек' : 'Хората на масата'}
-                  />
-                  {holdHint ? (
-                    <SeatHoldHint frees={activeIds.length > 0} />
-                  ) : null}
-                </div>
-              ) : null}
-              <div className={cn(dockCollapsed && 'max-md:hidden')}>
+              <div
+                className={cn(
+                  '-mt-1.5 min-h-0 space-y-2 overflow-y-auto overscroll-contain pt-1.5 empty:hidden md:mt-0 md:overflow-visible md:pt-0',
+                  dockCollapsed && 'max-md:hidden',
+                )}
+              >
+                {railInDock ? (
+                  <div className="md:hidden">
+                    <SeatsRail
+                      seats={railSeats}
+                      meId={bill.hostParticipantId}
+                      liveIds={liveIds}
+                      brushId={brushable ? brushId : null}
+                      onSeat={seatTap}
+                      seatAction={brushable ? 'brush' : 'open'}
+                      onSeatHold={seatHold}
+                      markSelfAdded={markSelfAdded}
+                      onAdd={
+                        activePhase === 'assemble'
+                          ? () =>
+                              document
+                                .getElementById('bill-people')
+                                ?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'start',
+                                })
+                          : undefined
+                      }
+                      addNote="(по желание)"
+                      label={brushable ? 'Избери човек' : 'Хората на масата'}
+                    />
+                    {holdHint && !paymentsWait ? (
+                      <SeatHoldHint frees={activeIds.length > 0} />
+                    ) : null}
+                  </div>
+                ) : null}
+                {activePhase === 'table' || activePhase === 'settle' ? (
+                  <CombinedPaymentBanner billId={billId} />
+                ) : null}
+              </div>
+              <div className={cn('shrink-0', dockCollapsed && 'max-md:hidden')}>
                 {actions}
               </div>
             </div>
@@ -813,8 +841,9 @@ function LineList({
         className="flex min-h-12 w-full items-center justify-between gap-3 text-left text-[12px]"
       >
         <span>
-          {groups.length} реда, {totalUnits} бройки
-          {freeUnits > 0 ? `, ${freeUnits} неразпределени` : ''}
+          {linesCopy(groups.length)},{' '}
+          {totalUnits === 1 ? '1 бройка' : `${totalUnits} бройки`}
+          {freeUnits > 0 ? `, ${freeUnitsText(freeUnits)}` : ''}
         </span>
         <span className="flex items-center gap-1 font-semibold">
           Покажи
@@ -972,6 +1001,12 @@ function Box({ children, tight }: { children: ReactNode; tight?: boolean }) {
   )
 }
 
+/** Below this the dock has no room for the seats and a waiting payment. */
+const SEATS_AND_PAYMENT_MIN_PX = 700
+
+/** Reasons „Приключи“ waits for, as lines in the dock. */
+const DOCK_REASONS_MAX = 2
+
 function PhaseActions({
   billId,
   phase,
@@ -985,7 +1020,8 @@ function PhaseActions({
   guestsMayAdd,
   onShare,
   shareGuidance,
-  freeWithTipCents,
+  freeWithExtrasCents,
+  extrasText,
   freeUnitName,
   hostId,
   moneyBack,
@@ -1011,8 +1047,10 @@ function PhaseActions({
   onShare: () => void
   /** Onboarding: the dock's share button is the share step while waiting. */
   shareGuidance?: GuidanceFocusHandle
-  /** Free Units' price plus the tip they carry. */
-  freeWithTipCents: number
+  /** Free Units' price with the bill's extras they carry. */
+  freeWithExtrasCents: number
+  /** „с бакшиша“, „с отстъпката и бакшиша“; empty with no extras. */
+  extrasText: string
   /** The one free Unit's line name, when exactly one is free. */
   freeUnitName: string
   hostId: string | undefined
@@ -1092,11 +1130,11 @@ function PhaseActions({
             }
             className={cn(
               'w-full',
-              (assemble.popToken ?? 0) > 0 && 'content-route-choice-pop',
+              (assemble.popToken ?? 0) > 0 && 'guidance-pop',
             )}
             key={assemble.popToken}
             onAnimationEnd={(event) => {
-              if (event.animationName === 'content-route-choice-pop') {
+              if (event.animationName === 'guidance-pop') {
                 assemble.onPopEnd?.()
               }
             }}
@@ -1121,13 +1159,18 @@ function PhaseActions({
         .filter((seat) => seat.reason === reason)
         .map((seat) => name(seat.id))
     const eachCents = Math.round(
-      freeWithTipCents / Math.max(1, split.includedIds.length),
+      freeWithExtrasCents / Math.max(1, split.includedIds.length),
     )
+    const onlyHostLeft =
+      split.excluded.length > 0 &&
+      split.includedIds.length === 1 &&
+      split.includedIds[0] === hostId
     const confirmed = await confirm(
       getEvenSplitCopy({
         freeUnits,
         foodAmount: formatEur(freeCents),
-        withTipAmount: formatEur(freeWithTipCents),
+        withExtrasAmount: formatEur(freeWithExtrasCents),
+        extrasText,
         freeUnitName,
         eachAmount: formatEur(eachCents),
         includedNames: split.includedIds.map(name),
@@ -1148,10 +1191,7 @@ function PhaseActions({
             ),
           ]
         }),
-        onlyHostLeft:
-          split.excluded.length > 0 &&
-          split.includedIds.length === 1 &&
-          split.includedIds[0] === hostId,
+        onlyHostLeft,
       }),
     )
     if (!confirmed) return
@@ -1161,7 +1201,11 @@ function PhaseActions({
         billId,
         participantIds: split.includedIds as Id<'participants'>[],
       })
-      toast.success('Неразпределеното е разделено поравно')
+      toast.success(
+        onlyHostLeft
+          ? EVEN_SPLIT_COPY.hostKept(freeUnits)
+          : EVEN_SPLIT_COPY.splitDone(freeUnits),
+      )
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
@@ -1173,20 +1217,30 @@ function PhaseActions({
   // counted the way the receipt counts them.
   const freeUnitsLine =
     freeUnits === 0 ? null : CLOSE_BLOCKED_COPY.freeUnits(freeUnits)
-  const blockedBy = [
-    ...(freeUnitsLine ? [freeUnitsLine] : []),
-    ...finalizeErrors,
-    ...unpaid.map((slip) =>
-      slip.status === 'pending'
-        ? CLOSE_BLOCKED_COPY.waits(slip.seat.label)
-        : CLOSE_BLOCKED_COPY.owes(
-            slip.seat.label,
-            formatEur(Math.max(0, slip.totals.balanceCents)),
-          ),
-    ),
-  ]
+  const missing = [...(freeUnitsLine ? [freeUnitsLine] : []), ...finalizeErrors]
+  const reasonOf = (slip: HostSlipModel) =>
+    slip.status === 'pending'
+      ? CLOSE_BLOCKED_COPY.waits(slip.seat.label)
+      : CLOSE_BLOCKED_COPY.owes(
+          slip.seat.label,
+          formatEur(Math.max(0, slip.totals.balanceCents)),
+        )
+  const blockedBy = [...missing, ...unpaid.map(reasonOf)]
   // Money to give back never blocks: closing asks about it once.
   const blocked = blockedBy.length > 0
+  // Under „Приключи“ only a glimpse: who waits is on the payment above, and
+  // the tap lists everything.
+  const reasons = [
+    ...missing,
+    ...unpaid.filter((slip) => slip.status !== 'pending').map(reasonOf),
+  ]
+  const shownReasons =
+    reasons.length > DOCK_REASONS_MAX + 1
+      ? [
+          ...reasons.slice(0, DOCK_REASONS_MAX),
+          `и още ${reasons.length - DOCK_REASONS_MAX}`,
+        ]
+      : reasons
 
   async function finalize() {
     // Nothing may sit on top of either dialog.
@@ -1222,7 +1276,7 @@ function PhaseActions({
     const confirmed = await confirm({
       title: 'Приключване на сметката?',
       description:
-        'Всички са платили. След приключване бележката се заключва: артикулите и плащанията не могат да се променят.',
+        'Всички са платили. След приключване бележката се заключва: редовете и плащанията не могат да се променят.',
       confirmLabel: 'Приключи',
       variant: 'default',
     })
@@ -1242,21 +1296,28 @@ function PhaseActions({
     }
   }
 
-  return (
-    <div className="space-y-2">
-      <CombinedPaymentBanner billId={billId} />
+  /** „Отмени“ takes the note's place; the button beside it stays. */
+  const undoCell = undo ? (
+    <UndoButton
+      entry={undo}
+      onDone={clearUndo}
+      className="flex-1 md:basis-36"
+    />
+  ) : null
 
+  return (
+    <>
       {phase === 'table' ? (
         <Box tight>
-          {undo ? (
-            <UndoRow entry={undo} onDone={clearUndo} />
-          ) : waitingForGuests ? (
-            <div className="flex items-center gap-2 md:flex-wrap">
-              <span className="min-w-0 flex-1 text-[12px] leading-snug md:basis-36">
-                {guestsMayAdd
-                  ? 'Чакаме гостите. Ще се появят тук, щом се добавят.'
-                  : 'Гостите не могат да се добавят сами. Добави ги в Сглобяване или го позволи от ⋮.'}
-              </span>
+          {waitingForGuests ? (
+            <div className="flex items-center gap-2 max-[359px]:flex-wrap md:flex-wrap">
+              {undoCell ?? (
+                <span className="min-w-0 flex-1 text-[12px] leading-snug max-[359px]:basis-full md:basis-36">
+                  {guestsMayAdd
+                    ? 'Чакаме гостите. Ще се появят тук, щом се добавят.'
+                    : 'Гостите не могат да се добавят сами. Добави ги в Сглобяване или го позволи от ⋮.'}
+                </span>
+              )}
               {shareGuidance ? (
                 <GuidanceTarget
                   stepId="share"
@@ -1273,36 +1334,44 @@ function PhaseActions({
             // One row in the phone dock; in the narrow side column from md
             // up, the button drops under the count instead of squeezing it.
             <div className="flex items-center gap-2 md:flex-wrap">
-              <div className="min-w-0 flex-1 leading-tight md:basis-36">
-                <span className="block text-[11px] text-on-table-muted">
-                  Неразпределени
-                </span>
-                <span className="font-display text-[15px] font-bold">
-                  <span className="whitespace-nowrap">{freeUnits} бр.</span>{' '}
-                  <span className="text-on-table-muted">/</span>{' '}
-                  <span className="whitespace-nowrap">
-                    {formatEur(freeCents)}
+              {undoCell ?? (
+                <div className="min-w-0 flex-1 leading-tight md:basis-36">
+                  <span className="block text-[11px] text-on-table-muted">
+                    {freeUnitsWord(freeUnits)}
                   </span>
-                </span>
-              </div>
+                  <span className="font-display text-[15px] font-bold">
+                    <span className="whitespace-nowrap">{freeUnits} бр.</span>{' '}
+                    <span className="text-on-table-muted">/</span>{' '}
+                    <span className="whitespace-nowrap">
+                      {formatEur(freeCents)}
+                    </span>
+                  </span>
+                </div>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 // Outlined for a moment when the close-blocked dialog leads here.
-                className="shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp motion-safe:transition-shadow"
+                className="shrink-0 px-3! data-[flash]:ring-2 data-[flash]:ring-stamp motion-safe:transition-shadow min-[360px]:px-4!"
                 disabled={busy || split.includedIds.length === 0}
                 {...{ [SPLIT_REST_ATTR]: true }}
                 onClick={() => void splitRest()}
               >
-                <SplitIcon className="size-4" strokeWidth={1.75} aria-hidden />
+                <SplitIcon
+                  className="size-4 max-[359px]:hidden"
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
                 Раздели поравно
               </Button>
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 text-[12px] leading-snug">
-                Всичко е разпределено.
-              </span>
+              {undoCell ?? (
+                <span className="min-w-0 flex-1 text-[12px] leading-snug">
+                  Всичко е разпределено.
+                </span>
+              )}
               <Button type="button" onClick={() => onPhase?.('settle')}>
                 Към разплащане
                 <ArrowRightIcon
@@ -1347,7 +1416,7 @@ function PhaseActions({
               Приключи
             </Button>
           </div>
-          {blockedBy.length > 0 || owedBack ? (
+          {shownReasons.length > 0 || owedBack ? (
             <ul className="mt-1 space-y-0.5 pb-1 text-[11px] leading-snug text-on-table-muted">
               {/* Only once nothing is left to collect, so „Остават“ and
                   the money to give back never show side by side. */}
@@ -1359,13 +1428,13 @@ function PhaseActions({
                   {giveBack?.text}
                 </li>
               ) : null}
-              {blockedBy.map((reason) => (
+              {shownReasons.map((reason) => (
                 <li key={reason}>{reason}</li>
               ))}
             </ul>
           ) : null}
         </Box>
       ) : null}
-    </div>
+    </>
   )
 }

@@ -20,6 +20,9 @@ export const hostCounterKey = {
   /** Monthly usage, which the Free tier's quotas read. */
   usage: (host: HostAkaunt, kind: 'bills' | 'ocr', monthKey: string) =>
     `${usagePrefix(host)}${kind}:${monthKey}`,
+  /** Receipt scans of one day (UTC, yyyy-mm-dd). */
+  ocrDay: (host: HostAkaunt, dayKey: string) =>
+    `${usagePrefix(host)}ocr-day:${dayKey}`,
 }
 
 function usagePrefix(host: HostAkaunt): string {

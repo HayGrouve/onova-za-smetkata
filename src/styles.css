@@ -6,6 +6,8 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
+/* A phone with little height left between the browser's bars. */
+@custom-variant short (@media (max-height: 640px) and (max-width: 767px));
 
 /*
  * Живата сметка. Two surfaces: the table (page background, follows the
@@ -583,7 +585,7 @@ a {
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    @keyframes content-route-choice-pop {
+    @keyframes guidance-pop {
       0% {
         transform: scale(1);
       }
@@ -595,8 +597,8 @@ a {
       }
     }
 
-    .content-route-choice-pop {
-      animation: content-route-choice-pop 420ms cubic-bezier(0.16, 1, 0.3, 1);
+    .guidance-pop {
+      animation: guidance-pop 420ms cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     @keyframes receipt-scan-border-pulse {

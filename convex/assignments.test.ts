@@ -79,6 +79,68 @@ describe('taking Units', () => {
   })
 })
 
+describe('„Вземи всички“ and its undo', () => {
+  async function table() {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      items: [
+        { name: 'Бира', unitPriceCents: 300, quantity: 80 },
+        { name: 'Бира', unitPriceCents: 300, quantity: 2 },
+      ],
+    })
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
+    const group = { itemIds: bill.itemIds, ...ani }
+    return { t, bill, ani, bobi, group }
+  }
+
+  it('takes every free Unit in one call and leaves the taken ones', async () => {
+    const { t, bill, bobi, group } = await table()
+    await t.mutation(api.assignments.takeUnit, {
+      itemIds: bill.itemIds,
+      ...bobi,
+    })
+    const taken = await t.mutation(api.assignments.takeFreeUnits, group)
+
+    // More than the 60 taps a minute a phone may send.
+    expect(taken).toHaveLength(81)
+    const first = await unitMembers(t, bill.itemIds[0])
+    expect(first.get(0)).toEqual([bill.seats['Боби']])
+    expect(first.get(1)).toEqual([bill.seats['Ани']])
+    await expect(
+      t.mutation(api.assignments.takeFreeUnits, group),
+    ).rejects.toThrow(CLAIM_MESSAGES.noFreeUnits)
+  })
+
+  it('undo gives back only what that take saved', async () => {
+    const { t, bill, ani, group } = await table()
+    const [itemId] = bill.itemIds
+    const before = await t.mutation(api.assignments.takeUnit, group)
+    const taken = await t.mutation(api.assignments.takeFreeUnits, group)
+    await t.mutation(api.assignments.leaveUnits, {
+      billId: bill.billId,
+      units: taken,
+      ...ani,
+    })
+    expect(before).toEqual({ itemId, unitIndex: 0 })
+    expect([...(await unitMembers(t, itemId)).keys()]).toEqual([0])
+    expect((await unitMembers(t, bill.itemIds[1])).size).toBe(0)
+  })
+
+  it('no phone can undo for a seat it does not hold', async () => {
+    const { t, bill, ani, bobi, group } = await table()
+    const unit = await t.mutation(api.assignments.takeUnit, group)
+    await expect(
+      t.mutation(api.assignments.leaveUnits, {
+        billId: bill.billId,
+        units: [unit],
+        participantId: ani.participantId,
+        sessionToken: bobi.sessionToken,
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.sessionExpired)
+  })
+})
+
 describe('sharing Units', () => {
   it('puts the friend on the Unit right away, and either member can change it', async () => {
     const t = setupConvex()

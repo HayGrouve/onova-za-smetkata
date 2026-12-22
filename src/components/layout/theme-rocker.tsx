@@ -1,4 +1,5 @@
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react'
+import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
 import { ICON } from '#/lib/app-icons.ts'
 import { cn } from '#/lib/utils.ts'
@@ -39,6 +40,7 @@ function ThemeRockerIcons({ className }: { className?: string }) {
   )
 }
 
+/** Lives in the ⋮ menu, so its three modes are menu items too. */
 export function ThemeRocker({
   theme,
   onThemeChange,
@@ -86,28 +88,23 @@ export function ThemeRocker({
 
   return (
     <div className="w-full px-1 py-1">
-      <div
-        role="radiogroup"
+      <DropdownMenuPrimitive.RadioGroup
+        value={visualMode}
         aria-label={THEME_ROCKER_GROUP_LABEL}
-        className="relative h-11 w-full overflow-hidden rounded-md bg-popover p-0.5"
-        onPointerDown={(event) => event.preventDefault()}
+        className="relative h-11 w-full overflow-hidden rounded-md bg-popover"
       >
         <div className="relative grid h-full w-full grid-cols-3">
           {THEME_ROCKER_MODES.map((mode) => (
-            <button
+            <DropdownMenuPrimitive.RadioItem
               key={mode}
-              type="button"
-              role="radio"
-              aria-checked={visualMode === mode}
+              value={mode}
               aria-label={THEME_ROCKER_LABEL[mode]}
-              className="relative z-10 h-full w-full cursor-pointer"
-              onPointerDown={(event) => event.preventDefault()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.stopPropagation()
-                }
+              className="relative z-10 h-full w-full cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-stamp focus-visible:ring-inset"
+              onSelect={(event) => {
+                // The menu stays open: the change is seen behind it.
+                event.preventDefault()
+                handleThemeChange(mode)
               }}
-              onClick={() => handleThemeChange(mode)}
             />
           ))}
           <div
@@ -135,7 +132,7 @@ export function ThemeRocker({
             </div>
           </div>
         </div>
-      </div>
+      </DropdownMenuPrimitive.RadioGroup>
     </div>
   )
 }

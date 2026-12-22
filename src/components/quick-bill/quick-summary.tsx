@@ -19,6 +19,7 @@ import {
 } from '#/components/receipt/paper.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import { Checkbox } from '#/components/ui/checkbox.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { shareOrCopyText } from '#/lib/bill-share.ts'
@@ -33,7 +34,7 @@ import {
   summarizeQuickBill,
 } from '../../../shared/quick-bill.ts'
 import type { QuickBill } from '../../../shared/quick-bill.ts'
-import { TIP_SHARE_RULE_TEXT } from '../../../shared/participant-share-view.ts'
+import { EXTRA_SHARE_RULE_TEXT } from '../../../shared/bill-extras.ts'
 import { TIP_PRESETS } from '../../../shared/tip-calculations.ts'
 
 /**
@@ -91,8 +92,8 @@ export function QuickSummary({
               strokeWidth={2}
               aria-hidden
             />
-            Неразпределено: {summary.unassignedUnits} бр.,{' '}
-            {formatEur(summary.unassignedCents)}
+            {freeUnitsWord(summary.unassignedUnits)}: {summary.unassignedUnits}{' '}
+            бр., {formatEur(summary.unassignedCents)}
           </p>
           <p className="mt-1 text-[11px] text-ink-muted">
             Никой не ги е отбелязал. Някой забрави ли хляба?
@@ -104,7 +105,7 @@ export function QuickSummary({
               variant="secondary"
               onClick={() => editQuickBill(splitQuickBillLeftovers)}
             >
-              Раздели по равно
+              Раздели поравно
             </Button>
             <Button
               type="button"
@@ -164,7 +165,7 @@ export function QuickSummary({
         <div className="space-y-3">
           <div>
             <p id="quick-tip" className="mb-1.5 text-[12px] font-semibold">
-              Бакшиш, {TIP_SHARE_RULE_TEXT}
+              Бакшиш, {EXTRA_SHARE_RULE_TEXT}
             </p>
             <div
               className="grid grid-cols-4 gap-1.5"
@@ -206,12 +207,12 @@ export function QuickSummary({
 
         <ReceiptTotals
           subtotalCents={summary.linesCents}
-          tipCents={summary.tipCents}
+          extras={summary.extras}
         >
           {summary.unassignedCents > 0 ? (
             <LeaderRow
               className="text-ink-muted"
-              label="От тях неразпределени"
+              label={`От тях ${freeUnitsWord(summary.unassignedUnits).toLowerCase()}`}
               value={formatEur(summary.unassignedCents)}
             />
           ) : null}

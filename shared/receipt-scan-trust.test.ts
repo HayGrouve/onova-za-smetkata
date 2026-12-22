@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   isScanTrustworthy,
   scanLinesTotalCents,
-  scanTotalsDiffer,
+  scanTotalsGapCents,
 } from './receipt-scan-trust'
 import type { ScannedLine } from './receipt-scan-trust'
 
@@ -24,14 +24,17 @@ describe('scanLinesTotalCents', () => {
   })
 })
 
-describe('scanTotalsDiffer', () => {
-  it('is false without a printed total: there is nothing to compare', () => {
-    expect(scanTotalsDiffer(2660, undefined)).toBe(false)
+describe('scanTotalsGapCents', () => {
+  it('is 0 without a printed total: there is nothing to compare', () => {
+    expect(scanTotalsGapCents(2660, undefined)).toBe(0)
   })
 
-  it('is true when even one cent is off', () => {
-    expect(scanTotalsDiffer(2660, 2661)).toBe(true)
-    expect(scanTotalsDiffer(2660, 2660)).toBe(false)
+  it('is off by the cent, discount and service charge counted', () => {
+    expect(scanTotalsGapCents(2660, 2661)).toBe(-1)
+    expect(scanTotalsGapCents(2660, 2660)).toBe(0)
+    expect(
+      scanTotalsGapCents(2660, 2500, { discountCents: 260, serviceCents: 100 }),
+    ).toBe(0)
   })
 })
 
@@ -39,6 +42,14 @@ describe('isScanTrustworthy', () => {
   it('trusts lines that add up to the printed total, all read with certainty', () => {
     expect(
       isScanTrustworthy({ items: [shopska, beer], receiptTotalCents: 2660 }),
+    ).toBe(true)
+  })
+
+  it('trusts lines that add up with the printed discount and service charge', () => {
+    const scan = { items: [shopska, beer], receiptTotalCents: 2500 }
+    expect(isScanTrustworthy(scan)).toBe(false)
+    expect(
+      isScanTrustworthy({ ...scan, discountCents: 260, serviceCents: 100 }),
     ).toBe(true)
   })
 

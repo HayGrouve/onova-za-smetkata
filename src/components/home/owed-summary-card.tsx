@@ -15,7 +15,7 @@ function pluralBills(count: number): string {
   return count === 1 ? '1 сметка' : `${count} сметки`
 }
 
-/** „Навън са общо“: Outstanding across open bills, printed on the table. */
+/** „Дължат ти“: Outstanding across open bills, printed on the table. */
 export function OwedSummaryCard({
   owedCents,
   collectedCents,
@@ -25,7 +25,7 @@ export function OwedSummaryCard({
   if (owedCents === 0) {
     return (
       <section aria-label="Дължат ти">
-        <p className="text-[12px] text-on-table-muted">Навън са общо</p>
+        <p className="text-[12px] text-on-table-muted">Дължат ти</p>
         <p className="mt-1 font-display text-[40px] leading-none font-bold sm:text-[48px]">
           {formatEur(0)}
         </p>
@@ -41,7 +41,7 @@ export function OwedSummaryCard({
 
   return (
     <section aria-label="Дължат ти">
-      <p className="text-[12px] text-on-table-muted">Навън са общо</p>
+      <p className="text-[12px] text-on-table-muted">Дължат ти</p>
       <p className="mt-1 font-display text-[40px] leading-none font-bold sm:text-[48px]">
         {formatEur(owedCents)}
       </p>

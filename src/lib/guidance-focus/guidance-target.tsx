@@ -27,7 +27,7 @@ export function GuidanceTarget({
   }, [focus.registerTarget, stepId])
 
   function handleAnimationEnd(event: React.AnimationEvent<HTMLDivElement>) {
-    if (event.animationName !== 'content-route-choice-pop') return
+    if (event.animationName !== 'guidance-pop') return
     focus.onPopAnimationEnd(stepId)
   }
 
@@ -37,7 +37,7 @@ export function GuidanceTarget({
       data-guidance-target={stepId}
       className={cn(
         'scroll-mt-24 origin-center',
-        shouldPop && 'content-route-choice-pop',
+        shouldPop && 'guidance-pop',
         reducedHighlight &&
           'rounded-lg outline-2 outline-offset-2 outline-primary',
         className,

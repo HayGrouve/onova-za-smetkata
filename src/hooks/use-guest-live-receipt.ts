@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { FunctionReturnType } from 'convex/server'
+import { billContextOf } from '../../shared/bill-calculation-snapshot'
 import { buildLiveReceipt } from '../../shared/live-receipt'
 import type { LiveReceipt } from '../../shared/live-receipt'
 import type { api } from '../../convex/_generated/api'
@@ -25,7 +26,7 @@ export function useGuestLiveReceipt(
         participants: data.participants,
         items: data.items,
         assignments: data.assignments,
-        tipCents: data.bill.tipCents,
+        ...billContextOf(data.bill),
         hostParticipantId: data.hostParticipantId,
         seatMoney: Object.fromEntries(
           data.participantBalances.map((row) => [row.participantId, row]),

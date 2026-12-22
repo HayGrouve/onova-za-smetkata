@@ -4,15 +4,27 @@ import type {
   ParticipantBreakdownLine,
   ParticipantTotals,
   PaymentStatus,
+  SeatExtras,
 } from './bill-calculations'
 import {
+  billFoodCents,
   calculateParticipantBreakdown,
+  extrasBySeat,
   lineTotalCents,
-  tipBySeat,
 } from './bill-calculations'
+import {
+  EXTRA_LABELS,
+  EXTRA_SHARE_RULE_TEXT,
+  billExtraRows,
+} from './bill-extras'
+import type { ExtraKind } from './bill-extras'
 
-/** How the tip is shared, in one phrase for texts and hints. */
-export const TIP_SHARE_RULE_TEXT = 'според консумацията'
+/** The Host seat evening out the Guests' rounded parts. */
+const ROUNDING_LABELS: Record<ExtraKind, string> = {
+  discount: 'Закръгляне на отстъпката',
+  service: 'Закръгляне на таксата',
+  tip: 'Закръгляне на бакшиша',
+}
 
 const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   unpaid: 'неплатено',
@@ -27,12 +39,12 @@ export function paymentStatusLabel(status: PaymentStatus): string {
 export function formatBreakdownLineLabel(
   line: ParticipantBreakdownLine,
 ): string {
-  // A seat's tip follows its food, so it needs no „1/N“. Below 0 it is the
-  // Host seat evening out the Guests' rounded tips.
-  if (line.kind === 'tip') {
-    return line.amountCents < 0 ? 'Закръгляне на бакшиша' : 'Бакшиш'
-  }
-  return line.label
+  if (line.kind === 'item') return line.label
+  // A seat's extras follow its food, so they need no „1/N“. One going the
+  // wrong way is the Host seat evening out the Guests' rounding.
+  const wrongWay =
+    line.kind === 'discount' ? line.amountCents > 0 : line.amountCents < 0
+  return (wrongWay ? ROUNDING_LABELS : EXTRA_LABELS)[line.kind]
 }
 
 export function formatBreakdownLineUnitsText(
@@ -97,7 +109,7 @@ export function formatBreakdownLineSuffix(
 
 export interface ParticipantShareLineView {
   key: string
-  kind: 'item' | 'tip'
+  kind: ParticipantBreakdownLine['kind']
   label: string
   unitsText?: string
   sharedText?: string
@@ -117,26 +129,28 @@ export interface ParticipantShareView {
 
 export interface ParticipantShareViewInput {
   breakdownInput: BillBreakdownInput
-  /** `tipBySeat(breakdownInput)`, when the caller builds several seats. */
-  tips?: ReadonlyMap<string, number>
+  /** `extrasBySeat(breakdownInput)`, when the caller builds several seats. */
+  extras?: ReadonlyMap<string, SeatExtras>
   totals: ParticipantTotals
   participantId: string
   participantLabels?: Record<string, string>
 }
 
-/** One seat's Share as printed lines: items it is on, then its tip. */
+/** One seat's Share as printed lines: items it is on, then its extras. */
 export function buildParticipantShareLines(
   input: Omit<ParticipantShareViewInput, 'totals'>,
 ): ParticipantShareLineView[] {
-  const { breakdownInput, participantId, participantLabels, tips } = input
+  const { breakdownInput, participantId, participantLabels, extras } = input
   const breakdown = calculateParticipantBreakdown(
     breakdownInput,
     participantId,
-    tips ?? tipBySeat(breakdownInput),
+    extras ?? extrasBySeat(breakdownInput),
   )
   return breakdown.lines.map((line, index) => {
     const key =
-      line.kind === 'item' ? `item-${line.itemId}-${index}` : `tip-${index}`
+      line.kind === 'item'
+        ? `item-${line.itemId}-${index}`
+        : `${line.kind}-${index}`
 
     return {
       key,
@@ -175,7 +189,7 @@ export function buildParticipantShareView(
   }
 }
 
-const NO_TIPS: ReadonlyMap<string, number> = new Map()
+const NO_EXTRAS: ReadonlyMap<string, SeatExtras> = new Map()
 
 function labelForParticipant(
   participantId: string,
@@ -213,11 +227,11 @@ function formatItemAssigneesText(
 
   return sorted
     .map(([assigneeId, unitsJoined]) => {
-      // Only the item lines are read here, so no tips are needed.
+      // Only the item lines are read here, so no extras are needed.
       const amountCents = calculateParticipantBreakdown(
         breakdown,
         assigneeId,
-        NO_TIPS,
+        NO_EXTRAS,
       )
         .lines.filter((line) => line.kind === 'item' && line.itemId === item.id)
         .reduce((sum, line) => sum + line.amountCents, 0)
@@ -235,7 +249,7 @@ export function formatBillItemsSectionText(
   labels: Record<string, string>,
   formatAmount: (cents: number) => string,
 ): string[] {
-  const lines: string[] = ['Артикули']
+  const lines: string[] = ['Редове']
 
   for (const item of breakdown.items) {
     const totalCents = lineTotalCents(item)
@@ -248,9 +262,10 @@ export function formatBillItemsSectionText(
     )
   }
 
-  const tipCents = breakdown.tipCents ?? 0
-  if (tipCents > 0) {
-    lines.push(`• Бакшиш: ${formatAmount(tipCents)} (${TIP_SHARE_RULE_TEXT})`)
+  for (const row of billExtraRows(billFoodCents(breakdown.items), breakdown)) {
+    lines.push(
+      `• ${EXTRA_LABELS[row.kind]}: ${formatAmount(row.amountCents)} (${EXTRA_SHARE_RULE_TEXT})`,
+    )
   }
 
   return lines
@@ -264,7 +279,7 @@ export function formatParticipantShareSectionText(
   const lines: string[] = [`▸ ${participantLabel}`]
 
   if (view.isEmpty) {
-    lines.push('  (няма разпределени артикули)')
+    lines.push('  (няма разпределени редове)')
   } else {
     for (const line of view.lines) {
       lines.push(

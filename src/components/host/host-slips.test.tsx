@@ -230,6 +230,7 @@ describe('HostSlip money back', () => {
     renderSlip(
       slip({
         status: 'empty',
+        units: 0,
         totals: { owedCents: 0, paidCents: 0, balanceCents: 0, status: 'paid' },
         paidCents,
       }),
@@ -238,6 +239,20 @@ describe('HostSlip money back', () => {
     expect(screen.getByTestId('slip-subtitle').textContent).toBe(
       shown ? '' : C.nothingYet,
     )
+  })
+
+  it('a discount of 100% leaves what a Guest took on their slip', () => {
+    renderSlip(
+      slip({
+        status: 'empty',
+        units: 2,
+        totals: { owedCents: 0, paidCents: 0, balanceCents: 0, status: 'paid' },
+        paidCents: 0,
+      }),
+    )
+    const subtitle = screen.getByTestId('slip-subtitle').textContent
+    expect(subtitle).toContain(C.units(2))
+    expect(subtitle).not.toContain(C.nothingYet)
   })
 
   it('leaves undoing a payment to the seat sheet', () => {
@@ -314,9 +329,7 @@ describe('HostSlip money back', () => {
       }),
     )
     const figures = [
-      ...screen
-        .getByTestId('slip-subtitle')
-        .querySelectorAll('.whitespace-nowrap'),
+      ...screen.getByTestId('slip-subtitle').querySelectorAll('.inline-block'),
     ].map((node) => node.textContent)
     expect(figures).toEqual([C.paid(formatEur(330)), C.share(formatEur(330))])
   })

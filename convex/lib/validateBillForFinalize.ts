@@ -2,6 +2,7 @@ import { ConvexError } from 'convex/values'
 import { validateBillForFinalize } from '../../shared/bill-calculations'
 import type {
   AssignmentInput,
+  BillExtras,
   ItemInput,
   ParticipantInput,
   PaymentInput,
@@ -15,15 +16,16 @@ export type FinalizeValidationError = ValidationError
 
 export { validateBillForFinalize }
 
-export function assertBillCanFinalize(input: {
-  restaurantName: string
-  participants: FinalizeParticipantInput[]
-  items: FinalizeItemInput[]
-  assignments: FinalizeAssignmentInput[]
-  payments?: PaymentInput[]
-  tipCents?: number
-  hostParticipantId?: string
-}): void {
+export function assertBillCanFinalize(
+  input: BillExtras & {
+    restaurantName: string
+    participants: FinalizeParticipantInput[]
+    items: FinalizeItemInput[]
+    assignments: FinalizeAssignmentInput[]
+    payments?: PaymentInput[]
+    hostParticipantId?: string
+  },
+): void {
   const errors = validateBillForFinalize(input)
   if (errors.length > 0) {
     throw new ConvexError(errors[0].message)

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { WifiOffIcon, XIcon } from 'lucide-react'
 import { useOnlineStatus } from '#/hooks/use-online-status.ts'
 import { ICON } from '#/lib/app-icons.ts'
+import { cn } from '#/lib/utils.ts'
 
 export function OfflineBanner() {
   const online = useOnlineStatus()
@@ -16,13 +17,12 @@ export function OfflineBanner() {
     >
       <div className="page-shell flex items-center justify-between gap-3">
         <p className="flex items-center gap-2">
-          <WifiOffIcon className={ICON.button} aria-hidden />
-          Няма интернет връзка. Данните за сметката изискват мрежа. Опитай
-          отново, когато си онлайн.
+          <WifiOffIcon className={cn(ICON.button, 'shrink-0')} aria-hidden />
+          Няма интернет. Виждаш последното заредено.
         </p>
         <button
           type="button"
-          className="grid size-9 place-items-center rounded-full hover:bg-paper/10"
+          className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-paper/10"
           aria-label="Затвори"
           onClick={() => setDismissed(true)}
         >

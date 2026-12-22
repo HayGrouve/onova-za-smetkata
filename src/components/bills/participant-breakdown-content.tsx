@@ -27,7 +27,7 @@ export interface ParticipantBreakdownContentProps {
   showPayActions?: boolean
   /** Hide status badge (e.g. when shown in a parent header). */
   showStatusBadge?: boolean
-  /** Say „Няма разпределени артикули.“ for a seat with nothing (default). */
+  /** Say „Няма отбелязани редове.“ for a seat with nothing (default). */
   emptyNote?: boolean
   /** Claim footer: skip duplicate totals grid; use `summaryFooter` instead. */
   summaryVariant?: 'default' | 'claim-footer'
@@ -73,7 +73,7 @@ export function ParticipantBreakdownContent({
       {shareView.isEmpty ? (
         emptyNote ? (
           <p className="text-sm text-muted-foreground">
-            Няма разпределени артикули.
+            Няма отбелязани редове.
           </p>
         ) : null
       ) : (

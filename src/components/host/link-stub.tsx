@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link2Icon, Link2OffIcon, QrCodeIcon, Share2Icon } from 'lucide-react'
 import { useMutation } from 'convex/react'
 import { toast } from 'sonner'
+import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
@@ -15,7 +16,6 @@ import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
-import { shareLink } from '#/lib/share-link.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -27,15 +27,12 @@ export function LinkStub({
   billId,
   shareToken,
   readOnly,
-  onShareLink,
   shareGuidance,
   hideShare = false,
 }: {
   billId: Id<'bills'>
   shareToken?: string
   readOnly: boolean
-  /** Handles sharing instead (onboarding payment checkpoint). */
-  onShareLink?: (joinUrl: string) => Promise<boolean>
   shareGuidance?: GuidanceFocusHandle
   /** Another share button on screen does the job (the waiting dock). */
   hideShare?: boolean
@@ -46,6 +43,7 @@ export function LinkStub({
   const [rotateOpen, setRotateOpen] = useState(false)
   const [isRotating, setIsRotating] = useState(false)
   const rotateShareToken = useMutation(api.bills.rotateShareToken)
+  const { shareJoinLink } = useHostOnboarding()
 
   useEffect(() => {
     if (!shareToken) {
@@ -86,18 +84,6 @@ export function LinkStub({
     }
   }, [qrOpen, joinUrl])
 
-  async function handleShare() {
-    if (!joinUrl) return
-    if (onShareLink) {
-      await onShareLink(joinUrl)
-      return
-    }
-    const result = await shareLink({ url: joinUrl, title: 'Онова за сметката' })
-    if (result === 'shared') toast.success('Линкът е споделен')
-    else if (result === 'copied') toast.success('Линкът е копиран')
-    else if (result === 'failed') toast.error('Неуспешно споделяне')
-  }
-
   async function handleRotate() {
     setIsRotating(true)
     try {
@@ -118,7 +104,7 @@ export function LinkStub({
       variant="secondary"
       size="icon"
       disabled={!joinUrl}
-      onClick={() => void handleShare()}
+      onClick={() => void shareJoinLink(billId, joinUrl)}
       aria-label="Сподели линка"
     >
       <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />

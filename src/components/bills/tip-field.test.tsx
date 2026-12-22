@@ -9,12 +9,17 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function renderTip(value = '', itemsSubtotalCents = 2000) {
+function renderTip(
+  value = '',
+  itemsSubtotalCents = 2000,
+  linesCents = itemsSubtotalCents,
+) {
   const onValidCents = vi.fn()
   const onValueChange = vi.fn()
   const view = render(
     <TipField
       itemsSubtotalCents={itemsSubtotalCents}
+      linesCents={linesCents}
       value={value}
       onValueChange={onValueChange}
       onValidCents={onValidCents}
@@ -24,6 +29,7 @@ function renderTip(value = '', itemsSubtotalCents = 2000) {
     view.rerender(
       <TipField
         itemsSubtotalCents={nextSubtotal}
+        linesCents={nextSubtotal}
         value={nextValue}
         onValueChange={onValueChange}
         onValidCents={onValidCents}
@@ -48,6 +54,17 @@ describe('TipField', () => {
     expect(chip(10).textContent).toContain('обичайно за теб')
     expect(chip(15).textContent).not.toContain('обичайно')
     expect(screen.queryByText(/Без бакшиш/)).toBeNull()
+  })
+
+  it('under a 100 % discount takes an amount, not a percent of nothing', () => {
+    const { onValidCents } = renderTip('', 0, 4000)
+    expect(screen.queryByTestId('tip-disabled')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByText(/^Отстъпката покрива всичко/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Бакшиш'), {
+      target: { value: '5' },
+    })
+    expect(onValidCents).toHaveBeenCalledWith(500)
   })
 
   it('keeps a reopened bill’s tip as it is, even when it matches a percent', () => {

@@ -27,6 +27,52 @@ describe('normalizeRevolutUsername', () => {
     expect(normalizeRevolutUsername('  @haygrouve  ')).toBe('haygrouve')
     expect(normalizeRevolutUsername('user')).toBe('user')
   })
+
+  it.each([
+    'revolut.me/haygrouve',
+    'https://revolut.me/haygrouve',
+    'https://www.revolut.me/haygrouve/',
+    'HTTPS://Revolut.Me/@haygrouve?amount=500&currency=EUR',
+    ' http://revolut.me/haygrouve#pay ',
+  ])('takes the username out of a pasted link: %s', (link) => {
+    expect(normalizeRevolutUsername(link)).toBe('haygrouve')
+    expect(
+      parsePaymentSettingsInput({ revolutUsername: link, iban: '' }).data
+        ?.revolutUsername,
+    ).toBe('haygrouve')
+  })
+
+  it('a link to something else is still refused', () => {
+    expect(
+      parsePaymentSettingsInput({
+        revolutUsername: 'https://example.com/haygrouve',
+        iban: '',
+      }).success,
+    ).toBe(false)
+  })
+})
+
+describe('the recipient name', () => {
+  const recipientOf = (recipientName?: string) =>
+    parsePaymentSettingsInput({ revolutUsername: '', iban: '', recipientName })
+
+  it('is tidied, may be cleared, and stays unknown for an older page', () => {
+    expect(recipientOf('  Ана  Петрова ').data?.recipientName).toBe(
+      'Ана Петрова',
+    )
+    expect(recipientOf(' ').data?.recipientName).toBe('')
+    expect(recipientOf().data?.recipientName).toBeUndefined()
+  })
+
+  it('longer than a bank takes is refused at its field', () => {
+    const parsed = recipientOf('А'.repeat(71))
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      expect(
+        formatPaymentSettingsErrors(parsed.error).recipientName,
+      ).toBeTruthy()
+    }
+  })
 })
 
 describe('parsePaymentSettingsInput', () => {

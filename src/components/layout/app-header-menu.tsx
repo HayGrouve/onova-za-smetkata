@@ -48,7 +48,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '#/components/ui/tooltip.tsx'
-import { Switch } from '#/components/ui/switch.tsx'
 import { ICON } from '#/lib/app-icons.ts'
 import { SUPPORT_EMAIL, mailtoHref } from '#/lib/contact.ts'
 import { HUB_HOME_LABEL, HUB_HOME_URL } from '#/lib/hub-links.ts'
@@ -102,12 +101,23 @@ function BillMenuItem({
         }}
       >
         <span className="flex-1">{item.label}</span>
-        <Switch
-          checked={item.checked}
-          tabIndex={-1}
+        {/* Only drawn: the item itself is the control. */}
+        <span
           aria-hidden
-          className="pointer-events-none"
-        />
+          className={cn(
+            'flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent transition-colors',
+            item.checked ? 'bg-primary' : 'bg-input dark:bg-input/80',
+          )}
+        >
+          <span
+            className={cn(
+              'size-4 rounded-full bg-background transition-transform',
+              item.checked
+                ? 'translate-x-[calc(100%-2px)] dark:bg-primary-foreground'
+                : 'dark:bg-foreground',
+            )}
+          />
+        </span>
       </DropdownMenuCheckboxItem>
     )
   }
@@ -149,12 +159,14 @@ function HostSettingsMenuItems({
   onOpenPaymentSettings,
   onOpenData,
   onOpenFriendGroups,
-  onStartReplay,
+  onToggleGuidance,
+  guidanceOn,
 }: {
   onOpenPaymentSettings: () => void
   onOpenData: () => void
   onOpenFriendGroups: () => void
-  onStartReplay: () => void
+  onToggleGuidance: () => void
+  guidanceOn: boolean
 }) {
   return (
     <>
@@ -170,9 +182,11 @@ function HostSettingsMenuItems({
         <UsersIcon className={ICON.button} aria-hidden />
         Моите групи
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={onStartReplay}>
+      <DropdownMenuItem onSelect={onToggleGuidance}>
         <BookOpenIcon className={ICON.button} aria-hidden />
-        {HOST_ONBOARDING_HOME.helpAndGuidance}
+        {guidanceOn
+          ? HOST_ONBOARDING_HOME.stopGuidance
+          : HOST_ONBOARDING_HOME.helpAndGuidance}
       </DropdownMenuItem>
       <SubscriptionMenuItem />
     </>
@@ -239,7 +253,7 @@ export function AppHeaderMenu({
   const { theme, setTheme } = useTheme()
   const { openPaymentSettings } = usePaymentSettingsSheet()
   const { openFriendGroups } = useFriendGroupsSheet()
-  const { startReplay } = useHostOnboarding()
+  const { startReplay, stopGuidance, guidanceOn } = useHostOnboarding()
   const [mounted, setMounted] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [moreSettingsOpen, setMoreSettingsOpen] = useState(false)
@@ -262,7 +276,11 @@ export function AppHeaderMenu({
     onOpenPaymentSettings: () => openPaymentSettings(),
     onOpenData: () => setDataOpen(true),
     onOpenFriendGroups: () => openFriendGroups(),
-    onStartReplay: () => startReplay(),
+    onToggleGuidance: () => {
+      if (guidanceOn) void stopGuidance()
+      else startReplay()
+    },
+    guidanceOn,
   }
 
   return (

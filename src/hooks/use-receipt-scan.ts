@@ -48,6 +48,7 @@ import type {
   ScanRequest,
   UndoNote,
 } from '../../shared/receipt-scan-status.ts'
+import type { PrintedExtras } from '../../shared/bill-receipts.ts'
 import { api } from '../../convex/_generated/api'
 import type { Doc, Id } from '../../convex/_generated/dataModel'
 
@@ -93,12 +94,15 @@ export function useReceiptScan({
   billId,
   items,
   assignments,
+  extras,
   onReceiptUploaded,
   onLastReceiptRemoved,
 }: {
   billId: Id<'bills'>
   items: Doc<'items'>[]
   assignments: Doc<'itemAssignments'>[]
+  /** The bill's discount and service charge. */
+  extras: PrintedExtras
   /** Fires once per batch of photos with at least one uploaded. */
   onReceiptUploaded?: () => void
   onLastReceiptRemoved?: () => void
@@ -325,6 +329,8 @@ export function useReceiptScan({
         mode: 'add',
         selectedIndexes: read.map((_, index) => index),
         updateRestaurantName: false,
+        discountCents: scan.discountCents ?? 0,
+        serviceCents: scan.serviceCents ?? 0,
       })
       clearRequest()
       announceImport(lines, 'add', scan.receiptId)
@@ -351,6 +357,8 @@ export function useReceiptScan({
           createdAt: latestScan.createdAt,
           items: latestScan.extractedItems ?? [],
           receiptTotalCents: latestScan.receiptTotalCents,
+          discountCents: latestScan.discountCents,
+          serviceCents: latestScan.serviceCents,
         },
         request: requestRef.current,
         receipts: listedReceipts,
@@ -819,6 +827,7 @@ export function useReceiptScan({
     galleryInputRef,
     cameraInputRef,
     receipts,
+    extras,
     /** Until the list loads, the bill may well have photos: offer no upload. */
     receiptsLoading: listedReceipts === undefined,
     canAddReceipt: receipts.length < MAX_RECEIPTS_PER_BILL,
@@ -854,6 +863,7 @@ export function useReceiptScan({
     status: readStatus({
       receipts,
       lines: items,
+      extras,
       uploading: isUploading,
       reading: isReading,
       readingReceiptId,

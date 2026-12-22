@@ -38,6 +38,8 @@ export const runScan = internalAction({
       extractedRestaurantName: reading.restaurantName,
       extractedItems: reading.items,
       receiptTotalCents: reading.receiptTotalCents,
+      discountCents: reading.discountCents,
+      serviceCents: reading.serviceCents,
       itemsTotalCents: reading.itemsTotalCents,
       totalsMismatch: reading.totalsMismatch,
     })

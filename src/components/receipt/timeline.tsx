@@ -37,7 +37,7 @@ export function Timeline({
   const current = PHASES.findIndex((p) => p.key === phase)
   return (
     <ol
-      className={cn('flex items-stretch gap-1', className)}
+      className={cn('@container flex items-stretch gap-1', className)}
       aria-label="Етап на сметката"
     >
       {PHASES.map((p, index) => {
@@ -53,13 +53,16 @@ export function Timeline({
             />
             {/* Phones next to the header buttons: condensed text, no ticks (the
                 bar already shows a phase is done) and each step as wide as
-                its label, so whole labels fit. */}
+                its label, so whole labels fit. On the narrowest ones only the
+                step at hand is named: a cut word names nothing. */}
             <span
               className={cn(
                 'flex w-full min-w-0 items-center gap-1 leading-tight',
+                // Its name may run over the unnamed steps, never off the end.
+                index === PHASES.length - 1 && '@max-[180px]:justify-end',
                 active
                   ? 'font-display text-[10px] font-bold tracking-[-0.02em] text-on-table sm:text-[11px] sm:tracking-normal'
-                  : 'text-[10px] text-on-table-muted [font-stretch:75%] sm:text-[11px] sm:[font-stretch:87.5%]',
+                  : 'text-[10px] text-on-table-muted [font-stretch:75%] sm:text-[11px] sm:[font-stretch:87.5%] @max-[180px]:opacity-0',
               )}
             >
               {done ? (
@@ -69,14 +72,16 @@ export function Timeline({
                   aria-hidden
                 />
               ) : null}
-              <span className="min-w-0 truncate">{p.label}</span>
+              <span className="min-w-0 truncate @max-[180px]:shrink-0 @max-[180px]:overflow-visible">
+                {p.label}
+              </span>
             </span>
           </>
         )
         return (
           <li
             key={p.key}
-            className="min-w-0 flex-auto sm:flex-1"
+            className={cn('min-w-0 flex-auto @max-[180px]:flex-1 sm:flex-1')}
             aria-current={active ? 'step' : undefined}
           >
             {onPhase ? (

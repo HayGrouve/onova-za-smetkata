@@ -42,10 +42,15 @@ import { calculateBillTotals } from '../shared/bill-calculations'
 import { isAwaitingHostConfirmation } from '../shared/combined-payment'
 import { sentBySeat } from '../shared/overpay'
 import { buildSeatLedger } from '../shared/live-receipt'
-import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../shared/bill-calculation-snapshot'
+import { markExtrasTyped } from './lib/receiptExtras'
 import { touchBill } from './lib/touchBill'
+import { loadWaitingSeats } from './lib/waitingSeats'
 import { deleteBillWithRelations } from './lib/deleteBill'
-import { createBillForOwner } from './lib/createBill'
+import { createBillForOwner, findUntouchedDraft } from './lib/createBill'
 import { mergesOfSeats } from './lib/seatHandoff'
 
 export const listWithSummary = query({
@@ -119,7 +124,16 @@ export const homeOverview = query({
       const summary =
         readStoredCollectionSummary(bill) ??
         buildListSummaryFields(bill, await loadBillRelations(ctx, bill._id))
-      drafts.push({ bill, summary })
+      drafts.push({
+        bill,
+        summary,
+        // Only a bill nobody touched since the field exists needs the read.
+        waitingSeats:
+          bill.listWaitingSeats ??
+          (summary.listOutstandingCents > 0
+            ? await loadWaitingSeats(ctx, bill._id)
+            : []),
+      })
     }
 
     return buildHomeOverview(drafts, recent.length > HOME_OVERVIEW_DRAFT_LIMIT)
@@ -175,10 +189,7 @@ export const getForGuest = query({
 
     const { calculationInput } = toBillCalculationSnapshot(
       { participants, items, assignments, payments },
-      {
-        tipCents: bill.tipCents ?? 0,
-        hostParticipantId: bill.hostParticipantId,
-      },
+      billContextOf(bill),
     )
     const totals = calculateBillTotals(calculationInput)
     // A Guest phone sees its own Sent transfer, never another phone's.
@@ -235,6 +246,13 @@ export const create = mutation({
     if (!owner) {
       throw new ConvexError('Потребителят не е намерен.')
     }
+    const untouched = await findUntouchedDraft(ctx, owner)
+    if (untouched) {
+      const now = Date.now()
+      // It starts now, whenever it was first opened.
+      await ctx.db.patch(untouched, { date: now, updatedAt: now })
+      return untouched
+    }
     return await createBillForOwner(ctx, owner)
   },
 })
@@ -246,9 +264,11 @@ export const update = mutation({
     date: v.optional(v.number()),
     note: v.optional(v.string()),
     tipCents: v.optional(v.number()),
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const { billId, restaurantName, date, note, tipCents } = args
+    const { billId, restaurantName, date, note, ...amounts } = args
 
     const bill = await requireBillOwner(ctx, billId)
     assertBillDraft(bill)
@@ -257,7 +277,7 @@ export const update = mutation({
       ...(restaurantName !== undefined ? { restaurantName } : {}),
       ...(date !== undefined ? { date } : {}),
       ...(note !== undefined ? { note } : {}),
-      ...(tipCents !== undefined ? { tipCents } : {}),
+      ...amounts,
     }
 
     const parsed = parseBillMetadataPatch(rawPatch)
@@ -279,7 +299,14 @@ export const update = mutation({
       ...(normalized.tipCents !== undefined
         ? { tipCents: normalized.tipCents }
         : {}),
+      ...(normalized.discountCents !== undefined
+        ? { discountCents: normalized.discountCents }
+        : {}),
+      ...(normalized.serviceCents !== undefined
+        ? { serviceCents: normalized.serviceCents }
+        : {}),
     })
+    await markExtrasTyped(ctx, bill, normalized)
 
     await touchBill(ctx, billId)
   },
@@ -295,10 +322,7 @@ export const finalize = mutation({
 
     const { calculationInput } = toBillCalculationSnapshot(
       { participants, items, assignments, payments },
-      {
-        tipCents: bill.tipCents ?? 0,
-        hostParticipantId: bill.hostParticipantId,
-      },
+      billContextOf(bill),
     )
 
     assertBillCanFinalize({

@@ -10,8 +10,10 @@ import { touchBill } from './lib/touchBill'
 import { assertRateLimit } from './lib/rateLimit'
 import { CLAIM_MESSAGES } from '../shared/claim-messages'
 import {
+  TAKE_ALL_UNITS_MAX,
   planReleaseUnit,
   planShareUnit,
+  planTakeFreeUnits,
   planTakeUnit,
 } from '../shared/unit-claim-plan'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
@@ -19,7 +21,10 @@ import { evenSplitSeats, isSameSeatSet } from '../shared/even-split'
 import { sentPayRequestsForBill } from './lib/payRequest'
 import { loadBillRelations } from './lib/billListSummary'
 import { calculateBillTotals } from '../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../shared/bill-calculation-snapshot'
 
 /** Most identical lines a Claim group can span in one call. */
 const CLAIM_GROUP_ITEMS_MAX = 50
@@ -40,10 +45,10 @@ async function evenSplitParticipantIds(
   const billId = bill._id
   const relations = await loadBillRelations(ctx, billId)
   const { participants, payments } = relations
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   const totals = calculateBillTotals(calculationInput)
   const { includedIds } = evenSplitSeats({
     participants: participants.map((p) => ({
@@ -108,7 +113,13 @@ async function findMembership(
 }
 
 type ClaimAction =
-  'joinUnit' | 'leaveUnit' | 'takeUnit' | 'releaseUnit' | 'shareUnit'
+  | 'joinUnit'
+  | 'leaveUnit'
+  | 'leaveUnits'
+  | 'takeUnit'
+  | 'takeFreeUnits'
+  | 'releaseUnit'
+  | 'shareUnit'
 
 /** Caller may act for the seat; a Guest phone is rate-limited per action. */
 async function requireClaimActor(
@@ -148,7 +159,7 @@ async function mutateUnitMembership(
 ) {
   const item = await ctx.db.get(args.itemId)
   if (!item) {
-    throw new ConvexError('Артикулът не е намерен.')
+    throw new ConvexError('Редът не е намерен.')
   }
 
   const bill = await ctx.db.get(item.billId)
@@ -249,7 +260,7 @@ async function loadClaimGroup(
   for (const itemId of itemIds) {
     const item = await ctx.db.get(itemId)
     if (!item) {
-      throw new ConvexError('Артикулът не е намерен.')
+      throw new ConvexError('Редът не е намерен.')
     }
     items.push(item)
   }
@@ -338,6 +349,84 @@ export const takeUnit = mutation({
     })
     await touchBill(ctx, billId)
     return { itemId, unitIndex: plan.unit.unitIndex }
+  },
+})
+
+/** „Вземи всички“: `participantId` alone on every free Unit of a Claim group. */
+export const takeFreeUnits = mutation({
+  args: {
+    itemIds: v.array(v.id('items')),
+    participantId: v.id('participants'),
+    sessionToken: v.optional(v.string()),
+  },
+  returns: v.array(unitRefValidator),
+  handler: async (ctx, args) => {
+    const { billId, units, assignments } = await loadClaimGroup(ctx, {
+      ...args,
+      action: 'takeFreeUnits',
+    })
+
+    const plan = planTakeFreeUnits({ units, assignments })
+    if (!plan.ok) {
+      throw new ConvexError(plan.message)
+    }
+
+    const taken = plan.units.map((unit) => ({
+      itemId: unit.itemId as Id<'items'>,
+      unitIndex: unit.unitIndex,
+    }))
+    for (const unit of taken) {
+      await insertUnitMembership(ctx, {
+        billId,
+        ...unit,
+        participantId: args.participantId,
+      })
+    }
+    await touchBill(ctx, billId)
+    return taken
+  },
+})
+
+/**
+ * Undo of a take: `participantId` leaves exactly the Units that take saved,
+ * never one they had before it. A Unit they are no longer on is skipped.
+ */
+export const leaveUnits = mutation({
+  args: {
+    billId: v.id('bills'),
+    units: v.array(unitRefValidator),
+    participantId: v.id('participants'),
+    sessionToken: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (args.units.length > TAKE_ALL_UNITS_MAX) {
+      throw new ConvexError(CLAIM_MESSAGES.invalidItems)
+    }
+    const bill = await ctx.db.get(args.billId)
+    if (!bill) {
+      throw new ConvexError('Сметката не е намерена.')
+    }
+    await requireClaimActor(ctx, { ...args, action: 'leaveUnits' })
+    const participant = await ctx.db.get(args.participantId)
+    assertAssignmentEditable({
+      billStatus: bill.status,
+      itemBillId: args.billId,
+      participantBillId: participant?.billId,
+    })
+
+    // Every row is the seat's own, so it is on this bill as the seat is.
+    for (const unit of args.units) {
+      const existing = await findMembership(
+        ctx,
+        unit.itemId,
+        args.participantId,
+        unit.unitIndex,
+      )
+      if (existing) await ctx.db.delete(existing._id)
+    }
+    await touchBill(ctx, args.billId)
+    return null
   },
 })
 

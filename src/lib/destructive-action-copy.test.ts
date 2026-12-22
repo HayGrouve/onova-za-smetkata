@@ -12,7 +12,8 @@ describe('getEvenSplitCopy', () => {
   const split = {
     freeUnits: 3,
     foodAmount: '13,00 €',
-    withTipAmount: '14,30 €',
+    extrasText: 'с бакшиша',
+    withExtrasAmount: '14,30 €',
     eachAmount: '7,15 €',
     includedNames: ['теб', 'Вики'],
   }
@@ -42,7 +43,7 @@ describe('getEvenSplitCopy', () => {
     })
     expect(copy.reasons).toEqual([
       '3 ничии бройки между теб, Мария и Вики.',
-      'Ани вече плати, Деси прати превод.',
+      'Ани вече плати, Деси чака потвърждение.',
       'Боби вече даде 3,30 € за Мария. Мария доплаща около 4,40 €.',
     ])
   })
@@ -57,7 +58,8 @@ describe('getEvenSplitCopy', () => {
     const copy = getEvenSplitCopy({
       freeUnits: 1,
       foodAmount: '3,00 €',
-      withTipAmount: '3,30 €',
+      extrasText: 'с бакшиша',
+      withExtrasAmount: '3,30 €',
       includedNames: ['Вики'],
       sentNames: ['Мария'],
     })
@@ -65,7 +67,7 @@ describe('getEvenSplitCopy', () => {
     expect(copy.lead).toBe('3,30 € за Вики')
     expect(copy.reasons).toEqual([
       '1 ничия бройка отива при Вики.',
-      'Мария прати превод.',
+      'Мария чака потвърждение.',
     ])
   })
 
@@ -100,13 +102,14 @@ describe('getEvenSplitCopy', () => {
     const base = {
       freeUnits: 1,
       foodAmount: '2,00 €',
-      withTipAmount: '2,20 €',
+      extrasText: 'с бакшиша',
+      withExtrasAmount: '2,20 €',
       includedNames: ['теб'],
       freeUnitName: 'Салата',
     }
     const kept = getEvenSplitCopy({ ...base, onlyHostLeft: true }).description
     expect(kept).toContain(
-      `Салата, 2,00 € ${EVEN_SPLIT_COPY.withTip('2,20 €')}`,
+      `Салата, 2,00 € ${EVEN_SPLIT_COPY.withExtras('2,20 €', 'с бакшиша')}`,
     )
     expect(kept).not.toContain('1 бр')
     const split1 = getEvenSplitCopy({
@@ -154,11 +157,11 @@ describe('getCloseBlockedCopy', () => {
     })
     expect(one.reasons).toEqual([
       'Вики чака твоето потвърждение.',
-      'Потвърди превода долу.',
+      'Потвърди плащането долу.',
     ])
     expect(
       getCloseBlockedCopy({ open: ['x', 'y'], waiting: 2 }).reasons,
-    ).toEqual(['x', 'y', 'Потвърди преводите долу.'])
+    ).toEqual(['x', 'y', 'Потвърди плащанията долу.'])
     expect(getCloseBlockedCopy({ open: ['x'] }).reasons).toEqual(['x'])
   })
 

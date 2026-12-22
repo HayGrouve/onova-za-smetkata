@@ -18,9 +18,10 @@ test('Изтрий данните: typed ИЗТРИЙ wipes the bills and the Ho
   await expect(page).toHaveURL(/\/bills\/[^/?]+/, { timeout: 30_000 })
   const billId = billIdFromUrl(page.url())
   expect(billId).toBeTruthy()
-  await page.goto('/')
 
+  // From the open bill: its page must not go on reading what is erased.
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Още настройки' }).click()
   await page
     .getByRole('menuitem', { name: DELETE_MY_DATA_COPY.menuLabel })
     .click()

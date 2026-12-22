@@ -1,11 +1,8 @@
-import type { HostOnboardingContentRoute } from '../../shared/host-onboarding'
-
 const WELCOME_DEFERRED_KEY = 'host-onboarding:welcome-deferred'
 const REPLAY_KEY = 'host-onboarding:replay'
 const DISMISSED_HINTS_PREFIX = 'host-onboarding:dismissed:'
-const CONTENT_ROUTE_PREFIX = 'host-onboarding:route:'
+const SHARED_PREFIX = 'host-onboarding:shared:'
 const HANDOFF_DISMISSED_PREFIX = 'host-onboarding:handoff:'
-const COLLAPSED_HINTS_PREFIX = 'host-onboarding:collapsed:'
 
 function readSessionFlag(key: string): boolean {
   if (typeof sessionStorage === 'undefined') return false
@@ -84,25 +81,16 @@ export function dismissHintThisSession(billId: string, hintId: string) {
   )
 }
 
-function contentRouteKey(billId: string) {
-  return `${CONTENT_ROUTE_PREFIX}${billId}`
-}
-
-export function readContentRoute(
-  billId: string,
-): HostOnboardingContentRoute | undefined {
+/** When the bill's link was sent from this phone, if it was. */
+export function readSharedAt(billId: string): number | undefined {
   if (typeof sessionStorage === 'undefined') return undefined
-  const value = sessionStorage.getItem(contentRouteKey(billId))
-  if (value === 'scan' || value === 'manual') return value
-  return undefined
+  const value = Number(sessionStorage.getItem(`${SHARED_PREFIX}${billId}`))
+  return value > 0 ? value : undefined
 }
 
-export function saveContentRoute(
-  billId: string,
-  route: HostOnboardingContentRoute,
-) {
+export function markSharedThisSession(billId: string, now: number) {
   if (typeof sessionStorage === 'undefined') return
-  sessionStorage.setItem(contentRouteKey(billId), route)
+  sessionStorage.setItem(`${SHARED_PREFIX}${billId}`, String(now))
 }
 
 export function isHandoffDismissedThisSession(billId: string): boolean {
@@ -113,44 +101,7 @@ export function dismissHandoffThisSession(billId: string) {
   writeSessionFlag(`${HANDOFF_DISMISSED_PREFIX}${billId}`, true)
 }
 
-function collapsedHintsKey(billId: string) {
-  return `${COLLAPSED_HINTS_PREFIX}${billId}`
-}
-
-export function readCollapsedHintIds(billId: string): string[] {
-  if (typeof sessionStorage === 'undefined') return []
-  const raw = sessionStorage.getItem(collapsedHintsKey(billId))
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string')
-      : []
-  } catch {
-    return []
-  }
-}
-
-export function setHintCollapsedThisSession(
-  billId: string,
-  hintId: string,
-  collapsed: boolean,
-) {
-  if (typeof sessionStorage === 'undefined') return
-  const current = readCollapsedHintIds(billId)
-  const next = collapsed
-    ? current.includes(hintId)
-      ? current
-      : [...current, hintId]
-    : current.filter((id) => id !== hintId)
-  if (next.length === 0) {
-    sessionStorage.removeItem(collapsedHintsKey(billId))
-    return
-  }
-  sessionStorage.setItem(collapsedHintsKey(billId), JSON.stringify(next))
-}
-
-/** Clears session-local onboarding flags (welcome defer, replay, hints, routes). */
+/** Clears session-local onboarding flags (welcome defer, replay, hints, shares). */
 export function clearHostOnboardingSession() {
   if (typeof sessionStorage === 'undefined') return
   const keysToRemove: string[] = []
@@ -161,9 +112,8 @@ export function clearHostOnboardingSession() {
       key === WELCOME_DEFERRED_KEY ||
       key === REPLAY_KEY ||
       key.startsWith(DISMISSED_HINTS_PREFIX) ||
-      key.startsWith(CONTENT_ROUTE_PREFIX) ||
-      key.startsWith(HANDOFF_DISMISSED_PREFIX) ||
-      key.startsWith(COLLAPSED_HINTS_PREFIX)
+      key.startsWith(SHARED_PREFIX) ||
+      key.startsWith(HANDOFF_DISMISSED_PREFIX)
     ) {
       keysToRemove.push(key)
     }

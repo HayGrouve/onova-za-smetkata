@@ -64,6 +64,7 @@ export interface HostSlipModel {
     /** Who sent the transfer; a Covered seat's slip points at them. */
     payerId: string
     payerLabel: string
+    cash?: true
   } | null
 }
 
@@ -113,7 +114,9 @@ function slipSubtitle(
   if (status === 'pending' && pending) {
     return [
       pending.payerId === slip.seat.id
-        ? C.transferMarked(formatEur(pending.totalCents))
+        ? (pending.cash ? C.cashPromised : C.transferMarked)(
+            formatEur(pending.totalCents),
+          )
         : C.paysOther(pending.payerLabel),
     ]
   }
@@ -128,7 +131,9 @@ function slipSubtitle(
       : [paid]
   }
   // Share 0 and its money all went back: the notes below say it all.
-  if (totals.owedCents === 0) return slip.paidCents > 0 ? [] : [C.nothingYet]
+  if (totals.owedCents === 0 && slip.paidCents > 0) return []
+  // A discount can take a Share down to 0 with Units on it.
+  if (totals.owedCents === 0 && slip.units === 0) return [C.nothingYet]
   return slip.units > 0
     ? [C.units(slip.units), C.share(formatEur(totals.owedCents))]
     : [C.tipOnly(formatEur(totals.owedCents))]
@@ -261,7 +266,7 @@ export function HostSlip({
         <button
           type="button"
           onClick={onOpen}
-          className="min-w-0 flex-1 text-left"
+          className="min-h-11 min-w-0 flex-1 text-left"
           aria-label={C.breakdownAria(seat.label)}
         >
           <span className="flex items-baseline gap-2">
@@ -277,13 +282,14 @@ export function HostSlip({
             {slipSubtitle(slip).map((part, index) => (
               <span key={part}>
                 {index > 0 ? ', ' : null}
-                <span className="whitespace-nowrap">{part}</span>
+                {/* Drops to its own line, then wraps: never under the stamp. */}
+                <span className="inline-block">{part}</span>
               </span>
             ))}
           </span>
           {gaveInAll ? (
             <span
-              className="block text-[11px] leading-snug whitespace-nowrap text-ink-muted"
+              className="block pr-2 text-[11px] leading-snug text-ink-muted"
               data-testid="slip-sent"
             >
               {gaveInAll}
@@ -311,7 +317,12 @@ export function HostSlip({
           ) : null}
           <AnimatePresence initial={false}>
             {status === 'paid' && !owesNothing ? (
-              <Stamp key="paid" className={big ? 'text-[16px]' : 'text-[12px]'}>
+              <Stamp
+                key="paid"
+                className={
+                  big ? 'text-[16px] max-[359px]:text-[13px]' : 'text-[12px]'
+                }
+              >
                 {C.paidStamp}
               </Stamp>
             ) : null}

@@ -26,6 +26,7 @@ const guidanceFocus: GuidanceFocusHandle = {
 const SETTLED: ReadStatusInput = {
   receipts: [],
   lines: [],
+  extras: {},
   uploading: false,
   reading: false,
   readingReceiptId: null,

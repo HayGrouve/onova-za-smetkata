@@ -3,8 +3,12 @@ import fc from 'fast-check'
 import { buildParticipantShareLines } from './participant-share-view'
 import { ROUNDING_OVERPAY_CENTS } from './overpay'
 import {
+  billFoodCents,
   calculateBillTotals,
   calculateParticipantBreakdown,
+  extrasBySeat,
+  extrasForFood,
+  extrasSumCents,
   validateBillForFinalize,
 } from './bill-calculations'
 import type {
@@ -260,7 +264,7 @@ describe('calculateBillTotals', () => {
       calculateParticipantBreakdown(
         { ...input, items: [{ ...input.items[0], name: 'Вода' }] },
         'h',
-      ).tipCents,
+      ).extras.tipCents,
     ).toBe(300)
   })
 
@@ -338,7 +342,7 @@ describe('calculateBillTotals', () => {
     expect(totals.byParticipant.h.owedCents).toBe(9)
 
     const host = calculateParticipantBreakdown(input, 'h')
-    expect(host.tipCents).toBe(-1)
+    expect(host.extras.tipCents).toBe(-1)
     expect(host.lines).toEqual([
       expect.objectContaining({ kind: 'item', amountCents: 10 }),
       { kind: 'tip', amountCents: -1 },
@@ -437,23 +441,23 @@ describe('validateBillForFinalize', () => {
     })
     expect(errors).toContainEqual({
       code: 'empty_units',
-      message: 'Има 1 неразпределен артикул.',
+      message: 'Има 1 ничия бройка.',
     })
   })
 
-  it('reports plural unassigned item count', () => {
+  it('counts free Units, not lines', () => {
     const errors = validateBillForFinalize({
       restaurantName: 'Механа',
       participants: [{ id: 'p1', sortOrder: 0 }],
       items: [
-        { id: 'i1', unitPriceCents: 1000, quantity: 1 },
+        { id: 'i1', unitPriceCents: 1000, quantity: 3 },
         { id: 'i2', unitPriceCents: 500, quantity: 1 },
       ],
       assignments: [],
     })
     expect(errors).toContainEqual({
       code: 'empty_units',
-      message: 'Има 2 неразпределени артикула.',
+      message: 'Има 4 ничии бройки.',
     })
   })
 
@@ -678,7 +682,7 @@ describe('calculateParticipantBreakdown', () => {
     const p1 = calculateParticipantBreakdown(baseInput, 'p1')
     expect(p1.itemsSubtotalCents).toBe(1058)
     // 1058 of 2116 € food is half the food, so half the 3,00 € tip.
-    expect(p1.tipCents).toBe(150)
+    expect(p1.extras.tipCents).toBe(150)
     expect(p1.owedCents).toBe(1208)
     expect(p1.lines).toEqual(
       expect.arrayContaining([
@@ -1084,6 +1088,224 @@ describe('bill invariants', () => {
           expect(
             breakdown.lines.reduce((sum, line) => sum + line.amountCents, 0),
           ).toBe(breakdown.owedCents)
+        }
+      }),
+    )
+  })
+})
+
+/** The same bills with a discount and a service charge, 0 as often as not. */
+const arbitraryBillWithExtras: fc.Arbitrary<BillCalculationInput> = fc
+  .tuple(
+    arbitraryBill,
+    fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 60_000 })),
+    fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 5_000 })),
+    fc.boolean(),
+  )
+  .map(([bill, discountCents, serviceCents, tipped]) => ({
+    ...bill,
+    discountCents,
+    serviceCents,
+    tipCents: tipped ? bill.tipCents : 0,
+  }))
+
+function named(input: BillCalculationInput): BillBreakdownInput {
+  return {
+    ...input,
+    items: input.items.map((item) => ({ ...item, name: item.id })),
+  }
+}
+
+/** Every Unit with someone on it: those nobody took go to the first seat. */
+function claimEveryUnit(input: BillCalculationInput): BillCalculationInput {
+  const free = input.items.flatMap((item) =>
+    Array.from({ length: item.quantity }, (_, unitIndex) => ({
+      itemId: item.id,
+      unitIndex,
+      participantId: input.participants[0].id,
+    })).filter(
+      (unit) =>
+        !input.assignments.some(
+          (a) => a.itemId === unit.itemId && a.unitIndex === unit.unitIndex,
+        ),
+    ),
+  )
+  return { ...input, assignments: [...input.assignments, ...free] }
+}
+
+describe('discount and service charge', () => {
+  it('without them every Share is what it was before them', () => {
+    fc.assert(
+      fc.property(arbitraryBill, (input) => {
+        expect(
+          calculateBillTotals({ ...input, discountCents: 0, serviceCents: 0 }),
+        ).toEqual(calculateBillTotals(input))
+      }),
+    )
+  })
+
+  it('splits both by what each seat ordered', () => {
+    const totals = calculateBillTotals({
+      participants: [
+        { id: 'h', sortOrder: 0 },
+        { id: 'a', sortOrder: 1 },
+        { id: 'b', sortOrder: 2 },
+      ],
+      items: [
+        { id: 'x', unitPriceCents: 1000, quantity: 1 },
+        { id: 'y', unitPriceCents: 3000, quantity: 1 },
+      ],
+      assignments: [
+        { itemId: 'x', participantId: 'a', unitIndex: 0 },
+        { itemId: 'y', participantId: 'b', unitIndex: 0 },
+      ],
+      payments: [],
+      discountCents: 400,
+      serviceCents: 200,
+      hostParticipantId: 'h',
+    })
+    expect(totals.billTotalCents).toBe(3800)
+    expect(totals.byParticipant.a.owedCents).toBe(1000 - 100 + 50)
+    expect(totals.byParticipant.b.owedCents).toBe(3000 - 300 + 150)
+    expect(totals.byParticipant.h.owedCents).toBe(0)
+  })
+
+  it('the total is lines − discount + service charge + tip, never below 0', () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (input) => {
+        const lines = billFoodCents(input.items)
+        const total = calculateBillTotals(input).billTotalCents
+        expect(total).toBe(
+          lines -
+            Math.min(lines, input.discountCents ?? 0) +
+            (input.serviceCents ?? 0) +
+            (input.tipCents ?? 0),
+        )
+        expect(total).toBeGreaterThanOrEqual(0)
+      }),
+    )
+  })
+
+  it('no seat ever owes less than 0', () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (input) => {
+        for (const seat of Object.values(
+          calculateBillTotals(input).byParticipant,
+        )) {
+          expect(seat.owedCents).toBeGreaterThanOrEqual(0)
+        }
+      }),
+    )
+  })
+
+  it('a fully claimed bill adds up to the cent; only a tip can leave cents over, and only on a Host with nothing left to take them', () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (bill) => {
+        const input = claimEveryUnit(bill)
+        if (billFoodCents(input.items) === 0) return
+        const totals = calculateBillTotals(input)
+        const over = sumOwed(input) - totals.billTotalCents
+        const host = input.hostParticipantId
+        if (!host || (input.tipCents ?? 0) === 0) {
+          expect(over).toBe(0)
+          return
+        }
+        expect(over).toBeGreaterThanOrEqual(0)
+        expect(over * 2).toBeLessThanOrEqual(input.participants.length - 1)
+        if (over > 0) expect(totals.byParticipant[host].owedCents).toBe(0)
+      }),
+      { numRuns: 500 },
+    )
+  })
+
+  it('Shares and what nobody took yet, with its extras, make the total', () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (input) => {
+        const food = billFoodCents(input.items)
+        const host = input.hostParticipantId
+        if (food === 0 || !host) return
+        const free = food - claimedCents(input)
+        const freeWithExtras =
+          free + extrasSumCents(extrasForFood(free, food, input))
+        const totals = calculateBillTotals(input)
+        const over = sumOwed(input) + freeWithExtras - totals.billTotalCents
+        expect(freeWithExtras).toBeGreaterThanOrEqual(0)
+        if (over !== 0) {
+          expect(over).toBeGreaterThan(0)
+          expect(input.tipCents).toBeGreaterThan(0)
+          expect(totals.byParticipant[host].owedCents).toBe(0)
+        }
+      }),
+      { numRuns: 500 },
+    )
+  })
+
+  it("a Guest's parts follow the food within a cent, rounded in the Guest's favour, and equal food means equal parts", () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (input) => {
+        const food = billFoodCents(input.items)
+        if (food === 0 || !input.hostParticipantId) return
+        const extras = extrasBySeat(input)
+        const discount = Math.min(food, input.discountCents ?? 0)
+        const service = input.serviceCents ?? 0
+        const seen = new Map<number, unknown>()
+        for (const { id } of input.participants) {
+          if (id === input.hostParticipantId) continue
+          const own = calculateParticipantBreakdown(named(input), id)
+          const part = extras.get(id)
+          const off = part?.discountCents ?? 0
+          const exactOff = (own.itemsSubtotalCents * discount) / food
+          expect(off).toBeGreaterThanOrEqual(exactOff - 1e-6)
+          expect(off).toBeLessThan(exactOff + 1)
+          const on = part?.serviceCents ?? 0
+          const exactOn = (own.itemsSubtotalCents * service) / food
+          expect(on).toBeLessThanOrEqual(exactOn + 1e-6)
+          expect(on).toBeGreaterThan(exactOn - 1)
+          const equal = seen.get(own.itemsSubtotalCents)
+          if (equal === undefined) seen.set(own.itemsSubtotalCents, part)
+          else expect(part).toEqual(equal)
+        }
+      }),
+    )
+  })
+
+  it("a Guest's Share does not move when others join or claim", () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (input) => {
+        const host = input.hostParticipantId
+        const guest = input.participants.find((p) => p.id !== host)
+        if (!host || !guest) return
+        const isTheirs = (a: { itemId: string; unitIndex: number }) =>
+          input.assignments.some(
+            (own) =>
+              own.participantId === guest.id &&
+              own.itemId === a.itemId &&
+              own.unitIndex === a.unitIndex,
+          )
+        const alone = {
+          ...input,
+          assignments: input.assignments.filter(isTheirs),
+        }
+        expect(
+          calculateBillTotals(alone).byParticipant[guest.id].owedCents,
+        ).toBe(calculateBillTotals(input).byParticipant[guest.id].owedCents)
+      }),
+    )
+  })
+
+  it('a seat’s breakdown lists each part and adds up to its Share', () => {
+    fc.assert(
+      fc.property(arbitraryBillWithExtras, (input) => {
+        const totals = calculateBillTotals(input)
+        for (const { id } of input.participants) {
+          const { lines, owedCents } = calculateParticipantBreakdown(
+            named(input),
+            id,
+          )
+          expect(owedCents).toBe(totals.byParticipant[id].owedCents)
+          expect(lines.reduce((sum, line) => sum + line.amountCents, 0)).toBe(
+            owedCents,
+          )
         }
       }),
     )

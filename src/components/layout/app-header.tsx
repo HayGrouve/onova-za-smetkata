@@ -24,7 +24,10 @@ import {
 import { formatEur } from '#/lib/format-currency.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { getBillFinalizeEligibility } from '../../../shared/bill-finalize-eligibility.ts'
-import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../../shared/bill-calculation-snapshot.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -137,7 +140,7 @@ function useHeaderConfig() {
     })
     if (hostBack) {
       return {
-        title: 'Моите артикули',
+        title: 'Моите редове',
         backTo: hostBack.backTo,
         backParams: hostBack.backParams,
         backSearch: hostBack.backSearch,
@@ -213,10 +216,7 @@ export function AppHeader() {
         assignments: bill.assignments,
         payments: bill.payments,
       },
-      {
-        tipCents: bill.bill.tipCents ?? 0,
-        hostParticipantId: bill.bill.hostParticipantId,
-      },
+      billContextOf(bill.bill),
     )
     return getBillFinalizeEligibility({
       restaurantName: bill.bill.restaurantName,

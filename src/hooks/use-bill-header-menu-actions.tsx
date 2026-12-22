@@ -4,6 +4,7 @@ import { CheckCircleIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
+import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Dialog,
@@ -14,7 +15,10 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { calculateBillTotals } from '../../shared/bill-calculations.ts'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot.ts'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot.ts'
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
@@ -28,7 +32,6 @@ import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
-import { shareLink } from '#/lib/share-link.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
 import type { GiveBack } from '../../shared/overpay.ts'
@@ -43,6 +46,8 @@ export interface BillData {
     date: number
     note?: string
     shareToken?: string
+    discountCents?: number
+    serviceCents?: number
     tipCents?: number
     hostParticipantId?: Id<'participants'>
     guestsMayAdd?: boolean
@@ -88,6 +93,7 @@ export function useBillHeaderMenuActions({
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
   const { confirm, choose } = useConfirmAction()
+  const { shareJoinLink } = useHostOnboarding()
   const finalizeBill = useMutation(api.bills.finalize)
   // A waiting transfer blocks closing before any give-back question, as in
   // the footer.
@@ -114,10 +120,7 @@ export function useBillHeaderMenuActions({
         assignments: billData.assignments,
         payments: billData.payments,
       },
-      {
-        tipCents: billData.bill.tipCents ?? 0,
-        hostParticipantId: billData.bill.hostParticipantId,
-      },
+      billContextOf(billData.bill),
     )
   }, [billData])
 
@@ -130,17 +133,7 @@ export function useBillHeaderMenuActions({
     if (!billId || !billData?.bill.shareToken) return
     const origin = resolveAppOrigin(window.location.origin)
     const joinUrl = buildBillJoinUrl(billId, origin, billData.bill.shareToken)
-    const result = await shareLink({
-      url: joinUrl,
-      title: 'Онова за сметката',
-    })
-    if (result === 'shared') {
-      toast.success('Линкът е споделен')
-    } else if (result === 'copied') {
-      toast.success('Линкът е копиран')
-    } else if (result === 'failed') {
-      toast.error('Неуспешно споделяне')
-    }
+    await shareJoinLink(billId, joinUrl)
   }
 
   async function handleRotateConfirm() {
@@ -342,7 +335,7 @@ export function useBillHeaderMenuActions({
                   )}
                   <p>
                     След приключване бележката се заключва: гостите не могат да
-                    променят артикулите, а плащанията не могат да се отменят или
+                    променят редовете, а плащанията не могат да се отменят или
                     добавят.
                   </p>
                 </div>

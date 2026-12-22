@@ -15,14 +15,17 @@ Use these consistently in code, UI copy, tests, and issues. Full glossary: **`GL
 | **Guest** | Non-host participant; money may be collected from them | Using "guest" for the host's participant seat |
 | **Participant** | Named seat on a bill (claims, tip, payment); the Host seat can't be removed | "member" |
 | **Self-added seat** | Guest seat made by the Guest on the join page („Няма ме“), `participants.addedByGuest`; Host can rename/merge/remove | "walk-in", "anonymous seat" |
-| **Share** | Participant's food + tip total | "owed" for host collection status |
+| **Share** | Participant's food − discount part + service charge part + tip part | "owed" for host collection status |
 | **Tip share** | Guest seat: round(its food × tip ÷ bill food); Host seat takes the leftover cents (may go below 0, down to minus its food; its Share never below 0); no food, no tip; a tip with no priced food is the Host's; stored as cents, line edits never change it | Splitting the tip per head |
+| **Discount** („Отстъпка“), **Service charge** („Такса обслужване“) | Bill-level cents, split by consumption like the tip; Guest's discount rounds up, service down, the Host takes the rest, sums exact; discount % of the lines, service % and tip % of the lines after the discount; each receipt keeps its own part (`shared/receipt-extras.ts`) | Lines with a negative price, per-head splits |
+| **Dish name** | Exactly as printed on the receipt, never translated | English dish names |
+| **Weighed line** | One Unit for the printed line total, weight in the name | Rounding a weight to Units |
 | **Unit** | One countable piece of a line item (`quantity` stacks units) | Treating qty > 1 as one indivisible pool |
 | **Take a Unit** | Put a seat alone on a free Unit (`takeUnit`); the default claim action | Joining someone else's Unit as the default tap |
 | **Shared Unit** | Unit with 2+ members — only via explicit share (`shareUnit`) or join (`joinUnit`) | Creating splits implicitly |
 | **Claim group** | Identical lines (same name + unit price) shown as one claim row | Merging stored items |
 | **Covered seat** | Extra seat a Guest's phone claims and pays for (added from the Slip on the claim page) | "member", "companion" |
-| **Outstanding** | Money still to collect: guests' balances plus free („ничии“) Units with their tip | Outstanding for the host (host never has it) |
+| **Outstanding** | Money still to collect: guests' balances plus free („ничии“) Units with their discount, service charge and tip | Outstanding for the host (host never has it) |
 | **Overpaid** | Seat paid above its Share („Ани даде 8,80 € повече.“); counts as paid; goes back to each sender, newest payment first; summed per person across the bill, one „Върнах ги“ on their own Slip; closing asks once („Покажи“ / „Приключи все пак“), never blocks; below 0,10 € per person across the bill it is rounding (`ROUNDING_OVERPAY_CENTS`); shortfalls settle the same way per sender (`settleBySender`): net = overpay − shortfall across their seats, within 0,10 € is rounding, above it the shortfall is paid out of the overpay, below it no netting (whole overpay given back, every shortfall owed), so paying what a seat shows never raises another number; an overpay under 0,10 € is rounding on its own | Negative balance, refusing to confirm a transfer |
 | **Refund** | „Върнах ги“: negative payments on each seat the person's overpay sits on, one `paidAt`, naming who got the money; `payments.undoRefund` takes it back | Refunding money that was never overpaid; „Върни ги“ |
 | **Bill status** | **draft** (Чернова) or **final** (Приключени) | completed, closed, settled |
@@ -37,6 +40,7 @@ Use these consistently in code, UI copy, tests, and issues. Full glossary: **`GL
 | Live receipt (lines, totals, seats, Slips) | `shared/live-receipt.ts` → `HostBillView`; `useGuestLiveReceipt` (claim and pay pages) |
 | Claim actions (take / release / share) | `shared/unit-claim-plan.ts` → `convex/assignments.ts` |
 | Guest journey (join → claim → pay) | `src/lib/guest-flow-session/` → `useGuestJoinFlow`, `useGuestBillSession` |
+| Bill money (Shares, discount, service charge, tip) | `shared/bill-calculations.ts` (`billContextOf` for the bill's own amounts) |
 | Covered seats | `shared/guest-seat-selection.ts` |
 | Participant share presentation | `shared/participant-share-view.ts` |
 
@@ -48,4 +52,4 @@ Use these consistently in code, UI copy, tests, and issues. Full glossary: **`GL
 ## Host identity vs money
 
 - **Host sign-in** is **Clerk**. **Host account** management uses Clerk components. There is no product Host profile. **Host Pro** (SaaS subscription) is **Stripe Managed Payments** behind the **Billing switch** (`BILLING_ENABLED`; off = everyone free) — do not enable or extend Clerk Billing. Quotas live in Convex (`hostTier`).
-- **Guest restaurant payments** (Revolut/IBAN) are how Guests settle Outstanding with the Host. They are not Stripe and not Clerk.
+- **Guest restaurant payments** (Revolut, IBAN or „Ще дам в брой“, one Pay request flow) are how Guests settle Outstanding with the Host. They are not Stripe and not Clerk.

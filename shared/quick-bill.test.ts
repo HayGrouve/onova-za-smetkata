@@ -17,6 +17,7 @@ import {
   removeQuickBillLine,
   renameQuickBillSeat,
   replaceQuickBillLines,
+  setQuickBillExtra,
   setQuickBillLineForEveryone,
   setQuickBillSeatCount,
   shareQuickBillUnit,
@@ -265,7 +266,7 @@ describe('summary', () => {
     }
     const split = splitQuickBillLeftovers(bill)
     const summary = summarizeQuickBill(split)
-    expect(summary.tipCents).toBe(300)
+    expect(summary.extras.tipCents).toBe(300)
     expect(summary.totalCents).toBe(3300)
     expect(summary.seats.map((seat) => seat.shareCents)).toEqual([1650, 1650])
   })
@@ -300,7 +301,7 @@ describe('summary', () => {
       receiptTotalCents: 900,
     })
     expect(summarizeQuickBill(bill).receiptMismatch).toEqual({
-      linesCents: 600,
+      billCents: 600,
       receiptCents: 900,
     })
     const fixed = updateQuickBillLine(bill, bill.lines[0].id, { quantity: 3 })
@@ -354,10 +355,10 @@ describe('summary', () => {
             (sum, seat) => sum + seat.shareCents,
             0,
           )
-          expect(shares + summary.unassignedWithTipCents).toBe(
+          expect(shares + summary.unassignedWithExtrasCents).toBe(
             summary.totalCents,
           )
-          expect(summary.unassignedWithTipCents).toBeGreaterThanOrEqual(
+          expect(summary.unassignedWithExtrasCents).toBeGreaterThanOrEqual(
             summary.unassignedCents,
           )
 
@@ -366,6 +367,111 @@ describe('summary', () => {
           expect(
             evened.seats.reduce((sum, seat) => sum + seat.shareCents, 0),
           ).toBe(evened.totalCents)
+        },
+      ),
+    )
+  })
+})
+
+describe('discount and service charge', () => {
+  it('come from the scan, split by consumption, the tip on what is left', () => {
+    let bill = replaceQuickBillLines(
+      createQuickBill({ now: NOW, seatCount: 2 }),
+      {
+        lines: [
+          { name: 'Стек', unitPriceCents: 3000, quantity: 1 },
+          { name: 'Салата', unitPriceCents: 1000, quantity: 1 },
+        ],
+        receiptTotalCents: 3800,
+        discountCents: 400,
+        serviceCents: 200,
+      },
+    )
+    const [a, b] = seatIds(bill)
+    bill = take(take(bill, [bill.lines[0].id], a), [bill.lines[1].id], b)
+    const summary = summarizeQuickBill({ ...bill, tipPercent: 10 })
+    expect(summary.receiptMismatch).toBeNull()
+    expect(summary.extras.tipCents).toBe(360)
+    expect(summary.totalCents).toBe(4160)
+    expect(summary.seats.map((seat) => seat.shareCents)).toEqual([
+      3000 - 300 + 150 + 270,
+      1000 - 100 + 50 + 90,
+    ])
+  })
+
+  it('a new read brings its own amounts, never the old ones', () => {
+    const lines = [{ name: 'Стек', unitPriceCents: 3000, quantity: 1 }]
+    const first = replaceQuickBillLines(createQuickBill({ now: NOW }), {
+      lines,
+      discountCents: 400,
+      serviceCents: 100,
+    })
+    const again = replaceQuickBillLines(first, { lines, serviceCents: 200 })
+    expect(summarizeQuickBill(again).extras).toMatchObject({
+      discountCents: 0,
+      serviceCents: 200,
+    })
+  })
+
+  it('reads a quick bill stored before them, with nothing added', () => {
+    const old: Record<string, unknown> = {
+      ...replaceQuickBillLines(createQuickBill({ now: NOW }), {
+        lines: [{ name: 'Стек', unitPriceCents: 3000, quantity: 1 }],
+      }),
+    }
+    delete old.discountCents
+    delete old.serviceCents
+    const bill = parseQuickBill(JSON.parse(JSON.stringify(old)))
+    expect(bill && summarizeQuickBill(bill).totalCents).toBe(3000)
+  })
+
+  it('tip, discount, service charge, leftovers and rounding give the same amounts in every order', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            unitPriceCents: fc.integer({ min: 1, max: 9_000 }),
+            quantity: fc.integer({ min: 1, max: 4 }),
+          }),
+          { minLength: 1, maxLength: 5 },
+        ),
+        fc.integer({ min: QUICK_BILL_SEATS_MIN, max: 7 }),
+        fc.array(fc.nat(), { maxLength: 12 }),
+        fc.integer({ min: 0, max: 40_000 }),
+        fc.integer({ min: 0, max: 3_000 }),
+        fc.constantFrom(0 as const, 10 as const, 15 as const, 20 as const),
+        fc.shuffledSubarray([0, 1, 2, 3, 4], { minLength: 5, maxLength: 5 }),
+        (lines, seatCount, picks, discount, service, tipPercent, order) => {
+          let bill = replaceQuickBillLines(
+            createQuickBill({ now: NOW, seatCount }),
+            { lines: lines.map((line, i) => ({ name: `Ред ${i}`, ...line })) },
+          )
+          for (const pick of picks) {
+            const result = takeQuickBillUnit(
+              bill,
+              [bill.lines[pick % bill.lines.length].id],
+              bill.seats[pick % seatCount].id,
+            )
+            if (result.ok) bill = result.bill
+          }
+          const steps: Array<(b: QuickBill) => QuickBill> = [
+            (b) => ({ ...b, tipPercent }),
+            (b) => setQuickBillExtra(b, 'discount', discount),
+            (b) => setQuickBillExtra(b, 'service', service),
+            splitQuickBillLeftovers,
+            (b) => ({ ...b, roundForCash: true }),
+          ]
+          const run = (indexes: number[]) =>
+            summarizeQuickBill(indexes.reduce((b, i) => steps[i](b), bill))
+          const summary = run(order)
+          expect(summary).toEqual(run([0, 1, 2, 3, 4]))
+          expect(summary.totalCents).toBeGreaterThanOrEqual(0)
+          expect(
+            summary.seats.reduce((sum, seat) => sum + seat.shareCents, 0),
+          ).toBe(summary.totalCents)
+          for (const seat of summary.seats) {
+            expect(seat.shareCents).toBeGreaterThanOrEqual(0)
+          }
         },
       ),
     )
