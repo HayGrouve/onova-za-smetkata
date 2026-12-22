@@ -42,12 +42,13 @@ export function DataSheet({ open, onOpenChange }: DataSheetProps) {
     if (!(await confirm(getDeleteMyDataCopy()))) return
     setDeleting(true)
     try {
+      // Off an open bill first: its page would go on reading what is erased.
+      await navigate({ to: '/' })
       await deleteMyData({})
       // The quick bill lives only on this phone, out of the server's reach.
       writeQuickBill(null)
       onOpenChange(false)
       toast.success(DELETE_MY_DATA_COPY.done)
-      await navigate({ to: '/' })
     } catch {
       toast.error(DELETE_MY_DATA_COPY.failed)
     } finally {
