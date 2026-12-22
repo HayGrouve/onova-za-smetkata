@@ -1,7 +1,11 @@
 import type { Doc, Id } from '../_generated/dataModel'
 import type { QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot'
+import type { BillCalculationContext } from '../../shared/bill-calculation-snapshot'
 import { buildBillCollectionFields } from '../../shared/bill-collection'
 
 /**
@@ -84,17 +88,13 @@ export interface BillListSummaryFields {
 }
 
 export function buildListSummaryFields(
-  bill: {
-    restaurantName: string
-    tipCents?: number
-    hostParticipantId?: string
-  },
+  bill: BillCalculationContext & { restaurantName: string },
   relations: BillRelations,
 ): BillListSummaryFields {
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   const totals = calculateBillTotals(calculationInput)
 
   const collection = buildBillCollectionFields({

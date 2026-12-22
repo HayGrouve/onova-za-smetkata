@@ -1,3 +1,4 @@
+import type { ReceiptState } from './bill-receipts'
 import { describe, expect, it } from 'vitest'
 import {
   MAX_RECEIPTS_PER_BILL,
@@ -7,6 +8,7 @@ import {
   planReceiptUploads,
   receiptPosition,
   receiptLinesGapCents,
+  receiptsGapCents,
   receiptsCheckTotal,
   sameReceiptAlreadyAdded,
   scanningReceiptId,
@@ -282,6 +284,10 @@ describe('importModeForUnrequestedScan', () => {
 })
 
 describe('receiptLinesGapCents', () => {
+  const gap = (
+    receipt: ReceiptState,
+    on: Parameters<typeof receiptLinesGapCents>[2],
+  ) => receiptLinesGapCents(receipt, [receipt, imported('b', 999)], on, {})
   const lines = [
     { receiptId: 'a', unitPriceCents: 700, quantity: 1 },
     { receiptId: 'a', unitPriceCents: 300, quantity: 2 },
@@ -289,18 +295,51 @@ describe('receiptLinesGapCents', () => {
   ]
 
   it("is how far a receipt's own lines miss its printed total", () => {
-    expect(receiptLinesGapCents(imported('a', 1800), lines)).toBe(-500)
-    expect(receiptLinesGapCents(imported('a', 1300), lines)).toBe(0)
+    expect(gap(imported('a', 1800), lines)).toBe(-500)
+    expect(gap(imported('a', 1300), lines)).toBe(0)
   })
 
   it('is null while a line typed by hand belongs to no receipt (it may be the missing one)', () => {
     const typed = [...lines, { unitPriceCents: 500, quantity: 1 }]
-    expect(receiptLinesGapCents(imported('a', 1800), typed)).toBeNull()
+    expect(gap(imported('a', 1800), typed)).toBeNull()
   })
 
   it('is null for a receipt not imported or with no printed total', () => {
-    expect(receiptLinesGapCents(unread('a'), lines)).toBeNull()
-    expect(receiptLinesGapCents(imported('a'), lines)).toBeNull()
+    expect(gap(unread('a'), lines)).toBeNull()
+    expect(gap(imported('a'), lines)).toBeNull()
+  })
+})
+
+describe('receipts that print a discount or a service charge', () => {
+  const lines = [
+    { receiptId: 'a', unitPriceCents: 1000, quantity: 1 },
+    { receiptId: 'b', unitPriceCents: 2000, quantity: 1 },
+  ]
+  const a = { ...imported('a', 900), discountCents: 100 }
+  const b = { ...imported('b', 2200), serviceCents: 200 }
+
+  it('counts them against the printed totals, together and per receipt', () => {
+    const extras = { discountCents: 100, serviceCents: 200 }
+    expect(receiptsGapCents([a, b], lines, extras)).toBe(0)
+    expect(receiptsGapCents([a, b], lines, {})).toBe(-100)
+    // A line of b is deleted: only b is short, by what its own numbers say.
+    const cut = [lines[0], { ...lines[1], unitPriceCents: 1500 }]
+    expect(receiptLinesGapCents(a, [a, b], cut, extras)).toBe(0)
+    expect(receiptLinesGapCents(b, [a, b], cut, extras)).toBe(-500)
+  })
+
+  it('takes the Host’s typed amount: on the one receipt there is, and wherever the whole bill adds up', () => {
+    const one = imported('a', 900)
+    const own = [lines[0]]
+    expect(receiptLinesGapCents(one, [one], own, {})).toBe(100)
+    expect(receiptLinesGapCents(one, [one], own, { discountCents: 100 })).toBe(
+      0,
+    )
+    // Two receipts and a typed 1,00 €: nobody knows whose, the sum is right.
+    const both = [one, imported('b', 2000)]
+    expect(receiptLinesGapCents(one, both, lines, { discountCents: 100 })).toBe(
+      0,
+    )
   })
 })
 
@@ -316,6 +355,7 @@ describe('shortReceipts', () => {
       shortReceipts(
         [imported('a', 1500), imported('b', 500), imported('c', 1200)],
         lines,
+        {},
       ),
     ).toEqual([
       { receiptId: 'a', missingCents: 800 },
@@ -327,13 +367,17 @@ describe('shortReceipts', () => {
     // Receipt a is 8,00 € short; „Хляб 8,00“ typed from the list may be it.
     const typed = [...lines, { unitPriceCents: 800, quantity: 1 }]
     expect(
-      shortReceipts([imported('a', 1500), imported('c', 1200)], typed),
+      shortReceipts([imported('a', 1500), imported('c', 1200)], typed, {}),
     ).toEqual([])
   })
 
   it('skips receipts that are unread, over their total, or have no total', () => {
     expect(
-      shortReceipts([unread('a'), imported('b', 400), imported('c')], lines),
+      shortReceipts(
+        [unread('a'), imported('b', 400), imported('c')],
+        lines,
+        {},
+      ),
     ).toEqual([])
   })
 })

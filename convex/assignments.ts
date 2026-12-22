@@ -19,7 +19,10 @@ import { evenSplitSeats, isSameSeatSet } from '../shared/even-split'
 import { sentPayRequestsForBill } from './lib/payRequest'
 import { loadBillRelations } from './lib/billListSummary'
 import { calculateBillTotals } from '../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../shared/bill-calculation-snapshot'
 
 /** Most identical lines a Claim group can span in one call. */
 const CLAIM_GROUP_ITEMS_MAX = 50
@@ -40,10 +43,10 @@ async function evenSplitParticipantIds(
   const billId = bill._id
   const relations = await loadBillRelations(ctx, billId)
   const { participants, payments } = relations
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   const totals = calculateBillTotals(calculationInput)
   const { includedIds } = evenSplitSeats({
     participants: participants.map((p) => ({

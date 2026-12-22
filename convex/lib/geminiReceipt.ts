@@ -1,3 +1,6 @@
+import { receiptFromRead } from '../../shared/receipt-read'
+import type { RawReceipt, ReceiptRead } from '../../shared/receipt-read'
+
 // Override via GEMINI_MODEL in Convex env if needed; the override must support thinkingLevel (Gemini 3+).
 const GEMINI_MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash'
 
@@ -6,48 +9,48 @@ const RESPONSE_SCHEMA = {
   properties: {
     restaurantName: { type: 'string' },
     receiptTotalEur: { type: 'number' },
+    discountEur: { type: 'number' },
+    serviceEur: { type: 'number' },
     items: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
           name: { type: 'string' },
-          unitPriceEur: { type: 'number' },
           quantity: { type: 'number' },
+          quantityUnit: { type: 'string' },
+          unitPriceEur: { type: 'number' },
+          lineTotalEur: { type: 'number' },
           confidence: { type: 'string', enum: ['high', 'low'] },
         },
-        required: ['name', 'unitPriceEur', 'quantity', 'confidence'],
+        required: [
+          'name',
+          'quantity',
+          'unitPriceEur',
+          'lineTotalEur',
+          'confidence',
+        ],
       },
     },
   },
   required: ['items'],
 }
 
-interface GeminiRawItem {
-  name: string
-  unitPriceEur: number
-  quantity: number
-  confidence: 'high' | 'low'
-}
+const PROMPT = `Extract the line items from this restaurant receipt. It may be in any language; amounts are in EUR, written as decimals (e.g. 328.21), not cents. When prices are printed in two currencies, use the EUR ones.
 
-interface GeminiRawResponse {
-  restaurantName?: string
-  receiptTotalEur?: number
-  items: GeminiRawItem[]
-}
+items: the food and drink that was ordered, one entry per printed line. EXCLUDE totals, tax (ДДС/VAT), tips (бакшиш), payment lines, discounts and service charges.
+- quantity: the number printed in front of the price, exactly as printed, decimals included. It is 1 when none is printed. Things sold by weight print the weight: for "0,420 x 38,00 = 15,96" the quantity is 0.42.
+- quantityUnit: only for things sold by weight or volume, the unit printed next to that number or price (e.g. "кг"). Leave it out when none is printed, and for portions and pieces (бр., порц.).
+- unitPriceEur: the price of one unit, 38.00 in that example.
+- lineTotalEur: the amount the receipt charges for the whole line, 15.96 in that example. Copy it from the paper, do not calculate it. When only one amount is printed on the line, it is the line total.
 
-export interface ScannedReceiptItem {
-  name: string
-  unitPriceCents: number
-  quantity: number
-  confidence: 'high' | 'low'
-}
+discountEur: everything the receipt takes off (отстъпка, ТО, промоция, discount) that is printed on lines of its own, added up, as a positive number. Leave the items at their printed price. Leave it out when there is none, and when the item prices already include it.
+serviceEur: a service or cover charge the receipt adds (такса обслужване, сервиз, куверт), as a positive number. Leave it out when there is none. A suggested tip that is not part of the total is not a service charge.
+receiptTotalEur: the final amount to pay, after discounts and with the service charge. Leave it out when it is not visible.
 
-export interface ScannedReceiptResult {
-  restaurantName?: string
-  receiptTotalCents?: number
-  items: ScannedReceiptItem[]
-}
+name: exactly as printed, in the language and alphabet of the receipt. Never translate, transliterate or explain it, and do not complete shortened words. Only the letter case may change: write a name printed in capitals in normal case ("ШОПСКА САЛАТА" becomes "Шопска салата"), keeping brand names and abbreviations as they are. Keep the serving size as printed. Leave out the order count, item numbers and cash register codes. Join a name that runs over two lines. restaurantName: exactly as printed.
+
+If a name is unreadable but its price is clear, set name to "Нечетлив ред" and confidence "low". Do not invent a price to keep a line. Set confidence "low" also when the name, the quantity or a price is uncertain, "high" only when all of them are clearly readable.`
 
 /**
  * A Gemini call slower than this fails, through the read's normal failure
@@ -60,7 +63,7 @@ export async function scanReceiptImage(
   apiKey: string,
   imageBase64: string,
   mimeType: string,
-): Promise<ScannedReceiptResult> {
+): Promise<ReceiptRead> {
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
     {
@@ -76,13 +79,7 @@ export async function scanReceiptImage(
           {
             parts: [
               {
-                text: `Extract line items from this restaurant receipt. The receipt may be in any language printed on the paper; amounts in EUR. Return purchasable food/drink items only. EXCLUDE totals, tax (ДДС/VAT), tips (бакшиш), payment lines. Default quantity 1. Prices as EUR decimals in unitPriceEur. If a grand total is visible, set receiptTotalEur as EUR decimal (e.g. 328.21), not cents.
-
-Write each item name in English only. Do not include the original wording in parentheses. Use the common English menu name when one exists; otherwise a short descriptive translation. Keep brand names as printed. Translate each line independently on mixed-language receipts. Leave restaurantName exactly as printed.
-
-quantity is how many identical units were ordered. Do not put the order count in name. Keep serving size and distinguishing size words in name (dish first, then size). Keep the size number as printed; write metric units in Latin (л→l, мл→ml, гр/г→g, кг→kg). Do not convert 0.5л to 500ml or to imperial units. Drop generic portion marks (порц., порция) that do not distinguish the dish. Drop opaque kitchen or POS codes. Expand truncated or abbreviated dish words into the English name when recognizable.
-
-If the printed line is unreadable and a usable price exists, set name to exactly "Unknown item" and confidence "low". Do not invent a price to keep a row. If the line is readable but the English name is a guess, write the short English guess and set confidence "low". Also mark confidence "low" when price or quantity is uncertain. Use confidence "high" only when the printed line is readable, the English name is confident, and price and quantity are not uncertain.`,
+                text: PROMPT,
               },
               { inline_data: { mime_type: mimeType, data: imageBase64 } },
             ],
@@ -107,18 +104,5 @@ If the printed line is unreadable and a usable price exists, set name to exactly
   }
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text
   if (!text) throw new Error('Empty Gemini response')
-  const parsed = JSON.parse(text) as GeminiRawResponse
-  return {
-    restaurantName: parsed.restaurantName,
-    receiptTotalCents:
-      parsed.receiptTotalEur !== undefined
-        ? Math.round(parsed.receiptTotalEur * 100)
-        : undefined,
-    items: parsed.items.map((i) => ({
-      name: i.name.trim(),
-      unitPriceCents: Math.round(i.unitPriceEur * 100),
-      quantity: Math.max(1, Math.round(i.quantity)),
-      confidence: i.confidence === 'low' ? 'low' : 'high',
-    })),
-  }
+  return receiptFromRead(JSON.parse(text) as RawReceipt)
 }

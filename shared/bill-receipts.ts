@@ -1,3 +1,6 @@
+import { countedExtras } from './bill-calculations'
+import type { BillExtras } from './bill-calculations'
+
 /** Receipt photos one bill may hold (e.g. a few shops for one party). */
 export const MAX_RECEIPTS_PER_BILL = 10
 
@@ -14,6 +17,9 @@ export interface ReceiptState {
   importedAt?: number
   /** The total printed on the receipt, from the scan last imported. */
   receiptTotalCents?: number
+  /** The discount and service charge printed on it, from that scan. */
+  discountCents?: number
+  serviceCents?: number
   /** Set when the Host turned its read down; cleared when it is read again. */
   dismissedAt?: number
 }
@@ -161,22 +167,63 @@ export function importModeForUnrequestedScan(
   return receipt && isImported(receipt) ? 'replaceReceipt' : 'add'
 }
 
+/** The discount and service charge on the bill; the tip is on no receipt. */
+export type PrintedExtras = Pick<BillExtras, 'discountCents' | 'serviceCents'>
+
+/** What the lines come to with the discount off and the service charge on. */
+export function withPrintedExtras(
+  linesCents: number,
+  extras: PrintedExtras,
+): number {
+  const counted = countedExtras(linesCents, extras)
+  return linesCents - counted.discountCents + counted.serviceCents
+}
+
 /**
- * How far an imported receipt's own lines miss the total printed on it
- * (negative: lines are missing). Null when it is not imported, no total
- * was read, or a line on the bill belongs to no receipt.
+ * How far the lines, with the bill's discount and service charge, miss the
+ * totals printed on the receipts (negative: something is missing). Null when
+ * they cannot be compared (`receiptsCheckTotal`).
  */
-export function receiptLinesGapCents(
-  receipt: ReceiptState,
+export function receiptsGapCents(
+  receipts: readonly ReceiptState[],
   lines: ReadonlyArray<{
     receiptId?: string
     unitPriceCents: number
     quantity: number
   }>,
+  extras: PrintedExtras,
+): number | null {
+  const check = receiptsCheckTotal(receipts, lines)
+  if (!check) return null
+  const linesCents = lines.reduce(
+    (sum, line) => sum + line.unitPriceCents * line.quantity,
+    0,
+  )
+  return withPrintedExtras(linesCents, extras) - check.totalCents
+}
+
+/**
+ * How far an imported receipt's own lines miss the total printed on it
+ * (negative: lines are missing), with its discount and service charge. Null
+ * when it is not imported, no total was read, or a line on the bill belongs
+ * to no receipt.
+ */
+export function receiptLinesGapCents(
+  receipt: ReceiptState,
+  receipts: readonly ReceiptState[],
+  lines: ReadonlyArray<{
+    receiptId?: string
+    unitPriceCents: number
+    quantity: number
+  }>,
+  extras: PrintedExtras,
 ): number | null {
   if (!isImported(receipt) || receipt.receiptTotalCents === undefined) {
     return null
   }
+  // The bill as a whole adds up: whatever the Host typed is right, also when
+  // nobody can tell which of the receipts it belongs to.
+  if (receiptsGapCents(receipts, lines, extras) === 0) return 0
   // A line typed by hand belongs to no receipt and may be the missing one:
   // no gap to show (or fill) until it is linked, as in receiptsCheckTotal.
   if (lines.some((line) => line.receiptId === undefined)) return null
@@ -185,7 +232,9 @@ export function receiptLinesGapCents(
     if (line.receiptId === receipt._id)
       cents += line.unitPriceCents * line.quantity
   }
-  return cents - receipt.receiptTotalCents
+  // One receipt: its amounts are the bill's, typed ones included.
+  const own = receipts.filter(isImported).length === 1 ? extras : receipt
+  return withPrintedExtras(cents, own) - receipt.receiptTotalCents
 }
 
 /**
@@ -199,9 +248,10 @@ export function shortReceipts<TReceipt extends ReceiptState>(
     unitPriceCents: number
     quantity: number
   }>,
+  extras: PrintedExtras,
 ): Array<{ receiptId: TReceipt['_id']; missingCents: number }> {
   return receipts.flatMap((receipt) => {
-    const gap = receiptLinesGapCents(receipt, lines)
+    const gap = receiptLinesGapCents(receipt, receipts, lines, extras)
     return gap !== null && gap < 0
       ? [{ receiptId: receipt._id, missingCents: -gap }]
       : []

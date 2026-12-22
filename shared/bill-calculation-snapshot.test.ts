@@ -67,6 +67,8 @@ describe('toBillCalculationSnapshot', () => {
         { itemId: 'i1', participantId: 'p2', unitIndex: 1 },
       ],
       payments: [{ participantId: 'p1', amountCents: 250 }],
+      discountCents: 0,
+      serviceCents: 0,
       tipCents: 100,
       hostParticipantId: 'p1',
     })
@@ -87,6 +89,8 @@ describe('toBillCalculationSnapshot', () => {
         { itemId: 'i1', participantId: 'p1', unitIndex: 0 },
         { itemId: 'i1', participantId: 'p2', unitIndex: 1 },
       ],
+      discountCents: 0,
+      serviceCents: 0,
       tipCents: 100,
       hostParticipantId: 'p1',
     })

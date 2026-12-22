@@ -1,10 +1,17 @@
 import { z } from 'zod'
-import { calculateBillTotals } from './bill-calculations'
-import type { AssignmentInput } from './bill-calculations'
+import {
+  billFoodCents,
+  billTotalCents,
+  calculateBillTotals,
+  countedExtras,
+} from './bill-calculations'
+import type { AssignmentInput, SeatExtras } from './bill-calculations'
+import { centsFromPercent, percentBaseCents } from './bill-extras'
+import { withPrintedExtras } from './bill-receipts'
 import type { UnitRef } from './claim-groups'
 import { buildLiveReceipt } from './live-receipt'
 import type { LiveReceipt } from './live-receipt'
-import { TIP_PRESETS, tipCentsFromPercent } from './tip-calculations'
+import { TIP_PRESETS } from './tip-calculations'
 import type { TipPercent } from './tip-calculations'
 import { planReleaseUnit, planShareUnit, planTakeUnit } from './unit-claim-plan'
 import {
@@ -54,6 +61,9 @@ export interface QuickBill {
   restaurantName: string
   /** The total printed on the receipt, when the scan read one. */
   receiptTotalCents: number | null
+  /** From the receipt or typed; absent on a quick bill from before them. */
+  discountCents?: number
+  serviceCents?: number
   lines: QuickBillLine[]
   seats: QuickBillSeat[]
   claims: AssignmentInput[]
@@ -195,6 +205,8 @@ export function replaceQuickBillLines(
     lines: QuickBillLineInput[]
     restaurantName?: string
     receiptTotalCents?: number
+    discountCents?: number
+    serviceCents?: number
   },
 ): QuickBill {
   return {
@@ -203,6 +215,8 @@ export function replaceQuickBillLines(
       .trim()
       .slice(0, RESTAURANT_NAME_MAX),
     receiptTotalCents: scan.receiptTotalCents ?? null,
+    discountCents: scan.discountCents ?? 0,
+    serviceCents: scan.serviceCents ?? 0,
     lines: scan.lines.map((line, index) =>
       newLine(`l${bill.lineSeq + index}`, line),
     ),
@@ -220,6 +234,16 @@ export function addQuickBillLine(
     lines: [...bill.lines, newLine(`l${bill.lineSeq}`, input)],
     lineSeq: bill.lineSeq + 1,
   }
+}
+
+export function setQuickBillExtra(
+  bill: QuickBill,
+  kind: 'discount' | 'service',
+  cents: number,
+): QuickBill {
+  return kind === 'discount'
+    ? { ...bill, discountCents: cents }
+    : { ...bill, serviceCents: cents }
 }
 
 /** A smaller quantity drops the claims on the Units that are gone. */
@@ -396,7 +420,7 @@ export function leaveQuickBillUnit(
   return withoutClaim(bill, unit, seatId)
 }
 
-/** „Раздели по равно“: every Unit nobody took goes to every seat. */
+/** „Раздели поравно“: every Unit nobody took goes to every seat. */
 export function splitQuickBillLeftovers(bill: QuickBill): QuickBill {
   const receipt = quickBillReceipt(bill)
   const free = receipt.lines
@@ -436,7 +460,7 @@ function roundForCash(cents: number) {
 export interface QuickBillSeatTotal {
   id: string
   label: string
-  /** Food + tip, to the cent. */
+  /** Food with its part of the discount, service charge and tip. */
   shareCents: number
   /** What to hand over: the Share, rounded when „Закръгли“ is on. */
   amountCents: number
@@ -445,32 +469,41 @@ export interface QuickBillSeatTotal {
 export interface QuickBillSummary {
   seats: QuickBillSeatTotal[]
   linesCents: number
-  tipCents: number
+  /** Discount, service charge and tip of the whole quick bill, in cents. */
+  extras: SeatExtras
   totalCents: number
   /** Sum of the amounts people hand over (differs from total when rounded). */
   amountsTotalCents: number
   unassignedUnits: number
   /** Food nobody took, as printed on the lines. */
   unassignedCents: number
-  /** What nobody pays yet: that food plus the tip it carries. */
-  unassignedWithTipCents: number
+  /** What nobody pays yet: that food with the extras it carries. */
+  unassignedWithExtrasCents: number
   /** Lines with a Unit nobody took, by name, in receipt order. */
   unassignedNames: string[]
-  receiptMismatch: { linesCents: number; receiptCents: number } | null
+  /** The lines, discount and service charge do not give the printed total. */
+  receiptMismatch: { billCents: number; receiptCents: number } | null
 }
 
 export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
-  const linesCents = bill.lines.reduce(
-    (sum, line) => sum + line.unitPriceCents * line.quantity,
-    0,
-  )
-  const tipCents = tipCentsFromPercent(linesCents, bill.tipPercent)
+  const linesCents = billFoodCents(bill.lines)
+  const printed = {
+    discountCents: bill.discountCents,
+    serviceCents: bill.serviceCents,
+  }
+  const extras = countedExtras(linesCents, {
+    ...printed,
+    tipCents: centsFromPercent(
+      percentBaseCents('tip', linesCents, printed),
+      bill.tipPercent,
+    ),
+  })
   const totals = calculateBillTotals({
     participants: participantsOf(bill),
     items: bill.lines,
     assignments: allAssignments(bill),
     payments: [],
-    tipCents,
+    ...extras,
   })
 
   const seats = bill.seats.map((s) => {
@@ -486,25 +519,26 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
   const receipt = quickBillReceipt(bill)
   const { freeUnits, freeCents } = receipt
   const receiptCents = bill.receiptTotalCents
+  const billCents = withPrintedExtras(linesCents, printed)
+  const totalCents = billTotalCents(linesCents, extras)
   const sharesCents = seats.reduce((sum, s) => sum + s.shareCents, 0)
   return {
     seats,
     linesCents,
-    tipCents,
-    totalCents: linesCents + tipCents,
+    extras,
+    totalCents,
     amountsTotalCents: seats.reduce((sum, s) => sum + s.amountCents, 0),
     unassignedUnits: freeUnits,
     unassignedCents: freeCents,
-    unassignedWithTipCents:
-      freeUnits > 0 ? linesCents + tipCents - sharesCents : 0,
+    unassignedWithExtrasCents: freeUnits > 0 ? totalCents - sharesCents : 0,
     unassignedNames: receipt.lines
       .filter((line) =>
         line.units.some((unit) => receipt.membersOf(unit).length === 0),
       )
       .map((line) => line.name.trim()),
     receiptMismatch:
-      receiptCents !== null && Math.abs(linesCents - receiptCents) > 1
-        ? { linesCents, receiptCents }
+      receiptCents !== null && Math.abs(billCents - receiptCents) > 1
+        ? { billCents, receiptCents }
         : null,
   }
 }
@@ -517,6 +551,8 @@ const quickBillSchema = z.object({
   updatedAt: z.number(),
   restaurantName: z.string().max(RESTAURANT_NAME_MAX),
   receiptTotalCents: z.number().int().min(0).nullable(),
+  discountCents: centsSchema.optional(),
+  serviceCents: centsSchema.optional(),
   lines: z.array(
     z.object({
       id: z.string(),

@@ -5,7 +5,10 @@ import { ConvexError, v } from 'convex/values'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
 import { calculateBillTotals } from '../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../shared/bill-calculation-snapshot'
 import { loadBillRelations } from './lib/billListSummary'
 import { validatePaymentAdd } from '../shared/payment-amount-schema'
 import { newestRefund, overpayBySeat } from '../shared/overpay'
@@ -42,10 +45,10 @@ export const add = mutation({
       throw new ConvexError('Домакинът не се маркира като платил.')
     }
 
-    const { calculationInput } = toBillCalculationSnapshot(relations, {
-      tipCents: bill.tipCents ?? 0,
-      hostParticipantId: bill.hostParticipantId,
-    })
+    const { calculationInput } = toBillCalculationSnapshot(
+      relations,
+      billContextOf(bill),
+    )
     const totals = calculateBillTotals(calculationInput)
 
     const owedCents = totals.byParticipant[args.participantId].owedCents
@@ -171,10 +174,10 @@ export const refund = mutation({
     const bill = await requireBillOwner(ctx, args.billId)
     assertBillDraft(bill)
     const relations = await loadBillRelations(ctx, args.billId)
-    const { calculationInput } = toBillCalculationSnapshot(relations, {
-      tipCents: bill.tipCents ?? 0,
-      hostParticipantId: bill.hostParticipantId,
-    })
+    const { calculationInput } = toBillCalculationSnapshot(
+      relations,
+      billContextOf(bill),
+    )
     const overpay = overpayBySeat({
       totals: calculateBillTotals(calculationInput),
       payments: relations.payments,

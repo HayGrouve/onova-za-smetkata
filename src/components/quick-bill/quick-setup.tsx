@@ -9,6 +9,7 @@ import {
   PlusIcon,
   UsersIcon,
 } from 'lucide-react'
+import { ExtraFields } from '#/components/bills/extra-fields.tsx'
 import { ItemFormSheet } from '#/components/bills/item-form-sheet.tsx'
 import { QuickCameraButton } from '#/components/quick-bill/quick-camera-button.tsx'
 import {
@@ -41,6 +42,7 @@ import {
   addQuickBillLine,
   canRemoveLastQuickBillSeat,
   removeQuickBillLine,
+  setQuickBillExtra,
   setQuickBillLineForEveryone,
   setQuickBillSeatCount,
   summarizeQuickBill,
@@ -225,7 +227,22 @@ export function QuickSetup({
             </Button>
 
             <Rule />
-            <ReceiptTotals subtotalCents={summary.linesCents} tipCents={0}>
+            {bill.lines.length > 0 ? (
+              <div className="mb-3">
+                <ExtraFields
+                  linesCents={summary.linesCents}
+                  discountCents={bill.discountCents ?? 0}
+                  serviceCents={bill.serviceCents ?? 0}
+                  onChange={(kind, cents) =>
+                    editQuickBill((b) => setQuickBillExtra(b, kind, cents))
+                  }
+                />
+              </div>
+            ) : null}
+            <ReceiptTotals
+              subtotalCents={summary.linesCents}
+              extras={summary.extras}
+            >
               {bill.receiptTotalCents !== null ? (
                 <LeaderRow
                   className="text-ink-muted"
@@ -244,9 +261,9 @@ export function QuickSetup({
                   strokeWidth={2}
                   aria-hidden
                 />
-                Редовете дават {formatEur(summary.receiptMismatch.linesCents)},
-                а бележката: {formatEur(summary.receiptMismatch.receiptCents)}.
-                Провери цените и бройките.
+                Тук излизат {formatEur(summary.receiptMismatch.billCents)}, а на
+                бележката пише {formatEur(summary.receiptMismatch.receiptCents)}
+                . Провери цените, бройките и отстъпката.
               </p>
             ) : null}
           </>

@@ -8,12 +8,15 @@ import {
   restaurantNameSchema,
 } from './validation/fields'
 
-export type BillMetadataField = 'restaurantName' | 'note' | 'tip' | 'date'
+export type BillMetadataField =
+  'restaurantName' | 'note' | 'tip' | 'discount' | 'service' | 'date'
 
 export type BillMetadataPatchInput = {
   restaurantName?: string
   note?: string
   tipCents?: number
+  discountCents?: number
+  serviceCents?: number
   date?: number
 }
 
@@ -21,10 +24,20 @@ export type BillMetadataPatchData = {
   restaurantName?: string
   note?: string | undefined
   tipCents?: number
+  discountCents?: number
+  serviceCents?: number
   date?: number
 }
 
-export function parseTipInputToCents(
+/** The bill's own amounts, as their field and as the bill stores them. */
+const AMOUNT_FIELDS = {
+  tip: { key: 'tipCents', subject: 'Бакшишът' },
+  discount: { key: 'discountCents', subject: 'Отстъпката' },
+  service: { key: 'serviceCents', subject: 'Таксата' },
+} as const
+
+/** An amount field's text in cents: empty is none. */
+export function parseExtraInputToCents(
   value: string,
 ): { ok: true; cents: number } | { ok: false; message: string } {
   const trimmed = value.trim()
@@ -63,12 +76,14 @@ export function parseBillMetadataPatch(patch: BillMetadataPatchInput) {
     }
   }
 
-  if (patch.tipCents !== undefined) {
-    const parsed = nonNegativeCentsSchema('Бакшишът').safeParse(patch.tipCents)
+  for (const { key, subject } of Object.values(AMOUNT_FIELDS)) {
+    const cents = patch[key]
+    if (cents === undefined) continue
+    const parsed = nonNegativeCentsSchema(subject).safeParse(cents)
     if (!parsed.success) {
-      issues.push(...prefixIssues(parsed.error.issues, 'tipCents'))
+      issues.push(...prefixIssues(parsed.error.issues, key))
     } else {
-      output.tipCents = parsed.data
+      output[key] = parsed.data
     }
   }
 
@@ -96,12 +111,16 @@ function formatBillMetadataErrors(error: z.ZodError) {
     'restaurantName',
     'note',
     'tipCents',
+    'discountCents',
+    'serviceCents',
     'date',
   ] as const)
   return {
     restaurantName: mapped.restaurantName,
     note: mapped.note,
     tip: mapped.tipCents,
+    discount: mapped.discountCents,
+    service: mapped.serviceCents,
     date: mapped.date,
   }
 }
@@ -136,20 +155,21 @@ export function validateBillMetadataField(
       }
       return { ok: true, patch: { note: value } }
     }
-    case 'tip': {
-      const tipResult = parseTipInputToCents(value)
-      if (!tipResult.ok) {
-        return { ok: false, message: tipResult.message }
-      }
-      const result = parseBillMetadataPatch({ tipCents: tipResult.cents })
+    case 'tip':
+    case 'discount':
+    case 'service': {
+      const amount = parseExtraInputToCents(value)
+      if (!amount.ok) return { ok: false, message: amount.message }
+      const patch = { [AMOUNT_FIELDS[field].key]: amount.cents }
+      const result = parseBillMetadataPatch(patch)
       if (!result.success) {
         return {
           ok: false,
           message:
-            formatBillMetadataErrors(result.error).tip ?? 'Невалидна сума',
+            formatBillMetadataErrors(result.error)[field] ?? 'Невалидна сума',
         }
       }
-      return { ok: true, patch: { tipCents: tipResult.cents } }
+      return { ok: true, patch }
     }
     case 'date': {
       const dateMs = options?.dateMs

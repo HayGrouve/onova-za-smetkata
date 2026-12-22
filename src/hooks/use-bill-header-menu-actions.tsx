@@ -14,7 +14,10 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { calculateBillTotals } from '../../shared/bill-calculations.ts'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot.ts'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot.ts'
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
@@ -43,6 +46,8 @@ export interface BillData {
     date: number
     note?: string
     shareToken?: string
+    discountCents?: number
+    serviceCents?: number
     tipCents?: number
     hostParticipantId?: Id<'participants'>
     guestsMayAdd?: boolean
@@ -114,10 +119,7 @@ export function useBillHeaderMenuActions({
         assignments: billData.assignments,
         payments: billData.payments,
       },
-      {
-        tipCents: billData.bill.tipCents ?? 0,
-        hostParticipantId: billData.bill.hostParticipantId,
-      },
+      billContextOf(billData.bill),
     )
   }, [billData])
 

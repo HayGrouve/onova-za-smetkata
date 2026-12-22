@@ -73,7 +73,11 @@ import {
   calculateBillTotals,
   validateBillForFinalize,
 } from '../../../shared/bill-calculations.ts'
-import { toBillCalculationSnapshot } from '../../../shared/bill-calculation-snapshot.ts'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../../shared/bill-calculation-snapshot.ts'
+import { withExtrasText } from '../../../shared/bill-extras.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
 import {
   giveBackOf,
@@ -195,10 +199,7 @@ function HostBillTable({
     () =>
       toBillCalculationSnapshot(
         { participants, items, assignments, payments },
-        {
-          tipCents: bill.tipCents ?? 0,
-          hostParticipantId: bill.hostParticipantId,
-        },
+        billContextOf(bill),
       ),
     [participants, items, assignments, payments, bill],
   )
@@ -216,8 +217,7 @@ function HostBillTable({
         participants,
         items,
         assignments,
-        tipCents: bill.tipCents,
-        hostParticipantId: bill.hostParticipantId,
+        ...billContextOf(bill),
         seatMoney: buildSeatLedger({
           totals,
           sentRequests: pendingRequests ?? [],
@@ -447,7 +447,7 @@ function HostBillTable({
           <Rule />
           <ReceiptTotals
             subtotalCents={receipt.subtotalCents}
-            tipCents={receipt.tipCents}
+            extras={receipt.extras}
           >
             {freeUnits > 0 && !assembling ? (
               <div className="flex items-baseline text-ink-muted">
@@ -505,7 +505,8 @@ function HostBillTable({
       guestsMayAdd={bill.guestsMayAdd !== false}
       onShare={() => void shareJoinLink()}
       shareGuidance={guidanceFocus}
-      freeWithTipCents={receipt.freeWithTipCents}
+      freeWithExtrasCents={receipt.freeWithExtrasCents}
+      extrasText={withExtrasText(receipt.extras)}
       freeUnitName={
         freeUnits === 1
           ? (receipt.lines.find((line) =>
@@ -985,7 +986,8 @@ function PhaseActions({
   guestsMayAdd,
   onShare,
   shareGuidance,
-  freeWithTipCents,
+  freeWithExtrasCents,
+  extrasText,
   freeUnitName,
   hostId,
   moneyBack,
@@ -1011,8 +1013,10 @@ function PhaseActions({
   onShare: () => void
   /** Onboarding: the dock's share button is the share step while waiting. */
   shareGuidance?: GuidanceFocusHandle
-  /** Free Units' price plus the tip they carry. */
-  freeWithTipCents: number
+  /** Free Units' price with the bill's extras they carry. */
+  freeWithExtrasCents: number
+  /** „с бакшиша“, „с отстъпката и бакшиша“; empty with no extras. */
+  extrasText: string
   /** The one free Unit's line name, when exactly one is free. */
   freeUnitName: string
   hostId: string | undefined
@@ -1121,13 +1125,14 @@ function PhaseActions({
         .filter((seat) => seat.reason === reason)
         .map((seat) => name(seat.id))
     const eachCents = Math.round(
-      freeWithTipCents / Math.max(1, split.includedIds.length),
+      freeWithExtrasCents / Math.max(1, split.includedIds.length),
     )
     const confirmed = await confirm(
       getEvenSplitCopy({
         freeUnits,
         foodAmount: formatEur(freeCents),
-        withTipAmount: formatEur(freeWithTipCents),
+        withExtrasAmount: formatEur(freeWithExtrasCents),
+        extrasText,
         freeUnitName,
         eachAmount: formatEur(eachCents),
         includedNames: split.includedIds.map(name),

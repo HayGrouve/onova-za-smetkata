@@ -18,6 +18,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
 import { editQuickBill } from '#/lib/quick-bill-storage.ts'
+import { withExtrasText } from '../../../shared/bill-extras.ts'
 import type { ClaimGroup } from '../../../shared/claim-groups.ts'
 import {
   joinQuickBillUnit,
@@ -65,6 +66,7 @@ export function QuickTurn({
   const { lines: groups, membersOf } = receipt
 
   const summary = summarizeQuickBill(bill)
+  const withExtras = withExtrasText(summary.extras)
   const mine = summary.seats.find((s) => s.id === seatId)
   const myUnits = bill.claims.filter((c) => c.participantId === seatId).length
   const everyoneLines = bill.lines.filter((line) => line.forEveryone)
@@ -277,7 +279,10 @@ export function QuickTurn({
           ) : null}
 
           <Rule />
-          <ReceiptTotals subtotalCents={summary.linesCents} tipCents={0}>
+          <ReceiptTotals
+            subtotalCents={summary.linesCents}
+            extras={summary.extras}
+          >
             {summary.unassignedCents > 0 ? (
               <LeaderRow
                 className="text-ink-muted"
@@ -302,7 +307,7 @@ export function QuickTurn({
               <div className="min-w-0 flex-1 leading-tight">
                 <span className="block truncate text-[11px] text-ink-muted">
                   {label}, {myUnits} бр.
-                  {summary.tipCents > 0 ? ', с бакшиша' : ''}
+                  {withExtras ? `, ${withExtras}` : ''}
                 </span>
                 <motion.span
                   key={mine?.shareCents}

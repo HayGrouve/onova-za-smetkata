@@ -42,7 +42,11 @@ import { calculateBillTotals } from '../shared/bill-calculations'
 import { isAwaitingHostConfirmation } from '../shared/combined-payment'
 import { sentBySeat } from '../shared/overpay'
 import { buildSeatLedger } from '../shared/live-receipt'
-import { toBillCalculationSnapshot } from '../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../shared/bill-calculation-snapshot'
+import { markExtrasTyped } from './lib/receiptExtras'
 import { touchBill } from './lib/touchBill'
 import { deleteBillWithRelations } from './lib/deleteBill'
 import { createBillForOwner } from './lib/createBill'
@@ -175,10 +179,7 @@ export const getForGuest = query({
 
     const { calculationInput } = toBillCalculationSnapshot(
       { participants, items, assignments, payments },
-      {
-        tipCents: bill.tipCents ?? 0,
-        hostParticipantId: bill.hostParticipantId,
-      },
+      billContextOf(bill),
     )
     const totals = calculateBillTotals(calculationInput)
     // A Guest phone sees its own Sent transfer, never another phone's.
@@ -246,9 +247,11 @@ export const update = mutation({
     date: v.optional(v.number()),
     note: v.optional(v.string()),
     tipCents: v.optional(v.number()),
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const { billId, restaurantName, date, note, tipCents } = args
+    const { billId, restaurantName, date, note, ...amounts } = args
 
     const bill = await requireBillOwner(ctx, billId)
     assertBillDraft(bill)
@@ -257,7 +260,7 @@ export const update = mutation({
       ...(restaurantName !== undefined ? { restaurantName } : {}),
       ...(date !== undefined ? { date } : {}),
       ...(note !== undefined ? { note } : {}),
-      ...(tipCents !== undefined ? { tipCents } : {}),
+      ...amounts,
     }
 
     const parsed = parseBillMetadataPatch(rawPatch)
@@ -279,7 +282,14 @@ export const update = mutation({
       ...(normalized.tipCents !== undefined
         ? { tipCents: normalized.tipCents }
         : {}),
+      ...(normalized.discountCents !== undefined
+        ? { discountCents: normalized.discountCents }
+        : {}),
+      ...(normalized.serviceCents !== undefined
+        ? { serviceCents: normalized.serviceCents }
+        : {}),
     })
+    await markExtrasTyped(ctx, bill, normalized)
 
     await touchBill(ctx, billId)
   },
@@ -295,10 +305,7 @@ export const finalize = mutation({
 
     const { calculationInput } = toBillCalculationSnapshot(
       { participants, items, assignments, payments },
-      {
-        tipCents: bill.tipCents ?? 0,
-        hostParticipantId: bill.hostParticipantId,
-      },
+      billContextOf(bill),
     )
 
     assertBillCanFinalize({

@@ -1,6 +1,12 @@
-import { tipForFoodCents } from './bill-calculations'
+import {
+  billFoodCents,
+  countedExtras,
+  extrasForFood,
+  extrasSumCents,
+} from './bill-calculations'
 import type {
   BillBreakdownInput,
+  BillExtras,
   BillTotals,
   ParticipantInput,
 } from './bill-calculations'
@@ -174,7 +180,7 @@ export function seatPresenceLabel(
   return options.addedByGuest ? 'излезе' : 'линкът още не е отворен'
 }
 
-export interface LiveReceiptInput {
+export interface LiveReceiptInput extends BillExtras {
   participants: ReadonlyArray<{ _id: string; name: string; sortOrder: number }>
   items: ReadonlyArray<{
     _id: string
@@ -188,7 +194,6 @@ export interface LiveReceiptInput {
     participantId: string
     unitIndex: number
   }>
-  tipCents?: number
   hostParticipantId?: string
   /** What each seat owes and has left, as this phone may know it. */
   seatMoney: Partial<Record<string, SeatMoney>>
@@ -204,12 +209,13 @@ export interface LiveReceipt {
   /** A line as one seat sees it: free Units, its own, shared ones. */
   lineFor: (line: ClaimGroup, seatId: string) => ClaimGroupSeatView
   subtotalCents: number
-  tipCents: number
+  /** Discount, service charge and tip, as they count on these lines. */
+  extras: Required<BillExtras>
   totalUnits: number
   freeUnits: number
   freeCents: number
-  /** Free Units' price plus the tip they carry. */
-  freeWithTipCents: number
+  /** Free Units' price with the bill's extras they carry. */
+  freeWithExtrasCents: number
   /** Seats in table order, for Unit splits and seat pickers. */
   seatOrder: ParticipantInput[]
   /** The people around the table, in table order. */
@@ -217,7 +223,7 @@ export interface LiveReceipt {
   seat: (id: string) => LiveReceiptSeat | undefined
   /**
    * Outstanding: what is still to collect, Guests' balances plus the free
-   * Units with their tip (somebody still has to pay those). The Host's own
+   * Units with their extras (somebody still has to pay those). The Host's own
    * seat never is Outstanding.
    */
   outstandingCents: number
@@ -260,7 +266,6 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
     }
   }
 
-  const tipCents = input.tipCents ?? 0
   const { breakdownInput } = toBillCalculationSnapshot(
     {
       participants: [...input.participants],
@@ -268,15 +273,13 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
       assignments,
       payments: [],
     },
-    { tipCents, hostParticipantId: input.hostParticipantId },
+    input,
   )
   const seatOrder = breakdownInput.participants
-  const subtotalCents = input.items.reduce(
-    (sum, item) => sum + item.unitPriceCents * item.quantity,
-    0,
-  )
-  const freeWithTipCents =
-    freeCents + tipForFoodCents(freeCents, subtotalCents, tipCents)
+  const subtotalCents = billFoodCents(breakdownInput.items)
+  const extras = countedExtras(subtotalCents, input)
+  const freeWithExtrasCents =
+    freeCents + extrasSumCents(extrasForFood(freeCents, subtotalCents, extras))
 
   const unitCounts = new Map<string, number>()
   for (const assignment of assignments) {
@@ -321,16 +324,16 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
         participants: seatOrder,
       }),
     subtotalCents,
-    tipCents,
+    extras,
     totalUnits,
     freeUnits,
     freeCents,
     seatOrder,
     seats,
     seat: (id) => seatsById.get(id),
-    freeWithTipCents,
+    freeWithExtrasCents,
     outstandingCents:
-      freeWithTipCents +
+      freeWithExtrasCents +
       seats.reduce(
         (sum, seat) =>
           seat.status === 'host' ? sum : sum + seat.remainingCents,

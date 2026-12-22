@@ -108,6 +108,7 @@ export function AssembleLines({
           <ReceiptStrip
             receipts={receipts}
             lines={items}
+            extras={receiptScan.extras}
             scanningReceiptId={receiptScan.scanningReceiptId}
             waitingReceiptId={receiptScan.waitingReceiptId}
             failedReceiptId={receiptScan.failedReceiptId}
@@ -230,7 +231,7 @@ export function AssembleLines({
             ) : null}
           </div>
           <p className="mt-3 text-[11px] text-ink-muted">
-            Данък или такса за обслужване? Добави ги като отделен ред.
+            Отстъпка, такса и бакшиш се добавят под редовете.
           </p>
         </>
       )}

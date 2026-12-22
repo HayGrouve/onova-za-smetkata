@@ -1,6 +1,7 @@
 import { calculateBillTotals } from './bill-calculations'
 import type {
   AssignmentInput,
+  BillExtras,
   ItemInput,
   ParticipantInput,
   PaymentInput,
@@ -38,13 +39,12 @@ export interface CollectionParticipantInput extends ParticipantInput {
   name: string
 }
 
-export interface BillCollectionInput {
+export interface BillCollectionInput extends BillExtras {
   restaurantName: string
   participants: CollectionParticipantInput[]
   items: ItemInput[]
   assignments: AssignmentInput[]
   payments: PaymentInput[]
-  tipCents?: number
   hostParticipantId?: string
 }
 
@@ -111,14 +111,7 @@ function firstIncompleteEditorStep(input: BillCollectionInput): BillStepNumber {
 export function buildBillCollectionFields(
   input: BillCollectionInput,
 ): BillCollectionFields {
-  const totals = calculateBillTotals({
-    participants: input.participants,
-    items: input.items,
-    assignments: input.assignments,
-    payments: input.payments,
-    tipCents: input.tipCents,
-    hostParticipantId: input.hostParticipantId,
-  })
+  const totals = calculateBillTotals(input)
 
   const guestBalances = input.participants
     .filter(

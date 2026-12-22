@@ -5,7 +5,7 @@ import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
 import { cn } from '#/lib/utils.ts'
-import { parseTipInputToCents } from '../../../shared/bill-metadata-schema.ts'
+import { parseExtraInputToCents } from '../../../shared/bill-metadata-schema.ts'
 import {
   readTipPreference,
   writeTipPreference,
@@ -18,6 +18,7 @@ import {
 } from '../../../shared/tip-calculations.ts'
 
 export interface TipFieldProps {
+  /** The lines after the discount: what a percent is taken of. */
   itemsSubtotalCents: number
   value: string
   onValueChange: (value: string) => void
@@ -68,7 +69,7 @@ export function TipField({
     }
   }, [hasPricedLines])
 
-  const currentCents = parseTipInputToCents(value)
+  const currentCents = parseExtraInputToCents(value)
   const tipCents = currentCents.ok ? currentCents.cents : null
   const isLit = (percent: TipPercent, cents: number) =>
     pickedPercent === null
@@ -95,7 +96,7 @@ export function TipField({
     setPickedPercent(null)
     // onValueChange validates and sets or clears the error itself.
     onValueChange(next)
-    const parsed = parseTipInputToCents(next)
+    const parsed = parseExtraInputToCents(next)
     if (parsed.ok) {
       writeTipPreference({ mode: 'custom', customCents: parsed.cents })
       onValidCents(parsed.cents)

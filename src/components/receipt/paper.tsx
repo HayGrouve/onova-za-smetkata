@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { formatEur } from '#/lib/format-currency.ts'
 import { cn } from '#/lib/utils.ts'
+import { billTotalCents } from '../../../shared/bill-calculations.ts'
+import type { BillExtras } from '../../../shared/bill-calculations.ts'
+import { billExtraRows } from '../../../shared/bill-extras.ts'
 
 /**
  * A receipt on the table: zig-zag top edge, thermal texture, drop shadow.
@@ -126,27 +129,29 @@ export function Perforation({ className }: { className?: string }) {
   return <div aria-hidden className={cn('perf', className)} />
 }
 
-/** Сума на редовете, бакшиш, общо. Extra rows go between tip and total. */
+/**
+ * Сума на редовете, отстъпка, такса обслужване, бакшиш, общо. Other rows go
+ * right before the total.
+ */
 export function ReceiptTotals({
   subtotalCents,
-  tipCents,
+  extras = {},
   children,
 }: {
   subtotalCents: number
-  tipCents: number
+  extras?: BillExtras
   children?: ReactNode
 }) {
-  const tipPercent =
-    subtotalCents > 0 ? Math.round((tipCents / subtotalCents) * 100) : 0
   return (
     <div className="space-y-1 text-[12px]">
       <LeaderRow label="Сума на редовете" value={formatEur(subtotalCents)} />
-      {tipCents > 0 ? (
+      {billExtraRows(subtotalCents, extras).map((row) => (
         <LeaderRow
-          label={tipPercent > 0 ? `Бакшиш ${tipPercent}%` : 'Бакшиш'}
-          value={formatEur(tipCents)}
+          key={row.kind}
+          label={row.label}
+          value={formatEur(row.amountCents)}
         />
-      ) : null}
+      ))}
       {children}
       <div className="flex items-baseline pt-2">
         <span className="font-display text-[15px] font-bold uppercase">
@@ -154,7 +159,7 @@ export function ReceiptTotals({
         </span>
         <span className="leader" aria-hidden />
         <span className="font-display text-[22px] font-bold">
-          {formatEur(subtotalCents + tipCents)}
+          {formatEur(billTotalCents(subtotalCents, extras))}
         </span>
       </div>
     </div>

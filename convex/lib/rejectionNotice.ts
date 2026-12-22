@@ -8,7 +8,10 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
 import type { BillTotals } from '../../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot'
 import {
   getCoveredAmountsFromRequest,
   isSoloPaymentRequest,
@@ -35,10 +38,10 @@ export function billTotalsOf(
   bill: Doc<'bills'>,
   relations: BillRelations,
 ): BillTotals {
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   return calculateBillTotals(calculationInput)
 }
 

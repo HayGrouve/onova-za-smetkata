@@ -173,6 +173,8 @@ export function useQuickScanResult(stored: StoredQuickBill | null) {
                 lines,
                 restaurantName: scan.restaurantName,
                 receiptTotalCents: scan.receiptTotalCents,
+                discountCents: scan.discountCents,
+                serviceCents: scan.serviceCents,
               }),
               scan: { phase: 'read' },
             }

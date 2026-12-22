@@ -7,6 +7,7 @@ import {
   mergeMovesOthersMoney,
   remapPaymentForMerge,
 } from '../../shared/seat-merge-money'
+import { billContextOf } from '../../shared/bill-calculation-snapshot'
 import { loadBillRelations } from './billListSummary'
 import { validateParticipantRename } from '../../shared/participant-schema'
 import {
@@ -171,7 +172,7 @@ export async function mergeSeats(
   const relations = await loadBillRelations(ctx, bill._id)
   const moved = mergeMovesOthersMoney(
     relations,
-    { tipCents: bill.tipCents ?? 0, hostParticipantId: bill.hostParticipantId },
+    billContextOf(bill),
     from._id,
     into._id,
   )

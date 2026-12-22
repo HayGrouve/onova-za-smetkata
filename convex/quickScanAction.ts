@@ -34,6 +34,8 @@ export const run = internalAction({
       extractedRestaurantName: reading.restaurantName,
       extractedItems: reading.items,
       receiptTotalCents: reading.receiptTotalCents,
+      discountCents: reading.discountCents,
+      serviceCents: reading.serviceCents,
     })
   },
 })

@@ -167,7 +167,12 @@ function renderScan(items: Items = [], assignments: Assignments = []) {
   billLines = items
   billAssignments = assignments
   return renderHook(() =>
-    useReceiptScan({ billId, items: billLines, assignments: billAssignments }),
+    useReceiptScan({
+      billId,
+      items: billLines,
+      assignments: billAssignments,
+      extras: {},
+    }),
   )
 }
 

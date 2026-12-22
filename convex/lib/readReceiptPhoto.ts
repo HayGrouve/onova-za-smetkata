@@ -1,21 +1,22 @@
 import type { Id } from '../_generated/dataModel'
 import type { ActionCtx } from '../_generated/server'
 import { scanReceiptImage } from './geminiReceipt'
-import type { ScannedReceiptItem } from './geminiReceipt'
 import {
   RECEIPT_IMAGE_MESSAGES,
   receiptImageProblem,
 } from '../../shared/receipt-image'
+import type { ReceiptRead } from '../../shared/receipt-read'
+import {
+  scanLinesTotalCents,
+  scanTotalsGapCents,
+} from '../../shared/receipt-scan-trust'
 
 export type ReceiptReading =
-  | {
+  | (ReceiptRead & {
       ok: true
-      restaurantName?: string
-      items: ScannedReceiptItem[]
-      receiptTotalCents?: number
       itemsTotalCents: number
       totalsMismatch: boolean
-    }
+    })
   | { ok: false; errorMessage: string }
 
 /**
@@ -62,22 +63,17 @@ export async function readReceiptPhoto(
     const base64 = buffer.toString('base64')
 
     const result = await scanReceiptImage(apiKey, base64, mimeType)
-    const items = result.items.filter(
-      (i) => i.unitPriceCents > 0 && i.name.trim().length > 0,
-    )
-    const itemsTotalCents = items.reduce(
-      (s, i) => s + i.unitPriceCents * i.quantity,
-      0,
-    )
+    const itemsTotalCents = scanLinesTotalCents(result.items)
     return {
       ok: true,
-      restaurantName: result.restaurantName,
-      items,
-      receiptTotalCents: result.receiptTotalCents,
+      ...result,
       itemsTotalCents,
       totalsMismatch:
-        result.receiptTotalCents !== undefined &&
-        Math.abs(itemsTotalCents - result.receiptTotalCents) > 1,
+        scanTotalsGapCents(
+          itemsTotalCents,
+          result.receiptTotalCents,
+          result,
+        ) !== 0,
     }
   } catch (e) {
     // The Host sees this message; the API's own error is for the logs.

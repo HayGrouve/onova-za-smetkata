@@ -257,8 +257,9 @@ export const EVEN_SPLIT_COPY = {
   },
   units: (count: number) =>
     count === 1 ? '1 ничия бройка' : `${count} ничии бройки`,
-  withTip: (amount: string) => `(${amount} с бакшиша)`,
-  /** The bold first line: what each seat in the split gets, tip included. */
+  /** `extras`: „с бакшиша“, „с отстъпката и бакшиша“ (`withExtrasText`). */
+  withExtras: (amount: string, extras: string) => `(${amount} ${extras})`,
+  /** The bold first line: what each seat in the split gets, all included. */
   each: (amount: string) => `По около ${amount} на човек`,
   /** One seat in the split gets it all. */
   all: (amount: string, name: string) => `${amount} за ${name}`,
@@ -293,13 +294,14 @@ export const EVEN_SPLIT_COPY = {
 
 /**
  * „Раздели поравно“ confirm. The food amount matches the bar behind it; the
- * tip the free Units carry is added in brackets. Names are as the Host reads
+ * extras the free Units carry are added in brackets. Names are as the Host reads
  * them, so the Host's own seat is „теб“.
  */
 export function getEvenSplitCopy({
   freeUnits = 0,
   foodAmount = '',
-  withTipAmount = '',
+  withExtrasAmount = '',
+  extrasText = '',
   eachAmount = '',
   includedNames = [],
   paidNames = [],
@@ -311,9 +313,11 @@ export function getEvenSplitCopy({
   freeUnits?: number
   /** Free Units' price, as the bar shows it. */
   foodAmount?: string
-  /** The same plus the tip they carry; omitted when it is the same. */
-  withTipAmount?: string
-  /** Roughly what each included seat gets, tip included. */
+  /** The same with the extras they carry; omitted when it is the same. */
+  withExtrasAmount?: string
+  /** What that includes (`withExtrasText`). */
+  extrasText?: string
+  /** Roughly what each included seat gets, extras included. */
   eachAmount?: string
   includedNames?: string[]
   paidNames?: string[]
@@ -328,8 +332,8 @@ export function getEvenSplitCopy({
   const C = EVEN_SPLIT_COPY
   const one = freeUnits === 1
   const price =
-    withTipAmount && withTipAmount !== foodAmount
-      ? `${foodAmount} ${C.withTip(withTipAmount)}`
+    withExtrasAmount && withExtrasAmount !== foodAmount
+      ? `${foodAmount} ${C.withExtras(withExtrasAmount, extrasText)}`
       : foodAmount
   const money = `за ${price}`
   // „Салата, 2,00 €“: one Unit reads better by name than as „1 бр.“.
@@ -348,7 +352,7 @@ export function getEvenSplitCopy({
     })
   }
   // Two or three short lines: what each gets in bold, among whom, who is
-  // out. The bar behind shows the free Units' price; the tip is in the lead.
+  // out. The bar behind shows the free Units' price; the extras are in the lead.
   const units = one && freeUnitName ? freeUnitName : C.units(freeUnits)
   const single = includedNames.length === 1
   const left = [
@@ -358,7 +362,7 @@ export function getEvenSplitCopy({
   return withDefaults({
     title: one ? C.splitTitle.one : C.splitTitle.many,
     lead: single
-      ? C.all(withTipAmount || foodAmount, includedNames[0])
+      ? C.all(withExtrasAmount || foodAmount, includedNames[0])
       : C.each(eachAmount),
     reasons: [
       single

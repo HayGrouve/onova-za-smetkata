@@ -641,6 +641,7 @@ describe('receiptTileView', () => {
       receipts,
       index,
       lines,
+      extras: {},
       waitingReceiptId: waiting ?? null,
       failedReceiptId: failed ?? null,
     })
@@ -708,6 +709,7 @@ describe('readStatus', () => {
     return {
       receipts: withUnread ? [...receipts, { _id: 'r2' }] : receipts,
       lines,
+      extras: {},
       uploading: false,
       reading: state === 'reading',
       readingReceiptId: state === 'reading' ? 'r1' : null,
@@ -855,7 +857,7 @@ describe('readStatus', () => {
     expect(added.showUndo).toBe(true)
     expect(added.undoLabel).toBe('Махни редовете')
     expect(plain(added.hint)).toBe(
-      'Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред?',
+      'Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред или такса?',
     )
     expect(
       readStatus({
@@ -1131,7 +1133,9 @@ describe('readStatus', () => {
           ),
         ).message,
       ),
-    ).toBe('Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред?')
+    ).toBe(
+      'Липсват 3,00 € до сумата на бележката. Има ли пропуснат ред или такса?',
+    )
     expect(
       plain(
         readStatus(

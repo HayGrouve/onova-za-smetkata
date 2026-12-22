@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import {
   parseBillMetadataPatch,
-  parseTipInputToCents,
+  parseExtraInputToCents,
   validateBillMetadataField,
 } from './bill-metadata-schema'
 import { RESTAURANT_NAME_MAX } from './validation/constants'
 
-describe('parseTipInputToCents', () => {
+describe('parseExtraInputToCents', () => {
   it('returns 0 for empty tip', () => {
-    expect(parseTipInputToCents('')).toEqual({ ok: true, cents: 0 })
-    expect(parseTipInputToCents('0,00')).toEqual({ ok: true, cents: 0 })
+    expect(parseExtraInputToCents('')).toEqual({ ok: true, cents: 0 })
+    expect(parseExtraInputToCents('0,00')).toEqual({ ok: true, cents: 0 })
   })
 
   it('parses valid tip', () => {
-    expect(parseTipInputToCents('12,50')).toEqual({ ok: true, cents: 1250 })
+    expect(parseExtraInputToCents('12,50')).toEqual({ ok: true, cents: 1250 })
   })
 
   it('rejects invalid tip', () => {
-    expect(parseTipInputToCents('abc').ok).toBe(false)
+    expect(parseExtraInputToCents('abc').ok).toBe(false)
   })
 })
 

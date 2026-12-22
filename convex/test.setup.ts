@@ -55,6 +55,8 @@ export async function seedBill(
     guests?: string[]
     items?: SeedItem[]
     tipCents?: number
+    discountCents?: number
+    serviceCents?: number
     hostIdentity?: { subject: string; name?: string }
   } = {},
 ) {
@@ -63,6 +65,8 @@ export async function seedBill(
     guests = ['Ани', 'Боби'],
     items = [{ name: 'Бира', unitPriceCents: 300, quantity: 2 }],
     tipCents,
+    discountCents,
+    serviceCents,
     hostIdentity = HOST_IDENTITY,
   } = options
 
@@ -72,6 +76,8 @@ export async function seedBill(
     billId,
     restaurantName,
     ...(tipCents !== undefined ? { tipCents } : {}),
+    ...(discountCents !== undefined ? { discountCents } : {}),
+    ...(serviceCents !== undefined ? { serviceCents } : {}),
   })
 
   const seats: Record<string, Id<'participants'>> = {}

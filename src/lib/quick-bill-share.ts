@@ -1,6 +1,10 @@
 import { formatEur } from '#/lib/format-currency.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
-import { TIP_SHARE_RULE_TEXT } from '../../shared/participant-share-view.ts'
+import {
+  EXTRA_LABELS,
+  EXTRA_SHARE_RULE_TEXT,
+  withExtrasText,
+} from '../../shared/bill-extras.ts'
 import type { QuickBill, QuickBillSummary } from '../../shared/quick-bill.ts'
 
 /** The share text's own words, so tests check which one was used. */
@@ -20,15 +24,20 @@ export const QUICK_BILL_SHARE_COPY = {
   free(
     names: readonly string[],
     amount: string,
-    withTip: boolean,
+    /** „с отстъпката и бакшиша“, empty when there is nothing to name. */
+    withExtras: string,
     units: number,
   ): string {
-    const tip = withTip ? ' с бакшиша' : ''
+    const included = withExtras ? ` ${withExtras}` : ''
     const sum = names.length > 1 ? `общо ${amount}` : amount
-    const list = `${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${sum}${tip}.`
+    const list = `${QUICK_BILL_SHARE_COPY.freeNames(names)}, ${sum}${included}.`
     return units === 1
       ? `Ничия: ${list} Някой трябва да я поеме.`
       : `Ничии: ${list} Някой трябва да ги поеме.`
+  },
+  /** „С отстъпка 4,00 €, според консумацията“. */
+  extra(label: string, amount: string): string {
+    return `С ${label.toLowerCase()} ${amount}, ${EXTRA_SHARE_RULE_TEXT}`
   },
   roundedNote: {
     plain: 'закръглено',
@@ -64,16 +73,35 @@ export function formatQuickBillShareText(
     )
   }
   lines.push('')
-  if (summary.tipCents > 0) {
-    lines.push(`С бакшиш ${bill.tipPercent}%, ${TIP_SHARE_RULE_TEXT}`)
+  const { discountCents, serviceCents, tipCents } = summary.extras
+  if (discountCents > 0) {
+    lines.push(
+      QUICK_BILL_SHARE_COPY.extra(
+        EXTRA_LABELS.discount,
+        formatEur(discountCents),
+      ),
+    )
+  }
+  if (serviceCents > 0) {
+    lines.push(
+      QUICK_BILL_SHARE_COPY.extra(
+        EXTRA_LABELS.service,
+        formatEur(serviceCents),
+      ),
+    )
+  }
+  if (tipCents > 0) {
+    lines.push(
+      QUICK_BILL_SHARE_COPY.extra(EXTRA_LABELS.tip, `${bill.tipPercent}%`),
+    )
   }
   lines.push(`Общо: ${formatEur(summary.totalCents)}`)
-  if (summary.unassignedWithTipCents > 0) {
+  if (summary.unassignedWithExtrasCents > 0) {
     lines.push(
       QUICK_BILL_SHARE_COPY.free(
         summary.unassignedNames,
-        formatEur(summary.unassignedWithTipCents),
-        summary.tipCents > 0,
+        formatEur(summary.unassignedWithExtrasCents),
+        withExtrasText(summary.extras),
         summary.unassignedUnits,
       ),
     )
@@ -85,7 +113,7 @@ export function formatQuickBillShareText(
   )
   if (bill.roundForCash && rounded) {
     const note =
-      summary.unassignedWithTipCents > 0
+      summary.unassignedWithExtrasCents > 0
         ? QUICK_BILL_SHARE_COPY.roundedNote.withoutFree
         : QUICK_BILL_SHARE_COPY.roundedNote.plain
     lines.push(

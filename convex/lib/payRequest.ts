@@ -16,7 +16,10 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
 import type { BillTotals } from '../../shared/bill-calculations'
-import { toBillCalculationSnapshot } from '../../shared/bill-calculation-snapshot'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from '../../shared/bill-calculation-snapshot'
 import {
   getCoveredAmountsFromRequest,
   getCoveredParticipantIds,
@@ -65,10 +68,10 @@ async function loadBillTotals(
   bill: Doc<'bills'>,
 ): Promise<BillTotals> {
   const relations = await loadBillRelations(ctx, bill._id)
-  const { calculationInput } = toBillCalculationSnapshot(relations, {
-    tipCents: bill.tipCents ?? 0,
-    hostParticipantId: bill.hostParticipantId,
-  })
+  const { calculationInput } = toBillCalculationSnapshot(
+    relations,
+    billContextOf(bill),
+  )
   return calculateBillTotals(calculationInput)
 }
 

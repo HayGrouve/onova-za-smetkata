@@ -420,7 +420,7 @@ function GuestClaimTable({
             <Rule />
             <ReceiptTotals
               subtotalCents={receipt.subtotalCents}
-              tipCents={receipt.tipCents}
+              extras={receipt.extras}
             >
               {freeUnits > 0 ? (
                 <LeaderRow

@@ -19,6 +19,7 @@ import {
 } from '#/components/ui/dropdown-menu.tsx'
 import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
 import { cn } from '#/lib/utils.ts'
+import type { PrintedExtras } from '../../../shared/bill-receipts.ts'
 import { receiptTileView } from '../../../shared/receipt-scan-status.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -30,6 +31,7 @@ import type { Id } from '../../../convex/_generated/dataModel'
 export function ReceiptStrip({
   receipts,
   lines,
+  extras = {},
   scanningReceiptId,
   waitingReceiptId = null,
   failedReceiptId = null,
@@ -48,6 +50,8 @@ export function ReceiptStrip({
     unitPriceCents: number
     quantity: number
   }>
+  /** The bill's discount and service charge. */
+  extras?: PrintedExtras
   scanningReceiptId: string | null
   /** A read of this photo waits for the Host's check: a „?“ on its tile. */
   waitingReceiptId?: string | null
@@ -94,6 +98,7 @@ export function ReceiptStrip({
           receipts,
           index,
           lines,
+          extras,
           waitingReceiptId,
           failedReceiptId,
         })

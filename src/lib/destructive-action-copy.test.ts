@@ -12,7 +12,8 @@ describe('getEvenSplitCopy', () => {
   const split = {
     freeUnits: 3,
     foodAmount: '13,00 €',
-    withTipAmount: '14,30 €',
+    extrasText: 'с бакшиша',
+    withExtrasAmount: '14,30 €',
     eachAmount: '7,15 €',
     includedNames: ['теб', 'Вики'],
   }
@@ -57,7 +58,8 @@ describe('getEvenSplitCopy', () => {
     const copy = getEvenSplitCopy({
       freeUnits: 1,
       foodAmount: '3,00 €',
-      withTipAmount: '3,30 €',
+      extrasText: 'с бакшиша',
+      withExtrasAmount: '3,30 €',
       includedNames: ['Вики'],
       sentNames: ['Мария'],
     })
@@ -100,13 +102,14 @@ describe('getEvenSplitCopy', () => {
     const base = {
       freeUnits: 1,
       foodAmount: '2,00 €',
-      withTipAmount: '2,20 €',
+      extrasText: 'с бакшиша',
+      withExtrasAmount: '2,20 €',
       includedNames: ['теб'],
       freeUnitName: 'Салата',
     }
     const kept = getEvenSplitCopy({ ...base, onlyHostLeft: true }).description
     expect(kept).toContain(
-      `Салата, 2,00 € ${EVEN_SPLIT_COPY.withTip('2,20 €')}`,
+      `Салата, 2,00 € ${EVEN_SPLIT_COPY.withExtras('2,20 €', 'с бакшиша')}`,
     )
     expect(kept).not.toContain('1 бр')
     const split1 = getEvenSplitCopy({

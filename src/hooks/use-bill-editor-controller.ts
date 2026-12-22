@@ -94,6 +94,7 @@ export function useBillEditorController({
     billId,
     items,
     assignments,
+    extras: bill,
     // Reading starts by itself: no step to point at until it fails.
     onReceiptUploaded: () => setReceiptUploadedForGuidance(true),
     onLastReceiptRemoved: () => setReceiptUploadedForGuidance(false),
@@ -387,6 +388,12 @@ export function useBillEditorController({
     scheduleSave({ tipCents: cents })
   }
 
+  function handleExtraCents(kind: 'discount' | 'service', cents: number) {
+    scheduleSave(
+      kind === 'discount' ? { discountCents: cents } : { serviceCents: cents },
+    )
+  }
+
   return {
     bill,
     participants,
@@ -414,6 +421,7 @@ export function useBillEditorController({
     clearFieldError,
     scheduleValidatedSave,
     handleTipValidCents,
+    handleExtraCents,
     setMetadata,
     setFieldErrors,
     goToStep,

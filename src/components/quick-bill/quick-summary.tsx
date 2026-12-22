@@ -33,7 +33,7 @@ import {
   summarizeQuickBill,
 } from '../../../shared/quick-bill.ts'
 import type { QuickBill } from '../../../shared/quick-bill.ts'
-import { TIP_SHARE_RULE_TEXT } from '../../../shared/participant-share-view.ts'
+import { EXTRA_SHARE_RULE_TEXT } from '../../../shared/bill-extras.ts'
 import { TIP_PRESETS } from '../../../shared/tip-calculations.ts'
 
 /**
@@ -104,7 +104,7 @@ export function QuickSummary({
               variant="secondary"
               onClick={() => editQuickBill(splitQuickBillLeftovers)}
             >
-              Раздели по равно
+              Раздели поравно
             </Button>
             <Button
               type="button"
@@ -164,7 +164,7 @@ export function QuickSummary({
         <div className="space-y-3">
           <div>
             <p id="quick-tip" className="mb-1.5 text-[12px] font-semibold">
-              Бакшиш, {TIP_SHARE_RULE_TEXT}
+              Бакшиш, {EXTRA_SHARE_RULE_TEXT}
             </p>
             <div
               className="grid grid-cols-4 gap-1.5"
@@ -206,7 +206,7 @@ export function QuickSummary({
 
         <ReceiptTotals
           subtotalCents={summary.linesCents}
-          tipCents={summary.tipCents}
+          extras={summary.extras}
         >
           {summary.unassignedCents > 0 ? (
             <LeaderRow

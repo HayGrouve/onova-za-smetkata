@@ -51,6 +51,14 @@ export default defineSchema({
     note: v.optional(v.string()),
     status: v.union(v.literal('draft'), v.literal('final')),
     tipCents: v.optional(v.number()),
+    /**
+     * Discount („Отстъпка“, a positive amount that comes off) and service
+     * charge („Такса обслужване“) of the whole bill: what the receipts print
+     * plus or instead what the Host typed (`shared/receipt-extras.ts`).
+     * Absent is 0, as on every bill from before them.
+     */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     shareToken: v.optional(v.string()),
     listBillTotalCents: v.optional(v.number()),
     listOutstandingCents: v.optional(v.number()),
@@ -138,6 +146,15 @@ export default defineSchema({
     importedAt: v.optional(v.number()),
     /** The total printed on the receipt, from the scan last imported. */
     receiptTotalCents: v.optional(v.number()),
+    /** Its part of the bill's discount and service charge, from that scan. */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
+    /**
+     * The Host typed the bill's amount while this receipt was on it: reading
+     * it again does not add its part on top.
+     */
+    discountTyped: v.optional(v.literal(true)),
+    serviceTyped: v.optional(v.literal(true)),
     /**
      * When the Host dropped this photo's read without taking its lines (e.g.
      * a receipt added twice): no longer waiting to be read. A new read or an
@@ -315,6 +332,9 @@ export default defineSchema({
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.optional(v.array(extractedItemValidator)),
     receiptTotalCents: v.optional(v.number()),
+    /** The discount and service charge printed on the receipt. */
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     itemsTotalCents: v.optional(v.number()),
     totalsMismatch: v.optional(v.boolean()),
     errorMessage: v.optional(v.string()),
@@ -341,6 +361,8 @@ export default defineSchema({
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.optional(v.array(extractedItemValidator)),
     receiptTotalCents: v.optional(v.number()),
+    discountCents: v.optional(v.number()),
+    serviceCents: v.optional(v.number()),
     errorMessage: v.optional(v.string()),
     createdAt: v.number(),
   })

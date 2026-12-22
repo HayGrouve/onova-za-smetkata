@@ -89,16 +89,30 @@ describe('scanProblemLines', () => {
 
   it('names the missing sum, not the two totals, and offers a line for it', () => {
     expect(scanProblemLines({ ...base, linesCents: 1000 })).toEqual([
-      expect.objectContaining({ addCents: 500 }),
+      expect.objectContaining({
+        addCents: 500,
+        extra: { kind: 'service', cents: 500 },
+      }),
     ])
+    expect(scanProblemLines({ ...base, linesCents: 1800 })[0].extra).toEqual({
+      kind: 'discount',
+      cents: 300,
+    })
+    expect(
+      scanProblemLines({
+        ...base,
+        linesCents: 1800,
+        extras: { discountCents: 300 },
+      }),
+    ).toEqual([])
     expect(texts({ ...base, linesCents: 1000 })).toEqual([
-      'Липсват 5,00 €: има ли пропуснат ред?',
+      'Липсват 5,00 €: има ли пропуснат ред или такса?',
     ])
     expect(scanProblemLines({ ...base, linesCents: 1800 })[0].addCents).toBe(
       undefined,
     )
     expect(texts({ ...base, linesCents: 1800 })).toEqual([
-      '3,00 € в повече: има ли излишен ред?',
+      '3,00 € в повече: има ли отстъпка или излишен ред?',
     ])
   })
 
@@ -153,7 +167,7 @@ describe('the scan review', () => {
     renderSheet()
     const box = screen.getByRole('list', { name: 'За проверка' })
     expect(plain(box.textContent)).toContain(
-      'Липсват 3,00 €: има ли пропуснат ред?',
+      'Липсват 3,00 €: има ли пропуснат ред или такса?',
     )
     expect(plain(box.textContent)).toContain(
       'Сравни „Бира“ (3,00 €) със снимката.',

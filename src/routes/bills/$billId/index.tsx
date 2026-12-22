@@ -3,6 +3,7 @@ import { useQuery } from 'convex/react'
 import { useEffect } from 'react'
 import { withReducedMotion } from '#/components/motion-root.tsx'
 import { BillAdvancedSettings } from '#/components/bills/bill-advanced-settings.tsx'
+import { ExtraFields } from '#/components/bills/extra-fields.tsx'
 import { OcrActivityBar } from '#/components/bills/ocr-activity-bar.tsx'
 import { ParticipantList } from '#/components/bills/participant-list.tsx'
 import { ReceiptScanReviewSheet } from '#/components/bills/receipt-scan-review-sheet.tsx'
@@ -34,6 +35,7 @@ import {
   fromBillEditorDateInputValue,
   shouldRedirectFinalBillToSummary,
 } from '../../../../shared/bill-editing-controller.ts'
+import { percentBaseCents } from '../../../../shared/bill-extras.ts'
 import { validateBillMetadataField } from '../../../../shared/bill-metadata-schema.ts'
 import { HOST_ONBOARDING_STEP_BAR } from '../../../../shared/host-onboarding-messages.ts'
 import type { FunctionReturnType } from 'convex/server'
@@ -117,6 +119,7 @@ function BillEditorContent({
     clearFieldError,
     scheduleValidatedSave,
     handleTipValidCents,
+    handleExtraCents,
     setMetadata,
     setFieldErrors,
     setAddGuestFocused,
@@ -237,10 +240,24 @@ function BillEditorContent({
         guidanceFocus={guidanceFocus}
       />
       <Rule />
-      <section aria-label="Бакшиш и детайли" className="space-y-3">
+      <section
+        aria-label="Отстъпка, такса, бакшиш и детайли"
+        className="space-y-3"
+      >
+        <ExtraFields
+          key={`extras-${bill._id}`}
+          linesCents={derived.itemsSubtotalCents}
+          discountCents={bill.discountCents ?? 0}
+          serviceCents={bill.serviceCents ?? 0}
+          onChange={handleExtraCents}
+        />
         <TipField
           key={bill._id}
-          itemsSubtotalCents={derived.itemsSubtotalCents}
+          itemsSubtotalCents={percentBaseCents(
+            'tip',
+            derived.itemsSubtotalCents,
+            bill,
+          )}
           value={metadata.tip}
           onValueChange={(value) => {
             setMetadata((prev) => ({ ...prev, tip: value }))

@@ -4,6 +4,7 @@ import {
 } from './bill-calculations'
 import type {
   AssignmentInput,
+  BillExtras,
   ItemInput,
   ParticipantInput,
   PaymentInput,
@@ -14,13 +15,12 @@ export type BillStepNumber = 1 | 2 | 3 | 4
 
 export type BillStepCompletion = Record<BillStepNumber, boolean>
 
-export interface BillStepCompletionInput {
+export interface BillStepCompletionInput extends BillExtras {
   restaurantName: string
   participants: ParticipantInput[]
   items: ItemInput[]
   assignments: AssignmentInput[]
   payments?: PaymentInput[]
-  tipCents?: number
   hostParticipantId?: string
 }
 
@@ -40,12 +40,8 @@ export function getBillStepCompletion(
 
   const finalizeReady = validateBillForFinalize(input).length === 0
   const totals = calculateBillTotals({
-    participants: input.participants,
-    items: input.items,
-    assignments: input.assignments,
+    ...input,
     payments: input.payments ?? [],
-    tipCents: input.tipCents,
-    hostParticipantId: input.hostParticipantId,
   })
   const allPaid =
     input.participants.length > 0 &&
