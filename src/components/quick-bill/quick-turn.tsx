@@ -101,7 +101,6 @@ export function QuickTurn({
       change: Parameters<typeof editQuickBill>[0],
     ): Promise<boolean> => Promise.resolve(editQuickBill(change).ok)
     return {
-      busy: false,
       take: () => run((b) => takeQuickBillUnit(b, group.itemIds, seatId)),
       takeAll: () => {
         let taken = 0

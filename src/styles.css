@@ -6,6 +6,8 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
+/* A phone with little height left between the browser's bars. */
+@custom-variant short (@media (max-height: 640px) and (max-width: 767px));
 
 /*
  * Живата сметка. Two surfaces: the table (page background, follows the

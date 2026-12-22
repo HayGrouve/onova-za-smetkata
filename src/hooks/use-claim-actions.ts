@@ -1,43 +1,79 @@
 import { useMutation } from 'convex/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
+import { claimOptimistically } from '#/lib/optimistic-claim.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
 import type { UnitRef } from '../../shared/claim-groups'
 
+/** A tap still unsaved after this long says so on the Slip. */
+const SLOW_AFTER_MS = 1_500
+
 /**
- * Claim-page actions for one seat. Every action resolves to `true` on success;
- * errors surface as a toast. `busy` blocks double taps while a call is in flight.
+ * Claim-page actions for one seat. A tap shows on the receipt at once and is
+ * never dropped: Convex sends taps in order and holds them while there is no
+ * connection. Every action resolves to `true` once saved; a refused one is
+ * taken back, with a toast that says why. `slow` is true while a tap has been
+ * waiting for longer than people expect.
  */
 export function useClaimActions({
   seatId,
   sessionToken,
-  onChanged,
 }: {
   seatId: Id<'participants'>
   sessionToken?: string
-  onChanged?: () => void
 }) {
-  const takeUnit = useMutation(api.assignments.takeUnit)
-  const releaseUnit = useMutation(api.assignments.releaseUnit)
-  const shareUnit = useMutation(api.assignments.shareUnit)
-  const joinUnit = useMutation(api.assignments.joinUnit)
-  const leaveUnit = useMutation(api.assignments.leaveUnit)
-  const [busy, setBusy] = useState(false)
+  const takeUnit = useMutation(api.assignments.takeUnit).withOptimisticUpdate(
+    (store, args) => claimOptimistically(store, { kind: 'take', ...args }),
+  )
+  const releaseUnit = useMutation(
+    api.assignments.releaseUnit,
+  ).withOptimisticUpdate((store, args) =>
+    claimOptimistically(store, { kind: 'release', ...args }),
+  )
+  const shareUnit = useMutation(api.assignments.shareUnit).withOptimisticUpdate(
+    (store, args) => claimOptimistically(store, { kind: 'share', ...args }),
+  )
+  const joinUnit = useMutation(api.assignments.joinUnit).withOptimisticUpdate(
+    (store, { participantId, itemId, unitIndex }) =>
+      claimOptimistically(store, {
+        kind: 'join',
+        unit: { itemId, unitIndex },
+        participantId,
+      }),
+  )
+  const leaveUnit = useMutation(api.assignments.leaveUnit).withOptimisticUpdate(
+    (store, { participantId, itemId, unitIndex }) =>
+      claimOptimistically(store, {
+        kind: 'leave',
+        unit: { itemId, unitIndex },
+        participantId,
+      }),
+  )
+  const [pending, setPending] = useState(0)
+  const [slow, setSlow] = useState(false)
+  const waiting = pending > 0
+
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setTimeout(() => setSlow(true), SLOW_AFTER_MS)
+    return () => {
+      window.clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [waiting])
 
   async function run(action: () => Promise<unknown>): Promise<boolean> {
-    if (busy) return false
-    setBusy(true)
+    setPending((count) => count + 1)
     try {
       await action()
-      onChanged?.()
       return true
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
       return false
     } finally {
-      setBusy(false)
+      setPending((count) => count - 1)
     }
   }
 
@@ -50,7 +86,7 @@ export function useClaimActions({
   }
 
   return {
-    busy,
+    slow,
     take: (itemIds: string[]) =>
       run(() =>
         takeUnit({
@@ -81,9 +117,14 @@ export function useClaimActions({
       run(() =>
         joinUnit({ ...asUnit(unit), participantId: seatId, sessionToken }),
       ),
-    leave: (unit: UnitRef) =>
+    /** `fromSeatId`: another of this phone's seats gives the Unit back. */
+    leave: (unit: UnitRef, fromSeatId: string = seatId) =>
       run(() =>
-        leaveUnit({ ...asUnit(unit), participantId: seatId, sessionToken }),
+        leaveUnit({
+          ...asUnit(unit),
+          participantId: fromSeatId as Id<'participants'>,
+          sessionToken,
+        }),
       ),
   }
 }

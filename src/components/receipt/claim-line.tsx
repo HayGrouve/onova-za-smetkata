@@ -34,7 +34,6 @@ export function ClaimLine({
   countIds = highlightIds,
   open = false,
   error,
-  disabled = false,
   onTap,
   onMore,
   onReleaseUnit,
@@ -50,7 +49,6 @@ export function ClaimLine({
   countIds?: string[]
   open?: boolean
   error?: string | null
-  disabled?: boolean
   onTap?: () => void
   onMore?: () => void
   /** Guest: tapping your own avatar in a slot gives that Unit back. */
@@ -80,7 +78,6 @@ export function ClaimLine({
     ),
   ].map((id) => seatOf(id)?.label ?? 'друг')
   const tappable = mode !== 'readonly' && !!onTap
-  const interactive = tappable && !disabled
   const hold = useLongPress(
     onMore && mode !== 'readonly' ? () => onMore() : undefined,
   )
@@ -106,18 +103,15 @@ export function ClaimLine({
         <div className="relative min-w-0 flex-1">
           <button
             type="button"
-            // While a take is in flight the line ignores taps but stays
-            // focusable: a `disabled` button drops keyboard focus to the page.
             disabled={!tappable}
-            aria-disabled={tappable && disabled ? true : undefined}
             onClick={() => {
               if (hold.endedHold()) return
-              if (interactive) onTap()
+              if (tappable) onTap()
             }}
             {...hold.holdProps(undefined)}
             className={cn(
-              'absolute inset-0 transition-colors disabled:cursor-default aria-disabled:cursor-default',
-              interactive && 'hover:bg-paper-2 active:bg-paper-2',
+              'absolute inset-0 transition-colors disabled:cursor-default',
+              tappable && 'hover:bg-paper-2 active:bg-paper-2',
             )}
             aria-label={`${tapLabel ? `${tapLabel}: ` : ''}${group.name}, ${formatEur(group.unitPriceCents)} за бройка, свободни ${free} от ${count}${mine > 0 ? `, твои ${mine}` : ''}`}
           />
@@ -159,9 +153,7 @@ export function ClaimLine({
                 group={group}
                 members={members}
                 highlightIds={highlightIds}
-                onReleaseUnit={
-                  mode === 'claim' && !disabled ? onReleaseUnit : undefined
-                }
+                onReleaseUnit={mode === 'claim' ? onReleaseUnit : undefined}
               />
             </span>
           </div>
