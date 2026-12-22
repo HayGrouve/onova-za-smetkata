@@ -1,124 +1,62 @@
 import { describe, expect, it } from 'vitest'
 import {
+  TABLE_SETTLED_MS,
+  TABLE_SILENT_MS,
+  currentGuidanceStep,
   deriveHostOnboardingGuidance,
+  guestsHadTheirChance,
   guidanceForEditorStep,
   isEditorStepGuidanceComplete,
   isEligibleForAutomaticOnboarding,
   isPreparedBill,
-  stepBarGuidanceLabel,
 } from './host-onboarding'
-import {
-  HOST_ONBOARDING_CONTENT_ROUTE,
-  HOST_ONBOARDING_SCAN,
-  HOST_ONBOARDING_SHARE,
-} from './host-onboarding-messages'
+import type { HostOnboardingBillContext } from './host-onboarding'
+import { HOST_ONBOARDING_HINTS } from './host-onboarding-messages'
 
-const baseBill = {
+const emptyBill: HostOnboardingBillContext = {
   restaurantName: '',
-  restaurantFromOcr: false,
-  hostParticipantName: 'Цветомир',
   guestCount: 0,
-  items: [] as { id: string; unitPriceCents: number; quantity: number }[],
-  assignments: [] as {
-    itemId: string
-    participantId: string
-    unitIndex: number
-  }[],
+  items: [],
+  assignments: [],
   receiptUploaded: false,
   receiptScanning: false,
   scanReviewOpen: false,
+  shared: false,
+  guestsHadChance: false,
 }
+const lined: HostOnboardingBillContext = {
+  ...emptyBill,
+  restaurantName: 'Механа',
+  receiptUploaded: true,
+  items: [{ id: 'i1', unitPriceCents: 500, quantity: 2 }],
+}
+const everythingTaken = [
+  { itemId: 'i1', participantId: 'g1', unitIndex: 0 },
+  { itemId: 'i1', participantId: 'g1', unitIndex: 1 },
+]
+
+const active = (bill: HostOnboardingBillContext, dismissed: string[] = []) =>
+  currentGuidanceStep(
+    deriveHostOnboardingGuidance({ bill, dismissedHintIds: dismissed }),
+    dismissed,
+  )
 
 describe('isEligibleForAutomaticOnboarding', () => {
-  it('is eligible with no bills and notStarted lifecycle', () => {
-    expect(
-      isEligibleForAutomaticOnboarding({
-        lifecycle: 'notStarted',
-        billCount: 0,
-      }),
-    ).toBe(true)
-  })
-
-  it('is ineligible once any bill exists', () => {
-    expect(
-      isEligibleForAutomaticOnboarding({
-        lifecycle: 'notStarted',
-        billCount: 1,
-      }),
-    ).toBe(false)
-  })
-
-  it('is ineligible after skip or completion', () => {
-    expect(
-      isEligibleForAutomaticOnboarding({
-        lifecycle: 'skipped',
-        billCount: 0,
-      }),
-    ).toBe(false)
-  })
-})
-
-describe('deriveHostOnboardingGuidance', () => {
-  it('starts with content route choice', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: baseBill,
-      dismissedHintIds: [],
-    })
-    expect(steps[0]).toMatchObject({
-      id: 'content-route',
-      done: false,
-      title: HOST_ONBOARDING_CONTENT_ROUTE.title,
-    })
-  })
-
-  it('shows scan review guidance while OCR sheet is open', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'scan',
-        scanReviewOpen: true,
-      },
-      dismissedHintIds: [],
-    })
-    expect(guidanceForEditorStep(steps, 1, [])).toMatchObject({
-      id: 'scan-review',
-    })
-  })
-
-  it('prompts to run OCR after receipt upload', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'scan',
-        receiptUploaded: true,
-      },
-      dismissedHintIds: [],
-    })
-    expect(guidanceForEditorStep(steps, 1, [])).toMatchObject({
-      id: 'scan-run-ocr',
-      title: HOST_ONBOARDING_SCAN.runOcrTitle,
-    })
-  })
-
-  it('shows processing guidance while OCR runs', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'scan',
-        receiptUploaded: true,
-        receiptScanning: true,
-      },
-      dismissedHintIds: [],
-    })
-    expect(guidanceForEditorStep(steps, 1, [])).toMatchObject({
-      id: 'scan-processing',
-      title: 'Четем бележката…',
-    })
+  it('is only for a Host with no bills who has not been asked', () => {
+    const eligible = (
+      lifecycle: Parameters<
+        typeof isEligibleForAutomaticOnboarding
+      >[0]['lifecycle'],
+      billCount: number,
+    ) => isEligibleForAutomaticOnboarding({ lifecycle, billCount })
+    expect(eligible('notStarted', 0)).toBe(true)
+    expect(eligible('notStarted', 1)).toBe(false)
+    expect(eligible('skipped', 0)).toBe(false)
   })
 })
 
 describe('isPreparedBill', () => {
-  it('needs a restaurant, priced items and every Unit held — no Guest seat', () => {
+  it('needs a restaurant, priced items and every Unit held, no Guest seat', () => {
     const bill = {
       restaurantName: 'Механа',
       items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
@@ -130,165 +68,126 @@ describe('isPreparedBill', () => {
   })
 })
 
-describe('first-run order: scan, share, watch claims, leftovers, payments', () => {
-  const lined = {
-    ...baseBill,
-    contentRoute: 'scan' as const,
-    restaurantName: 'Механа',
-    restaurantFromOcr: true,
-    items: [{ id: 'i1', unitPriceCents: 500, quantity: 2 }],
-  }
-  const active = (
-    bill: Parameters<typeof deriveHostOnboardingGuidance>[0]['bill'],
-  ) =>
-    deriveHostOnboardingGuidance({ bill, dismissedHintIds: [] }).find(
-      (step) => !step.done,
-    )?.id
-
-  it('asks to share the link once the lines are in, with nobody named', () => {
-    expect(active(lined)).toBe('share')
+describe('first-run order: lines, share, watch claims, leftovers, payments', () => {
+  it('walks the bill one step at a time', () => {
+    expect(active(emptyBill)?.id).toBe('scan-upload')
+    expect(active({ ...lined, restaurantName: '' })?.id).toBe('restaurant')
+    // Nobody has to be named before sharing.
+    expect(active(lined)?.id).toBe('share')
+    const shared = { ...lined, shared: true }
+    expect(active(shared)?.id).toBe('claims')
+    expect(
+      active({ ...shared, guestCount: 1, assignments: everythingTaken })?.id,
+    ).toBe('review')
   })
 
-  it('says names are not needed only while Guests may add themselves', () => {
-    const shareBody = (
-      bill: Parameters<typeof deriveHostOnboardingGuidance>[0]['bill'],
-    ) =>
-      deriveHostOnboardingGuidance({ bill, dismissedHintIds: [] }).find(
-        (step) => step.id === 'share',
-      )?.body
-    expect(shareBody(lined)).toBe(HOST_ONBOARDING_SHARE.body)
-    expect(shareBody({ ...lined, guestsMayAdd: true })).toBe(
-      HOST_ONBOARDING_SHARE.body,
-    )
-    expect(shareBody({ ...lined, guestsMayAdd: false })).toBe(
-      HOST_ONBOARDING_SHARE.bodyNamesOnly,
+  it('never calls lines leftovers just because the first Guest sat down', () => {
+    const joined = { ...lined, shared: true, guestCount: 1 }
+    expect(active(joined)?.id).toBe('claims')
+    expect(active({ ...joined, guestsHadChance: true })?.id).toBe('allocation')
+  })
+
+  it('has nobody to wait for once the Host waves sharing away', () => {
+    expect(active(lined, ['share'])?.id).toBe('allocation')
+  })
+
+  it('says how Guests get in, by whether they may add themselves', () => {
+    expect(active(lined)?.text).toBe(HOST_ONBOARDING_HINTS.share)
+    expect(active({ ...lined, guestsMayAdd: false })?.text).toBe(
+      HOST_ONBOARDING_HINTS.shareNamesOnly,
     )
   })
 
-  it('never asks for names before sharing', () => {
-    const ids = deriveHostOnboardingGuidance({
-      bill: lined,
-      dismissedHintIds: [],
-    }).map((step) => step.id)
-    expect(ids).not.toContain('participants')
-    expect(ids.indexOf('share')).toBeLessThan(ids.indexOf('allocation'))
-  })
-
-  it('then waits for people to claim, then the leftovers, then payments', () => {
-    const shared = { ...lined, sharedAt: 1 }
-    expect(active(shared)).toBe('claims')
-    const joined = { ...shared, guestCount: 1 }
-    expect(active(joined)).toBe('allocation')
-    const allocated = {
-      ...joined,
-      assignments: [
-        { itemId: 'i1', participantId: 'g1', unitIndex: 0 },
-        { itemId: 'i1', participantId: 'g1', unitIndex: 1 },
-      ],
-    }
-    expect(active(allocated)).toBe('review')
-  })
-
-  it('share is the next step from the lines even before anything is assigned', () => {
-    const share = deriveHostOnboardingGuidance({
-      bill: lined,
-      dismissedHintIds: [],
-    }).find((step) => step.id === 'share')
-    expect(share?.step).toBe(3)
-    expect(share?.anchor).toBe('share')
+  it('asks for a price only on lines that lack one', () => {
+    const unpriced = [{ id: 'i1', unitPriceCents: 0, quantity: 1 }]
+    expect(active({ ...lined, items: unpriced })?.text).toBe(
+      HOST_ONBOARDING_HINTS.missingPrice,
+    )
   })
 })
 
-describe('stepBarGuidanceLabel', () => {
-  it('points at the next step when the visible one has nothing left to teach', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'manual',
-        restaurantName: 'Механа',
-        items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
-        guestCount: 0,
-      },
-      dismissedHintIds: [],
-    })
-    const label = stepBarGuidanceLabel({
-      steps,
-      currentStep: 1,
-      dismissedHintIds: [],
-      stepLabels: ['Сметка', 'Участници', 'Разпределение', 'Плащания'],
-    })
-    // Names are optional: from the lines the next step is the table, to share.
-    expect(label).toEqual({
-      kind: 'pointer',
-      step: 3,
-      label: 'Разпределение',
-    })
+describe('what the page already says', () => {
+  it.each([
+    ['scan-processing', { receiptUploaded: true, receiptScanning: true }],
+    ['scan-review', { receiptUploaded: true, scanReviewOpen: true }],
+    ['scan-run-ocr', { receiptUploaded: true }],
+  ])('%s has no line of its own', (id, state) => {
+    const step = active({ ...emptyBill, ...state })
+    expect(step?.id).toBe(id)
+    expect(step?.text).toBeUndefined()
+  })
+
+  it('waiting for the first Guest has no line: the dock says it', () => {
+    expect(active({ ...lined, shared: true })?.text).toBeUndefined()
+  })
+})
+
+describe('guestsHadTheirChance', () => {
+  const sat = 1_000_000
+  const guests = [
+    { id: 'g1', seatedAt: sat },
+    { id: 'g2', seatedAt: sat },
+  ]
+  const took = (participantId: string, takenAt: number) => ({
+    participantId,
+    takenAt,
+  })
+
+  it('needs a Guest', () => {
+    expect(
+      guestsHadTheirChance({
+        guests: [],
+        claims: [],
+        sharedAt: sat,
+        now: sat + TABLE_SILENT_MS * 5,
+      }),
+    ).toBe(false)
+  })
+
+  it('comes soon after the last move when every Guest holds something', () => {
+    const claims = [took('g1', sat + 10), took('g2', sat + 60_000)]
+    const at = (now: number) => guestsHadTheirChance({ guests, claims, now })
+    expect(at(sat + 60_000 + TABLE_SETTLED_MS - 1)).toBe(false)
+    expect(at(sat + 60_000 + TABLE_SETTLED_MS)).toBe(true)
+  })
+
+  it('waits longer for a Guest who holds nothing', () => {
+    const claims = [took('g1', sat + 10)]
+    const at = (now: number) => guestsHadTheirChance({ guests, claims, now })
+    expect(at(sat + 10 + TABLE_SETTLED_MS)).toBe(false)
+    expect(at(sat + 10 + TABLE_SILENT_MS)).toBe(true)
+  })
+
+  it('counts names typed long ago from when the link went out', () => {
+    const now = sat + TABLE_SILENT_MS * 3
+    expect(guestsHadTheirChance({ guests, claims: [], now })).toBe(true)
+    expect(
+      guestsHadTheirChance({ guests, claims: [], sharedAt: now - 1000, now }),
+    ).toBe(false)
   })
 })
 
 describe('isEditorStepGuidanceComplete', () => {
-  it('is false for step 1 until content route, restaurant, and items are done', () => {
-    const dismissed: string[] = []
-    const beforeRoute = deriveHostOnboardingGuidance({
-      bill: baseBill,
-      dismissedHintIds: dismissed,
-    })
-    expect(isEditorStepGuidanceComplete(beforeRoute, 1, dismissed)).toBe(false)
-
-    const manual = deriveHostOnboardingGuidance({
-      bill: { ...baseBill, contentRoute: 'manual' },
-      dismissedHintIds: dismissed,
-    })
-    expect(isEditorStepGuidanceComplete(manual, 1, dismissed)).toBe(false)
-
-    const named = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'manual',
-        restaurantName: 'Механа',
-      },
-      dismissedHintIds: dismissed,
-    })
-    expect(isEditorStepGuidanceComplete(named, 1, dismissed)).toBe(false)
-
-    const ready = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'manual',
-        restaurantName: 'Механа',
-        items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
-      },
-      dismissedHintIds: dismissed,
-    })
-    expect(isEditorStepGuidanceComplete(ready, 1, dismissed)).toBe(true)
-  })
-})
-
-describe('items guidance', () => {
-  it('asks for items on step 1 after the restaurant', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: { ...baseBill, contentRoute: 'manual', restaurantName: 'Механа' },
-      dismissedHintIds: [],
-    })
-    expect(guidanceForEditorStep(steps, 1, [])).toMatchObject({
-      id: 'items',
-      step: 1,
-    })
+  it('needs lines, their prices and the restaurant on step 1', () => {
+    const complete = (bill: HostOnboardingBillContext) =>
+      isEditorStepGuidanceComplete(
+        deriveHostOnboardingGuidance({ bill, dismissedHintIds: [] }),
+        1,
+        [],
+      )
+    expect(complete(emptyBill)).toBe(false)
+    expect(complete({ ...emptyBill, restaurantName: 'Механа' })).toBe(false)
+    expect(complete({ ...lined, restaurantName: '' })).toBe(false)
+    expect(complete(lined)).toBe(true)
   })
 
-  it('flags items without a price', () => {
+  it('shows a dismissed line no more', () => {
     const steps = deriveHostOnboardingGuidance({
-      bill: {
-        ...baseBill,
-        contentRoute: 'manual',
-        restaurantName: 'Механа',
-        items: [{ id: 'i1', unitPriceCents: 0, quantity: 1 }],
-      },
-      dismissedHintIds: [],
+      bill: emptyBill,
+      dismissedHintIds: ['scan-upload'],
     })
-    expect(steps.find((step) => step.id === 'items')).toMatchObject({
-      done: false,
-      body: 'Без цена артикулът не влиза в дяловете.',
-    })
+    expect(guidanceForEditorStep(steps, 1, ['scan-upload'])?.id).toBe(
+      'restaurant',
+    )
   })
 })

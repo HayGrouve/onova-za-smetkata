@@ -151,7 +151,7 @@ async function mutateUnitMembership(
 ) {
   const item = await ctx.db.get(args.itemId)
   if (!item) {
-    throw new ConvexError('Артикулът не е намерен.')
+    throw new ConvexError('Редът не е намерен.')
   }
 
   const bill = await ctx.db.get(item.billId)
@@ -252,7 +252,7 @@ async function loadClaimGroup(
   for (const itemId of itemIds) {
     const item = await ctx.db.get(itemId)
     if (!item) {
-      throw new ConvexError('Артикулът не е намерен.')
+      throw new ConvexError('Редът не е намерен.')
     }
     items.push(item)
   }

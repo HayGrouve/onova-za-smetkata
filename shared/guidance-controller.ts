@@ -5,7 +5,6 @@ import {
   deriveHostOnboardingGuidance,
   guidanceForEditorStep,
   isEditorStepGuidanceComplete,
-  stepBarGuidanceLabel,
 } from './host-onboarding'
 
 /** Steps that show guidance copy only — no scroll+pop target (#68). */
@@ -14,7 +13,6 @@ const GUIDANCE_STEPS_WITHOUT_SCROLL_POP = new Set(['scan-processing'])
 export type GuidanceScrollBlock = ScrollLogicalPosition
 
 const GUIDANCE_SCROLL_BLOCKS: Record<string, GuidanceScrollBlock> = {
-  'content-route': 'center',
   'scan-upload': 'center',
   'scan-run-ocr': 'center',
   'scan-review': 'center',
@@ -146,7 +144,6 @@ export interface ComputeGuidanceStateInput {
   bill: HostOnboardingBillContext
   dismissedHintIds: string[]
   editorStep: BillStepNumber
-  stepLabels: readonly string[]
 }
 
 export interface GuidanceState {
@@ -154,11 +151,10 @@ export interface GuidanceState {
   dismissedHintIds: string[]
   activeStep: GuidanceStep | undefined
   editorStepGuidance: GuidanceStep | undefined
-  stepBarLabel: ReturnType<typeof stepBarGuidanceLabel>
   editorStepGuidanceComplete: boolean
 }
 
-/** Single entry for Напътствия curriculum, active step, and step-bar signal. */
+/** Single entry for Напътствия curriculum, active step, and the line to show. */
 export function computeGuidanceState(
   input: ComputeGuidanceStateInput,
 ): GuidanceState {
@@ -166,7 +162,7 @@ export function computeGuidanceState(
     bill: input.bill,
     dismissedHintIds: input.dismissedHintIds,
   })
-  const { dismissedHintIds, editorStep, stepLabels } = input
+  const { dismissedHintIds, editorStep } = input
 
   return {
     steps,
@@ -177,12 +173,6 @@ export function computeGuidanceState(
       editorStep,
       dismissedHintIds,
     ),
-    stepBarLabel: stepBarGuidanceLabel({
-      steps,
-      currentStep: editorStep,
-      dismissedHintIds,
-      stepLabels,
-    }),
     editorStepGuidanceComplete: isEditorStepGuidanceComplete(
       steps,
       editorStep,

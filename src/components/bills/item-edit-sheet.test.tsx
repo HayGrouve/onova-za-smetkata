@@ -50,8 +50,6 @@ it('says who-took-what goes with the line, and offers no undo that loses it', as
   ).toBeTruthy()
   const buttons = screen.getAllByRole('button', { name: 'Изтрий' })
   fireEvent.click(buttons[buttons.length - 1])
-  await vi.waitFor(() =>
-    expect(toast).toHaveBeenCalledWith('Артикулът е изтрит'),
-  )
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('Редът е изтрит'))
   expect(removeItem).toHaveBeenCalledWith({ itemId: ITEM._id })
 })

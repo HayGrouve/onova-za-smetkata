@@ -72,9 +72,9 @@ export function restaurantNameSchema(options: { required?: boolean } = {}) {
 export const itemNameSchema = z
   .string()
   .trim()
-  .min(1, 'Наименованието не може да е празно')
-  .max(ITEM_NAME_MAX, `Наименованието може да е до ${ITEM_NAME_MAX} символа`)
-  .refine(hasVisibleText, 'Наименованието не може да е празно')
+  .min(1, 'Името не може да е празно')
+  .max(ITEM_NAME_MAX, `Името може да е до ${ITEM_NAME_MAX} символа`)
+  .refine(hasVisibleText, 'Името не може да е празно')
 
 export function optionalNoteSchema(max = NOTE_MAX) {
   return z

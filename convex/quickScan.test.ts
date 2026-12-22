@@ -2,9 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
-import { HOST_IDENTITY, setupConvex, uploadFile } from './test.setup'
+import { HOST_IDENTITY, setupConvex, startBill, uploadFile } from './test.setup'
 import type { TestConvex } from './test.setup'
-import { OCR_DAY_LIMIT_MESSAGE, OCR_SCANS_PER_DAY } from './lib/ocrStart'
+import {
+  HOST_OCR_DAY_LIMIT_MESSAGE,
+  OCR_DAY_LIMIT_MESSAGE,
+  OCR_SCANS_PER_DAY,
+  OCR_SCANS_PER_HOST_PER_DAY,
+} from './lib/ocrStart'
 import {
   RECEIPT_IMAGE_MAX_BYTES,
   RECEIPT_IMAGE_MESSAGES,
@@ -74,7 +79,7 @@ describe('quick bill scans', () => {
 
     // Five Free bills are still there to make.
     for (let index = 0; index < 5; index++) {
-      await host.mutation(api.bills.create, {})
+      await startBill(host)
     }
   })
 
@@ -100,6 +105,39 @@ describe('quick bill scans', () => {
     await expect(
       host.mutation(api.receiptScan.startScan, { billId, receiptId }),
     ).rejects.toThrow()
+  })
+
+  it('stop for one Host at their own day limit, also after Изтрий данните', async () => {
+    vi.setSystemTime(Date.UTC(2026, 11, 15, 1))
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    for (let index = 0; index < OCR_SCANS_PER_HOST_PER_DAY; index++) {
+      // Slow enough for the hourly cap to let every one through.
+      if (index % 20 === 0) vi.setSystemTime(Date.now() + 61 * MINUTE_MS)
+      await startScan(host, await storePhoto(t))
+    }
+    vi.setSystemTime(Date.now() + 61 * MINUTE_MS)
+    const refusal = {
+      ok: false,
+      message: HOST_OCR_DAY_LIMIT_MESSAGE,
+      quota: false,
+    }
+    const tryScan = async (who: Host) =>
+      await who.mutation(api.quickScan.start, {
+        storageId: await storePhoto(t),
+      })
+    expect(await tryScan(host)).toEqual(refusal)
+
+    await host.mutation(api.accountDeletion.deleteMyData, {})
+    await host.mutation(api.users.ensureCurrent, {})
+    expect(await tryScan(host)).toEqual(refusal)
+    expect(await tryScan(t.withIdentity(OTHER_HOST))).toMatchObject({
+      ok: true,
+    })
+
+    // A new day, a new sixty.
+    vi.setSystemTime(Date.UTC(2026, 11, 16, 1))
+    expect(await tryScan(host)).toMatchObject({ ok: true })
   })
 
   it('stop for every Host once the day’s shared limit is used up', async () => {

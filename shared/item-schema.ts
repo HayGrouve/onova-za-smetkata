@@ -152,10 +152,7 @@ export function validateItemAddArgs(
   if (issues.length > 0) {
     return {
       ok: false,
-      message: firstZodIssueMessage(
-        new z.ZodError(issues),
-        'Невалиден артикул',
-      ),
+      message: firstZodIssueMessage(new z.ZodError(issues), 'Невалиден ред'),
     }
   }
 
@@ -209,10 +206,7 @@ export function validateItemUpdatePatch(
   if (issues.length > 0) {
     return {
       ok: false,
-      message: firstZodIssueMessage(
-        new z.ZodError(issues),
-        'Невалиден артикул',
-      ),
+      message: firstZodIssueMessage(new z.ZodError(issues), 'Невалиден ред'),
     }
   }
 

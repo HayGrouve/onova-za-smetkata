@@ -11,8 +11,7 @@ import { TipField } from '#/components/bills/tip-field.tsx'
 import type { BillStep } from '#/lib/bill-steps.ts'
 import { AssembleLines } from '#/components/host/assemble-lines.tsx'
 import { HostBillView } from '#/components/host/host-bill-view.tsx'
-import { ContentRouteChoice } from '#/components/host-onboarding/content-route-choice.tsx'
-import { StickyGuidanceBar } from '#/components/host-onboarding/sticky-guidance-bar.tsx'
+import { GuidanceBar } from '#/components/host-onboarding/guidance-bar.tsx'
 import { BillHeaderTitleSync } from '#/components/layout/bill-header-title.tsx'
 import { Rule } from '#/components/receipt/paper.tsx'
 import { ReceiptLoading } from '#/components/receipt/receipt-states.tsx'
@@ -37,7 +36,6 @@ import {
 } from '../../../../shared/bill-editing-controller.ts'
 import { percentBaseCents } from '../../../../shared/bill-extras.ts'
 import { validateBillMetadataField } from '../../../../shared/bill-metadata-schema.ts'
-import { HOST_ONBOARDING_STEP_BAR } from '../../../../shared/host-onboarding-messages.ts'
 import type { FunctionReturnType } from 'convex/server'
 import { api } from '../../../../convex/_generated/api'
 import type { Id } from '../../../../convex/_generated/dataModel'
@@ -109,13 +107,9 @@ function BillEditorContent({
     derived,
     onboardingActive,
     receiptUploaded,
-    showContentRouteChoice,
-    guidancePanel,
+    guidanceBar,
     guidanceFocus,
-    stepBarSignal,
     receiptScan,
-    chooseContentRoute,
-    interceptGuestShare,
     clearFieldError,
     scheduleValidatedSave,
     handleTipValidCents,
@@ -123,8 +117,6 @@ function BillEditorContent({
     setMetadata,
     setFieldErrors,
     setAddGuestFocused,
-    refreshBillSession,
-    billSessionVersion,
   } = editor
 
   // Step 2 is the people section of the same receipt: bring it into view.
@@ -144,47 +136,6 @@ function BillEditorContent({
   if (!metadata.restaurantName.trim())
     blockers.push('Въведи име на заведението.')
   if (items.length === 0) blockers.push('Добави поне един ред.')
-
-  const stepBarGuidanceNode =
-    stepBarSignal?.kind === 'on' ? (
-      <p className="text-[11px] text-stamp-ink">
-        {HOST_ONBOARDING_STEP_BAR.guidanceOn}
-      </p>
-    ) : stepBarSignal?.kind === 'pointer' ? (
-      <div
-        aria-live="polite"
-        aria-atomic="true"
-        className="flex items-center justify-between gap-2 text-[11px]"
-      >
-        <span>
-          {HOST_ONBOARDING_STEP_BAR.nextStepPrefix} {stepBarSignal.label}
-        </span>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => goToStep(stepBarSignal.step)}
-        >
-          {stepBarSignal.actionLabel}
-        </Button>
-      </div>
-    ) : null
-
-  const guidance =
-    guidancePanel || stepBarGuidanceNode ? (
-      <div className="sticky top-14 z-30 mx-auto w-full max-w-[1180px] px-3 sm:px-6">
-        <div className="space-y-1.5 rounded-b-[18px] bg-table-2 px-3 py-2">
-          {stepBarGuidanceNode}
-          <StickyGuidanceBar
-            billId={billId}
-            panel={guidancePanel}
-            sessionVersion={billSessionVersion}
-            onSessionChange={refreshBillSession}
-          />
-        </div>
-      </div>
-    ) : null
 
   const restaurantField = (
     <GuidanceTarget stepId="restaurant" focus={guidanceFocus}>
@@ -221,17 +172,6 @@ function BillEditorContent({
 
   const assembleBody = (
     <>
-      {showContentRouteChoice ? (
-        <GuidanceTarget stepId="content-route" focus={guidanceFocus}>
-          <div className="mb-3">
-            <ContentRouteChoice
-              onChoose={(route) => {
-                chooseContentRoute(billId, route)
-              }}
-            />
-          </div>
-        </GuidanceTarget>
-      ) : null}
       <AssembleLines
         billId={billId}
         items={items}
@@ -341,12 +281,7 @@ function BillEditorContent({
         data={data}
         phase={phase}
         onPhase={(next) => goToStep(stepForPhase(next))}
-        guidance={guidance}
-        onShareLink={
-          onboardingActive
-            ? (joinUrl) => interceptGuestShare(billId, joinUrl)
-            : undefined
-        }
+        guidance={guidanceBar ? <GuidanceBar {...guidanceBar} /> : null}
         guidanceFocus={onboardingActive ? guidanceFocus : undefined}
         assemble={{
           title: restaurantField,

@@ -119,7 +119,7 @@ describe('validateReceiptImportItems', () => {
     ])
     expect(result.ok).toBe(false)
     if (!result.ok) {
-      expect(result.message).toContain('Артикул 2:')
+      expect(result.message).toContain('Ред 2:')
       expect(result.index).toBe(1)
     }
   })

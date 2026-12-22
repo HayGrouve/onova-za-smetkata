@@ -177,7 +177,7 @@ export function describeMissingForBill(input: {
   unassignedItemCount: number
 }): string | null {
   if (!isRestaurantReady(input.restaurantName)) return 'Липсва ресторант'
-  if (!input.hasPricedItems) return 'Няма артикули с цена'
+  if (!input.hasPricedItems) return 'Няма редове с цена'
   if (input.unassignedItemCount > 0) {
     return input.unassignedItemCount === 1
       ? '1 неразпределен'

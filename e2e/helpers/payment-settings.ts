@@ -7,7 +7,7 @@ export async function configureRevolut(
 ) {
   await hostPage.getByRole('button', { name: 'Настройки', exact: true }).click()
   await hostPage.getByRole('menuitem', { name: 'Настройки за плащане' }).click()
-  await hostPage.getByLabel('Revolut потребителско име').fill(username)
+  await hostPage.getByLabel('Revolut име или линк').fill(username)
   await hostPage.getByRole('button', { name: 'Запази' }).click()
   await expect(hostPage.getByText('Настройките са запазени')).toBeVisible()
 }

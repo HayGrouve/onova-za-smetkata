@@ -21,7 +21,7 @@ function renderSheet(props: Partial<Parameters<typeof ItemFormSheet>[0]> = {}) {
 describe('ItemFormSheet', () => {
   it('adds an item, with „Добави и още един“, by default', () => {
     renderSheet()
-    expect(screen.getByText('Нов артикул')).toBeTruthy()
+    expect(screen.getByText('Нов ред')).toBeTruthy()
     expect(
       screen.getByRole('button', { name: 'Добави и още един' }),
     ).toBeTruthy()
@@ -37,7 +37,7 @@ describe('ItemFormSheet', () => {
     expect(
       screen.queryByRole('button', { name: 'Добави и още един' }),
     ).toBeNull()
-    const name = screen.getByLabelText('Наименование')
+    const name = screen.getByLabelText('Име на реда')
     expect(name).toHaveProperty('value', 'Пропуснат ред')
     expect(document.activeElement).toBe(name)
     expect(name).toHaveProperty('selectionEnd', 'Пропуснат ред'.length)

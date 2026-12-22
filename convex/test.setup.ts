@@ -18,6 +18,15 @@ export function setupConvex() {
 
 export type TestConvex = ReturnType<typeof setupConvex>
 
+type SignedIn = ReturnType<TestConvex['withIdentity']>
+
+/** A bill the Host has begun, so the next „Нова сметка“ is another one. */
+export async function startBill(host: SignedIn, restaurantName = 'Механа') {
+  const billId = await host.mutation(api.bills.create, {})
+  await host.mutation(api.bills.update, { billId, restaurantName })
+  return billId
+}
+
 export const HOST_IDENTITY = { subject: 'user_host', name: 'Цвети' }
 
 type SeedItem = { name: string; unitPriceCents: number; quantity?: number }

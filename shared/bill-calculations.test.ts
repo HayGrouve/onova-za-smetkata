@@ -441,7 +441,7 @@ describe('validateBillForFinalize', () => {
     })
     expect(errors).toContainEqual({
       code: 'empty_units',
-      message: 'Има 1 неразпределен артикул.',
+      message: 'Има 1 неразпределен ред.',
     })
   })
 
@@ -457,7 +457,7 @@ describe('validateBillForFinalize', () => {
     })
     expect(errors).toContainEqual({
       code: 'empty_units',
-      message: 'Има 2 неразпределени артикула.',
+      message: 'Има 2 неразпределени реда.',
     })
   })
 

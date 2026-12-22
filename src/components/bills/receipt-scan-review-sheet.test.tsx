@@ -188,14 +188,14 @@ describe('the scan review', () => {
   it('keeps the ? on a doubtful line while it is open, and labels the price per piece', () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Промени Бира' }))
-    const name = screen.getByLabelText('Наименование, ред 2')
+    const name = screen.getByLabelText('Име, ред 2')
     expect(name.parentElement?.textContent).toContain('?')
     expect(screen.getByText('Цена за бройка (€)')).toBeTruthy()
   })
 
   it('keeps a doubtful line closed: the box names it once', () => {
     renderSheet()
-    expect(screen.queryByLabelText('Наименование, ред 2')).toBeNull()
+    expect(screen.queryByLabelText('Име, ред 2')).toBeNull()
     expect(screen.getByRole('button', { name: 'Промени Бира' })).toBeTruthy()
   })
 
@@ -208,7 +208,7 @@ describe('the scan review', () => {
       ],
     }
     renderSheet()
-    expect(screen.getByLabelText('Наименование, ред 2')).toBeTruthy()
+    expect(screen.getByLabelText('Име, ред 2')).toBeTruthy()
   })
 
   it('clears the „?“ with „Вярно е“, without editing', () => {
@@ -242,7 +242,7 @@ describe('the scan review', () => {
   it('adds a missing line under the last one', () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Добави ред' }))
-    fireEvent.change(screen.getByLabelText('Наименование, ред 4'), {
+    fireEvent.change(screen.getByLabelText('Име, ред 4'), {
       target: { value: 'Вода' },
     })
     fireEvent.change(screen.getByLabelText('Цена за бройка (€), ред 4'), {
@@ -283,7 +283,7 @@ describe('the scan review', () => {
   it('adds the missing sum as a whole line that counts at once, with no error yet', () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: /^Добави ред за 3,00/ }))
-    const name = screen.getByLabelText('Наименование, ред 4')
+    const name = screen.getByLabelText('Име, ред 4')
     expect(name).toHaveProperty('value', 'Пропуснат ред')
     expect(document.activeElement).toBe(name)
     expect(name).toHaveProperty('selectionStart', 0)
@@ -353,7 +353,7 @@ describe('the scan review', () => {
   it("shows a new line's name error only once the field is left", () => {
     renderSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Добави ред' }))
-    const name = screen.getByLabelText('Наименование, ред 4')
+    const name = screen.getByLabelText('Име, ред 4')
     expect(document.activeElement).toBe(name)
     expect(name.getAttribute('aria-invalid')).toBe('false')
     fireEvent.blur(name)

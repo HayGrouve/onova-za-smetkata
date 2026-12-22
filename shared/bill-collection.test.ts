@@ -300,7 +300,7 @@ describe('describeMissingForBill', () => {
         hasPricedItems: false,
         unassignedItemCount: 2,
       }),
-    ).toBe('Няма артикули с цена')
+    ).toBe('Няма редове с цена')
   })
 
   it('reports unassigned item count with Bulgarian agreement', () => {

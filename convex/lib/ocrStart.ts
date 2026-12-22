@@ -24,17 +24,30 @@ export const OCR_DAY_LIMIT_MESSAGE =
   'Днес са прочетени твърде много бележки. Добави редовете ръчно или опитай пак утре.'
 
 /**
+ * Receipt scans one Host may start in a day (UTC), so no single Акаунт can use
+ * up the shared day: a big party with several receipts stays far below it.
+ */
+export const OCR_SCANS_PER_HOST_PER_DAY = 60
+
+export const HOST_OCR_DAY_LIMIT_MESSAGE =
+  'Стигна дневния лимит за четене на бележки. Добави редовете ръчно или опитай пак утре.'
+
+function dayKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10)
+}
+
+/**
  * The shared day counter. It starts with `usage:` so the cleanup cron keeps it
  * past the two hours other buckets live, and drops it after two months.
  */
 function ocrDayKey(nowMs: number): string {
-  return `usage:all-hosts:ocr:${new Date(nowMs).toISOString().slice(0, 10)}`
+  return `usage:all-hosts:ocr:${dayKey(nowMs)}`
 }
 
 /**
  * Every receipt scan a Host starts, on a bill or a quick bill, spends one
- * Gemini call: the monthly OCR quota, the day's shared limit and an hourly cap
- * apply to both.
+ * Gemini call: the monthly OCR quota, the Host's own and the shared day limit,
+ * and an hourly cap apply to both.
  */
 export async function assertHostMayStartOcr(
   ctx: MutationCtx,
@@ -42,6 +55,13 @@ export async function assertHostMayStartOcr(
   nowMs: number,
 ): Promise<void> {
   await assertOcrStartQuota(ctx, owner, nowMs)
+  const usedToday = await getUsageCount(
+    ctx,
+    hostCounterKey.ocrDay(owner, dayKey(nowMs)),
+  )
+  if (usedToday >= OCR_SCANS_PER_HOST_PER_DAY) {
+    throw new ConvexError(HOST_OCR_DAY_LIMIT_MESSAGE)
+  }
   if ((await getUsageCount(ctx, ocrDayKey(nowMs))) >= OCR_SCANS_PER_DAY) {
     throw new ConvexError(OCR_DAY_LIMIT_MESSAGE)
   }
@@ -64,6 +84,11 @@ export async function recordOcrStart(
   await incrementUsageCount(
     ctx,
     hostCounterKey.usage(owner, 'ocr', formatUsageMonthKey(nowMs)),
+    nowMs,
+  )
+  await incrementUsageCount(
+    ctx,
+    hostCounterKey.ocrDay(owner, dayKey(nowMs)),
     nowMs,
   )
   await incrementUsageCount(ctx, ocrDayKey(nowMs), nowMs)

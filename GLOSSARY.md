@@ -6,13 +6,13 @@ Bulgarian mobile web PWA: a **Host** creates a bill from a restaurant receipt, s
 
 ## Flows
 
-**Host journey** — sign in → create/open bill → scan the receipt (or add lines by hand) → share the join link (typing names first is optional) → watch Guests add themselves and take Units → give out the leftovers → confirm payments → finalize bill (locks editing). Напътствия follow this order and never ask the Host to assign everything before sharing.
+**Host journey** — sign in → create/open bill („Нова сметка“ opens the newest draft nobody has touched again, rather than leave a „Без име“ behind with every tap) → scan the receipt (or add lines by hand) → share the join link (typing names first is optional) → watch Guests add themselves and take Units → give out the leftovers → confirm payments → finalize bill (locks editing). Напътствия follow this order and never ask the Host to assign everything before sharing.
 
 **Guest journey** — open share link → pick own participant seat on join page („Кой си ти?“ under one line of why, „Цвети плати. Отбележи своето.“; one tap, straight to claiming) or, if the name is not there, tap „Няма ме“, type a name and „Влез“ (a **Self-added seat**; with no Guest seats yet the page asks „Как се казваш?“ straight away, and with every listed name on another phone the field opens straight away; tapping a taken name says „Мястото на Дани е заето на друг телефон. Ти си? Върни се там или помоли домакина.“ (the Host frees it from the seat sheet: „Освободи мястото“); after „Влез“ the button says „Влизаме…“ until the claim page opens) → tap lines on the Live receipt to take Units (share explicitly from the line's Units) → optionally add Covered seats from the Slip („Плащам и за...“) → tear the Slip off into the Pay step (e.g. Revolut) → host confirms the payment.
 
 **Host bill phases** — the Host's bill is one Live receipt moving through three phases: **Сглобяване** (restaurant, lines from receipt scan or by hand, discount, service charge, tip, optionally who was at the table) → **На масата** (join link, guests claim live, the Host paints the rest with a Brush; until a Guest arrives the dock says „Чакаме гостите. Ще се появят тук, щом се добавят.“ (and on a table nobody typed in advance the feed says „…щом се добавят.“ too) with „Сподели линка“, the one share button then — the link stub drops its own; with adding off it says to add people in Сглобяване instead) → **Разплащане** (Slips, confirm payments, finalize). The `?step=1..4` editor steps remain underneath (steps 1 and 2 are both Сглобяване) because Напътствия count steps.
 
-**Quick bill journey** — „Бърза сметка“ on home opens the camera → the receipt is read while the Host sets „Колко сте?“ → check the lines, the discount and the service charge, mark „За всички“ → pass the phone („Чий ред е?“): each person taps their seat, optionally types a name, takes Units → summary (leftovers „Раздели поравно“, tip, „Закръгли“) → send the amounts to the chat → close. No link, no Guests, no payments.
+**Quick bill journey** — „Бърза сметка“ on home opens the camera (the gallery is on its own page and after a failed read) → the receipt is read while the Host sets „Колко сте?“ → check the lines, the discount and the service charge, mark „За всички“ → pass the phone („Чий ред е?“): each person taps their seat, optionally types a name, takes Units → summary (leftovers „Раздели поравно“, tip, „Закръгли“) → send the amounts to the chat → close. No link, no Guests, no payments.
 
 The host also has a participant seat on the bill but is never **Outstanding**.
 
@@ -27,7 +27,7 @@ The Host's онова за **Акаунт**: one sign-in shared by every оно�
 _Avoid_: mixing this with Host Pro or Guest restaurant payments; "Акаунт" for anything that lives in Сметката (the Абонамент page is „Абонамент“); "user settings" as a name for this
 
 **Изтрий данните**:
-Removes everything Сметката holds about the Host: bills, groups („Моите групи“), payment settings; a live Host Pro subscription stops at once with no refund. Only the counters behind the limits (scans, uploads, monthly usage) stay, kept by Акаунт id for up to 2 months, so erasing never starts a limit over; they go too when the whole Акаунт is deleted. Started from the **Данни** sheet in the kebab's host settings with a typed `ИЗТРИЙ`. The Host account and the other онова за projects stay, and the Host stays signed in as a brand new Host. Deleting the whole Акаунт happens only on the hub's `/akaunt` and reaches Сметката through the `user.deleted` webhook; both use the same eraser.
+Removes everything Сметката holds about the Host: bills, groups („Моите групи“), payment settings, and the quick bill on this phone; a live Host Pro subscription stops at once with no refund. Only the counters behind the limits (scans, uploads, monthly usage) stay, kept by Акаунт id for up to 2 months, so erasing never starts a limit over; they go too when the whole Акаунт is deleted. Started from the **Данни** sheet in the kebab's host settings with a typed `ИЗТРИЙ`. The Host account and the other онова за projects stay, and the Host stays signed in as a brand new Host. Deleting the whole Акаунт happens only on the hub's `/akaunt` and reaches Сметката through the `user.deleted` webhook; both use the same eraser.
 _Avoid_: "изтрий профила", "изтрий акаунта" for this; an export (portability goes through `privacy@onovaza.com`)
 
 **Host profile**:
@@ -67,7 +67,7 @@ Which Participants are assigned to which Unit on an item line. Stored as rows li
 _Avoid_: separate host vs guest assignment models; `toggle` (removed)
 
 **Take a Unit**:
-Put a seat alone on the first free Unit of a Claim group (`takeUnit`; the server picks the Unit, so two phones pressing „+“ at once never land on the same Unit). The default claim action — „Мое“ / „+“. Releasing (`releaseUnit`, „−“) only removes a Unit the seat holds alone.
+Put a seat alone on the first free Unit of a Claim group (`takeUnit`; the server picks the Unit, so two phones pressing „+“ at once never land on the same Unit). The default claim action — „Мое“ / „+“. Releasing (`releaseUnit`, „−“) only removes a Unit the seat holds alone. On a Guest phone the tap shows at once and is sent in order, also after the phone was offline: after 1.5 seconds without an answer a line says „Още се записва. Не затваряй страницата.“, and a tap the server refuses is taken back with a word on the line.
 _Avoid_: tapping an item to join whoever already has it; client-picked unit indexes for the default action
 
 **Shared Unit**:
@@ -99,7 +99,7 @@ A Pay request the Guest will settle in cash (`combinedPaymentRequests.method: 'c
 _Avoid_: a separate cash flow; „плати в брой“ before the Host confirms
 
 **Payment details** („Настройки за плащане“):
-What the Host gives Guests to pay with: Revolut (a name, an @name or a pasted `revolut.me` link; the name is what is stored), IBAN and an optional **Получател**, the full name a bank transfer asks for. Guests see them on the Pay step of an open bill only: a final bill's link shows none of them, and „Изтрий данните“ removes them. Rules: `shared/payment-settings-schema.ts`.
+What the Host gives Guests to pay with: Revolut (a name, an @name or a pasted `revolut.me` link; the name is what is stored), IBAN and an optional **Получател**, the full name a bank transfer asks for. Guests see them on the Pay step of an open bill only: a final bill's link shows none of them, and „Изтрий данните“ removes them. A Host with neither Revolut nor IBAN is asked for them once, on the first „Сподели линка“ of an open bill, with or without Напътствия (`shareJoinLink`); closing the question counts as an answer. Rules: `shared/payment-settings-schema.ts`.
 _Avoid_: using Получател as the Host's name anywhere else (that is the Auth name)
 
 **Receipt photo**:
@@ -127,7 +127,7 @@ On На масата the Host picks a seat in the seats rail as the brush; each 
 _Avoid_: assign mode
 
 **Slip**:
-One person's tear-off part of the Live receipt: their running Share, and on the Host side a stamp — „Чака“ (a Sent Pay request pays for the seat) or „Платено“ (with „платени X €“, net of refunds, and „дял Y €“ beside it while money goes back; each label stays with its figure), or „не дължи“ for a Guest seat whose Share is 0 that only got money (never on the Host's own seat). A Covered seat whose money all came from one other person reads „платено от Боби 3,30 €“. When the person is **Overpaid** anywhere on the bill their own Slip has one line with one „Върнах ги“ for the sum, and after a **Refund** „Върнати X € на <name>.“ with „Отмени връщането на 3,30 €“ (the amount of the newest refund, which is all it takes back); a seat someone else's money sits on only notes it in grey, with no amount and no buttons. „даде общо 5,50 €“ sits on a line of its own when the person also paid for others, net of what was given back to them, so it goes once a refund takes back what they paid for others, and it stays hidden while the red overpay line explains the gap; „дял“ shows only while money is still to give back. A waiting transfer is confirmed only from the banner in the dock („Боби отбеляза превод 2,20 €“ with „Потвърди“ / „Не виждам превода“, or „Боби ще даде 2,20 € в брой“ with „Потвърди“ / „Парите не са при мен“; never „плати“, the money has not arrived), never from the Slip: one „Потвърди“ per transfer. Undoing a payment lives in the seat sheet („Отмени последно плащане“), not on the Slip. One rule decides a seat's state on every phone; a Guest phone only sees its own Sent transfer. The Guest's own Slip is pinned to the bottom of the claim page and tears off into the Pay step.
+One person's tear-off part of the Live receipt: their running Share, and on the Host side a stamp — „Чака“ (a Sent Pay request pays for the seat) or „Платено“ (with „платени X €“, net of refunds, and „дял Y €“ beside it while money goes back; each label stays with its figure), or „не дължи“ for a Guest seat whose Share is 0 that only got money (never on the Host's own seat). A Covered seat whose money all came from one other person reads „платено от Боби 3,30 €“. When the person is **Overpaid** anywhere on the bill their own Slip has one line with one „Върнах ги“ for the sum, and after a **Refund** „Върнати X € на <name>.“ with „Отмени връщането на 3,30 €“ (the amount of the newest refund, which is all it takes back); a seat someone else's money sits on only notes it in grey, with no amount and no buttons. „даде общо 5,50 €“ sits on a line of its own when the person also paid for others, net of what was given back to them, so it goes once a refund takes back what they paid for others, and it stays hidden while the red overpay line explains the gap; „дял“ shows only while money is still to give back. A waiting transfer is confirmed only from the banner in the dock („Боби отбеляза превод 2,20 €“ with „Потвърди“ / „Не виждам превода“, or „Боби ще даде 2,20 € в брой“ with „Потвърди“ / „Парите не са при мен“; never „плати“, the money has not arrived), never from the Slip: one „Потвърди“ per transfer. Undoing a payment lives in the seat sheet („Отмени последно плащане“), not on the Slip. One rule decides a seat's state on every phone; a Guest phone only sees its own Sent transfer. The Guest's own Slip is pinned to the bottom of the claim page and tears off into the Pay step; until the first line is taken it is one short row, so the receipt has the room.
 _Avoid_: card, row (for a person's payment state)
 
 **Unit index**:
@@ -170,7 +170,7 @@ Whether a bill is still being prepared (**draft**, product UI **Чернова**
 _Avoid_: completed, closed, settled (settled is about collection, not bill status)
 
 **Prepared bill**:
-A first-onboarding milestone: the bill has a restaurant name, at least one validly priced item, and every item Unit is assigned. Guests are not required — they can add themselves after the link is shared. A prepared bill may still have **draft** Bill status. Predicates live in `shared/bill-readiness.ts` (`isPreparedBill`, `isAllocationReady`, step views).
+A first-onboarding milestone: the bill has a restaurant name, at least one validly priced item, and every item Unit is assigned. Guests are not required — they can add themselves after the link is shared. A prepared bill may still have **draft** Bill status. Home lists draft bills under „На масата“ and closed ones under „Предишни бележки“, never the same bill in both; only a search there reaches both. Predicates live in `shared/bill-readiness.ts` (`isPreparedBill`, `isAllocationReady`, step views).
 _Avoid_: duplicating readiness checks in routes or components; completed bill, final bill
 
 **Bill readiness**:
@@ -178,11 +178,11 @@ Layered views over one predicate set — Prepared bill milestone, editor step co
 _Avoid_: copy-pasted conditionals for restaurant / guests / priced items / unit coverage
 
 **Напътствия**:
-The contextual guidance a first-time Host receives while making their first bill (product UI `Спри напътствията`, `Помощ и напътствия`). Order: scan → share the link → watch claims → give out the leftovers → confirm payments (`shared/host-onboarding.ts`). Plural for the mode as a whole; singular (`напътствието`) for a single instruction. Orchestration module: `shared/guidance-controller.ts` (`computeGuidanceState`); DOM scroll/pop stays in `useGuidanceFocus`.
-_Avoid_: съвети, помощник, тур, обучение (it is neither a standalone wizard nor a tour); duplicating `deriveHostOnboardingGuidance` at call sites
+The contextual guidance a first-time Host receives while making their first bill (product UI `Спри напътствията`, `Помощ и напътствия`). Order: scan → share the link → watch claims → give out the leftovers → confirm payments (`shared/host-onboarding.ts`). One short line for the step at hand (`HOST_ONBOARDING_HINTS`), above the receipt and scrolling with it, so it never covers a field; a step the page already explains (a photo being read, a table with nobody yet) has no line. × hides that line. The leftovers are mentioned only once the Guests have had their chance (`guestsHadTheirChance`): nothing at the table has moved for 2 minutes and every Guest holds something, or nothing has moved for 10 minutes, counted from the link, the last seat and the last line taken. The ⋮ menu turns the mode on („Помощ и напътствия“) and off („Спри напътствията“). Plural for the mode as a whole; singular (`напътствието`) for a single instruction. Orchestration module: `shared/guidance-controller.ts` (`computeGuidanceState`); DOM scroll/pop stays in `useGuidanceFocus`.
+_Avoid_: съвети, помощник, тур, обучение (it is neither a standalone wizard nor a tour); duplicating `deriveHostOnboardingGuidance` at call sites; a line that repeats what the page says; calling free lines leftovers while Guests are still choosing
 
 **Guidance controller**:
-Pure module for Напътствия state — curriculum, active step, step-bar signal, focus plan, next-button pop plan. React executes scroll/pop at the DOM seam.
+Pure module for Напътствия state — curriculum, active step, the line to show, focus plan, next-button pop plan. React executes scroll/pop at the DOM seam.
 _Avoid_: planning guidance in route or provider ad hoc
 
 **Participant Share view**:
@@ -198,7 +198,7 @@ A Guest phone's journey on one bill — resume its seat when the join link opens
 _Avoid_: duplicating redirect/resume logic in routes; conflating with the Guest session it keeps alive
 
 **Quick bill**:
-A throwaway split on the Host's phone (product UI **Бърза сметка**). Seats start as „Човек 1…N“; one phone takes Units for every seat in turn, on the same Live receipt lines a bill shows (`quickBillReceipt`); totals are information only. The share text names up to three free lines and counts the rest, with their sum („Ничии: Хляб, Бира, Салата и още 2, общо 12,00 €.“). It lives in the phone's storage until the Host closes it or it sits untouched for 12 hours. The receipt scan is the only server call (`quickScans`, photo deleted once read): it counts against the monthly OCR quota but never as a bill. Rules: `shared/quick-bill.ts`.
+A throwaway split on the Host's phone (product UI **Бърза сметка**). Seats start as „Човек 1…N“; one phone takes Units for every seat in turn, on the same Live receipt lines a bill shows (`quickBillReceipt`); totals are information only. The share text names up to three free lines and counts the rest, with their sum („Ничии: Хляб, Бира, Салата и още 2, общо 12,00 €.“). It lives in the phone's storage until the Host closes it, „Изтрий данните“ clears it, or it sits untouched for 12 hours. The receipt scan is the only server call (`quickScans`, photo deleted once read): it counts against the monthly OCR quota but never as a bill. Rules: `shared/quick-bill.ts`.
 _Avoid_: draft (a draft is a real bill's **Bill status**), Guests or Participants for its seats, Outstanding, Slips or Pay requests for its totals
 
 **Host Pro**:

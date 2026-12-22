@@ -50,7 +50,7 @@ import { markExtrasTyped } from './lib/receiptExtras'
 import { touchBill } from './lib/touchBill'
 import { loadWaitingSeats } from './lib/waitingSeats'
 import { deleteBillWithRelations } from './lib/deleteBill'
-import { createBillForOwner } from './lib/createBill'
+import { createBillForOwner, findUntouchedDraft } from './lib/createBill'
 import { mergesOfSeats } from './lib/seatHandoff'
 
 export const listWithSummary = query({
@@ -245,6 +245,13 @@ export const create = mutation({
     const owner = await ctx.db.get(ownerId)
     if (!owner) {
       throw new ConvexError('Потребителят не е намерен.')
+    }
+    const untouched = await findUntouchedDraft(ctx, owner)
+    if (untouched) {
+      const now = Date.now()
+      // It starts now, whenever it was first opened.
+      await ctx.db.patch(untouched, { date: now, updatedAt: now })
+      return untouched
     }
     return await createBillForOwner(ctx, owner)
   },

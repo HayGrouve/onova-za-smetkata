@@ -560,7 +560,7 @@ export function validateBillForFinalize(
   if (!hasItemsWithPositiveLineTotal(input.items)) {
     errors.push({
       code: 'no_items',
-      message: 'Добави поне един артикул с цена.',
+      message: 'Добави поне един ред с цена.',
     })
   }
 
@@ -573,8 +573,8 @@ export function validateBillForFinalize(
       code: 'empty_units',
       message:
         emptyUnitItemCount === 1
-          ? 'Има 1 неразпределен артикул.'
-          : `Има ${emptyUnitItemCount} неразпределени артикула.`,
+          ? 'Има 1 неразпределен ред.'
+          : `Има ${emptyUnitItemCount} неразпределени реда.`,
     })
   }
 

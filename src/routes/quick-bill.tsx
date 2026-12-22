@@ -1,5 +1,5 @@
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { CameraIcon } from 'lucide-react'
+import { CameraIcon, ImageIcon } from 'lucide-react'
 import { withReducedMotion } from '#/components/motion-root.tsx'
 import { QuickBillView } from '#/components/quick-bill/quick-bill-view.tsx'
 import type { QuickBillScreen } from '#/components/quick-bill/quick-bill-view.tsx'
@@ -56,6 +56,17 @@ function QuickBillPage() {
             >
               <CameraIcon aria-hidden />
               Снимай бележката
+            </QuickCameraButton>
+            <QuickCameraButton
+              mode="new"
+              camera={false}
+              variant="outline"
+              onStarted={() =>
+                void navigate({ to: '/quick-bill', search: {}, replace: true })
+              }
+            >
+              <ImageIcon aria-hidden />
+              От галерията
             </QuickCameraButton>
             <Button asChild variant="outline">
               <Link to="/">Към началото</Link>

@@ -1,6 +1,5 @@
 import type { BillStepNumber } from './bill-step-completion'
 import { isHostParticipant } from './host-bill-participant'
-import type { HostOnboardingContentRoute } from './host-onboarding'
 import { calculateItemsSubtotalCents } from './tip-calculations'
 
 export type { BillStepNumber as BillEditorStep }
@@ -64,7 +63,6 @@ export interface BillEditorDerivedInput {
 export interface BillEditorDerivedState {
   itemsSubtotalCents: number
   guestCount: number
-  hostParticipantName: string
 }
 
 export function buildBillEditorDerivedState(
@@ -84,79 +82,10 @@ export function buildBillEditorDerivedState(
     (participant) => !isHostParticipant(participant.id, hostParticipantId),
   ).length
 
-  const hostParticipant = relations.participants.find((participant) =>
-    isHostParticipant(participant.id, hostParticipantId),
-  )
-
   return {
     itemsSubtotalCents,
     guestCount,
-    hostParticipantName: hostParticipant?.name ?? 'домакин',
   }
-}
-
-export interface BillEditorGuidanceInput {
-  billId: string
-  step: BillStepNumber
-  restaurantName: string
-  restaurantFromOcr: boolean
-  hostParticipantName: string
-  guestCount: number
-  guestsMayAdd?: boolean
-  items: Array<{ id: string; unitPriceCents: number; quantity: number }>
-  assignments: BillEditorAssignment[]
-  receiptUploaded: boolean
-  receiptScanning: boolean
-  scanReviewOpen: boolean
-}
-
-export interface BuildBillEditorGuidanceInputArgs {
-  billId: string
-  step: BillStepNumber
-  restaurantName: string
-  restaurantFromOcr: boolean
-  hostParticipantName: string
-  guestCount: number
-  guestsMayAdd?: boolean
-  relations: BillEditorRelations
-  receiptUploaded: boolean
-  receiptScanning: boolean
-  scanReviewOpen: boolean
-}
-
-export function buildBillEditorGuidanceInput(
-  input: BuildBillEditorGuidanceInputArgs,
-): BillEditorGuidanceInput {
-  return {
-    billId: input.billId,
-    step: input.step,
-    restaurantName: input.restaurantName,
-    restaurantFromOcr: input.restaurantFromOcr,
-    hostParticipantName: input.hostParticipantName,
-    guestCount: input.guestCount,
-    guestsMayAdd: input.guestsMayAdd,
-    items: input.relations.items.map((item) => ({
-      id: item.id,
-      unitPriceCents: item.unitPriceCents,
-      quantity: item.quantity,
-    })),
-    assignments: input.relations.assignments,
-    receiptUploaded: input.receiptUploaded,
-    receiptScanning: input.receiptScanning,
-    scanReviewOpen: input.scanReviewOpen,
-  }
-}
-
-export function shouldShowContentRouteChoice(input: {
-  onboardingActive: boolean
-  contentRoute: HostOnboardingContentRoute | undefined
-  itemCount: number
-}): boolean {
-  return (
-    input.onboardingActive &&
-    input.contentRoute === undefined &&
-    input.itemCount === 0
-  )
 }
 
 /** A receipt photo is on the bill, or one was just uploaded on this phone. */
@@ -165,15 +94,6 @@ export function isReceiptUploadedForEditor(input: {
   receiptUploadedForGuidance: boolean
 }): boolean {
   return input.receiptCount > 0 || input.receiptUploadedForGuidance
-}
-
-export function isRestaurantFromOcr(input: {
-  extractedRestaurantName?: string | null
-  restaurantNameDraft: string
-}): boolean {
-  return Boolean(
-    input.extractedRestaurantName?.trim() && input.restaurantNameDraft.trim(),
-  )
 }
 
 export interface OcrRestaurantApplyResult {

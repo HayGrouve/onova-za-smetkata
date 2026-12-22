@@ -22,80 +22,29 @@ export const HOST_ONBOARDING_HOME = {
   replayToast: 'Напътствията са включени за тази сесия.',
 } as const
 
-export const HOST_ONBOARDING_STEP_BAR = {
-  guidanceOn: 'Напътствията са включени',
-  nextStepPrefix: 'Следваща стъпка:',
-  dismissHint: 'Скрий напътствието',
-  /** The receipt names steps by what they hold, not by number. */
-  goToStep: (step: number) =>
-    ['Към бележката', 'Към хората', 'Към масата', 'Към разплащане'][step - 1] ??
-    'Напред',
+/** One short line per step: it has to fit beside × on a phone. */
+export const HOST_ONBOARDING_HINTS = {
+  content: 'Снимай бележката с всички редове в кадър.',
+  restaurant: 'Напиши заведението, гостите го виждат.',
+  items: 'Добави редовете: име и цена.',
+  missingPrice: 'Сложи цена на всеки ред.',
+  share: 'Прати линка. Всеки се добавя сам.',
+  /** Guests may not add themselves: they pick from the names on the bill. */
+  shareNamesOnly: 'Прати линка. Всеки избира името си.',
+  claims: 'Всеки отбелязва своето. Изчакай ги.',
+  leftovers: 'Раздай остатъка: избери човек, после ред.',
+  review: 'Потвърди плащанията и приключи.',
+  handoff: 'Готово! Приключи, щом всички платят.',
+  dismiss: 'Скрий напътствието',
 } as const
 
 export const HOST_ONBOARDING_PAYMENT_CHECKPOINT = {
   title: 'Как да ти платят гостите?',
-  body: 'Добави Revolut или IBAN, за да могат гостите да ти платят директно от сметката. Без тях сметката пак може да бъде споделена, но плащането трябва да се уговори в брой или по друг начин. Това питане няма да се появи отново.',
+  body: 'Добави Revolut или IBAN и гостите ще ти плащат направо от сметката. Без тях ще ти дават в брой. Питаме само веднъж.',
   setupPrimary: 'Настрой плащане',
   shareWithoutPayment: 'Сподели без начин на плащане',
   formTitle: 'Настройки за плащане',
   saveAndShare: 'Запази и сподели',
   needOneMethod: 'Въведи Revolut потребителско име или IBAN.',
   back: 'Назад',
-} as const
-
-export const HOST_ONBOARDING_SHARE = {
-  title: 'Прати линка на масата',
-  body: 'Имена не са нужни: всеки се добавя сам и отбелязва своето.',
-  /** Guests may not add themselves: they pick from the names on the bill. */
-  bodyNamesOnly:
-    'Всеки избира името си от сметката и отбелязва своето. Липсващите добавяш ти.',
-} as const
-
-export const HOST_ONBOARDING_CLAIMS = {
-  title: 'Гледай кой какво взема',
-  body: 'Хората се появяват тук, щом влязат, а редовете им се оцветяват.',
-} as const
-
-export const HOST_ONBOARDING_LEFTOVERS = {
-  title: 'Раздай остатъка',
-  body: 'Каквото остане: избери човек от масата и докосни редовете му. Делено ястие: „⋯“ на реда.',
-  bodyMultiUnit:
-    'Каквото остане: избери човек от масата и докосвай редовете му, всяко докосване е една бройка. Или „Раздели поравно“.',
-  bodyNoLines: 'Първо добави редовете на бележката в Сглобяване.',
-} as const
-
-export const HOST_ONBOARDING_REVIEW = {
-  title: 'Потвърди плащанията',
-  body: 'Потвърждавай плащанията по бележките на хората и приключи сметката, когато всички са платили.',
-} as const
-
-export const HOST_ONBOARDING_HANDOFF = {
-  title: 'Готово! Сметката е при гостите',
-  body: 'На масата виждаш кой какво взема. Приключи сметката, когато всички са платили.',
-} as const
-
-export const HOST_ONBOARDING_CONTENT_ROUTE = {
-  title: 'Избери как да въведеш сметката',
-  body: 'При дълга бележка снимката е по-бърза; при няколко артикула ги въведи ръчно.',
-  scan: 'Снимай',
-  manual: 'Въведи ръчно',
-} as const
-
-export const HOST_ONBOARDING_SCAN = {
-  uploadTitle: 'Снимай цялата бележка',
-  uploadBody: 'Хвани всички редове в кадър, така цените се разчитат по-точно.',
-  runOcrTitle: 'Бележката не е прочетена',
-  runOcrBody: 'Виж какво пише под снимката или добави редовете на ръка.',
-  processingTitle: 'Четем бележката…',
-  processingBody:
-    'Четем снимката и търсим ресторант, артикули и суми. Обикновено отнема няколко секунди.',
-  reviewTitle: 'Провери редовете',
-  reviewBody:
-    'Прочетохме бележката, но нещо не се връзва. Провери редовете с „?“ и сумата, после ги добави.',
-} as const
-
-export const HOST_ONBOARDING_ITEMS = {
-  title: 'Добави артикулите',
-  body: 'Наименование и цена са достатъчни, бройката умножава цената.',
-  bodyMissingPrice: 'Без цена артикулът не влиза в дяловете.',
 } as const

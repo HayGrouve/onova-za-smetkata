@@ -12,7 +12,7 @@ const SITE_DESCRIPTION =
 export const JOIN_OG_TITLE = 'Присъедини се към сметката'
 
 export const JOIN_OG_DESCRIPTION =
-  'Отвори линка, избери името си и отбележи какво си консумирал.'
+  'Отвори линка, избери името си и отбележи своето.'
 
 export const DEFAULT_SITE_ORIGIN = 'https://smetkata.onovaza.com'
 

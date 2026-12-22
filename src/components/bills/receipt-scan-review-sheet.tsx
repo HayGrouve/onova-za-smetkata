@@ -988,8 +988,8 @@ function ReviewRowView({
           onKeyDown={doneOnEnter}
           name={`items.${index}.name`}
           autoComplete="off"
-          placeholder="Наименование"
-          aria-label={`Наименование, ред ${index + 1}`}
+          placeholder="Име на реда"
+          aria-label={`Име, ред ${index + 1}`}
           className="h-10 focus-visible:border-ink focus-visible:shadow-[0_2px_0_0_var(--ink)]"
           aria-invalid={Boolean(errors?.name)}
           aria-describedby={errors?.name ? errorId('name') : undefined}

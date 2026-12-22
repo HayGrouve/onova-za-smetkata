@@ -140,7 +140,7 @@ function useHeaderConfig() {
     })
     if (hostBack) {
       return {
-        title: 'Моите артикули',
+        title: 'Моите редове',
         backTo: hostBack.backTo,
         backParams: hostBack.backParams,
         backSearch: hostBack.backSearch,

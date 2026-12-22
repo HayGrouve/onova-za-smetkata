@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildBillEditorDerivedState,
-  buildBillEditorGuidanceInput,
   clampBillEditorStep,
   fromBillEditorDateInputValue,
   isReceiptUploadedForEditor,
-  isRestaurantFromOcr,
   resolveOcrRestaurantApply,
   shouldRedirectFinalBillToSummary,
-  shouldShowContentRouteChoice,
   toBillEditorDateInputValue,
 } from './bill-editing-controller'
 
@@ -67,85 +64,6 @@ describe('buildBillEditorDerivedState', () => {
 
     expect(derived.itemsSubtotalCents).toBe(1200)
     expect(derived.guestCount).toBe(1)
-    expect(derived.hostParticipantName).toBe('Иван')
-  })
-})
-
-describe('buildBillEditorGuidanceInput', () => {
-  it('maps relations into guidance input', () => {
-    const guidance = buildBillEditorGuidanceInput({
-      billId: 'bill_1',
-      step: 1,
-      restaurantName: 'Механа',
-      restaurantFromOcr: true,
-      hostParticipantName: 'Иван',
-      guestCount: 1,
-      relations: {
-        participants: [{ id: 'guest', name: 'Мария', sortOrder: 1 }],
-        items: [{ id: 'i1', name: 'Салата', unitPriceCents: 500, quantity: 1 }],
-        assignments: [],
-      },
-      receiptUploaded: true,
-      receiptScanning: false,
-      scanReviewOpen: false,
-    })
-
-    expect(guidance).toEqual({
-      billId: 'bill_1',
-      step: 1,
-      restaurantName: 'Механа',
-      restaurantFromOcr: true,
-      hostParticipantName: 'Иван',
-      guestCount: 1,
-      items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
-      assignments: [],
-      receiptUploaded: true,
-      receiptScanning: false,
-      scanReviewOpen: false,
-    })
-  })
-})
-
-describe('shouldShowContentRouteChoice', () => {
-  it('shows only for onboarding with no route and no items', () => {
-    expect(
-      shouldShowContentRouteChoice({
-        onboardingActive: true,
-        contentRoute: undefined,
-        itemCount: 0,
-      }),
-    ).toBe(true)
-    expect(
-      shouldShowContentRouteChoice({
-        onboardingActive: true,
-        contentRoute: 'scan',
-        itemCount: 0,
-      }),
-    ).toBe(false)
-    expect(
-      shouldShowContentRouteChoice({
-        onboardingActive: false,
-        contentRoute: undefined,
-        itemCount: 0,
-      }),
-    ).toBe(false)
-  })
-})
-
-describe('isRestaurantFromOcr', () => {
-  it('is true only when OCR extracted a name and draft is non-empty', () => {
-    expect(
-      isRestaurantFromOcr({
-        extractedRestaurantName: 'Механа',
-        restaurantNameDraft: 'Механа',
-      }),
-    ).toBe(true)
-    expect(
-      isRestaurantFromOcr({
-        extractedRestaurantName: 'Механа',
-        restaurantNameDraft: '',
-      }),
-    ).toBe(false)
   })
 })
 

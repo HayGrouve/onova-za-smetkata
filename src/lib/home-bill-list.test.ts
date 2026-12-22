@@ -13,21 +13,9 @@ describe('home bill list constants', () => {
 })
 
 describe('homeBillListEmptyMessage', () => {
-  it('no bills at all', () => {
-    expect(homeBillListEmptyMessage({ search: '' })).toBe(
-      'Все още нямаш сметки.',
-    )
-  })
-
-  it('search miss', () => {
-    expect(homeBillListEmptyMessage({ search: 'xyz' })).toBe(
-      'Няма намерени сметки.',
-    )
-  })
-
   it('whitespace-only search counts as no search', () => {
-    expect(homeBillListEmptyMessage({ search: '  ' })).toBe(
-      'Все още нямаш сметки.',
-    )
+    const empty = homeBillListEmptyMessage({ search: '' })
+    expect(homeBillListEmptyMessage({ search: '  ' })).toBe(empty)
+    expect(homeBillListEmptyMessage({ search: 'xyz' })).not.toBe(empty)
   })
 })

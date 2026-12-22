@@ -45,7 +45,7 @@ export function ItemEditSheet({
     if (!confirmed) return
     try {
       await removeItem({ itemId: item._id })
-      toast('Артикулът е изтрит')
+      toast('Редът е изтрит')
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     }

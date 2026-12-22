@@ -4,7 +4,7 @@ export const CLAIM_MESSAGES = {
   notOnUnit: 'Можеш да споделяш само бройки, които са отбелязани за теб.',
   noShareTargets: 'Избери с кого делиш.',
   unitNotInGroup: 'Невалидна бройка.',
-  invalidItems: 'Невалидни артикули.',
+  invalidItems: 'Невалидни редове.',
   alreadyOnUnit: 'Вече си на тази бройка.',
   splitNeedsReload: 'Обнови страницата и опитай „Раздели поравно“ пак.',
   splitSeatsChanged:

@@ -149,12 +149,14 @@ function HostSettingsMenuItems({
   onOpenPaymentSettings,
   onOpenData,
   onOpenFriendGroups,
-  onStartReplay,
+  onToggleGuidance,
+  guidanceOn,
 }: {
   onOpenPaymentSettings: () => void
   onOpenData: () => void
   onOpenFriendGroups: () => void
-  onStartReplay: () => void
+  onToggleGuidance: () => void
+  guidanceOn: boolean
 }) {
   return (
     <>
@@ -170,9 +172,11 @@ function HostSettingsMenuItems({
         <UsersIcon className={ICON.button} aria-hidden />
         Моите групи
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={onStartReplay}>
+      <DropdownMenuItem onSelect={onToggleGuidance}>
         <BookOpenIcon className={ICON.button} aria-hidden />
-        {HOST_ONBOARDING_HOME.helpAndGuidance}
+        {guidanceOn
+          ? HOST_ONBOARDING_HOME.stopGuidance
+          : HOST_ONBOARDING_HOME.helpAndGuidance}
       </DropdownMenuItem>
       <SubscriptionMenuItem />
     </>
@@ -239,7 +243,7 @@ export function AppHeaderMenu({
   const { theme, setTheme } = useTheme()
   const { openPaymentSettings } = usePaymentSettingsSheet()
   const { openFriendGroups } = useFriendGroupsSheet()
-  const { startReplay } = useHostOnboarding()
+  const { startReplay, stopGuidance, guidanceOn } = useHostOnboarding()
   const [mounted, setMounted] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [moreSettingsOpen, setMoreSettingsOpen] = useState(false)
@@ -262,7 +266,11 @@ export function AppHeaderMenu({
     onOpenPaymentSettings: () => openPaymentSettings(),
     onOpenData: () => setDataOpen(true),
     onOpenFriendGroups: () => openFriendGroups(),
-    onStartReplay: () => startReplay(),
+    onToggleGuidance: () => {
+      if (guidanceOn) void stopGuidance()
+      else startReplay()
+    },
+    guidanceOn,
   }
 
   return (

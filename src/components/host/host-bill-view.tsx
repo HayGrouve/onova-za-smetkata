@@ -28,6 +28,7 @@ import {
 import type { HostSlipModel } from '#/components/host/host-slips.tsx'
 import { HostUnitDrawer } from '#/components/host/host-unit-drawer.tsx'
 import { LinkStub } from '#/components/host/link-stub.tsx'
+import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
 import { FlightLayer, useFly } from '#/components/receipt/flight.tsx'
 import {
@@ -59,7 +60,6 @@ import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
-import { shareLink } from '#/lib/share-link.ts'
 import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
 import {
   CLOSE_BLOCKED_COPY,
@@ -130,8 +130,6 @@ export interface HostBillViewProps {
   onPhase?: (phase: Phase) => void
   /** Present on the editor; absent on the read-only summary. */
   assemble?: AssembleSlots
-  /** Onboarding: sharing is intercepted by the payment checkpoint. */
-  onShareLink?: (joinUrl: string) => Promise<boolean>
   /** Onboarding focus: the share stub and the lines to allocate. */
   guidanceFocus?: GuidanceFocusHandle
   /** Onboarding bar, shown under the header. */
@@ -162,7 +160,6 @@ function HostBillTable({
   phase,
   onPhase,
   assemble,
-  onShareLink,
   guidanceFocus,
   guidance,
 }: HostBillViewProps) {
@@ -181,6 +178,7 @@ function HostBillTable({
     final ? undefined : bill.shareToken,
   )
   const { openPaymentSettings } = usePaymentSettingsSheet()
+  const { shareJoinLink } = useHostOnboarding()
   const [brushId, setBrushId] = useState<string | null>(null)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const { lineError, flashError } = useFlashError()
@@ -423,7 +421,6 @@ function HostBillTable({
                 billId={billId}
                 shareToken={bill.shareToken}
                 readOnly={final}
-                onShareLink={onShareLink}
                 shareGuidance={guidanceFocus}
                 // While the table waits, the dock's „Сподели линка“ is the
                 // one share button.
@@ -460,20 +457,19 @@ function HostBillTable({
               </div>
             ) : null}
           </ReceiptTotals>
-          <AnimatePresence>
-            {final ? (
-              <motion.div
-                initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
-                animate={{ scale: 1, rotate: -10, opacity: 0.9 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 18 }}
-                className="pointer-events-none absolute inset-x-0 top-24 flex justify-center"
-              >
-                <span className="stamp rotate-0! bg-paper/50 px-4 text-[30px] sm:text-[36px]">
-                  Приключена
-                </span>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+          {final ? (
+            // On its own strip of paper: it must not lie over „Покажи“.
+            <motion.div
+              initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
+              animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+              className="pointer-events-none mt-6 mb-3 flex justify-center"
+            >
+              <span className="stamp rotate-0! px-4 text-[30px] sm:text-[36px]">
+                Приключена
+              </span>
+            </motion.div>
+          ) : null}
         </div>
         {/* Slips continue the paper on phones; wider screens give them a column. */}
         <div className={cn('paper', assembling ? 'hidden' : 'md:hidden')}>
@@ -504,7 +500,9 @@ function HostBillTable({
       freeCents={freeCents}
       waitingForGuests={waitingForGuests}
       guestsMayAdd={bill.guestsMayAdd !== false}
-      onShare={() => void shareJoinLink()}
+      onShare={() => {
+        if (joinUrl) void shareJoinLink(billId, joinUrl)
+      }}
       shareGuidance={guidanceFocus}
       freeWithExtrasCents={receipt.freeWithExtrasCents}
       extrasText={withExtrasText(receipt.extras)}
@@ -551,18 +549,6 @@ function HostBillTable({
         .map((error) => error.message)}
     />
   )
-
-  async function shareJoinLink() {
-    if (!joinUrl) return
-    if (onShareLink) {
-      await onShareLink(joinUrl)
-      return
-    }
-    const result = await shareLink({ url: joinUrl, title: 'Онова за сметката' })
-    if (result === 'shared') toast.success('Линкът е споделен')
-    else if (result === 'copied') toast.success('Линкът е копиран')
-    else if (result === 'failed') toast.error('Неуспешно споделяне')
-  }
 
   const brushable = activePhase === 'table'
   const toggleBrush = (id: string) =>
@@ -1097,11 +1083,11 @@ function PhaseActions({
             }
             className={cn(
               'w-full',
-              (assemble.popToken ?? 0) > 0 && 'content-route-choice-pop',
+              (assemble.popToken ?? 0) > 0 && 'guidance-pop',
             )}
             key={assemble.popToken}
             onAnimationEnd={(event) => {
-              if (event.animationName === 'content-route-choice-pop') {
+              if (event.animationName === 'guidance-pop') {
                 assemble.onPopEnd?.()
               }
             }}
@@ -1228,7 +1214,7 @@ function PhaseActions({
     const confirmed = await confirm({
       title: 'Приключване на сметката?',
       description:
-        'Всички са платили. След приключване бележката се заключва: артикулите и плащанията не могат да се променят.',
+        'Всички са платили. След приключване бележката се заключва: редовете и плащанията не могат да се променят.',
       confirmLabel: 'Приключи',
       variant: 'default',
     })

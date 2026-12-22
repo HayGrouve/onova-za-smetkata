@@ -170,13 +170,7 @@ export function ItemFormSheet({
           : {})}
       >
         <SheetHeader>
-          <SheetTitle>
-            {item
-              ? 'Редакция на артикул'
-              : receiptLine
-                ? 'Нов ред'
-                : 'Нов артикул'}
-          </SheetTitle>
+          <SheetTitle>{item ? 'Редакция на ред' : 'Нов ред'}</SheetTitle>
           <SheetDescription>
             Цената е за една бройка, бройките я умножават.
           </SheetDescription>
@@ -190,7 +184,7 @@ export function ItemFormSheet({
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="item-name">Наименование</Label>
+            <Label htmlFor="item-name">Име на реда</Label>
             <Input
               ref={nameRef}
               id="item-name"
@@ -318,7 +312,7 @@ export function ItemFormSheet({
               }}
             >
               <Trash2Icon className={ICON.button} aria-hidden />
-              Изтрий артикула
+              Изтрий реда
             </Button>
           ) : !item && !receiptLine ? (
             <Button

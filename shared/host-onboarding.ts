@@ -4,15 +4,7 @@ import {
   isAllocationReady,
   isRestaurantReady,
 } from './bill-readiness'
-import {
-  HOST_ONBOARDING_CLAIMS,
-  HOST_ONBOARDING_CONTENT_ROUTE,
-  HOST_ONBOARDING_ITEMS,
-  HOST_ONBOARDING_LEFTOVERS,
-  HOST_ONBOARDING_REVIEW,
-  HOST_ONBOARDING_SCAN,
-  HOST_ONBOARDING_SHARE,
-} from './host-onboarding-messages'
+import { HOST_ONBOARDING_HINTS as HINTS } from './host-onboarding-messages'
 
 export { isPreparedBill } from './bill-readiness'
 
@@ -21,34 +13,31 @@ export const HOST_ONBOARDING_VERSION = 1
 export type HostOnboardingLifecycle =
   'notStarted' | 'active' | 'skipped' | 'completed'
 
-export type HostOnboardingContentRoute = 'scan' | 'manual'
-
-export type GuidanceAnchor =
-  'content' | 'bill-details' | 'participants' | 'allocation' | 'share'
-
 export type GuidanceStepNumber = 1 | 2 | 3 | 4
 
 export interface GuidanceStep {
   id: string
-  anchor: GuidanceAnchor
   step: GuidanceStepNumber
-  title: string
-  body: string
+  /**
+   * The step's one short line. Absent when the screen already says it (a photo
+   * being read, a table still empty): Напътствия never repeat the page.
+   */
+  text?: string
   done: boolean
 }
 
 export interface HostOnboardingBillContext {
   restaurantName: string
-  restaurantFromOcr: boolean
-  hostParticipantName: string
   guestCount: number
   items: ItemInput[]
   assignments: AssignmentInput[]
-  contentRoute?: HostOnboardingContentRoute
   receiptUploaded: boolean
   receiptScanning: boolean
   scanReviewOpen: boolean
-  sharedAt?: number
+  /** The link is out: sent from this phone, or a Guest has already used it. */
+  shared: boolean
+  /** `guestsHadTheirChance`: only then are lines still free „leftovers“. */
+  guestsHadChance: boolean
   /** Absent means allowed, as on the bill. */
   guestsMayAdd?: boolean
 }
@@ -56,6 +45,39 @@ export interface HostOnboardingBillContext {
 export interface DeriveGuidanceInput {
   bill: HostOnboardingBillContext
   dismissedHintIds: string[]
+}
+
+/** Nothing moved for this long and every Guest holds something: they are done. */
+export const TABLE_SETTLED_MS = 2 * 60_000
+/** Nothing moved for this long: whoever holds nothing is not going to. */
+export const TABLE_SILENT_MS = 10 * 60_000
+
+/**
+ * Whether the people at the table have had time to mark their own, so the Host
+ * may be told to give out what is left. Read from what the phone already has:
+ * when the link went out, when Guests sat down, and when lines were taken.
+ */
+export function guestsHadTheirChance(input: {
+  guests: Array<{ id: string; seatedAt: number }>
+  claims: Array<{ participantId: string; takenAt: number }>
+  /** When the link was sent, if it was sent from this phone. */
+  sharedAt?: number
+  now: number
+}): boolean {
+  const { guests, claims, sharedAt, now } = input
+  if (guests.length === 0) return false
+  const lastMove = Math.max(
+    sharedAt ?? 0,
+    ...guests.map((guest) => guest.seatedAt),
+    ...claims.map((claim) => claim.takenAt),
+  )
+  const quietMs = now - lastMove
+  if (quietMs >= TABLE_SILENT_MS) return true
+  const holding = new Set(claims.map((claim) => claim.participantId))
+  return (
+    quietMs >= TABLE_SETTLED_MS &&
+    guests.every((guest) => holding.has(guest.id))
+  )
 }
 
 export function isTerminalOnboardingLifecycle(
@@ -75,8 +97,14 @@ export function isEligibleForAutomaticOnboarding(input: {
   )
 }
 
-function hasMultiUnitItem(items: ItemInput[]): boolean {
-  return items.some((item) => item.quantity > 1)
+/** What the empty receipt is waiting for: a photo, or what was read from it. */
+function contentStep(bill: HostOnboardingBillContext): GuidanceStep {
+  const step = { step: 1 as const, done: bill.items.length > 0 }
+  // The photo's own status line says what is going on with it.
+  if (bill.scanReviewOpen) return { ...step, id: 'scan-review' }
+  if (bill.receiptScanning) return { ...step, id: 'scan-processing' }
+  if (bill.receiptUploaded) return { ...step, id: 'scan-run-ocr' }
+  return { ...step, id: 'scan-upload', text: HINTS.content }
 }
 
 /**
@@ -87,143 +115,58 @@ function hasMultiUnitItem(items: ItemInput[]): boolean {
 export function deriveHostOnboardingGuidance(
   input: DeriveGuidanceInput,
 ): GuidanceStep[] {
-  const { bill } = input
-
-  const content: GuidanceStep = (() => {
-    if (!bill.contentRoute) {
-      return {
-        id: 'content-route',
-        anchor: 'content',
-        step: 1,
-        title: HOST_ONBOARDING_CONTENT_ROUTE.title,
-        body: HOST_ONBOARDING_CONTENT_ROUTE.body,
-        done: false,
-      }
-    }
-    if (bill.contentRoute === 'scan' && bill.items.length === 0) {
-      if (bill.scanReviewOpen) {
-        return {
-          id: 'scan-review',
-          anchor: 'content',
-          step: 1,
-          title: HOST_ONBOARDING_SCAN.reviewTitle,
-          body: HOST_ONBOARDING_SCAN.reviewBody,
-          done: false,
-        }
-      }
-      if (bill.receiptScanning) {
-        return {
-          id: 'scan-processing',
-          anchor: 'content',
-          step: 1,
-          title: HOST_ONBOARDING_SCAN.processingTitle,
-          body: HOST_ONBOARDING_SCAN.processingBody,
-          done: false,
-        }
-      }
-      if (bill.receiptUploaded) {
-        return {
-          id: 'scan-run-ocr',
-          anchor: 'content',
-          step: 1,
-          title: HOST_ONBOARDING_SCAN.runOcrTitle,
-          body: HOST_ONBOARDING_SCAN.runOcrBody,
-          done: false,
-        }
-      }
-      return {
-        id: 'scan-upload',
-        anchor: 'content',
-        step: 1,
-        title: HOST_ONBOARDING_SCAN.uploadTitle,
-        body: HOST_ONBOARDING_SCAN.uploadBody,
-        done: bill.receiptUploaded,
-      }
-    }
-    return {
-      id: 'content-route',
-      anchor: 'content',
-      step: 1,
-      title: HOST_ONBOARDING_CONTENT_ROUTE.title,
-      body: '',
-      done: true,
-    }
-  })()
-
-  const details: GuidanceStep = {
-    id: 'restaurant',
-    anchor: 'bill-details',
-    step: 1,
-    title: bill.restaurantFromOcr ? 'Провери ресторанта' : 'Добави ресторанта',
-    body: bill.restaurantFromOcr
-      ? 'Името е разпознато от бележката. Потвърди го или го поправи.'
-      : 'Името се вижда от гостите, когато отворят линка.',
-    done: isRestaurantReady(bill.restaurantName),
-  }
-
-  const itemsStep: GuidanceStep = {
-    id: 'items',
-    anchor: 'content',
-    step: 1,
-    title: HOST_ONBOARDING_ITEMS.title,
-    body: bill.items.some((item) => item.unitPriceCents <= 0)
-      ? HOST_ONBOARDING_ITEMS.bodyMissingPrice
-      : HOST_ONBOARDING_ITEMS.body,
-    done: hasPricedItems(bill.items),
-  }
-
-  // Names are optional: Guests add themselves from the link. So once the
-  // lines are in, the Host shares first and paints only what is left.
-  const share: GuidanceStep = {
-    id: 'share',
-    anchor: 'share',
-    step: 3,
-    title: HOST_ONBOARDING_SHARE.title,
-    body:
-      bill.guestsMayAdd === false
-        ? HOST_ONBOARDING_SHARE.bodyNamesOnly
-        : HOST_ONBOARDING_SHARE.body,
-    done: bill.sharedAt !== undefined,
-  }
-
+  const { bill, dismissedHintIds } = input
   const allocationReady = isAllocationReady({
     items: bill.items,
     assignments: bill.assignments,
   })
+  // A Host who waved „Прати линка“ away paints the table alone: nobody to
+  // wait for.
+  const nobodyComing = !bill.shared && dismissedHintIds.includes('share')
 
-  const claims: GuidanceStep = {
-    id: 'claims',
-    anchor: 'allocation',
-    step: 3,
-    title: HOST_ONBOARDING_CLAIMS.title,
-    body: HOST_ONBOARDING_CLAIMS.body,
-    done: bill.guestCount > 0 || allocationReady,
-  }
-
-  const allocation: GuidanceStep = {
-    id: 'allocation',
-    anchor: 'allocation',
-    step: 3,
-    title: HOST_ONBOARDING_LEFTOVERS.title,
-    body:
-      bill.items.length === 0
-        ? HOST_ONBOARDING_LEFTOVERS.bodyNoLines
-        : hasMultiUnitItem(bill.items)
-          ? HOST_ONBOARDING_LEFTOVERS.bodyMultiUnit
-          : HOST_ONBOARDING_LEFTOVERS.body,
-    done: allocationReady,
-  }
-
-  const review: GuidanceStep = {
-    id: 'review',
-    anchor: 'share',
-    step: 4,
-    title: HOST_ONBOARDING_REVIEW.title,
-    body: HOST_ONBOARDING_REVIEW.body,
-    done: bill.sharedAt === undefined,
-  }
-
-  return [content, details, itemsStep, share, claims, allocation, review]
+  return [
+    contentStep(bill),
+    {
+      id: 'restaurant',
+      step: 1,
+      text: HINTS.restaurant,
+      done: isRestaurantReady(bill.restaurantName),
+    },
+    {
+      id: 'items',
+      step: 1,
+      text: bill.items.length > 0 ? HINTS.missingPrice : HINTS.items,
+      done: hasPricedItems(bill.items),
+    },
+    // Names are optional: Guests add themselves from the link. So once the
+    // lines are in, the Host shares first and paints only what is left.
+    {
+      id: 'share',
+      step: 3,
+      text: bill.guestsMayAdd === false ? HINTS.shareNamesOnly : HINTS.share,
+      done: bill.shared,
+    },
+    {
+      id: 'claims',
+      step: 3,
+      // With nobody seated the dock already says „Чакаме гостите“.
+      text: bill.guestCount > 0 ? HINTS.claims : undefined,
+      done: allocationReady || nobodyComing || bill.guestsHadChance,
+    },
+    {
+      id: 'allocation',
+      step: 3,
+      // An empty receipt has its own way back to Сглобяване.
+      text: bill.items.length > 0 ? HINTS.leftovers : undefined,
+      done: allocationReady,
+    },
+    {
+      id: 'review',
+      step: 4,
+      text: HINTS.review,
+      done: !bill.shared,
+    },
+  ]
 }
 
 export function currentGuidanceStep(
@@ -257,41 +200,4 @@ export function isEditorStepGuidanceComplete(
   return relevant.every(
     (step) => step.done || dismissedHintIds.includes(step.id),
   )
-}
-
-function nextGuidanceStep(
-  steps: GuidanceStep[],
-  dismissedHintIds: string[],
-): GuidanceStep | undefined {
-  return currentGuidanceStep(steps, dismissedHintIds)
-}
-
-export function stepBarGuidanceLabel(input: {
-  steps: GuidanceStep[]
-  currentStep: GuidanceStepNumber
-  dismissedHintIds: string[]
-  stepLabels: readonly string[]
-}):
-  | { kind: 'on' }
-  | { kind: 'pointer'; step: GuidanceStepNumber; label: string }
-  | null {
-  const stepGuidance = guidanceForEditorStep(
-    input.steps,
-    input.currentStep,
-    input.dismissedHintIds,
-  )
-  if (stepGuidance) {
-    return { kind: 'on' }
-  }
-
-  const next = nextGuidanceStep(input.steps, input.dismissedHintIds)
-  if (!next || next.step === input.currentStep) {
-    return null
-  }
-
-  return {
-    kind: 'pointer',
-    step: next.step,
-    label: input.stepLabels[next.step - 1] ?? '',
-  }
 }

@@ -14,6 +14,55 @@ import {
 /** One a minute, all hour: no table gets near it. */
 const BILLS_PER_HOST_PER_HOUR = 60
 
+/** How many of the Host's newest drafts „Нова сметка“ looks through. */
+const DRAFTS_TO_CHECK = 20
+
+/**
+ * The newest draft nobody has touched: no restaurant, note, lines, photos or
+ * Guests. „Нова сметка“ opens it again instead of leaving a „Без име“ behind
+ * with every tap.
+ */
+export async function findUntouchedDraft(
+  ctx: MutationCtx,
+  owner: Doc<'users'>,
+): Promise<Id<'bills'> | null> {
+  const drafts = await ctx.db
+    .query('bills')
+    .withIndex('by_ownerId_status_updatedAt', (q) =>
+      q.eq('ownerId', owner._id).eq('status', 'draft'),
+    )
+    .order('desc')
+    .take(DRAFTS_TO_CHECK)
+  for (const bill of drafts) {
+    if (
+      bill.restaurantName.trim() ||
+      bill.note?.trim() ||
+      bill.guestsMayAdd !== undefined ||
+      bill.tipCents ||
+      bill.discountCents ||
+      bill.serviceCents
+    ) {
+      continue
+    }
+    const [line, photo, seats] = await Promise.all([
+      ctx.db
+        .query('items')
+        .withIndex('by_billId', (q) => q.eq('billId', bill._id))
+        .first(),
+      ctx.db
+        .query('billReceipts')
+        .withIndex('by_billId', (q) => q.eq('billId', bill._id))
+        .first(),
+      ctx.db
+        .query('participants')
+        .withIndex('by_billId', (q) => q.eq('billId', bill._id))
+        .take(2),
+    ])
+    if (!line && !photo && seats.length <= 1) return bill._id
+  }
+  return null
+}
+
 /**
  * The one way a bill comes to exist: an empty draft with a share link and the
  * Host's seat, counted against the Host's monthly bill quota. Every entry point

@@ -50,7 +50,7 @@ export function getBillDeleteCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Изтриване на сметка?',
     description:
-      'Това действие е необратимо. Всички участници, артикули и плащания ще бъдат изтрити.',
+      'Това действие е необратимо. Всички участници, редове и плащания ще бъдат изтрити.',
     confirmLabel: 'Изтрий сметката',
   })
 }
@@ -75,7 +75,7 @@ export function getQuickBillReplaceCopy(): ConfirmOptions {
 
 export function getItemDeleteCopy(name: string): ConfirmOptions {
   return withDefaults({
-    title: 'Изтриване на артикул?',
+    title: 'Изтриване на ред?',
     description: `„${name}“ ще бъде премахнат от сметката заедно с отметките на хората по него. Не може да се върне.`,
     confirmLabel: 'Изтрий',
   })
@@ -163,7 +163,7 @@ export function getStopGuidanceCopy(): ConfirmOptions {
   return withDefaults({
     title: 'Спиране на напътствията?',
     description:
-      'Това действие е необратимо. Напътствията и напомнянето за начин на плащане ще спрат на всички твои устройства. Ще останат достъпни от „Помощ и напътствия“.',
+      'Спират на всички твои устройства. Можеш да ги пуснеш пак от „Помощ и напътствия“.',
     confirmLabel: 'Спри напътствията',
     variant: 'default',
   })
