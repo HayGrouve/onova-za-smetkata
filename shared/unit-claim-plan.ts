@@ -2,6 +2,7 @@ import type { AssignmentInput } from './bill-calculations'
 import { CLAIM_MESSAGES } from './claim-messages'
 import { indexUnitMembers, unitKey } from './claim-groups'
 import type { UnitRef } from './claim-groups'
+import { QUANTITY_MAX } from './validation/constants'
 
 type PlanFailure = { ok: false; message: string }
 
@@ -21,6 +22,24 @@ export function planTakeUnit(input: {
   )
   if (!free) return { ok: false, message: CLAIM_MESSAGES.noFreeUnits }
   return { ok: true, unit: free }
+}
+
+/** Most Units „Вземи всички“ takes in one go: a full line of them. */
+export const TAKE_ALL_UNITS_MAX = QUANTITY_MAX
+
+/** Every free Unit of the group, in group order („Вземи всички“). */
+export function planTakeFreeUnits(input: {
+  units: UnitRef[]
+  assignments: AssignmentInput[]
+}): { ok: true; units: UnitRef[] } | PlanFailure {
+  const members = indexUnitMembers(input.assignments)
+  const units = input.units
+    .filter((unit) => (members.get(unitKey(unit)) ?? []).length === 0)
+    .slice(0, TAKE_ALL_UNITS_MAX)
+  if (units.length === 0) {
+    return { ok: false, message: CLAIM_MESSAGES.noFreeUnits }
+  }
+  return { ok: true, units }
 }
 
 /** Last Unit the seat holds alone. Shared Units are left to the share flow. */

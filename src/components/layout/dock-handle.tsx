@@ -68,15 +68,15 @@ export function DockHandle({
         aria-expanded={!collapsed}
         aria-label={collapsed ? `Покажи: ${label}` : `Скрий: ${label}`}
         className={cn(
-          "relative flex h-8 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium text-ink-muted transition-colors after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] hover:text-ink focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          collapsed && 'border border-rule bg-paper shadow-sm',
+          // 44 px to the thumb, 32 in the layout.
+          'group -my-1.5 flex h-11 min-w-16 items-center justify-center rounded-full text-xs font-medium text-ink-muted transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         )}
       >
         {collapsed ? (
-          <>
+          <span className="flex h-8 items-center gap-1.5 rounded-full border border-rule bg-paper px-4 shadow-sm">
             <ChevronUpIcon className="size-4" aria-hidden />
             {label}
-          </>
+          </span>
         ) : (
           <ChevronDownIcon className="size-4" aria-hidden />
         )}

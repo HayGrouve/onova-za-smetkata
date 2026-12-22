@@ -72,6 +72,31 @@ describe('a tap before the server answers', () => {
     expect(owed(after, 'ani')).toBe(660)
   })
 
+  it('„Вземи всички“ takes every free Unit at once, and gives them all back', () => {
+    const start = table([['beer', 0, 'bobi']])
+    const all = applyClaim(start, {
+      ...take('beer'),
+      kind: 'takeAll',
+      itemIds: ['beer', 'salad'],
+    })
+    expect(members(all)).toEqual([
+      ['beer', 0, 'bobi'],
+      ['beer', 1, 'ani'],
+      ['salad', 0, 'ani'],
+    ])
+    expect(owed(all, 'ani')).toBe(770)
+    const back = applyClaim(all, {
+      kind: 'leave',
+      units: [
+        { itemId: 'beer', unitIndex: 1 },
+        { itemId: 'salad', unitIndex: 0 },
+      ],
+      participantId: 'ani',
+    })
+    expect(members(back)).toEqual(members(start))
+    expect(owed(back, 'ani')).toBe(0)
+  })
+
   it('changes nothing when the server would refuse it', () => {
     const full = table([['salad', 0, 'bobi']])
     expect(applyClaim(full, take('salad'))).toBe(full)
@@ -82,7 +107,7 @@ describe('a tap before the server answers', () => {
     const taken = applyClaim(start, take('salad'))
     for (const back of [
       { kind: 'release' as const, itemIds: ['salad'] },
-      { kind: 'leave' as const, unit: { itemId: 'salad', unitIndex: 0 } },
+      { kind: 'leave' as const, units: [{ itemId: 'salad', unitIndex: 0 }] },
     ]) {
       const after = applyClaim(taken, { ...back, participantId: 'ani' })
       expect(members(after)).toEqual([])

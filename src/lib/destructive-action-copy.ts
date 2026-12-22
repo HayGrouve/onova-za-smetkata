@@ -267,6 +267,9 @@ export const EVEN_SPLIT_COPY = {
     `${units} между ${joinLabels([...names])}.`,
   goesTo: (units: string, name: string, one: boolean) =>
     `${units} ${one ? 'отива' : 'отиват'} при ${name}.`,
+  /** The toast once they did, when nobody else was left to split with. */
+  hostKept: (units: number) =>
+    units === 1 ? 'Ничията бройка е твоя.' : 'Ничиите бройки са твои.',
   leftOut: {
     paid: (names: string[]) =>
       names.length === 1

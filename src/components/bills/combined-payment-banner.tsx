@@ -1,17 +1,30 @@
 import { useMutation, useQuery } from 'convex/react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '#/components/ui/sheet.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY } from '#/lib/money-back-copy.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { getCoveredParticipantIds } from '../../../shared/combined-payment.ts'
 import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
+import { cn } from '#/lib/utils.ts'
+import type { FunctionReturnType } from 'convex/server'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages'
+
+type PendingRequest = FunctionReturnType<
+  typeof api.combinedPayments.listPendingForBill
+>[number]
 
 function formatCombinedCopy(
   payerName: string,
@@ -59,9 +72,27 @@ function formatCombinedCopy(
 }
 
 /**
+ * The next payment moves into the place of the one just answered: for this
+ * long its buttons wait, so a double tap never confirms money nobody saw.
+ */
+const NEXT_PAYMENT_GUARD_MS = 700
+
+const TEXT_BUTTON =
+  'min-h-11 shrink-0 text-[11px] whitespace-nowrap underline decoration-dotted decoration-2 underline-offset-4'
+
+export const PAYMENTS_WAITING_COPY = {
+  /** The rest of the payments, one tap away. */
+  more: (count: number) => (count === 1 ? 'Още 1 чака' : `Още ${count} чакат`),
+  title: 'Чакат потвърждение',
+  hint: 'Потвърди всяко плащане, щом видиш парите.',
+} as const
+
+/**
  * „Деси отбеляза превод“ / „Деси ще даде 3,00 € в брой“: guests who opened
- * Revolut, copied the IBAN or will pay in cash wait here for the Host. One tap confirms the whole request (payer and Covered
- * seats); a mistake is undone from that person's slip.
+ * Revolut, copied the IBAN or will pay in cash wait here for the Host. The
+ * dock shows the first one and „Още 3 чакат“, which opens them all, so it
+ * stays the same height however many wait. One tap confirms the whole request
+ * (payer and Covered seats); a mistake is undone from that person's slip.
  */
 export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
   const pending = useQuery(api.combinedPayments.listPendingForBill, { billId })
@@ -72,6 +103,17 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
   const seatOf = useSeatLookup()
   const [activeRequestId, setActiveRequestId] =
     useState<Id<'combinedPaymentRequests'> | null>(null)
+  const [listOpen, setListOpen] = useState(false)
+  const guardTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(guardTimer.current), [])
+
+  function answered() {
+    window.clearTimeout(guardTimer.current)
+    guardTimer.current = window.setTimeout(
+      () => setActiveRequestId(null),
+      NEXT_PAYMENT_GUARD_MS,
+    )
+  }
 
   const labels = useMemo(
     () => (bill ? buildParticipantLabels(bill.participants) : {}),
@@ -91,7 +133,7 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
-      setActiveRequestId(null)
+      answered()
     }
   }
 
@@ -123,62 +165,107 @@ export function CombinedPaymentBanner({ billId }: { billId: Id<'bills'> }) {
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
-      setActiveRequestId(null)
+      answered()
     }
   }
 
-  return (
-    <div className="flex flex-col gap-2">
-      {pending.map((request) => {
-        const payerName = labels[request.payerParticipantId] ?? 'Участник'
-        const coveredIds = getCoveredParticipantIds(request)
-        const coveredNames = coveredIds.map((id) => labels[id] ?? 'Участник')
-        const cash = request.method === 'cash'
-        const copy = formatCombinedCopy(
-          payerName,
-          coveredNames,
-          request.totalCents,
-          cash,
-        )
-        const isBusy = activeRequestId === request._id
-        const seat = seatOf(request.payerParticipantId)
+  const busy = activeRequestId !== null
+  const [first, ...rest] = pending
 
-        return (
-          <div
-            key={request._id}
-            className="rounded-[22px] bg-table-2 px-3 py-2.5 text-on-table"
+  /** One payment: in the dock, with how many `more` wait, or in the list. */
+  function paymentCard(request: PendingRequest, more?: number) {
+    const inDock = more !== undefined
+    const payerName = labels[request.payerParticipantId] ?? 'Участник'
+    const coveredIds = getCoveredParticipantIds(request)
+    const coveredNames = coveredIds.map((id) => labels[id] ?? 'Участник')
+    const cash = request.method === 'cash'
+    const copy = formatCombinedCopy(
+      payerName,
+      coveredNames,
+      request.totalCents,
+      cash,
+    )
+    const seat = seatOf(request.payerParticipantId)
+
+    return (
+      <div
+        key={request._id}
+        className={
+          inDock
+            ? 'rounded-[22px] bg-table px-3 pt-2 text-on-table md:bg-table-2'
+            : 'rule pt-3'
+        }
+      >
+        <div className="flex items-center gap-2.5 text-[12px]">
+          {seat ? <SeatAvatar seat={seat} size="sm" /> : null}
+          {/* Many long names stop here; the list has them all. */}
+          <span
+            className={cn(
+              'min-w-0 flex-1 leading-snug',
+              inDock && 'line-clamp-3',
+            )}
           >
-            <div className="flex items-center gap-2.5 text-[12px]">
-              {seat ? <SeatAvatar seat={seat} size="sm" /> : null}
-              <span className="min-w-0 flex-1 leading-snug">{copy.banner}</span>
-              <Button
-                type="button"
-                size="sm"
-                className="shrink-0"
-                disabled={isBusy}
-                onClick={() => void handleConfirm(request._id, copy)}
-              >
-                {COMBINED_PAYMENT_MESSAGES.confirm}
-              </Button>
-            </div>
+            {copy.banner}
+          </span>
+          <Button
+            type="button"
+            className="shrink-0 px-3.5 text-[12px]"
+            disabled={busy}
+            onClick={() => void handleConfirm(request._id, copy)}
+          >
+            {COMBINED_PAYMENT_MESSAGES.confirm}
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            className={cn(
+              TEXT_BUTTON,
+              inDock ? 'text-on-table-muted' : 'text-ink-muted',
+            )}
+            disabled={busy}
+            onClick={() =>
+              void handleReject(
+                request._id,
+                payerName,
+                request.totalCents,
+                cash,
+              )
+            }
+          >
+            {cash ? 'Парите не са при мен' : 'Не виждам превода'}
+          </button>
+          {more ? (
             <button
               type="button"
-              className="mt-1 ml-[42px] min-h-9 text-[11px] text-on-table-muted underline decoration-dotted decoration-2 underline-offset-4"
-              disabled={isBusy}
-              onClick={() =>
-                void handleReject(
-                  request._id,
-                  payerName,
-                  request.totalCents,
-                  cash,
-                )
-              }
+              className={cn(TEXT_BUTTON, 'font-semibold')}
+              onClick={() => setListOpen(true)}
             >
-              {cash ? 'Парите не са при мен' : 'Не виждам превода'}
+              {PAYMENTS_WAITING_COPY.more(more)}
             </button>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {paymentCard(first, rest.length)}
+      <Sheet open={listOpen} onOpenChange={setListOpen}>
+        <SheetContent
+          side="bottom"
+          className="max-h-[85dvh] gap-0 pb-[max(16px,env(safe-area-inset-bottom))]"
+        >
+          <SheetHeader>
+            <SheetTitle>{PAYMENTS_WAITING_COPY.title}</SheetTitle>
+            <SheetDescription>{PAYMENTS_WAITING_COPY.hint}</SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-4">
+            {pending.map((request) => paymentCard(request))}
           </div>
-        )
-      })}
-    </div>
+        </SheetContent>
+      </Sheet>
+    </>
   )
 }

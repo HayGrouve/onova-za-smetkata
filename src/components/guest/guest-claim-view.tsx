@@ -40,7 +40,7 @@ import {
   ActivityFeed,
   SeatsRail,
   TransientTicker,
-  UndoRow,
+  UndoButton,
   toRailSeats,
   useUndo,
 } from '#/components/receipt/table.tsx'
@@ -60,7 +60,7 @@ import { joinLabels } from '#/lib/participant-labels.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { takenSeats } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { cn } from '#/lib/utils.ts'
-import type { ClaimGroup } from '../../../shared/claim-groups.ts'
+import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
 import { parseParticipantName } from '../../../shared/participant-schema.ts'
 import type { LiveReceiptSeat } from '../../../shared/live-receipt.ts'
 import type { FunctionReturnType } from 'convex/server'
@@ -148,7 +148,7 @@ function GuestClaimTable({
   const ownRename = useHostRenameToast(meName)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
-  const actions = useClaimActions({ seatId: actorId, sessionToken })
+  const actions = useClaimActions({ billId, seatId: actorId, sessionToken })
   /** The line last taken from: a fast double tap on it is no complaint. */
   const lastTake = useRef({ key: '', at: 0 })
   const activeIds = useMemo(
@@ -202,34 +202,37 @@ function GuestClaimTable({
     fly(actorId, group.key)
     const who =
       actorId === participantId ? 'Взе' : `За ${labels[actorId] ?? 'друг'}:`
-    pushUndo(`${who} ${group.name}`, () => {
-      void actions.release(group.itemIds)
+    const undoId = pushUndo(`${who} ${group.name}`, () => {
+      void actions.undoTake(saved)
     })
-    if (await saved) return
-    clearUndo()
-    flashError(group.key, 'Не се записа. Докосни пак.')
+    // The toast has the server's reason; here only the undo goes.
+    if (!(await saved)) clearUndo(undoId)
   }
 
   function lineActions(group: ClaimGroup): LineActions {
+    // „Отмени“ is for the last tap only: any other change ends it.
+    const ending =
+      <TArgs extends unknown[], TResult>(act: (...args: TArgs) => TResult) =>
+      (...args: TArgs): TResult => {
+        clearUndo()
+        return act(...args)
+      }
     return {
-      take: () => actions.take(group.itemIds),
+      take: ending(() => actions.take(group.itemIds)),
       takeAll: async () => {
-        // One tap per Unit (the server picks each); undo returns what landed.
         const free = viewFor(group, actorId).freeUnits.length
-        const takes = Promise.all(
-          Array.from({ length: free }, () => actions.take(group.itemIds)),
-        )
-        pushUndo(`Взе ${free} × ${group.name}`, () => {
-          void takes.then((saved) => {
-            for (const ok of saved) if (ok) void actions.release(group.itemIds)
-          })
+        const saved = actions.takeAll(group.itemIds)
+        const undoId = pushUndo(`Взе ${free} × ${group.name}`, () => {
+          void actions.undoTake(saved)
         })
-        return (await takes).every(Boolean)
+        if (!(await saved)) clearUndo(undoId)
       },
-      release: () => actions.release(group.itemIds),
-      share: (withIds, unit) => actions.share(group.itemIds, withIds, unit),
-      join: (unit) => actions.join(unit),
-      leave: (unit) => actions.leave(unit),
+      release: ending(() => actions.release(group.itemIds)),
+      share: ending((withIds, unit) =>
+        actions.share(group.itemIds, withIds, unit),
+      ),
+      join: ending(actions.join),
+      leave: ending((unit: UnitRef) => actions.leave(unit)),
     }
   }
 
@@ -292,7 +295,10 @@ function GuestClaimTable({
           'pb-[calc(var(--dock-height,240px)+24px)]',
         )}
       >
-        <aside className="sticky top-20 hidden space-y-6 lg:block">
+        <aside
+          aria-label="Хората на масата"
+          className="sticky top-20 hidden space-y-6 lg:block"
+        >
           <section className="space-y-3" aria-label="Масата">
             <h2 className="text-[14px] font-bold">Масата</h2>
             <SeatsRail
@@ -381,9 +387,10 @@ function GuestClaimTable({
                     onMore={() =>
                       setOpenKey(openKey === group.key ? null : group.key)
                     }
-                    onReleaseUnit={(unit, seatId) =>
+                    onReleaseUnit={(unit, seatId) => {
+                      clearUndo()
                       void actions.leave(unit, seatId)
-                    }
+                    }}
                     after={
                       <AnimatePresence initial={false}>
                         {openKey === group.key && !readOnly ? (
@@ -426,7 +433,10 @@ function GuestClaimTable({
         </div>
 
         {/* One slip: pinned to the bottom on phones, a column beside the receipt wider up. */}
-        <aside className="space-y-5 md:sticky md:top-20">
+        <aside
+          aria-label="Моята сметка"
+          className="space-y-5 md:sticky md:top-20"
+        >
           <div
             ref={dockRef}
             className="fixed inset-x-0 bottom-0 z-40 bg-gradient-to-t from-background from-60% to-transparent pt-2 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-background md:static md:z-auto md:bg-none md:pt-0 md:after:hidden"
@@ -523,7 +533,7 @@ function MySlip({
   const amount = anyPaid ? remaining : owed
   // Before the first tap there is nothing to tear off: the slip stays one
   // row high and leaves the lines in view.
-  const compact = nothingYet && !readOnly && !undo
+  const compact = nothingYet && !readOnly
   const coverButton = canCover ? (
     <Button
       type="button"
@@ -605,13 +615,14 @@ function MySlip({
               })}
             </div>
           ) : null}
-          <div className="flex items-center gap-3">
+          {/* A long amount keeps its €: what stands beside it wraps under. */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-[360px]:gap-x-3">
             {activeSeat ? (
               <span data-seat-src={activeId} className="inline-flex">
                 <SeatAvatar seat={activeSeat} size="md" />
               </span>
             ) : null}
-            <div className="min-w-0 flex-1 leading-tight">
+            <div className="min-w-min flex-1 leading-tight">
               <span className="block text-[11px] text-ink-muted">
                 {mySeatIds.length > 1
                   ? `Общо за ${joinLabels(mySeatIds.map((id) => seatOf(id)?.label ?? 'друг'))}`
@@ -630,19 +641,27 @@ function MySlip({
                 {formatEur(amount)}
               </motion.span>
             </div>
-            <div className="relative">
-              <AnimatePresence initial={false}>
-                {settled ? (
-                  <Stamp key="paid" className="text-[14px]">
-                    Платено
-                  </Stamp>
-                ) : pending ? (
-                  <Stamp key="wait" kind="wait" className="text-[13px]">
-                    Чака
-                  </Stamp>
-                ) : null}
-              </AnimatePresence>
-            </div>
+            {undo ? (
+              <UndoButton
+                entry={undo}
+                onDone={clearUndo}
+                className="ml-auto max-w-fit grow basis-24"
+              />
+            ) : settled || pending ? (
+              <div className="relative ml-auto">
+                <AnimatePresence initial={false}>
+                  {settled ? (
+                    <Stamp key="paid" className="text-[14px]">
+                      Платено
+                    </Stamp>
+                  ) : (
+                    <Stamp key="wait" kind="wait" className="text-[13px]">
+                      Чака
+                    </Stamp>
+                  )}
+                </AnimatePresence>
+              </div>
+            ) : null}
             {compact ? coverButton : null}
           </div>
           {slow ? (
@@ -656,11 +675,7 @@ function MySlip({
           {returnedCents > 0 ? (
             <ReturnedNote cents={returnedCents} hostName={hostName} />
           ) : null}
-          {undo ? (
-            <div className="mt-3">
-              <UndoRow entry={undo} onDone={clearUndo} />
-            </div>
-          ) : compact ? null : (
+          {compact ? null : (
             <div className="mt-3 flex items-center gap-2">
               {coverButton}
               <Button

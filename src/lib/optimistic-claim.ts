@@ -10,6 +10,7 @@ import type { UnitRef } from '../../shared/claim-groups.ts'
 import {
   planReleaseUnit,
   planShareUnit,
+  planTakeFreeUnits,
   planTakeUnit,
 } from '../../shared/unit-claim-plan.ts'
 import { api } from '../../convex/_generated/api'
@@ -20,6 +21,7 @@ export type GuestBillData = FunctionReturnType<typeof api.bills.getForGuest>
 /** One tap on the claim page, as its mutation gets it. */
 export type ClaimChange =
   | { kind: 'take'; itemIds: string[]; participantId: string }
+  | { kind: 'takeAll'; itemIds: string[]; participantId: string }
   | { kind: 'release'; itemIds: string[]; participantId: string }
   | {
       kind: 'share'
@@ -29,7 +31,7 @@ export type ClaimChange =
       unit?: UnitRef
     }
   | { kind: 'join'; unit: UnitRef; participantId: string }
-  | { kind: 'leave'; unit: UnitRef; participantId: string }
+  | { kind: 'leave'; units: UnitRef[]; participantId: string }
 
 interface Edit {
   unit: UnitRef
@@ -37,14 +39,18 @@ interface Edit {
   remove: string[]
 }
 
-/** What the server will do with the change; null when it would refuse it. */
-function planEdit(data: GuestBillData, change: ClaimChange): Edit | null {
+/** What the server will do with the change; nothing when it would refuse it. */
+function planEdits(data: GuestBillData, change: ClaimChange): Edit[] {
   const { participantId } = change
   if (change.kind === 'join') {
-    return { unit: change.unit, add: [participantId], remove: [] }
+    return [{ unit: change.unit, add: [participantId], remove: [] }]
   }
   if (change.kind === 'leave') {
-    return { unit: change.unit, add: [], remove: [participantId] }
+    return change.units.map((unit) => ({
+      unit,
+      add: [],
+      remove: [participantId],
+    }))
   }
   const units = groupClaimItems(
     data.items.map((item) => ({ ...item, id: item._id })),
@@ -55,14 +61,20 @@ function planEdit(data: GuestBillData, change: ClaimChange): Edit | null {
   if (change.kind === 'take') {
     const plan = planTakeUnit({ units, assignments })
     return plan.ok
-      ? { unit: plan.unit, add: [participantId], remove: [] }
-      : null
+      ? [{ unit: plan.unit, add: [participantId], remove: [] }]
+      : []
+  }
+  if (change.kind === 'takeAll') {
+    const plan = planTakeFreeUnits({ units, assignments })
+    return plan.ok
+      ? plan.units.map((unit) => ({ unit, add: [participantId], remove: [] }))
+      : []
   }
   if (change.kind === 'release') {
     const plan = planReleaseUnit({ units, assignments, participantId })
     return plan.ok
-      ? { unit: plan.unit, add: [], remove: [participantId] }
-      : null
+      ? [{ unit: plan.unit, add: [], remove: [participantId] }]
+      : []
   }
   const plan = planShareUnit({
     units,
@@ -71,7 +83,7 @@ function planEdit(data: GuestBillData, change: ClaimChange): Edit | null {
     withParticipantIds: change.withParticipantIds,
     unit: change.unit,
   })
-  return plan.ok ? plan : null
+  return plan.ok ? [plan] : []
 }
 
 /** Each seat's Share; payments never change it. */
@@ -99,26 +111,29 @@ export function applyClaim(
   data: GuestBillData,
   change: ClaimChange,
 ): GuestBillData {
-  const edit = planEdit(data, change)
-  if (!edit) return data
-  const key = unitKey(edit.unit)
-  const itemId = edit.unit.itemId as Id<'items'>
+  const edits = planEdits(data, change)
+  if (edits.length === 0) return data
+  const editOf = new Map(edits.map((edit) => [unitKey(edit.unit), edit]))
   const kept = data.assignments.filter(
-    (row) => unitKey(row) !== key || !edit.remove.includes(row.participantId),
+    (row) => !editOf.get(unitKey(row))?.remove.includes(row.participantId),
   )
+  const rowKey = (key: string, participantId: string) =>
+    `${key}:${participantId}`
   const present = new Set(
-    kept.filter((row) => unitKey(row) === key).map((row) => row.participantId),
+    kept.map((row) => rowKey(unitKey(row), row.participantId)),
   )
-  const added = (edit.add as Id<'participants'>[])
-    .filter((id) => !present.has(id))
-    .map((participantId) => ({
-      _id: `optimistic:${key}:${participantId}` as Id<'itemAssignments'>,
-      _creationTime: 0,
-      billId: data.bill._id,
-      itemId,
-      participantId,
-      unitIndex: edit.unit.unitIndex,
-    }))
+  const added = [...editOf].flatMap(([key, { unit, add }]) =>
+    (add as Id<'participants'>[])
+      .filter((id) => !present.has(rowKey(key, id)))
+      .map((participantId) => ({
+        _id: `optimistic:${rowKey(key, participantId)}` as Id<'itemAssignments'>,
+        _creationTime: 0,
+        billId: data.bill._id,
+        itemId: unit.itemId as Id<'items'>,
+        participantId,
+        unitIndex: unit.unitIndex,
+      })),
+  )
   const next = { ...data, assignments: [...kept, ...added] }
   const before = sharesOf(data)
   const after = sharesOf(next)

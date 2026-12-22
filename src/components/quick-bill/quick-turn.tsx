@@ -13,7 +13,7 @@ import {
   Rule,
 } from '#/components/receipt/paper.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
-import { UndoRow, useUndo } from '#/components/receipt/table.tsx'
+import { UndoButton, useUndo } from '#/components/receipt/table.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
@@ -297,14 +297,14 @@ export function QuickTurn({
         <div className="paper-shadow">
           <div className="paper slip px-4 pb-4">
             <div className="perf -mx-4 mb-2" aria-hidden />
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-[360px]:gap-x-3">
               {avatar ? (
                 <span data-seat-src={seatId} className="inline-flex">
                   <SeatAvatar seat={avatar} size="md" />
                 </span>
               ) : null}
-              <div className="min-w-0 flex-1 leading-tight">
-                <span className="block truncate text-[11px] text-ink-muted">
+              <div className="min-w-min flex-1 leading-tight">
+                <span className="block text-[11px] text-ink-muted">
                   {label}, {myUnits} бр.
                   {withExtras ? `, ${withExtras}` : ''}
                 </span>
@@ -318,22 +318,23 @@ export function QuickTurn({
                   {formatEur(mine?.shareCents ?? 0)}
                 </motion.span>
               </div>
+              {undo ? (
+                <UndoButton
+                  entry={undo}
+                  onDone={clearUndo}
+                  className="ml-auto max-w-fit grow basis-24"
+                />
+              ) : null}
             </div>
-            {undo ? (
-              <div className="mt-3">
-                <UndoRow entry={undo} onDone={clearUndo} />
-              </div>
-            ) : (
-              <Button
-                type="button"
-                size="lg"
-                className="mt-3 w-full"
-                onClick={onDone}
-              >
-                <CheckIcon aria-hidden />
-                Готово, подай нататък
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="lg"
+              className="mt-3 w-full"
+              onClick={onDone}
+            >
+              <CheckIcon aria-hidden />
+              Готово, подай нататък
+            </Button>
           </div>
         </div>
       </QuickActionBar>

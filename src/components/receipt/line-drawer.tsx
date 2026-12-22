@@ -73,12 +73,13 @@ export function LinePanel({
 }
 
 export interface LineActions {
-  take: () => Promise<boolean>
-  takeAll: () => Promise<boolean>
-  release: () => Promise<boolean>
+  take: () => Promise<unknown>
+  takeAll: () => Promise<unknown>
+  release: () => Promise<unknown>
+  /** False when refused: the panel then keeps the people picked. */
   share: (withIds: string[], unit?: UnitRef) => Promise<boolean>
-  join: (unit: UnitRef) => Promise<boolean>
-  leave: (unit: UnitRef) => Promise<boolean>
+  join: (unit: UnitRef) => Promise<unknown>
+  leave: (unit: UnitRef) => Promise<unknown>
 }
 
 /**
