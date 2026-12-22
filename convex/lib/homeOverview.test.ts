@@ -214,7 +214,7 @@ describe('buildHomeOverview', () => {
 
     expect(overview).toMatchObject({
       owedCents: 300,
-      collectedCents: 0,
+      collectedCents: 200,
       owingBillCount: 1,
     })
     expect(overview.debtors).toEqual([

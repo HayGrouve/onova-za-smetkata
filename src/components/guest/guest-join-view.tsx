@@ -21,6 +21,7 @@ import { Input } from '#/components/ui/input.tsx'
 import { useGuestJoinFlow } from '#/hooks/use-guest-join-flow.ts'
 import { takenSeatLabel } from '#/lib/covered-seat-candidates.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
+import { linesCopy } from '#/lib/scan-lines-toast.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   groupClaimItems,
@@ -268,7 +269,7 @@ export function GuestJoinView({
                 </ul>
                 {groups.length > 5 ? (
                   <p className="pt-1 text-center text-[11px]">
-                    и още {groups.length - 5} реда
+                    и още {linesCopy(groups.length - 5)}
                   </p>
                 ) : null}
               </div>

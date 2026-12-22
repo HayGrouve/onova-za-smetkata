@@ -63,15 +63,51 @@ function weightUnit(unit: string | undefined): string {
     : ''
 }
 
-/** The unit of a weight in the name that is this very number: „Сирене 200 г“. */
-function unitInName(name: string, quantity: number): string {
-  for (const [, amount, word] of name.matchAll(
-    /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(\p{L}+)/gu,
-  )) {
+/** The weights and volumes in a name: „Кола 0,5 л“ has 0,5 of „л“. */
+function sizesInName(name: string): { amount: number; unit: string }[] {
+  return [
+    ...name.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(\p{L}+)/gu),
+  ].flatMap(([, amount, word]) => {
     const unit = weightUnit(word)
-    if (unit && Number(amount.replace(',', '.')) === quantity) return unit
-  }
-  return ''
+    return unit ? [{ amount: Number(amount.replace(',', '.')), unit }] : []
+  })
+}
+
+/**
+ * The unit of a weight in the name that is this very number: „Сирене 200 г“.
+ * A small whole number is a count that happens to match: „Водка 4 cl“ × 4.
+ */
+function unitInName(name: string, quantity: number): string {
+  const size = sizesInName(name).find(({ amount }) => amount === quantity)
+  if (!size) return ''
+  const isCount =
+    isWholeCount(quantity) &&
+    !(GRAM_OR_ML.test(size.unit) && quantity >= LEAST_GRAMS)
+  return isCount ? '' : size.unit
+}
+
+/**
+ * Whether a whole number with a unit counts portions, the unit read off the
+ * name: a few „мл“ or „г“, or „Кола 0,5 л“ × 2 whose price adds up. „Картофи
+ * 2 кг“ × 2 is the weight itself.
+ */
+function countsPortions(
+  name: string,
+  quantity: number,
+  unit: string,
+  addsUp: boolean,
+): boolean {
+  if (!unit || !isWholeCount(quantity)) return false
+  if (GRAM_OR_ML.test(unit)) return quantity < LEAST_GRAMS
+  return (
+    quantity > 1 &&
+    addsUp &&
+    sizesInName(name).some(
+      (size) =>
+        size.unit === unit &&
+        (size.amount !== quantity || !KILO_OR_LITRE.test(unit)),
+    )
+  )
 }
 
 /** „0,420 кг“, „200 г“; empty when no unit is printed. */
@@ -117,7 +153,8 @@ function weighedTotals(
  * counts whole Units: a weight or a volume, whole or not („200 г“), becomes
  * 1 × its line total, with the weight kept in the name. So does a number with
  * no unit that is the weight in the name („Сирене 200 г“ × 200), while a few
- * „мл“ or „г“ are portions, the unit read off the name („Кола 330 мл“ × 2).
+ * „мл“ or „г“, or a count beside another size, are portions, the unit read off
+ * the name („Кола 330 мл“ × 2, „Кола 0,5 л“ × 2).
  * Whole portions whose price does not add up take their price from the line
  * total; when that does not divide into whole cents, the line is one Unit too.
  * All but a printed weight are for the Host to check.
@@ -132,9 +169,12 @@ function lineFromRead(raw: RawReceiptLine): ScannedLine {
   const nameUnit = quantity > 1 ? unitInName(name, quantity) : ''
   const portions =
     !nameUnit &&
-    GRAM_OR_ML.test(printedUnit) &&
-    isWholeCount(quantity) &&
-    quantity < LEAST_GRAMS
+    countsPortions(
+      name,
+      quantity,
+      printedUnit,
+      lineTotalCents <= 0 || lineTotalCents === unitPriceCents * quantity,
+    )
   const unit = portions ? '' : printedUnit || nameUnit
   // The unit was worked out, not read.
   const guessed = unit !== printedUnit

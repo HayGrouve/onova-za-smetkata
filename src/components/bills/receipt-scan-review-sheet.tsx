@@ -177,7 +177,7 @@ export function scanProblemLines({
   }
   if (doubtful.length > 2) {
     problems.push({
-      text: `Сравни ${doubtful.length} реда (?) със снимката.`,
+      text: `Сравни ${linesCopy(doubtful.length)} (?) със снимката.`,
       photoCaption: `Прочетохме: ${doubtful.map(readValues).join('; ')}`,
       confirmIndexes: doubtful.map((line) => line.index),
     })
@@ -631,11 +631,11 @@ export function ReceiptScanReviewSheet({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="-my-1 min-h-11 shrink-0"
+                        className="min-h-11 shrink-0"
                         aria-label={
                           problem.confirmIndexes.length === 1
                             ? `Вярно е, ред ${problem.confirmIndexes[0] + 1}`
-                            : `Вярно е, всички ${problem.confirmIndexes.length} реда`
+                            : `Вярно е, всички ${linesCopy(problem.confirmIndexes.length)}`
                         }
                         onClick={() =>
                           confirmRows(problem.confirmIndexes ?? [])

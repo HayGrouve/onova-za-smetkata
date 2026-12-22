@@ -70,6 +70,7 @@ import {
   getEvenSplitCopy,
   EVEN_SPLIT_COPY,
 } from '#/lib/destructive-action-copy.ts'
+import { linesCopy } from '#/lib/scan-lines-toast.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   calculateBillTotals,
@@ -840,7 +841,8 @@ function LineList({
         className="flex min-h-12 w-full items-center justify-between gap-3 text-left text-[12px]"
       >
         <span>
-          {groups.length} реда, {totalUnits} бройки
+          {linesCopy(groups.length)},{' '}
+          {totalUnits === 1 ? '1 бройка' : `${totalUnits} бройки`}
           {freeUnits > 0 ? `, ${freeUnitsText(freeUnits)}` : ''}
         </span>
         <span className="flex items-center gap-1 font-semibold">

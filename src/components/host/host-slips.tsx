@@ -289,7 +289,7 @@ export function HostSlip({
           </span>
           {gaveInAll ? (
             <span
-              className="block text-[11px] leading-snug whitespace-nowrap text-ink-muted"
+              className="block pr-2 text-[11px] leading-snug text-ink-muted"
               data-testid="slip-sent"
             >
               {gaveInAll}

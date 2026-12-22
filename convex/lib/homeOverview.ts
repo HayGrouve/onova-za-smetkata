@@ -169,7 +169,8 @@ export function buildHomeOverview(
       })
     }
     const waitingCents = waitingSeats.reduce((sum, seat) => sum + seat.cents, 0)
-    if (nextAction === 'collect' || nextAction === 'close') {
+    // Beside what a bill still owes stands what it already brought in.
+    if (owing.length > 0 || nextAction !== 'finish') {
       collectedCents += summary.listCollectedCents
     }
 

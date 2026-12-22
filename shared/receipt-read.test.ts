@@ -179,6 +179,62 @@ describe('any weight or volume is one Unit', () => {
     },
   )
 
+  it.each([
+    ['Водка 4 cl', 4, 3],
+    ['Ракия 2 cl', 2, 1.5],
+    ['Кола 2 л', 2, 4],
+    ['Мляко 3 г', 3, 1],
+  ])('„%s“ × %s with no unit is a count', (name, quantity, price) => {
+    const read = { name, quantity, unitPriceEur: price }
+    const counted = { name, unitPriceCents: price * 100, quantity }
+    expect(readLine({ ...read, lineTotalEur: price * quantity })).toEqual({
+      ...counted,
+      confidence: 'high',
+    })
+    expect(readLine(read)).toMatchObject(counted)
+  })
+
+  it.each([
+    ['Кола 0,5 л', 2, 'л', 3],
+    ['Водка 4 cl', 2, 'cl', 3],
+    ['Водка 4 cl', 4, 'cl', 3],
+  ])(
+    '„%s“ × %s „%s“ is portions, for a check',
+    (name, quantity, unit, price) => {
+      expect(
+        readLine({
+          name,
+          quantity,
+          quantityUnit: unit,
+          unitPriceEur: price,
+          lineTotalEur: price * quantity,
+        }),
+      ).toEqual({
+        name,
+        unitPriceCents: price * 100,
+        quantity,
+        confidence: 'low',
+      })
+    },
+  )
+
+  it('a whole weight stays a weight beside its own size or another price', () => {
+    const weighed = (name: string, quantityUnit: string, total: number) =>
+      readLine({
+        name,
+        quantity: 2,
+        quantityUnit,
+        unitPriceEur: 3,
+        lineTotalEur: total,
+      })
+    expect(weighed('Картофи 2 кг', 'кг', 6)).toMatchObject({ quantity: 1 })
+    expect(weighed('Наливно вино', 'л', 6)).toMatchObject({ quantity: 1 })
+    expect(weighed('Вино 4 cl', 'cl', 3)).toMatchObject({
+      unitPriceCents: 300,
+      quantity: 1,
+    })
+  })
+
   it('leaves portions alone, whatever their unit is called', () => {
     expect(
       readLine({
