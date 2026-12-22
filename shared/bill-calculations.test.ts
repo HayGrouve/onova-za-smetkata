@@ -441,23 +441,23 @@ describe('validateBillForFinalize', () => {
     })
     expect(errors).toContainEqual({
       code: 'empty_units',
-      message: 'Има 1 неразпределен ред.',
+      message: 'Има 1 ничия бройка.',
     })
   })
 
-  it('reports plural unassigned item count', () => {
+  it('counts free Units, not lines', () => {
     const errors = validateBillForFinalize({
       restaurantName: 'Механа',
       participants: [{ id: 'p1', sortOrder: 0 }],
       items: [
-        { id: 'i1', unitPriceCents: 1000, quantity: 1 },
+        { id: 'i1', unitPriceCents: 1000, quantity: 3 },
         { id: 'i2', unitPriceCents: 500, quantity: 1 },
       ],
       assignments: [],
     })
     expect(errors).toContainEqual({
       code: 'empty_units',
-      message: 'Има 2 неразпределени реда.',
+      message: 'Има 4 ничии бройки.',
     })
   })
 

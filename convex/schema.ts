@@ -82,6 +82,9 @@ export default defineSchema({
     ),
     listPrepared: v.optional(v.boolean()),
     listFirstIncompleteStep: v.optional(v.number()),
+    /** Units nobody has taken. */
+    listFreeUnitCount: v.optional(v.number()),
+    /** Lines with a free Unit: only on bills not touched since the above. */
     listUnassignedItemCount: v.optional(v.number()),
     listHasPricedItems: v.optional(v.boolean()),
     /**

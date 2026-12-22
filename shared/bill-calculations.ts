@@ -1,4 +1,4 @@
-import { countItemsWithEmptyUnits } from './unit-coverage'
+import { countFreeUnits } from './unit-coverage'
 import {
   hasAtLeastOneParticipant,
   hasItemsWithPositiveLineTotal,
@@ -564,17 +564,14 @@ export function validateBillForFinalize(
     })
   }
 
-  const emptyUnitItemCount = countItemsWithEmptyUnits(
-    input.items,
-    input.assignments,
-  )
-  if (emptyUnitItemCount > 0) {
+  const freeUnits = countFreeUnits(input.items, input.assignments)
+  if (freeUnits > 0) {
     errors.push({
       code: 'empty_units',
       message:
-        emptyUnitItemCount === 1
-          ? 'Има 1 неразпределен ред.'
-          : `Има ${emptyUnitItemCount} неразпределени реда.`,
+        freeUnits === 1
+          ? 'Има 1 ничия бройка.'
+          : `Има ${freeUnits} ничии бройки.`,
     })
   }
 

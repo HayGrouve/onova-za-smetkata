@@ -22,6 +22,13 @@ const ORDER: Record<OpenBillAction, number> = {
   finish: 2,
 }
 
+/** Money that waits for the Host lifts an unfinished bill to the collecting. */
+function orderOf(bill: OpenBill): number {
+  return bill.waitingCents
+    ? Math.min(ORDER[bill.nextAction], ORDER.collect)
+    : ORDER[bill.nextAction]
+}
+
 const PHASE: Record<OpenBillAction, string> = {
   finish: 'Сглобяване',
   collect: 'Разплащане',
@@ -36,9 +43,7 @@ export interface OpenBillsListProps {
 /** „На масата“: the live receipts, each a stub with its next step. */
 export function OpenBillsList({ bills, truncated }: OpenBillsListProps) {
   if (bills.length === 0) return null
-  const sorted = [...bills].sort(
-    (a, b) => ORDER[a.nextAction] - ORDER[b.nextAction],
-  )
+  const sorted = [...bills].sort((a, b) => orderOf(a) - orderOf(b))
 
   return (
     <section aria-labelledby="home-open-title" className="flex flex-col gap-4">
@@ -63,7 +68,12 @@ export function OpenBillsList({ bills, truncated }: OpenBillsListProps) {
 }
 
 function OpenBillStub({ bill, tilt }: { bill: OpenBill; tilt: number }) {
-  const step = bill.nextAction === 'finish' ? bill.firstIncompleteStep : 4
+  const waitingCents = bill.waitingCents ?? 0
+  // Payments are confirmed from the dock, there on step 4 whatever is missing.
+  const step =
+    bill.nextAction === 'finish' && waitingCents === 0
+      ? bill.firstIncompleteStep
+      : 4
   const name = bill.restaurantName.trim()
 
   return (
@@ -104,7 +114,11 @@ function OpenBillStub({ bill, tilt }: { bill: OpenBill; tilt: number }) {
                   ? `${bill.paidGuestCount} от ${bill.owingGuestCount} платили`
                   : 'Никой не дължи'}
             </p>
-            {bill.nextAction === 'collect' ? (
+            {waitingCents > 0 ? (
+              <span className="stamp stamp-wait shrink-0 text-[10px] tabular-nums">
+                Чакат {formatEur(waitingCents)}
+              </span>
+            ) : bill.nextAction === 'collect' ? (
               <span className="stamp stamp-wait shrink-0 text-[10px] tabular-nums">
                 Дължат {formatEur(bill.outstandingCents)}
               </span>
@@ -117,11 +131,13 @@ function OpenBillStub({ bill, tilt }: { bill: OpenBill; tilt: number }) {
             )}
           </div>
           <p className="mt-3 flex items-center justify-end gap-1 text-[12px] font-semibold">
-            {bill.nextAction === 'close'
-              ? 'Приключи'
-              : bill.nextAction === 'collect'
-                ? 'Плащания'
-                : 'Продължи'}
+            {waitingCents > 0
+              ? 'Потвърди'
+              : bill.nextAction === 'close'
+                ? 'Приключи'
+                : bill.nextAction === 'collect'
+                  ? 'Плащания'
+                  : 'Продължи'}
             <ArrowRightIcon className="size-4" strokeWidth={1.75} aria-hidden />
           </p>
         </div>

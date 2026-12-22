@@ -14,7 +14,7 @@ import {
 import { getBillStepCompletion } from './bill-step-completion'
 import type { BillStepNumber } from './bill-step-completion'
 import { isHostParticipant } from './host-bill-participant'
-import { countItemsWithEmptyUnits } from './unit-coverage'
+import { countFreeUnits } from './unit-coverage'
 
 /** What the Host should do next with a bill on the home screen. */
 export type BillNextAction = 'finish' | 'collect' | 'close' | 'done'
@@ -57,7 +57,8 @@ export interface BillCollectionFields {
   prepared: boolean
   /** First incomplete editor step among 1–3, else 4. */
   firstIncompleteStep: BillStepNumber
-  unassignedItemCount: number
+  /** Units nobody has taken, as the bill itself counts them. */
+  freeUnitCount: number
   hasPricedItems: boolean
   guestCount: number
   /** Guests with a positive Share who paid it in full. */
@@ -138,10 +139,7 @@ export function buildBillCollectionFields(
     guestBalances,
     prepared: isPreparedBillFromParticipants(input),
     firstIncompleteStep: firstIncompleteEditorStep(input),
-    unassignedItemCount: countItemsWithEmptyUnits(
-      input.items,
-      input.assignments,
-    ),
+    freeUnitCount: countFreeUnits(input.items, input.assignments),
     hasPricedItems: hasPricedItems(input.items),
     guestCount: guestBalances.length,
     paidGuestCount: countPaidGuests(guestBalances),
@@ -174,14 +172,14 @@ export function deriveBillNextAction(
 export function describeMissingForBill(input: {
   restaurantName: string
   hasPricedItems: boolean
-  unassignedItemCount: number
+  freeUnitCount: number
 }): string | null {
   if (!isRestaurantReady(input.restaurantName)) return 'Липсва ресторант'
   if (!input.hasPricedItems) return 'Няма редове с цена'
-  if (input.unassignedItemCount > 0) {
-    return input.unassignedItemCount === 1
-      ? '1 неразпределен'
-      : `${input.unassignedItemCount} неразпределени`
+  if (input.freeUnitCount > 0) {
+    return input.freeUnitCount === 1
+      ? '1 неразпределена'
+      : `${input.freeUnitCount} неразпределени`
   }
   return null
 }
@@ -231,6 +229,38 @@ export interface DebtorBillInput<TBillId extends string = string> {
   waitingSeats?: readonly WaitingSeat[]
 }
 
+/** What of a seat's debt waits for the Host; a Share may have shrunk since. */
+function waitingOf(
+  balance: GuestBalance,
+  waitingSeats: readonly WaitingSeat[],
+): number {
+  return Math.min(
+    balance.outstandingCents,
+    sumCents(
+      waitingSeats.filter(
+        (seat) => seat.participantId === balance.participantId,
+      ),
+      (seat) => seat.cents,
+    ),
+  )
+}
+
+/**
+ * The balances of a bill that is still being put together, cut to the money
+ * that waits for the Host: the Shares may still move, sent money is there.
+ */
+export function onlyWaitingBalances(
+  balances: GuestBalance[],
+  waitingSeats: readonly WaitingSeat[],
+): GuestBalance[] {
+  return balances
+    .map((balance) => ({
+      ...balance,
+      outstandingCents: waitingOf(balance, waitingSeats),
+    }))
+    .filter((balance) => balance.outstandingCents > 0)
+}
+
 function addWaiting(to: { waitingCents?: number }, cents: number) {
   if (cents > 0) to.waitingCents = (to.waitingCents ?? 0) + cents
 }
@@ -260,16 +290,7 @@ export function aggregateDebtors<TBillId extends string = string>(
         byKey.set(key, debtor)
       }
       debtor.outstandingCents += balance.outstandingCents
-      // A Share that shrank since sending: only what is still owed waits.
-      const waitingCents = Math.min(
-        balance.outstandingCents,
-        sumCents(
-          (bill.waitingSeats ?? []).filter(
-            (seat) => seat.participantId === balance.participantId,
-          ),
-          (seat) => seat.cents,
-        ),
-      )
+      const waitingCents = waitingOf(balance, bill.waitingSeats ?? [])
       addWaiting(debtor, waitingCents)
 
       const existing = debtor.bills.find((b) => b.billId === bill.billId)

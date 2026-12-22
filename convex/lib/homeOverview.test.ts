@@ -24,7 +24,7 @@ function draft(
       listGuestBalances: [],
       listPrepared: false,
       listFirstIncompleteStep: 1,
-      listUnassignedItemCount: 0,
+      listFreeUnitCount: 0,
       listHasPricedItems: false,
       ...summary,
     },
@@ -88,7 +88,7 @@ const unfinished = draft('b3', {
     },
   ],
   listFirstIncompleteStep: 3,
-  listUnassignedItemCount: 2,
+  listFreeUnitCount: 2,
   listHasPricedItems: true,
 })
 
@@ -201,6 +201,46 @@ describe('buildHomeOverview', () => {
     ])
   })
 
+  it('shows money that waits also while Units are free, and only that money', () => {
+    const waiting = {
+      ...unfinished,
+      waitingSeats: [
+        { participantId: 'p4' as never, cents: 300 },
+        // The seat's Share is gone: nothing is owed, the Host still answers.
+        { participantId: 'gone' as never, cents: 50 },
+      ],
+    }
+    const overview = buildHomeOverview([waiting], false)
+
+    expect(overview).toMatchObject({
+      owedCents: 300,
+      collectedCents: 0,
+      owingBillCount: 1,
+    })
+    expect(overview.debtors).toEqual([
+      {
+        key: 'иван',
+        name: 'иван',
+        outstandingCents: 300,
+        waitingCents: 300,
+        bills: [
+          {
+            billId: 'b3',
+            restaurantName: 'Механа',
+            date: 100,
+            outstandingCents: 300,
+            waitingCents: 300,
+          },
+        ],
+      },
+    ])
+    expect(overview.openBills[0]).toMatchObject({
+      nextAction: 'finish',
+      waitingCents: 350,
+      missing: '2 неразпределени',
+    })
+  })
+
   it('counts only Guests with a Share in the paid denominator', () => {
     const hostCovered = draft('b5', {
       listGuestBalances: [
@@ -254,6 +294,29 @@ describe('readStoredCollectionSummary', () => {
     ).toBeNull()
   })
 
+  it('has an older bill count its free Units, unless it had none', () => {
+    const old = {
+      listOutstandingCents: 0,
+      listCollectedCents: 0,
+      listGuestBalances: [],
+      listPrepared: false,
+      listFirstIncompleteStep: 3,
+      listHasPricedItems: true,
+    }
+    expect(
+      readStoredCollectionSummary({
+        ...old,
+        listUnassignedItemCount: 2,
+      } as never),
+    ).toBeNull()
+    expect(
+      readStoredCollectionSummary({
+        ...old,
+        listUnassignedItemCount: 0,
+      } as never)?.listFreeUnitCount,
+    ).toBe(0)
+  })
+
   it('reads stored fields', () => {
     expect(
       readStoredCollectionSummary({
@@ -263,7 +326,7 @@ describe('readStoredCollectionSummary', () => {
         listGuestBalances: [],
         listPrepared: false,
         listFirstIncompleteStep: 1,
-        listUnassignedItemCount: 0,
+        listFreeUnitCount: 0,
         listHasPricedItems: false,
       } as never),
     ).toEqual({
@@ -273,7 +336,7 @@ describe('readStoredCollectionSummary', () => {
       listGuestBalances: [],
       listPrepared: false,
       listFirstIncompleteStep: 1,
-      listUnassignedItemCount: 0,
+      listFreeUnitCount: 0,
       listHasPricedItems: false,
     })
   })

@@ -50,6 +50,20 @@ describe('home while a payment waits for the Host', () => {
     expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
   })
 
+  it('shows it also while another Unit is free', async () => {
+    const { bill, send, home } = await table()
+    const [itemId] = bill.itemIds
+    await bill.host.mutation(api.items.update, { itemId, quantity: 4 })
+    expect(await home()).toEqual({})
+    const { requestId } = await send()
+    expect(await home()).toEqual({ Ани: [300, 300] })
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    expect(await home()).toEqual({})
+  })
+
   it('covers the seats the Guest pays for, and ends with reject or confirm', async () => {
     const { bill, send, home } = await table(['Боби'])
     const first = await send('cash')

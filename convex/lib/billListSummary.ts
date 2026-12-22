@@ -81,7 +81,9 @@ export interface BillListSummaryFields {
   listGuestBalances: StoredGuestBalance[]
   listPrepared: boolean
   listFirstIncompleteStep: number
-  listUnassignedItemCount: number
+  listFreeUnitCount: number
+  /** Replaced by `listFreeUnitCount`; the patch removes the old count. */
+  listUnassignedItemCount: undefined
   listHasPricedItems: boolean
   /** Unset (removed by the patch) when no Guest added a seat. */
   listGuestAddedNames: string[] | undefined
@@ -128,7 +130,8 @@ export function buildListSummaryFields(
     })),
     listPrepared: collection.prepared,
     listFirstIncompleteStep: collection.firstIncompleteStep,
-    listUnassignedItemCount: collection.unassignedItemCount,
+    listFreeUnitCount: collection.freeUnitCount,
+    listUnassignedItemCount: undefined,
     listHasPricedItems: collection.hasPricedItems,
     listGuestAddedNames:
       guestAddedNames.length > 0 ? guestAddedNames : undefined,

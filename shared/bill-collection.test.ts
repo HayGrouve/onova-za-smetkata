@@ -150,7 +150,7 @@ describe('buildBillCollectionFields', () => {
 
     expect(fields.prepared).toBe(true)
     expect(fields.firstIncompleteStep).toBe(4)
-    expect(fields.unassignedItemCount).toBe(0)
+    expect(fields.freeUnitCount).toBe(0)
     expect(fields.hasPricedItems).toBe(true)
   })
 
@@ -165,7 +165,7 @@ describe('buildBillCollectionFields', () => {
     )
 
     expect(fields.prepared).toBe(false)
-    expect(fields.unassignedItemCount).toBe(1)
+    expect(fields.freeUnitCount).toBe(1)
     expect(fields.firstIncompleteStep).toBe(3)
   })
 
@@ -213,7 +213,7 @@ describe('buildBillCollectionFields', () => {
       guestBalances: [],
       prepared: false,
       firstIncompleteStep: 1,
-      unassignedItemCount: 0,
+      freeUnitCount: 0,
       hasPricedItems: false,
       guestCount: 0,
       paidGuestCount: 0,
@@ -276,7 +276,7 @@ describe('describeMissingForBill', () => {
   const ready = {
     restaurantName: 'Механа',
     hasPricedItems: true,
-    unassignedItemCount: 0,
+    freeUnitCount: 0,
   }
 
   it('returns null when nothing is missing', () => {
@@ -288,7 +288,7 @@ describe('describeMissingForBill', () => {
       describeMissingForBill({
         restaurantName: ' ',
         hasPricedItems: false,
-        unassignedItemCount: 2,
+        freeUnitCount: 2,
       }),
     ).toBe('Липсва ресторант')
   })
@@ -298,17 +298,17 @@ describe('describeMissingForBill', () => {
       describeMissingForBill({
         ...ready,
         hasPricedItems: false,
-        unassignedItemCount: 2,
+        freeUnitCount: 2,
       }),
     ).toBe('Няма редове с цена')
   })
 
   it('reports unassigned item count with Bulgarian agreement', () => {
-    expect(describeMissingForBill({ ...ready, unassignedItemCount: 3 })).toBe(
+    expect(describeMissingForBill({ ...ready, freeUnitCount: 3 })).toBe(
       '3 неразпределени',
     )
-    expect(describeMissingForBill({ ...ready, unassignedItemCount: 1 })).toBe(
-      '1 неразпределен',
+    expect(describeMissingForBill({ ...ready, freeUnitCount: 1 })).toBe(
+      '1 неразпределена',
     )
   })
 })

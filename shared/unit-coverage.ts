@@ -14,11 +14,23 @@ export function itemHasEmptyUnit(
   return false
 }
 
-export function countItemsWithEmptyUnits(
+/** Units nobody has taken, over all lines. */
+export function countFreeUnits(
   items: ItemInput[],
   assignments: AssignmentInput[],
 ): number {
-  return items.filter((item) => itemHasEmptyUnit(item, assignments)).length
+  let free = 0
+  for (const item of items) {
+    const taken = new Set(
+      assignments
+        .filter(
+          (row) => row.itemId === item.id && row.unitIndex < item.quantity,
+        )
+        .map((row) => row.unitIndex),
+    )
+    free += item.quantity - taken.size
+  }
+  return free
 }
 
 export function itemHasFullUnitCoverage(

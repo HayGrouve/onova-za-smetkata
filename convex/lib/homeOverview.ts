@@ -6,6 +6,7 @@ import {
   countPaidGuests,
   deriveBillNextAction,
   describeMissingForBill,
+  onlyWaitingBalances,
   toGuestBalance,
 } from '../../shared/bill-collection'
 import type { DebtorBillInput, WaitingSeat } from '../../shared/bill-collection'
@@ -65,6 +66,8 @@ export const homeOverviewValidator = v.object({
       firstIncompleteStep: stepValidator,
       missing: v.union(v.string(), v.null()),
       shareToken: v.optional(v.string()),
+      /** Money that waits for the Host's confirmation; absent when none. */
+      waitingCents: v.optional(v.number()),
     }),
   ),
   truncated: v.boolean(),
@@ -80,7 +83,7 @@ type StoredCollectionSummary = Pick<
   | 'listGuestBalances'
   | 'listPrepared'
   | 'listFirstIncompleteStep'
-  | 'listUnassignedItemCount'
+  | 'listFreeUnitCount'
   | 'listHasPricedItems'
 >
 
@@ -88,13 +91,17 @@ type StoredCollectionSummary = Pick<
 export function readStoredCollectionSummary(
   bill: Doc<'bills'>,
 ): StoredCollectionSummary | null {
+  // A bill from before Units were counted: none free either way, or count now.
+  const freeUnitCount =
+    bill.listFreeUnitCount ??
+    (bill.listUnassignedItemCount === 0 ? 0 : undefined)
   if (
     bill.listPrepared === undefined ||
     bill.listOutstandingCents === undefined ||
     bill.listCollectedCents === undefined ||
     bill.listGuestBalances === undefined ||
     bill.listFirstIncompleteStep === undefined ||
-    bill.listUnassignedItemCount === undefined ||
+    freeUnitCount === undefined ||
     bill.listHasPricedItems === undefined
   ) {
     return null
@@ -106,7 +113,7 @@ export function readStoredCollectionSummary(
     listGuestBalances: bill.listGuestBalances,
     listPrepared: bill.listPrepared,
     listFirstIncompleteStep: bill.listFirstIncompleteStep,
-    listUnassignedItemCount: bill.listUnassignedItemCount,
+    listFreeUnitCount: freeUnitCount,
     listHasPricedItems: bill.listHasPricedItems,
   }
 }
@@ -143,18 +150,25 @@ export function buildHomeOverview(
       outstandingCents: summary.listOutstandingCents,
     })
 
-    if (nextAction === 'collect') {
-      owedCents += summary.listOutstandingCents
+    // While Units are free the Shares may still move, but money already sent
+    // waits for the Host all the same.
+    const owing =
+      nextAction === 'finish'
+        ? onlyWaitingBalances(guestBalances, waitingSeats)
+        : guestBalances.filter((balance) => balance.outstandingCents > 0)
+    if (owing.length > 0) {
+      for (const balance of owing) owedCents += balance.outstandingCents
       owingBillCount++
       owingBills.push({
         billId: bill._id,
         restaurantName: bill.restaurantName,
         date: bill.date,
         shareToken: bill.shareToken,
-        guestBalances,
+        guestBalances: owing,
         waitingSeats,
       })
     }
+    const waitingCents = waitingSeats.reduce((sum, seat) => sum + seat.cents, 0)
     if (nextAction === 'collect' || nextAction === 'close') {
       collectedCents += summary.listCollectedCents
     }
@@ -177,10 +191,11 @@ export function buildHomeOverview(
           ? describeMissingForBill({
               restaurantName: bill.restaurantName,
               hasPricedItems: summary.listHasPricedItems,
-              unassignedItemCount: summary.listUnassignedItemCount,
+              freeUnitCount: summary.listFreeUnitCount,
             })
           : null,
       ...(bill.shareToken !== undefined ? { shareToken: bill.shareToken } : {}),
+      ...(waitingCents > 0 ? { waitingCents } : {}),
     }
   })
 

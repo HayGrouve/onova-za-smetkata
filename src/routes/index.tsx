@@ -252,9 +252,11 @@ function CollectionOverview({ actions }: { actions: ReactNode }) {
   const overview = useQuery(api.bills.homeOverview, {})
 
   // Unfinished drafts have no settled Shares yet; the money line only makes
-  // sense once at least one bill is collecting or ready to close.
-  const hasPreparedBill =
-    overview?.openBills.some((bill) => bill.nextAction !== 'finish') ?? false
+  // sense once a bill is collecting or ready to close, or money waits on one.
+  const hasMoneyLine =
+    overview !== undefined &&
+    (overview.owedCents > 0 ||
+      overview.openBills.some((bill) => bill.nextAction !== 'finish'))
 
   return (
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] lg:gap-16">
@@ -264,7 +266,7 @@ function CollectionOverview({ actions }: { actions: ReactNode }) {
             <Skeleton className="h-3 w-24" />
             <Skeleton className="h-11 w-48" />
           </div>
-        ) : hasPreparedBill ? (
+        ) : hasMoneyLine ? (
           <OwedSummaryCard
             owedCents={overview.owedCents}
             collectedCents={overview.collectedCents}

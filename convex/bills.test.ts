@@ -370,7 +370,7 @@ describe('finalizing', () => {
       billId: bill.billId,
       restaurantName: 'Механа',
     })
-    await expect(finalize()).rejects.toThrow('Има 1 неразпределен ред.')
+    await expect(finalize()).rejects.toThrow('Има 2 ничии бройки.')
     await hostTakesUnits(bill, bill.itemIds[0], Object.values(bill.seats))
     await expect(finalize()).rejects.toThrow(
       'Маркирай всички участници като платили',
