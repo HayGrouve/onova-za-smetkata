@@ -14,7 +14,7 @@ import {
 import { getBillStepCompletion } from './bill-step-completion'
 import type { BillStepNumber } from './bill-step-completion'
 import { isHostParticipant } from './host-bill-participant'
-import { countFreeUnits } from './unit-coverage'
+import { countFreeUnits, freeUnitsText } from './unit-coverage'
 
 /** What the Host should do next with a bill on the home screen. */
 export type BillNextAction = 'finish' | 'collect' | 'close' | 'done'
@@ -177,9 +177,7 @@ export function describeMissingForBill(input: {
   if (!isRestaurantReady(input.restaurantName)) return 'Липсва ресторант'
   if (!input.hasPricedItems) return 'Няма редове с цена'
   if (input.freeUnitCount > 0) {
-    return input.freeUnitCount === 1
-      ? '1 неразпределена'
-      : `${input.freeUnitCount} неразпределени`
+    return freeUnitsText(input.freeUnitCount)
   }
   return null
 }

@@ -205,6 +205,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
           restaurantName: input.restaurantName,
           guestCount: input.guests.length,
           guestsMayAdd: input.guestsMayAdd,
+          paymentsWaiting: input.paymentsWaiting,
           items: input.items,
           assignments: input.assignments,
           receiptUploaded: input.receiptUploaded,

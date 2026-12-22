@@ -50,6 +50,7 @@ import type { RailSeat, UndoEntry } from '#/components/receipt/table.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import type { Phase } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { freeUnitsText, freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
@@ -187,6 +188,7 @@ function HostBillTable({
   const [detailId, setDetailId] = useState<string | null>(null)
   const [dockCollapsed, toggleDock] = useDockCollapsed()
   const shortPhone = useShortPhone()
+  const noRoomForSeats = useShortPhone(SEATS_AND_PAYMENT_MIN_PX)
   const dockRef = useDockInset<HTMLDivElement>()
   const activePhase: Phase | 'final' = final ? 'final' : phase
   const assembling = activePhase === 'assemble' && assemble !== undefined
@@ -421,6 +423,11 @@ function HostBillTable({
     )
   // On a short phone the lines come first once someone used the link.
   const linkBelow = shortPhone && !waitingForGuests
+  // A waiting payment takes the seats' place there, or no line fits above the
+  // dock. A picked person stays in sight, since taps give lines to them.
+  const railInDock =
+    activePhase === 'assemble' ||
+    (activePhase === 'table' && !(noRoomForSeats && paymentsWait && !brushId))
 
   const paper = (
     <div className="relative">
@@ -460,7 +467,7 @@ function HostBillTable({
           >
             {freeUnits > 0 && !assembling ? (
               <div className="flex items-baseline text-ink-muted">
-                <span>Неразпределени</span>
+                <span>{freeUnitsWord(freeUnits)}</span>
                 <span className="leader" aria-hidden />
                 <span>
                   {freeUnits} бр., {formatEur(freeCents)}
@@ -679,7 +686,7 @@ function HostBillTable({
                   dockCollapsed && 'max-md:hidden',
                 )}
               >
-                {activePhase === 'table' || activePhase === 'assemble' ? (
+                {railInDock ? (
                   <div className="md:hidden">
                     <SeatsRail
                       seats={railSeats}
@@ -834,7 +841,7 @@ function LineList({
       >
         <span>
           {groups.length} реда, {totalUnits} бройки
-          {freeUnits > 0 ? `, ${freeUnits} неразпределени` : ''}
+          {freeUnits > 0 ? `, ${freeUnitsText(freeUnits)}` : ''}
         </span>
         <span className="flex items-center gap-1 font-semibold">
           Покажи
@@ -991,6 +998,9 @@ function Box({ children, tight }: { children: ReactNode; tight?: boolean }) {
     </div>
   )
 }
+
+/** Below this the dock has no room for the seats and a waiting payment. */
+const SEATS_AND_PAYMENT_MIN_PX = 700
 
 /** Reasons „Приключи“ waits for, as lines in the dock. */
 const DOCK_REASONS_MAX = 2
@@ -1192,7 +1202,7 @@ function PhaseActions({
       toast.success(
         onlyHostLeft
           ? EVEN_SPLIT_COPY.hostKept(freeUnits)
-          : 'Неразпределеното е разделено поравно',
+          : EVEN_SPLIT_COPY.splitDone(freeUnits),
       )
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
@@ -1325,7 +1335,7 @@ function PhaseActions({
               {undoCell ?? (
                 <div className="min-w-0 flex-1 leading-tight md:basis-36">
                   <span className="block text-[11px] text-on-table-muted">
-                    Неразпределени
+                    {freeUnitsWord(freeUnits)}
                   </span>
                   <span className="font-display text-[15px] font-bold">
                     <span className="whitespace-nowrap">{freeUnits} бр.</span>{' '}

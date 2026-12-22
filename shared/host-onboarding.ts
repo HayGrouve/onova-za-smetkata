@@ -40,6 +40,8 @@ export interface HostOnboardingBillContext {
   guestsHadChance: boolean
   /** Absent means allowed, as on the bill. */
   guestsMayAdd?: boolean
+  /** Sent payments wait for the Host's „Потвърди“. */
+  paymentsWaiting: boolean
 }
 
 export interface DeriveGuidanceInput {
@@ -150,7 +152,11 @@ export function deriveHostOnboardingGuidance(
       id: 'claims',
       step: 3,
       // With nobody seated the dock already says „Чакаме гостите“.
-      text: bill.guestCount > 0 ? HINTS.claims : undefined,
+      text: bill.paymentsWaiting
+        ? HINTS.claimsPaying
+        : bill.guestCount > 0
+          ? HINTS.claims
+          : undefined,
       done: allocationReady || nobodyComing || bill.guestsHadChance,
     },
     {

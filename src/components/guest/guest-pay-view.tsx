@@ -600,6 +600,14 @@ function PayFor({
   mySeatIds: string[]
   labels: Record<string, string>
 }) {
+  // Once sent, only who this payment is for: nobody can be added to it.
+  const waiting = payment.transferInitiated || payment.waitingIds.length > 0
+  const extras = waiting
+    ? payment.extraCandidates.filter((candidate) =>
+        payment.coveredIds.includes(candidate.participantId),
+      )
+    : payment.extraCandidates
+
   return (
     <section aria-label="За кого плащаш" className="space-y-1">
       <p className="text-[12px] font-semibold">За кого плащаш</p>
@@ -613,12 +621,14 @@ function PayFor({
           locked
         />
       ))}
-      {payment.extraCandidates.length > 0 ? (
+      {extras.length > 0 ? (
         <>
-          <p className="pt-2 text-[11px] text-ink-muted">
-            Можеш да платиш и за:
-          </p>
-          {payment.extraCandidates.map((candidate) => (
+          {waiting ? null : (
+            <p className="pt-2 text-[11px] text-ink-muted">
+              Можеш да платиш и за:
+            </p>
+          )}
+          {extras.map((candidate) => (
             <PayForRow
               key={candidate.participantId}
               label={labels[candidate.participantId] ?? candidate.name}

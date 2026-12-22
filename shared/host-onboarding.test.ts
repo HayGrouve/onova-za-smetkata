@@ -23,6 +23,7 @@ const emptyBill: HostOnboardingBillContext = {
   scanReviewOpen: false,
   shared: false,
   guestsHadChance: false,
+  paymentsWaiting: false,
 }
 const lined: HostOnboardingBillContext = {
   ...emptyBill,
@@ -85,6 +86,14 @@ describe('first-run order: lines, share, watch claims, leftovers, payments', () 
     const joined = { ...lined, shared: true, guestCount: 1 }
     expect(active(joined)?.id).toBe('claims')
     expect(active({ ...joined, guestsHadChance: true })?.id).toBe('allocation')
+  })
+
+  it('asks to confirm, not to wait, while payments wait', () => {
+    const claiming = { ...lined, shared: true, guestCount: 2 }
+    expect(active(claiming)?.text).toBe(HOST_ONBOARDING_HINTS.claims)
+    expect(active({ ...claiming, paymentsWaiting: true })?.text).toBe(
+      HOST_ONBOARDING_HINTS.claimsPaying,
+    )
   })
 
   it('has nobody to wait for once the Host waves sharing away', () => {

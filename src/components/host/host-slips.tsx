@@ -131,7 +131,9 @@ function slipSubtitle(
       : [paid]
   }
   // Share 0 and its money all went back: the notes below say it all.
-  if (totals.owedCents === 0) return slip.paidCents > 0 ? [] : [C.nothingYet]
+  if (totals.owedCents === 0 && slip.paidCents > 0) return []
+  // A discount can take a Share down to 0 with Units on it.
+  if (totals.owedCents === 0 && slip.units === 0) return [C.nothingYet]
   return slip.units > 0
     ? [C.units(slip.units), C.share(formatEur(totals.owedCents))]
     : [C.tipOnly(formatEur(totals.owedCents))]
@@ -264,7 +266,7 @@ export function HostSlip({
         <button
           type="button"
           onClick={onOpen}
-          className="min-w-0 flex-1 text-left"
+          className="min-h-11 min-w-0 flex-1 text-left"
           aria-label={C.breakdownAria(seat.label)}
         >
           <span className="flex items-baseline gap-2">

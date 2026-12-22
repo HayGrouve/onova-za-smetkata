@@ -305,10 +305,10 @@ describe('describeMissingForBill', () => {
 
   it('reports unassigned item count with Bulgarian agreement', () => {
     expect(describeMissingForBill({ ...ready, freeUnitCount: 3 })).toBe(
-      '3 неразпределени',
+      '3 ничии',
     )
     expect(describeMissingForBill({ ...ready, freeUnitCount: 1 })).toBe(
-      '1 неразпределена',
+      '1 ничия',
     )
   })
 })

@@ -257,7 +257,7 @@ export function ParticipantList({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 shrink-0 text-muted-foreground hover:text-destructive"
+              className="shrink-0 text-muted-foreground hover:text-destructive"
               onClick={() => void handleClearAllGuestsWithConfirm()}
             >
               Изчисти всички
@@ -378,7 +378,7 @@ export function ParticipantList({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="min-h-9 max-w-48 rounded-r-none border-0 px-3"
+                      className="max-w-48 rounded-r-none border-0 px-3"
                       onClick={() => void handleAddGroupAll(group)}
                     >
                       {group._id === pinnedGroupId ? (
@@ -399,7 +399,7 @@ export function ParticipantList({
                           variant="outline"
                           size="icon-sm"
                           className={cn(
-                            'min-h-9 w-9 shrink-0 rounded-l-none border-0 border-l',
+                            'shrink-0 rounded-l-none border-0 border-l',
                             group._id === pinnedGroupId
                               ? 'border-solid border-primary/50'
                               : 'border-dashed',

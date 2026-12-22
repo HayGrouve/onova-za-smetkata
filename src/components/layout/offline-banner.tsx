@@ -22,7 +22,7 @@ export function OfflineBanner() {
         </p>
         <button
           type="button"
-          className="grid size-9 place-items-center rounded-full hover:bg-paper/10"
+          className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-paper/10"
           aria-label="Затвори"
           onClick={() => setDismissed(true)}
         >

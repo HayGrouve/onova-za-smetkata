@@ -270,6 +270,10 @@ export const EVEN_SPLIT_COPY = {
   /** The toast once they did, when nobody else was left to split with. */
   hostKept: (units: number) =>
     units === 1 ? 'Ничията бройка е твоя.' : 'Ничиите бройки са твои.',
+  splitDone: (units: number) =>
+    units === 1
+      ? 'Ничията бройка е разделена поравно.'
+      : 'Ничиите бройки са разделени поравно.',
   leftOut: {
     paid: (names: string[]) =>
       names.length === 1

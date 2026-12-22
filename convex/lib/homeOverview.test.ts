@@ -196,7 +196,7 @@ describe('buildHomeOverview', () => {
         paidGuestCount: 0,
         nextAction: 'finish',
         firstIncompleteStep: 3,
-        missing: '2 неразпределени',
+        missing: '2 ничии',
       },
     ])
   })
@@ -237,7 +237,7 @@ describe('buildHomeOverview', () => {
     expect(overview.openBills[0]).toMatchObject({
       nextAction: 'finish',
       waitingCents: 350,
-      missing: '2 неразпределени',
+      missing: '2 ничии',
     })
   })
 

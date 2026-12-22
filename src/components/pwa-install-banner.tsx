@@ -97,7 +97,6 @@ export function PwaInstallBanner() {
             <Button
               type="button"
               size="sm"
-              className="h-9"
               onClick={() => void handleInstall()}
             >
               Инсталирай
@@ -107,7 +106,6 @@ export function PwaInstallBanner() {
             type="button"
             size="sm"
             variant="ghost"
-            className="h-9"
             onClick={handleDismiss}
           >
             <XIcon className={ICON.button} aria-hidden />

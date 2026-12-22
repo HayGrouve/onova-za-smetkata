@@ -29,10 +29,14 @@ function orderOf(bill: OpenBill): number {
     : ORDER[bill.nextAction]
 }
 
-const PHASE: Record<OpenBillAction, string> = {
-  finish: 'Сглобяване',
-  collect: 'Разплащане',
-  close: 'Разплащане',
+/** The bill's phase, in the words of its own timeline. */
+function phaseOf(bill: OpenBill): string {
+  if (bill.nextAction !== 'finish') return 'Разплащане'
+  // The lines are in (or someone already sent money): people are claiming.
+  const atTheTable =
+    (bill.guestCount > 0 && bill.firstIncompleteStep >= 3) ||
+    (bill.waitingCents ?? 0) > 0
+  return atTheTable ? 'На масата' : 'Сглобяване'
 }
 
 export interface OpenBillsListProps {
@@ -103,7 +107,7 @@ function OpenBillStub({ bill, tilt }: { bill: OpenBill; tilt: number }) {
           </p>
           <div className="mt-2 flex items-center gap-2">
             <span className="rounded-full bg-ink px-2.5 py-1 font-display text-[10px] font-bold text-paper">
-              {PHASE[bill.nextAction]}
+              {phaseOf(bill)}
             </span>
           </div>
           <div className="mt-3 flex items-end justify-between gap-3">

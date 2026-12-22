@@ -290,7 +290,7 @@ export function ClaimLineDrawer({
       {view.joinOptions.length > 0 ? (
         <div className="rule mt-3 pt-2">
           <p className="mb-1 text-[12px] font-semibold">
-            Яде ли от чужда бройка?
+            Дели ли чужда бройка?
           </p>
           {view.joinOptions.slice(0, 3).map((option) => (
             <div

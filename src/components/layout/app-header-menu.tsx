@@ -48,7 +48,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '#/components/ui/tooltip.tsx'
-import { Switch } from '#/components/ui/switch.tsx'
 import { ICON } from '#/lib/app-icons.ts'
 import { SUPPORT_EMAIL, mailtoHref } from '#/lib/contact.ts'
 import { HUB_HOME_LABEL, HUB_HOME_URL } from '#/lib/hub-links.ts'
@@ -102,12 +101,23 @@ function BillMenuItem({
         }}
       >
         <span className="flex-1">{item.label}</span>
-        <Switch
-          checked={item.checked}
-          tabIndex={-1}
+        {/* Only drawn: the item itself is the control. */}
+        <span
           aria-hidden
-          className="pointer-events-none"
-        />
+          className={cn(
+            'flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent transition-colors',
+            item.checked ? 'bg-primary' : 'bg-input dark:bg-input/80',
+          )}
+        >
+          <span
+            className={cn(
+              'size-4 rounded-full bg-background transition-transform',
+              item.checked
+                ? 'translate-x-[calc(100%-2px)] dark:bg-primary-foreground'
+                : 'dark:bg-foreground',
+            )}
+          />
+        </span>
       </DropdownMenuCheckboxItem>
     )
   }

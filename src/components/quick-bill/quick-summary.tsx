@@ -19,6 +19,7 @@ import {
 } from '#/components/receipt/paper.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import { Checkbox } from '#/components/ui/checkbox.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { shareOrCopyText } from '#/lib/bill-share.ts'
@@ -91,8 +92,8 @@ export function QuickSummary({
               strokeWidth={2}
               aria-hidden
             />
-            Неразпределено: {summary.unassignedUnits} бр.,{' '}
-            {formatEur(summary.unassignedCents)}
+            {freeUnitsWord(summary.unassignedUnits)}: {summary.unassignedUnits}{' '}
+            бр., {formatEur(summary.unassignedCents)}
           </p>
           <p className="mt-1 text-[11px] text-ink-muted">
             Никой не ги е отбелязал. Някой забрави ли хляба?
@@ -211,7 +212,7 @@ export function QuickSummary({
           {summary.unassignedCents > 0 ? (
             <LeaderRow
               className="text-ink-muted"
-              label="От тях неразпределени"
+              label={`От тях ${freeUnitsWord(summary.unassignedUnits).toLowerCase()}`}
               value={formatEur(summary.unassignedCents)}
             />
           ) : null}

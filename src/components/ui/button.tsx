@@ -27,11 +27,12 @@ const buttonVariants = cva(
       size: {
         default: 'min-h-11 px-5 has-[>svg]:px-4',
         xs: "min-h-7 gap-1 px-2.5 text-[11px] has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-3",
-        sm: 'min-h-9 gap-1.5 px-3.5 text-[12px] has-[>svg]:px-3',
+        /* On a phone the small sizes are small only in width. */
+        sm: 'min-h-9 max-md:min-h-11 gap-1.5 px-3.5 text-[12px] has-[>svg]:px-3',
         lg: 'min-h-12 px-6 has-[>svg]:px-5',
         icon: 'size-11',
         'icon-xs': "size-7 [&_svg:not([class*='size-'])]:size-3",
-        'icon-sm': 'size-9',
+        'icon-sm': 'size-9 max-md:size-11',
         'icon-lg': 'size-12',
       },
     },

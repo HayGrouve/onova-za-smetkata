@@ -28,9 +28,13 @@ async function expectAvatarLeftOfSettings(page: Page) {
 }
 
 async function expectThemeRocker(page: Page) {
-  await expect(page.getByRole('radio', { name: 'Светла' })).toBeVisible()
-  await expect(page.getByRole('radio', { name: 'Системна' })).toBeVisible()
-  await expect(page.getByRole('radio', { name: 'Тъмна' })).toBeVisible()
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Светла' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Системна' }),
+  ).toBeVisible()
+  await expect(page.getByRole('menuitemradio', { name: 'Тъмна' })).toBeVisible()
 }
 
 async function expectHostKebabChrome(page: Page) {

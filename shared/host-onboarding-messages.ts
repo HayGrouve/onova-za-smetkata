@@ -32,6 +32,8 @@ export const HOST_ONBOARDING_HINTS = {
   /** Guests may not add themselves: they pick from the names on the bill. */
   shareNamesOnly: 'Прати линка. Всеки избира името си.',
   claims: 'Всеки отбелязва своето. Изчакай ги.',
+  /** Someone already paid while the rest still claim. */
+  claimsPaying: 'Първо потвърди плащанията.',
   leftovers: 'Раздай остатъка: избери човек, после ред.',
   review: 'Потвърди плащанията и приключи.',
   handoff: 'Готово! Приключи, щом всички платят.',
