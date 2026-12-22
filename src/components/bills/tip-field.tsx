@@ -5,6 +5,7 @@ import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
 import { cn } from '#/lib/utils.ts'
+import { centsFromPercent } from '../../../shared/bill-extras.ts'
 import { parseExtraInputToCents } from '../../../shared/bill-metadata-schema.ts'
 import {
   readTipPreference,
@@ -14,12 +15,13 @@ import type { TipPercent } from '#/lib/tip-preferences-storage.ts'
 import {
   formatEurInputValue,
   TIP_PRESETS,
-  tipCentsFromPercent,
 } from '../../../shared/tip-calculations.ts'
 
 export interface TipFieldProps {
   /** The lines after the discount: what a percent is taken of. */
   itemsSubtotalCents: number
+  /** The lines as printed: a discount may cover them all. */
+  linesCents: number
   value: string
   onValueChange: (value: string) => void
   onValidCents: (cents: number) => void
@@ -36,6 +38,7 @@ export interface TipFieldProps {
  */
 export function TipField({
   itemsSubtotalCents,
+  linesCents,
   value,
   onValueChange,
   onValidCents,
@@ -48,13 +51,14 @@ export function TipField({
   )
   const readPreferenceRef = useRef(false)
 
+  /** Something a percent can be taken of. */
   const hasPricedLines = itemsSubtotalCents > 0
 
   const chipAmounts = useMemo(
     () =>
       TIP_PRESETS.map((percent) => ({
         percent,
-        cents: tipCentsFromPercent(itemsSubtotalCents, percent),
+        cents: centsFromPercent(itemsSubtotalCents, percent),
       })),
     [itemsSubtotalCents],
   )
@@ -84,7 +88,7 @@ export function TipField({
       : undefined
 
   function handlePercentSelect(percent: TipPercent) {
-    const cents = tipCentsFromPercent(itemsSubtotalCents, percent)
+    const cents = centsFromPercent(itemsSubtotalCents, percent)
     setPickedPercent(percent)
     writeTipPreference({ mode: 'percent', percent })
     onValueChange(formatEurInputValue(cents))
@@ -105,7 +109,7 @@ export function TipField({
 
   // No priced lines: nothing a tip could follow yet. A tip set earlier stays
   // in reach so the Host can clear it (with no food it is the Host's).
-  if (!hasPricedLines && !(tipCents !== null && tipCents > 0)) {
+  if (linesCents <= 0 && !(tipCents !== null && tipCents > 0)) {
     return (
       <div className="flex flex-col gap-1.5">
         <p className="text-sm font-medium">Бакшиш</p>
@@ -192,9 +196,13 @@ export function TipField({
           {Math.round((tipCents / itemsSubtotalCents) * 100)}%. Натисни{' '}
           {driftedTo.percent}% за {formatEur(driftedTo.cents)}.
         </p>
-      ) : !hasPricedLines ? (
+      ) : linesCents <= 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="tip-disabled">
           Няма редове с цена, затова бакшишът е за теб.
+        </p>
+      ) : !hasPricedLines ? (
+        <p className="text-xs text-muted-foreground">
+          Отстъпката покрива всичко. Въведи бакшиша като сума.
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">

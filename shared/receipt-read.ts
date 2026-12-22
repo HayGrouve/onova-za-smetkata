@@ -12,7 +12,7 @@ export interface RawReceiptLine {
   name: string
   /** The number in front of the price: portions, or a weight (0,420). */
   quantity: number
-  /** The unit printed after it, for what is sold by weight. */
+  /** The unit printed after it, for what is sold by weight or volume. */
   quantityUnit?: string
   unitPriceEur: number
   /** What the receipt charges for the line. */
@@ -49,27 +49,62 @@ function isWholeCount(quantity: number): boolean {
   )
 }
 
-/** „0,420 кг“, for a line sold by weight; empty when no unit is printed. */
-function printedWeight(quantity: number, unit: string | undefined): string {
-  const printedUnit = unit?.trim().replace(/\.$/, '') ?? ''
-  if (!/^(кг|kg|гр?|gr?|л|l|мл|ml)$/i.test(printedUnit)) return ''
-  const decimals = Number.isInteger(quantity) ? 0 : 3
-  return `${quantity.toFixed(decimals).replace('.', ',')} ${printedUnit.toLowerCase()}`
+const KILO_OR_LITRE = /^(кг|kg|кило|л|l|лт|литър|литра)$/i
+const SMALLER_UNIT = /^(гр?|gr?|грама?|мл|ml|сл|cl|дл|dl)$/i
+
+/** The printed unit when it is one of weight or volume, else empty. */
+function weightUnit(unit: string | undefined): string {
+  const printed = unit?.trim().replace(/\.$/, '').toLowerCase() ?? ''
+  return KILO_OR_LITRE.test(printed) || SMALLER_UNIT.test(printed)
+    ? printed
+    : ''
+}
+
+/** „0,420 кг“, „200 г“; empty when no unit is printed. */
+function printedWeight(quantity: number, unit: string): string {
+  if (!unit) return ''
+  const amount = Number.isInteger(quantity)
+    ? String(quantity)
+    : KILO_OR_LITRE.test(unit)
+      ? quantity.toFixed(3)
+      : String(Number(quantity.toFixed(3)))
+  return `${amount.replace('.', ',')} ${unit}`
 }
 
 function withSuffix(name: string, suffix: string): string {
-  if (!suffix || name.includes(suffix)) return name
+  const squeezed = (text: string) => text.replace(/\s+/g, '').toLowerCase()
+  if (!suffix || squeezed(name).includes(squeezed(suffix))) return name
   const full = `${name} ${suffix}`
   return full.length <= ITEM_NAME_MAX ? full : name
 }
 
 /**
+ * What a weighed line may cost by its own numbers, the likeliest first: the
+ * price is per printed unit, per kilo (or 100 g) of a line in grams, or
+ * already the price of the portion („330 мл 3,50“).
+ */
+function weighedTotals(
+  quantity: number,
+  unit: string,
+  unitPriceEur: number,
+): number[] {
+  const product = quantity * unitPriceEur
+  if (!unit) return [toCents(product)]
+  if (!SMALLER_UNIT.test(unit)) return [product, unitPriceEur].map(toCents)
+  const options = [product, unitPriceEur, product / 1000, product / 100]
+  // Nothing on a menu costs a euro a gram.
+  if (unitPriceEur >= 1) options.push(...options.splice(0, 1))
+  return options.map(toCents)
+}
+
+/**
  * One line of the bill from one line of the paper. The line's printed total
  * is what was charged, so quantity × price must give it to the cent. A bill
- * counts whole Units: a weight becomes 1 × its line total, with the weight
- * kept in the name. Whole portions whose price does not add up take their
- * price from the line total; when that does not divide into whole cents, the
- * line is one Unit too. The last two are for the Host to check.
+ * counts whole Units: a weight or a volume, whole or not („200 г“), becomes
+ * 1 × its line total, with the weight kept in the name. Whole portions whose
+ * price does not add up take their price from the line total; when that does
+ * not divide into whole cents, the line is one Unit too. The last two are for
+ * the Host to check.
  */
 function lineFromRead(raw: RawReceiptLine): ScannedLine {
   const name = raw.name.trim()
@@ -78,14 +113,18 @@ function lineFromRead(raw: RawReceiptLine): ScannedLine {
   const lineTotalCents =
     raw.lineTotalEur === undefined ? 0 : toCents(raw.lineTotalEur)
   const confidence = raw.confidence === 'low' ? 'low' : 'high'
-  const product = Math.round(unitPriceCents * quantity)
+  const unit = weightUnit(raw.quantityUnit)
 
-  if (!isWholeCount(quantity)) {
-    const total = lineTotalCents > 0 ? lineTotalCents : product
+  if (unit || !isWholeCount(quantity)) {
+    const options = weighedTotals(quantity, unit, raw.unitPriceEur)
+    const total = lineTotalCents > 0 ? lineTotalCents : options[0]
     // A weight is rounded on the paper, so a cent either way is no mistake.
-    const adds = Math.abs(product - total) <= 1
+    const adds =
+      lineTotalCents > 0
+        ? options.some((option) => Math.abs(option - total) <= 1)
+        : !SMALLER_UNIT.test(unit)
     return {
-      name: withSuffix(name, printedWeight(quantity, raw.quantityUnit)),
+      name: withSuffix(name, printedWeight(quantity, unit)),
       unitPriceCents: total,
       quantity: 1,
       confidence: adds ? confidence : 'low',

@@ -171,6 +171,18 @@ describe('the bill’s discount and service charge from its receipts', () => {
     expect(await extras()).toEqual([550, 0])
   })
 
+  it('keeps the typed amount when a receipt’s lines go, and drops it with the last', async () => {
+    const a = await addReceipt()
+    const b = await addReceipt()
+    const readA = await read(a, 'add', { discountCents: 300 })
+    const readB = await read(b, 'add', { discountCents: 200 })
+    await type({ discountCents: 450 })
+    await undo(a.receiptId, readA)
+    expect(await extras()).toEqual([450, 0])
+    await undo(b.receiptId, readB)
+    expect(await extras()).toEqual([0, 0])
+  })
+
   it('takes the paper’s amount over a typed one on the only receipt', async () => {
     const a = await addReceipt()
     await read(a, 'add', {})

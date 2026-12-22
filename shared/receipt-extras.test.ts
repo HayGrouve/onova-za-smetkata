@@ -90,6 +90,22 @@ describe('a discount across several receipts', () => {
     expect(bill.onBill).toBe(760)
   })
 
+  it('a typed amount stays when one of its receipts goes, until none is left', () => {
+    const bill = table()
+    bill.read('a', 300)
+    bill.read('b', 200)
+    bill.type(450)
+    bill.undo('a')
+    expect(bill.onBill).toBe(450)
+    // One that came after the typing still takes its own part with it.
+    bill.read('c', 100)
+    expect(bill.onBill).toBe(550)
+    bill.undo('c')
+    expect(bill.onBill).toBe(450)
+    bill.undo('b')
+    expect(bill.onBill).toBe(0)
+  })
+
   it('„Замени“ leaves only what the new receipt prints', () => {
     const bill = table()
     bill.type(900)

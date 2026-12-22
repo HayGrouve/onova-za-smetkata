@@ -649,8 +649,9 @@ function totalsCheck(
   const checkTotal = receiptsCheckTotal(receipts, lines)
   const diff = receiptsGapCents(receipts, lines, extras)
   if (!checkTotal || diff === null) return null
-  const hasExtras =
-    (extras.discountCents ?? 0) > 0 || (extras.serviceCents ?? 0) > 0
+  const hasDiscount = (extras.discountCents ?? 0) > 0
+  const hasService = (extras.serviceCents ?? 0) > 0
+  const hasExtras = hasDiscount || hasService
   const onPaper =
     checkTotal.receiptCount === 1 ? 'на бележката' : 'на бележките'
   return {
@@ -659,8 +660,8 @@ function totalsCheck(
       diff === 0
         ? `${hasExtras ? 'Сметката дава' : 'Редовете дават'} ${formatEur(checkTotal.totalCents)}, колкото е и ${onPaper}.`
         : diff < 0
-          ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред или такса?`
-          : `${hasExtras ? 'Сметката е' : 'Редовете са'} с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли отстъпка или излишен ред?`,
+          ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред или ${hasService ? 'по-голяма такса' : 'такса'}?`
+          : `${hasExtras ? 'Сметката е' : 'Редовете са'} с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред или ${hasDiscount ? 'по-голяма отстъпка' : 'отстъпка'}?`,
   }
 }
 

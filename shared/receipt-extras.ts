@@ -54,7 +54,11 @@ export function extraAfterImport({
   }
 }
 
-/** „Махни редовете“ took the receipt's lines off: its part goes with them. */
+/**
+ * „Махни редовете“ took the receipt's lines off: its part goes with them. An
+ * amount the Host typed over it stays as typed, since nobody can tell which
+ * part of it was this receipt's, until no line is left on the bill.
+ */
 export function extraAfterUndo({
   onBill,
   part,
@@ -63,7 +67,8 @@ export function extraAfterUndo({
   /** Lines are left on the bill; with none, nothing is left to discount. */
   linesLeft: boolean
 }): number {
-  return linesLeft ? clamp(onBill - part.cents) : 0
+  if (!linesLeft) return 0
+  return part.typed ? onBill : clamp(onBill - part.cents)
 }
 
 /**

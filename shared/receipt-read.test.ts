@@ -67,6 +67,83 @@ describe('a line sold by weight', () => {
   })
 })
 
+describe('any weight or volume is one Unit', () => {
+  it.each([
+    // quantity, unit, price, line total, the name it gets
+    [200, 'г', 0.05, 10, 'Ред 200 г'],
+    [350, 'гр', 0.02, 7, 'Ред 350 гр'],
+    [150, 'гр.', 38, 5.7, 'Ред 150 гр'], // priced per kilo
+    [250, 'g', 4, 10, 'Ред 250 g'], // priced per 100 g
+    [330, 'мл', 3.5, 3.5, 'Ред 330 мл'], // the price of the portion
+    [62.5, 'г', 0.04, 2.5, 'Ред 62,5 г'],
+    [2, 'кг', 9.9, 19.8, 'Ред 2 кг'],
+    [1.5, 'кг', 12, 18, 'Ред 1,500 кг'],
+    [1, 'л', 18, 18, 'Ред 1 л'],
+    [0.5, 'л', 18, 9, 'Ред 0,500 л'],
+    [75, 'cl', 24, 24, 'Ред 75 cl'],
+  ])('%s %s × %s = %s', (quantity, quantityUnit, unitPriceEur, total, name) => {
+    expect(
+      readLine({ quantity, quantityUnit, unitPriceEur, lineTotalEur: total }),
+    ).toEqual({
+      name,
+      unitPriceCents: Math.round(total * 100),
+      quantity: 1,
+      confidence: 'high',
+    })
+  })
+
+  it('asks for a check when the numbers do not meet', () => {
+    expect(
+      readLine({
+        quantity: 350,
+        quantityUnit: 'г',
+        unitPriceEur: 0.03,
+        lineTotalEur: 7,
+      }),
+    ).toEqual({
+      name: 'Ред 350 г',
+      unitPriceCents: 700,
+      quantity: 1,
+      confidence: 'low',
+    })
+  })
+
+  it('without a line total takes the likelier price, for a check in grams', () => {
+    const grams = { quantity: 200, quantityUnit: 'г' }
+    expect(readLine({ ...grams, unitPriceEur: 0.05 })).toMatchObject({
+      unitPriceCents: 1000,
+      confidence: 'low',
+    })
+    expect(readLine({ ...grams, unitPriceEur: 8 })).toMatchObject({
+      unitPriceCents: 800,
+      confidence: 'low',
+    })
+  })
+
+  it('does not repeat a weight the name already has', () => {
+    expect(
+      readLine({
+        name: 'Сьомга 200г',
+        quantity: 200,
+        quantityUnit: 'г',
+        unitPriceEur: 0.05,
+        lineTotalEur: 10,
+      }).name,
+    ).toBe('Сьомга 200г')
+  })
+
+  it('leaves portions alone, whatever their unit is called', () => {
+    expect(
+      readLine({
+        quantity: 3,
+        quantityUnit: 'бр',
+        unitPriceEur: 2,
+        lineTotalEur: 6,
+      }),
+    ).toMatchObject({ quantity: 3, unitPriceCents: 200 })
+  })
+})
+
 describe('a line of whole portions', () => {
   it('keeps its Units when quantity × price is the line total', () => {
     expect(

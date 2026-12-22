@@ -1148,4 +1148,26 @@ describe('readStatus', () => {
       ),
     ).toBe('Редовете дават 10,00 €, колкото е и на бележката.')
   })
+
+  it('asks for a larger discount or fee when the bill already has one', () => {
+    const settled = (
+      short: boolean,
+      extras: ReadStatusInput['extras'],
+    ): string =>
+      plain(
+        readStatus({
+          ...input('settled', { short, noLines: false, typed: false }, false),
+          extras,
+        }).message,
+      )
+    expect(settled(true, { serviceCents: 100 })).toBe(
+      'Липсват 2,00 € до сумата на бележката. Има ли пропуснат ред или по-голяма такса?',
+    )
+    expect(settled(false, { discountCents: 100, serviceCents: 200 })).toBe(
+      'Сметката е с 1,00 € повече от сумата на бележката. Има ли излишен ред или по-голяма отстъпка?',
+    )
+    expect(settled(false, { serviceCents: 100 })).toBe(
+      'Сметката е с 1,00 € повече от сумата на бележката. Има ли излишен ред или отстъпка?',
+    )
+  })
 })

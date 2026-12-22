@@ -198,6 +198,7 @@ function BillEditorContent({
             derived.itemsSubtotalCents,
             bill,
           )}
+          linesCents={derived.itemsSubtotalCents}
           value={metadata.tip}
           onValueChange={(value) => {
             setMetadata((prev) => ({ ...prev, tip: value }))
@@ -238,12 +239,12 @@ function BillEditorContent({
         aria-labelledby="bill-people-title"
         className="scroll-mt-24"
       >
-        <h3
+        <h2
           id="bill-people-title"
           className="mb-2 font-display text-[17px] font-bold"
         >
           Кой беше на масата?
-        </h3>
+        </h2>
         {bill.guestsMayAdd !== false && bill.status === 'draft' ? (
           <p className="mb-2 text-[11px] text-ink-muted">
             По желание. Гостите могат да се добавят сами от линка.

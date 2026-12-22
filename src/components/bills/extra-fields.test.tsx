@@ -68,6 +68,28 @@ describe('ExtraFields', () => {
     expect(field()).toHaveProperty('value', '7,00')
   })
 
+  it('says a discount over the lines was limited to them', () => {
+    const { show } = renderFields({ lines: 4396 })
+    add()
+    typeIn('150')
+    show(4396, 15000)
+    expect(field()).toHaveProperty('value', '150')
+    expect(screen.getByText(/^Ограничена до 43,96/)).toBeTruthy()
+    show(20000, 15000)
+    expect(screen.queryByText(/^Ограничена/)).toBeNull()
+  })
+
+  it.each(['', ' ', ',', '€'])('reads „%s“ as no discount', (left) => {
+    const { onChange, show } = renderFields({ lines: 4000 })
+    add()
+    typeIn('5')
+    show(4000, 500)
+    typeIn(left || ' ')
+    if (left === '') typeIn('')
+    expect(onChange).toHaveBeenLastCalledWith('discount', 0)
+    expect(field().getAttribute('aria-invalid')).toBe('false')
+  })
+
   it('refuses a percent above 100 and sends nothing for it', () => {
     const { onChange } = renderFields({ lines: 4000 })
     add()

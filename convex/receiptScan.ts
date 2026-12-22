@@ -241,8 +241,8 @@ export const importScannedItems = mutation({
     items: v.optional(v.array(editedItemValidator)),
     /**
      * The receipt's discount and service charge as the Host saw them, 0 for
-     * none. A phone from before them sends neither: the bill's amounts then
-     * stay as they are.
+     * none. A phone from before them sends neither: „Добави“ then leaves the
+     * bill's amounts as they are, „Замени“ clears them with the old lines.
      */
     discountCents: v.optional(v.number()),
     serviceCents: v.optional(v.number()),

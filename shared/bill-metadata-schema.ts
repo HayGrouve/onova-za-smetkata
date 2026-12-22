@@ -36,14 +36,15 @@ const AMOUNT_FIELDS = {
   service: { key: 'serviceCents', subject: 'Таксата' },
 } as const
 
-/** An amount field's text in cents: empty is none. */
+/**
+ * An amount field's text in cents. Empty is none, and so is what is left
+ * after the digits are deleted („,“, „€“).
+ */
 export function parseExtraInputToCents(
   value: string,
 ): { ok: true; cents: number } | { ok: false; message: string } {
   const trimmed = value.trim()
-  if (!trimmed || trimmed === '0' || trimmed === '0,00' || trimmed === '0.00') {
-    return { ok: true, cents: 0 }
-  }
+  if (/^[\s.,€]*$/.test(trimmed)) return { ok: true, cents: 0 }
   return parseEurInputStrict(trimmed)
 }
 

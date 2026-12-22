@@ -61,6 +61,9 @@ export function ExtraFields({
           key={kind}
           kind={kind}
           baseCents={percentBaseCents(kind, linesCents, { discountCents })}
+          limitCents={
+            kind === 'discount' && linesCents > 0 ? linesCents : undefined
+          }
           cents={cents}
           autoFocus={opened.has(kind) && cents === 0}
           onCents={(next) => {
@@ -107,6 +110,7 @@ function parsePercent(value: string): number | null {
 function ExtraField({
   kind,
   baseCents,
+  limitCents,
   cents,
   autoFocus,
   onCents,
@@ -115,6 +119,8 @@ function ExtraField({
   kind: PrintedExtraKind
   /** What a percent is taken of. */
   baseCents: number
+  /** The bill counts no more than this: a discount stops at its lines. */
+  limitCents?: number
   /** The amount on the bill now. */
   cents: number
   autoFocus: boolean
@@ -172,6 +178,11 @@ function ExtraField({
 
   const id = `extra-${kind}`
   const hintId = `${id}-hint`
+  // What is in the field, not what is saved: it answers while typing.
+  const limited =
+    limitCents !== undefined && amount?.ok && amount.cents > limitCents
+      ? limitCents
+      : null
   // Lines changed after the percent was typed; the amount did not.
   const drifted =
     percentCents !== null && cents > 0 && percentCents !== cents
@@ -239,15 +250,21 @@ function ExtraField({
         id={hintId}
         className={cn(
           'text-xs',
-          error ? 'text-destructive' : 'text-muted-foreground',
+          error
+            ? 'text-destructive'
+            : limited !== null
+              ? 'text-foreground'
+              : 'text-muted-foreground',
         )}
       >
         {error ??
-          (percentCents !== null && drifted === null
-            ? `Това са ${formatEur(percentCents)}, ${EXTRA_SHARE_RULE_TEXT}.`
-            : kind === 'discount'
-              ? `Дели се ${EXTRA_SHARE_RULE_TEXT}: който е поръчал повече, получава повече.`
-              : `Дели се ${EXTRA_SHARE_RULE_TEXT}: който е поръчал повече, плаща повече.`)}
+          (limited !== null
+            ? `Ограничена до ${formatEur(limited)}, колкото са редовете.`
+            : percentCents !== null && drifted === null
+              ? `Това са ${formatEur(percentCents)}, ${EXTRA_SHARE_RULE_TEXT}.`
+              : kind === 'discount'
+                ? `Дели се ${EXTRA_SHARE_RULE_TEXT}: който е поръчал повече, получава повече.`
+                : `Дели се ${EXTRA_SHARE_RULE_TEXT}: който е поръчал повече, плаща повече.`)}
       </p>
       {drifted !== null ? (
         <Button
