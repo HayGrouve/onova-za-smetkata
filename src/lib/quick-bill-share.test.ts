@@ -160,13 +160,27 @@ describe('the quick bill message', () => {
     const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
     const lines = text.split('\n')
     expect(lines).toContain(
-      QUICK_BILL_SHARE_COPY.extra(EXTRA_LABELS.discount, formatEur(147)),
-    )
-    expect(lines).toContain(
-      QUICK_BILL_SHARE_COPY.extra(EXTRA_LABELS.service, formatEur(100)),
+      QUICK_BILL_SHARE_COPY.extras([
+        [EXTRA_LABELS.discount, formatEur(147)],
+        [EXTRA_LABELS.service, formatEur(100)],
+      ]),
     )
     expect(text).not.toContain('бакшиш')
     expect(text).toContain(formatEur(1470 - 147 + 100))
+  })
+
+  it('names every extra on one line, the rule once', () => {
+    const bill = {
+      ...tableOfThree(),
+      discountCents: 147,
+      serviceCents: 100,
+      tipPercent: 10 as const,
+    }
+    const text = formatQuickBillShareText(bill, summarizeQuickBill(bill))
+    expect(text.split(EXTRA_SHARE_RULE_TEXT)).toHaveLength(2)
+    expect(text).toContain(
+      `С отстъпка ${formatEur(147)}, такса обслужване ${formatEur(100)} и бакшиш 10%, ${EXTRA_SHARE_RULE_TEXT}`,
+    )
   })
 
   it('shows the rounded amounts when rounding for cash', () => {

@@ -40,7 +40,7 @@ export function PaymentSettingsOpenButton({
     <Button
       type="button"
       variant="outline"
-      className={cn('h-11 w-full', className)}
+      className={cn('w-full whitespace-normal', className)}
       onClick={onClick}
     >
       <WalletIcon className={ICON.button} aria-hidden />

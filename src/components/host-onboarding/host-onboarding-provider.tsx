@@ -83,6 +83,8 @@ export interface BillGuidanceInput {
   receiptUploaded: boolean
   receiptScanning: boolean
   scanReviewOpen: boolean
+  /** A payment waits for the Host's „Потвърди“. */
+  paymentsWaiting: boolean
   now: number
 }
 
@@ -348,8 +350,11 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
           return {
             state,
             bar: {
-              text: HOST_ONBOARDING_HINTS.handoff,
-              handoff: true,
+              // Not „Готово!“ while there is something left to confirm.
+              text: input.paymentsWaiting
+                ? HOST_ONBOARDING_HINTS.review
+                : HOST_ONBOARDING_HINTS.handoff,
+              handoff: !input.paymentsWaiting,
               onDismiss: () => {
                 dismissHandoffThisSession(input.billId)
                 refreshBillSession()

@@ -35,9 +35,16 @@ export const QUICK_BILL_SHARE_COPY = {
       ? `Ничия: ${list} Някой трябва да я поеме.`
       : `Ничии: ${list} Някой трябва да ги поеме.`
   },
-  /** „С отстъпка 4,00 €, според консумацията“. */
-  extra(label: string, amount: string): string {
-    return `С ${label.toLowerCase()} ${amount}, ${EXTRA_SHARE_RULE_TEXT}`
+  /** „С отстъпка 4,00 €, такса обслужване 3,00 € и бакшиш 10%, според …“. */
+  extras(extras: readonly (readonly [label: string, amount: string])[]) {
+    const named = extras.map(
+      ([label, amount]) => `${label.toLowerCase()} ${amount}`,
+    )
+    const list =
+      named.length > 1
+        ? `${named.slice(0, -1).join(', ')} и ${named.at(-1)}`
+        : named[0]
+    return `С ${list}, ${EXTRA_SHARE_RULE_TEXT}`
   },
   roundedNote: {
     plain: 'закръглено',
@@ -74,27 +81,15 @@ export function formatQuickBillShareText(
   }
   lines.push('')
   const { discountCents, serviceCents, tipCents } = summary.extras
+  const extras: [string, string][] = []
   if (discountCents > 0) {
-    lines.push(
-      QUICK_BILL_SHARE_COPY.extra(
-        EXTRA_LABELS.discount,
-        formatEur(discountCents),
-      ),
-    )
+    extras.push([EXTRA_LABELS.discount, formatEur(discountCents)])
   }
   if (serviceCents > 0) {
-    lines.push(
-      QUICK_BILL_SHARE_COPY.extra(
-        EXTRA_LABELS.service,
-        formatEur(serviceCents),
-      ),
-    )
+    extras.push([EXTRA_LABELS.service, formatEur(serviceCents)])
   }
-  if (tipCents > 0) {
-    lines.push(
-      QUICK_BILL_SHARE_COPY.extra(EXTRA_LABELS.tip, `${bill.tipPercent}%`),
-    )
-  }
+  if (tipCents > 0) extras.push([EXTRA_LABELS.tip, `${bill.tipPercent}%`])
+  if (extras.length > 0) lines.push(QUICK_BILL_SHARE_COPY.extras(extras))
   lines.push(`Общо: ${formatEur(summary.totalCents)}`)
   if (summary.unassignedWithExtrasCents > 0) {
     lines.push(

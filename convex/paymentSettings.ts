@@ -49,7 +49,8 @@ export const getForGuest = query({
     return {
       revolutUsername: row?.revolutUsername,
       iban: row?.iban,
-      recipientName: row?.recipientName,
+      // It is what a bank transfer asks for: with no IBAN nobody needs it.
+      recipientName: row?.iban ? row.recipientName : undefined,
     }
   },
 })

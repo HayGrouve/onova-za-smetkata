@@ -54,6 +54,20 @@ describe("the Host's payment details on the Pay step", () => {
     })
   })
 
+  it('name the recipient only next to an IBAN', async () => {
+    const { t, bill, link } = await billWithPaymentDetails()
+    await bill.host.mutation(api.paymentSettings.save, {
+      revolutUsername: REVOLUT,
+    })
+    const settings = await t.query(api.paymentSettings.getForGuest, link)
+    expect(settings.revolutUsername).toBe(REVOLUT)
+    expect(settings.recipientName).toBeUndefined()
+    // Saved for when an IBAN comes back.
+    expect(
+      (await bill.host.query(api.paymentSettings.get, {})).recipientName,
+    ).toBe(RECIPIENT)
+  })
+
   it('are gone from everything a phone reads once the Host closes the bill', async () => {
     const { t, bill, link, allAPhoneReads } = await billWithPaymentDetails()
     expect(await allAPhoneReads()).toContain(IBAN)

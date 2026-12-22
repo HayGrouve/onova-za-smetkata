@@ -153,5 +153,5 @@ export function formatPaymentSettingsErrors(
 export const PAYMENT_SETTINGS_COPY = {
   revolut: 'Revolut име или линк',
   recipient: 'Получател (по желание)',
-  recipientHint: 'Пълното име по сметката. Гостите го виждат до IBAN.',
+  recipientHint: 'Името на банковата сметка. Гостите го виждат до IBAN.',
 } as const

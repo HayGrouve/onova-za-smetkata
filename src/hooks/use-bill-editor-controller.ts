@@ -1,4 +1,4 @@
-import { useMutation } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -66,6 +66,11 @@ export function useBillEditorController({
     api.hostOnboarding.recordPreparedIfNeeded,
   )
   const { guidanceHintsEnabledForBill, guidanceFor } = useHostOnboarding()
+  const pendingRequests = useQuery(
+    api.combinedPayments.listPendingForBill,
+    bill.status === 'final' ? 'skip' : { billId },
+  )
+  const paymentsWaiting = (pendingRequests ?? []).length > 0
 
   const relations = useMemo(() => mapBillRelations(data), [data])
   // Bridges an upload until the receipt list shows it.
@@ -233,6 +238,7 @@ export function useBillEditorController({
       receiptScanning: receiptScan.isReading,
       scanReviewOpen:
         receiptScan.reviewSheetOpen || unreviewedScanId !== undefined,
+      paymentsWaiting,
       now,
     })
   }, [
@@ -249,6 +255,7 @@ export function useBillEditorController({
     receiptScan.isReading,
     receiptScan.reviewSheetOpen,
     unreviewedScanId,
+    paymentsWaiting,
     now,
   ])
 
