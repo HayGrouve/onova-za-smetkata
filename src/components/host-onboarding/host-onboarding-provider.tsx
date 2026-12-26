@@ -282,7 +282,12 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
     }
     const confirmed = await confirm(getStopGuidanceCopy())
     if (!confirmed) return
-    await skipOnboarding({})
+    try {
+      await skipOnboarding({})
+    } catch (error) {
+      toast.error(getConvexErrorMessage(error))
+      return
+    }
     setReplayActive(false)
     refreshBillSession()
   }, [confirm, refreshBillSession, replayActive, skipOnboarding])

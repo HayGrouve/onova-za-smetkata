@@ -3,6 +3,7 @@ import type {
   ParticipantTotals,
 } from '../../shared/bill-calculations.ts'
 import { extrasBySeat } from '../../shared/bill-calculations.ts'
+import { copyToClipboard } from './copy-to-clipboard.ts'
 import { formatEur } from './format-currency.ts'
 import {
   buildParticipantShareView,
@@ -90,6 +91,7 @@ export function formatBillShareText(input: BillShareInput): string {
   return sections.join('\n')
 }
 
+/** Throws an `AbortError` when the share sheet is closed, any other error when the text went nowhere. */
 export async function shareOrCopyText(
   text: string,
   title: string,
@@ -104,6 +106,6 @@ export async function shareOrCopyText(
       }
     }
   }
-  await navigator.clipboard.writeText(text)
+  if (!(await copyToClipboard(text))) throw new Error('Copy failed')
   return 'copied'
 }
