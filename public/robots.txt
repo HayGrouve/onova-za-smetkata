@@ -8,4 +8,22 @@ Disallow: /quick-bill
 Disallow: /abonament
 Disallow: /user-profile/
 
+# Chat apps may fetch the join link for its preview card (the page itself is
+# noindex). A crawler obeys only its own group, so the Disallows repeat here.
+User-agent: facebookexternalhit
+User-agent: Facebot
+User-agent: Twitterbot
+User-agent: LinkedInBot
+User-agent: Slackbot
+User-agent: Discordbot
+User-agent: TelegramBot
+User-agent: WhatsApp
+User-agent: Viber
+Allow: /bills/*/join
+Disallow: /bills/
+Disallow: /login
+Disallow: /quick-bill
+Disallow: /abonament
+Disallow: /user-profile/
+
 Sitemap: https://smetkata.onovaza.com/sitemap.xml
