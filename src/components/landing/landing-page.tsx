@@ -84,7 +84,7 @@ export function LandingPage() {
     // page is mounted.
     <MotionConfig reducedMotion="user">
       <div className="mx-auto w-full max-w-[1180px] px-4 sm:px-6">
-        <section className="grid gap-12 pt-6 pb-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:items-center lg:gap-20 lg:pt-6 lg:pb-24">
+        <section className="grid grid-cols-1 gap-12 pt-6 pb-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:items-center lg:gap-20 lg:pt-6 lg:pb-24">
           <div>
             <h1 className="font-display text-[34px] leading-[1.08] font-extrabold tracking-[-0.03em] sm:text-5xl lg:text-[56px]">
               Раздели сметката без{' '}
@@ -113,7 +113,7 @@ export function LandingPage() {
 
         <section
           aria-labelledby="landing-how"
-          className="grid gap-8 py-10 sm:py-14 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+          className="grid grid-cols-1 gap-8 py-10 sm:py-14 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)] lg:gap-16 lg:py-20"
         >
           <h2
             id="landing-how"
