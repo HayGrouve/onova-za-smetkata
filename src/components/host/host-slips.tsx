@@ -219,8 +219,10 @@ export function HostSlip({
         C.remindTitle,
       )
       if (result === 'copied') toast.success(C.remindCopied)
-    } catch {
-      // Cancelled share sheet.
+    } catch (error) {
+      // The Host closed the share sheet.
+      if (error instanceof Error && error.name === 'AbortError') return
+      toast.error('Неуспешно копиране')
     }
   }
 

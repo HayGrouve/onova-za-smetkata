@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatEur } from './format-currency'
-import { formatBillShareText } from './bill-share'
+import { formatBillShareText, shareOrCopyText } from './bill-share'
+import { copyToClipboard } from './copy-to-clipboard'
 import { EXTRA_SHARE_RULE_TEXT } from '../../shared/bill-extras'
+
+vi.mock('./copy-to-clipboard', () => ({ copyToClipboard: vi.fn() }))
 
 describe('formatBillShareText', () => {
   const breakdown = {
@@ -136,5 +139,40 @@ describe('formatBillShareText', () => {
     expect(text).toContain(`Иван 3 бр. (${formatEur(1200)})`)
     expect(text).toContain(`Мария 1 бр. (${formatEur(400)})`)
     expect(text).toContain(`Бира · 3 от 4: ${formatEur(1200)}`)
+  })
+})
+
+describe('shareOrCopyText', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  const failingShare = (error: Error) =>
+    vi.stubGlobal('navigator', { share: () => Promise.reject(error) })
+
+  it('copies when the phone cannot share', async () => {
+    vi.stubGlobal('navigator', {})
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    await expect(shareOrCopyText('суми', 'Сметка')).resolves.toBe('copied')
+    expect(copyToClipboard).toHaveBeenCalledWith('суми')
+  })
+
+  it('copies when sharing fails, and throws when that fails too', async () => {
+    failingShare(new DOMException('no', 'NotAllowedError'))
+    vi.mocked(copyToClipboard).mockResolvedValueOnce(true)
+    await expect(shareOrCopyText('суми', 'Сметка')).resolves.toBe('copied')
+    vi.mocked(copyToClipboard).mockResolvedValueOnce(false)
+    await expect(shareOrCopyText('суми', 'Сметка')).rejects.toThrow(
+      'Copy failed',
+    )
+  })
+
+  it('passes a closed share sheet on, and copies nothing', async () => {
+    failingShare(new DOMException('closed', 'AbortError'))
+    await expect(shareOrCopyText('суми', 'Сметка')).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(copyToClipboard).not.toHaveBeenCalled()
   })
 })

@@ -6,9 +6,14 @@ import { cn } from '#/lib/utils.ts'
 
 export function OfflineBanner() {
   const online = useOnlineStatus()
+  // Mounted per loss of connection: closing it lasts until the next one.
+  return online ? null : <OfflineNotice />
+}
+
+function OfflineNotice() {
   const [dismissed, setDismissed] = useState(false)
 
-  if (online || dismissed) return null
+  if (dismissed) return null
 
   return (
     <div

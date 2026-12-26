@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HostSlip } from './host-slips.tsx'
 import type { HostSlipModel } from './host-slips.tsx'
+import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY as C } from '#/lib/money-back-copy.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -19,7 +21,12 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
 
-afterEach(cleanup)
+vi.mock('#/lib/bill-share.ts', () => ({ shareOrCopyText: vi.fn() }))
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
 
 const seat = (id: string, label: string) => ({
   id,
@@ -332,5 +339,43 @@ describe('HostSlip money back', () => {
       ...screen.getByTestId('slip-subtitle').querySelectorAll('.inline-block'),
     ].map((node) => node.textContent)
     expect(figures).toEqual([C.paid(formatEur(330)), C.share(formatEur(330))])
+  })
+})
+
+describe('HostSlip „Напомни“', () => {
+  const tapRemind = async () => {
+    renderSlip(
+      slip({
+        status: 'owes',
+        totals: {
+          owedCents: 330,
+          paidCents: 0,
+          balanceCents: 330,
+          status: 'unpaid',
+        },
+        paidCents: 0,
+        sentCents: 0,
+      }),
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: C.remind }))
+      await Promise.resolve()
+    })
+  }
+
+  it('says when the reminder went nowhere', async () => {
+    vi.mocked(shareOrCopyText).mockRejectedValue(new Error('denied'))
+    await tapRemind()
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('stays silent when the Host closes the share sheet', async () => {
+    vi.mocked(shareOrCopyText).mockRejectedValue(
+      Object.assign(new Error('closed'), { name: 'AbortError' }),
+    )
+    await tapRemind()
+    expect(shareOrCopyText).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })
