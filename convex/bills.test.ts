@@ -359,6 +359,10 @@ describe('a final bill is locked', () => {
 })
 
 describe('finalizing', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('waits for a restaurant, every Unit claimed and every Guest paid', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { restaurantName: '' })
@@ -471,6 +475,30 @@ describe('finalizing', () => {
       itemAssignments: 2,
       payments: 2,
     })
+  })
+
+  it('a second time changes nothing and leaves the Guests’ phones reading it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    await hostTakesUnits(bill, bill.itemIds[0], Object.values(bill.seats))
+    await payEveryGuest(bill, 300)
+    const finalize = () =>
+      bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+    await finalize()
+    await joinAsGuest(t, bill, bill.seats['Ани'])
+    const stored = () =>
+      t.run(async (ctx) => ({
+        bill: await ctx.db.get(bill.billId),
+        sessions: await ctx.db.query('guestSessions').collect(),
+      }))
+    const before = await stored()
+    expect(before.sessions).toHaveLength(1)
+
+    vi.setSystemTime(Date.now() + 61_000)
+    await finalize()
+
+    expect(await stored()).toEqual(before)
   })
 })
 

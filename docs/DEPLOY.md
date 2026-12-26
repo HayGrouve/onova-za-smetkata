@@ -190,13 +190,7 @@ Canonical production path: **merge (or push) to `main` → GitHub Actions `prefl
    npx convex run backfill:shareTokens
    ```
 
-   After deploying Area B money-correctness changes (optional, idempotent):
-
-   ```bash
-   npx convex run backfill:normalizeAssignmentModes
-   ```
-
-   After deploying Area E list-summary fields, and again after the home collection fields (`listCollectedCents`, `listGuestBalances`, `listPrepared`, …) — required once per environment; `bills.homeOverview` recomputes old drafts on the fly until then:
+   After deploying Area E list-summary fields, and again after the home collection fields (`listCollectedCents`, `listGuestBalances`, `listPrepared`, …) — required once per environment; `bills.homeOverview` recomputes old drafts on the fly until then. The command answers after the first 50 bills; the rest follow in scheduled runs (Convex Dashboard → Logs), and it is safe to run again:
 
    ```bash
    npx convex run backfill:refreshBillListSummaries
@@ -250,6 +244,23 @@ Canonical production path: **merge (or push) to `main` → GitHub Actions `prefl
    - [ ] Browser console: no CSP violations for Clerk (the report-only CSP has no report endpoint)
    - [ ] Network tab: `getForGuest` response has `myPayments`, not `payments`
    - [ ] Convex dashboard: `assignments.joinUnit` without `sessionToken` on guest bill → throws (unless bill owner)
+
+## Rollback
+
+Production follows `main`, so the way back is a new commit on `main`. Never force-push it.
+
+1. **Revert the merge through a PR.**
+
+   ```bash
+   git switch -c revert/<name> origin/main
+   git revert -m 1 <merge commit>
+   ```
+
+   Branch protection asks the PR for green `preflight`, `e2e` and `Vercel` checks. Merging it starts the same workflow as any release: Convex deploys first, then Vercel, so both go back together. Then run the smoke test above.
+
+2. **Faster stopgap, frontend only.** Promote the previous production deployment in the Vercel dashboard (or run `vercel rollback`). This does **not** roll back Convex functions, so use it only when the old frontend works with the functions that are live now, and still follow with the revert or a fix. After that next release, check in the Vercel dashboard that production serves the new deployment and not the promoted old one.
+
+3. **Schema or data changes need their own plan.** Convex checks existing rows against the schema on deploy: a revert that drops a field fails while rows still have it. Keep the field in the schema as optional until the rows are cleaned up. A revert does not undo what a backfill or the newer functions already wrote.
 
 ## Domains
 

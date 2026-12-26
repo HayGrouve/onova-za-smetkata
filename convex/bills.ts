@@ -316,6 +316,9 @@ export const finalize = mutation({
   args: { billId: v.id('bills') },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
+    // Already closed (a double tap, a second tab): its place in the history
+    // and the phones reading it stay as they are.
+    if (bill.status === 'final') return
 
     const { participants, items, assignments, payments } =
       await loadBillRelations(ctx, args.billId)

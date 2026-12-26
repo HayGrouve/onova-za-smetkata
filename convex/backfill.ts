@@ -7,16 +7,29 @@ import { backfillGuestPresence } from './lib/guestSession'
 import { createShareToken } from './lib/shareToken'
 import { loadWaitingSeats } from './lib/waitingSeats'
 
+const BILL_SUMMARY_BATCH_SIZE = 50
+
 /**
- * Recomputes every `bills.list*` summary field (list + home collection).
+ * Recomputes every `bills.list*` summary field (list + home collection), one
+ * batch per run: all bills at once pass Convex's per-transaction limit on
+ * index ranges at about 700. Reschedules itself until every bill is done;
+ * `patched` counts this run's batch only. Idempotent. The cursor follows
+ * creation time, which a patch does not change, so no bill repeats or is missed.
  * Run after deploying a change to those fields: npx convex run backfill:refreshBillListSummaries
  */
 export const refreshBillListSummaries = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const bills = await ctx.db.query('bills').collect()
+  args: {
+    /** Set by the follow-up runs; leave it out to start from the first bill. */
+    cursor: v.optional(v.string()),
+  },
+  returns: v.object({ patched: v.number() }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query('bills').paginate({
+      numItems: BILL_SUMMARY_BATCH_SIZE,
+      cursor: args.cursor ?? null,
+    })
     let patched = 0
-    for (const bill of bills) {
+    for (const bill of page.page) {
       const summary = await computeBillListSummary(ctx, bill._id)
       if (!summary) continue
       await ctx.db.patch(bill._id, {
@@ -24,6 +37,13 @@ export const refreshBillListSummaries = internalMutation({
         listWaitingSeats: await loadWaitingSeats(ctx, bill._id),
       })
       patched++
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.backfill.refreshBillListSummaries,
+        { cursor: page.continueCursor },
+      )
     }
     return { patched }
   },
