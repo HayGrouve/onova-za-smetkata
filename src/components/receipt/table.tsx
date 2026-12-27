@@ -192,6 +192,11 @@ export function SeatsRail({
                   избран
                 </span>
               ) : null}
+              {/* The row shows the state as rings and marks only; a button
+                  has it in its label. */}
+              {!column && !onSeat ? (
+                <span className="sr-only">{presence}</span>
+              ) : null}
             </span>
             {column && brush ? (
               <span className="rounded-full bg-primary px-2 py-0.5 font-display text-[10px] font-bold text-primary-foreground">
@@ -204,7 +209,8 @@ export function SeatsRail({
           'flex shrink-0 items-center rounded-2xl transition-colors',
           column
             ? 'min-h-14 gap-3 px-2 py-1.5'
-            : 'w-[68px] flex-col px-1 pt-1 pb-1.5',
+            : // relative: the hidden state scrolls with its seat.
+              'relative w-[68px] flex-col px-1 pt-1 pb-1.5',
           onSeat && 'hover:bg-table-2',
           brush && column && 'bg-table-2',
         )

@@ -20,6 +20,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { useGuestJoinFlow } from '#/hooks/use-guest-join-flow.ts'
 import { takenSeatLabel } from '#/lib/covered-seat-candidates.ts'
+import { DOUBLE_TAP_MS } from '#/lib/double-tap.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { linesCopy } from '#/lib/scan-lines-toast.ts'
 import { cn } from '#/lib/utils.ts'
@@ -513,16 +514,16 @@ function AddSelfForm({
   if (promptSeat) {
     const label = labels[promptSeat] ?? ''
     return (
-      <div aria-live="polite">
-        <p className="text-[15px] font-semibold">Ти ли си {label}?</p>
+      <div>
+        <p id="same-name-question" className="text-[15px] font-semibold">
+          Ти ли си {label}?
+        </p>
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button
-            type="button"
-            disabled={joining}
-            onClick={() => onPick(promptSeat)}
-          >
-            {joining ? 'Влизаме…' : 'Да, аз съм'}
-          </Button>
+          <YesItsMeButton
+            describedBy="same-name-question"
+            joining={joining}
+            onYes={() => onPick(promptSeat)}
+          />
           <Button
             type="button"
             variant="outline"
@@ -598,6 +599,39 @@ function AddSelfForm({
         </p>
       ) : null}
     </form>
+  )
+}
+
+/**
+ * „Да, аз съм“ takes the focus from the field it replaces, so a screen reader
+ * reads it with the question. The Enter that sent the name must not answer
+ * too: held down or pressed twice, it would put the phone on someone's seat.
+ */
+function YesItsMeButton({
+  describedBy,
+  joining,
+  onYes,
+}: {
+  describedBy: string
+  joining: boolean
+  onYes: () => void
+}) {
+  const [askedAt] = useState(() => performance.now())
+  return (
+    <Button
+      type="button"
+      autoFocus
+      aria-describedby={describedBy}
+      disabled={joining}
+      onKeyDown={(event) => {
+        if (event.repeat && event.key === 'Enter') event.preventDefault()
+      }}
+      onClick={() => {
+        if (performance.now() - askedAt >= DOUBLE_TAP_MS) onYes()
+      }}
+    >
+      {joining ? 'Влизаме…' : 'Да, аз съм'}
+    </Button>
   )
 }
 

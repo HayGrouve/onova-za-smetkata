@@ -17,9 +17,9 @@ import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
 export type LineMode = 'paint' | 'inspect' | 'claim' | 'readonly'
 
 /** „Ани, Боби и още 3“: a whole table in one hint would push the line wide. */
-function sharedLabel(names: string[]) {
-  if (names.length <= 2) return names.join(', ')
-  return `${names.slice(0, 2).join(', ')} и още ${names.length - 2}`
+function fewNames(names: string[], max: number) {
+  if (names.length <= max) return names.join(', ')
+  return `${names.slice(0, max).join(', ')} и още ${names.length - max}`
 }
 
 /**
@@ -67,16 +67,25 @@ export function ClaimLine({
     ids.some((id) => countIds.includes(id)),
   ).length
   const seatOf = useSeatLookup()
-  const sharedWith = [
-    ...new Set(
-      members
-        .filter(
-          (ids) => ids.length > 1 && ids.some((id) => countIds.includes(id)),
-        )
-        .flat()
-        .filter((id) => !countIds.includes(id)),
-    ),
-  ].map((id) => seatOf(id)?.label ?? 'друг')
+  /** Everyone on these Units but the seat counted in „твои N“, each once. */
+  const othersOn = (units: string[][]) =>
+    [...new Set(units.flat())]
+      .filter((id) => !countIds.includes(id))
+      .map((id) => seatOf(id)?.label ?? 'друг')
+  const others = othersOn(members)
+  const sharedWith = othersOn(
+    members.filter((ids) => ids.some((id) => countIds.includes(id))),
+  )
+  // The Host's brush is somebody else: their Units are not „твои“.
+  const whose =
+    mode === 'paint' ? `за ${seatOf(countIds[0])?.label ?? 'друг'}` : 'твои'
+  // The avatars are hidden from screen readers: the name says who they are.
+  const heldBy = [
+    mine > 0 ? `, ${whose} ${mine}` : '',
+    others.length > 0
+      ? `, взето ${mine > 0 ? 'и ' : ''}от ${fewNames(others, 3)}`
+      : '',
+  ].join('')
   const tappable = mode !== 'readonly' && !!onTap
   const hold = useLongPress(
     onMore && mode !== 'readonly' ? () => onMore() : undefined,
@@ -86,7 +95,7 @@ export function ClaimLine({
     mode === 'claim' && mine > 0 ? (
       <>
         твои <span data-testid={`claim-count-${group.itemIds[0]}`}>{mine}</span>
-        {sharedWith.length > 0 ? `, делиш с ${sharedLabel(sharedWith)}` : null}
+        {sharedWith.length > 0 ? `, делиш с ${fewNames(sharedWith, 2)}` : null}
       </>
     ) : untouched && mode !== 'readonly' ? (
       'никой още'
@@ -113,7 +122,7 @@ export function ClaimLine({
               'absolute inset-0 transition-colors disabled:cursor-default',
               tappable && 'hover:bg-paper-2 active:bg-paper-2',
             )}
-            aria-label={`${tapLabel ? `${tapLabel}: ` : ''}${group.name}, ${formatEur(group.unitPriceCents)} за бройка, свободни ${free} от ${count}${mine > 0 ? `, твои ${mine}` : ''}`}
+            aria-label={`${tapLabel ? `${tapLabel}: ` : ''}${group.name}, ${formatEur(group.unitPriceCents)} за бройка, свободни ${free} от ${count}${heldBy}`}
           />
           <div className="pointer-events-none relative min-h-[60px] px-2 py-2.5">
             <span
@@ -240,7 +249,7 @@ function Slots({
               key={key}
               data-free
               className={cn(
-                'inline-block rounded-full border-[1.5px] border-dashed border-ink-faint',
+                'inline-block rounded-full border-[1.5px] border-dashed border-ink-muted',
                 many ? 'size-4' : 'size-[22px]',
               )}
             />

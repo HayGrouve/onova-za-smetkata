@@ -58,6 +58,7 @@ import { buildCoveredSeatCandidates } from '#/lib/covered-seat-candidates.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
+import { DOUBLE_TAP_MS } from '#/lib/double-tap.ts'
 import { takenSeats } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import { cn } from '#/lib/utils.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
@@ -88,9 +89,6 @@ export interface GuestClaimViewProps {
   activeSeats: ActiveSeats | undefined
   onSwitchIdentity: () => void
 }
-
-/** Two taps this close on a line are one: the second finds it taken. */
-const DOUBLE_TAP_MS = 500
 
 /**
  * The guest's phone: the same receipt the host sees, with guest permissions.
@@ -188,6 +186,7 @@ function GuestClaimTable({
     if (readOnly) return
     const view = viewFor(group, actorId)
     if (view.freeUnits.length === 0) {
+      // The second tap of a double tap finds the line taken by the first.
       const { key, at } = lastTake.current
       if (key === group.key && Date.now() - at < DOUBLE_TAP_MS) return
       flashError(

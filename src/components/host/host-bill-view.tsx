@@ -396,7 +396,8 @@ function HostBillTable({
       membersOf={membersOf}
       participants={receipt.seatOrder}
       phase={activePhase}
-      brushId={brushId}
+      // Picked on На масата: past it the seat is one of the holders again.
+      brushId={activePhase === 'table' ? brushId : null}
       openKey={openKey}
       setOpenKey={setOpenKey}
       onPaint={(group) => void paint(group)}
