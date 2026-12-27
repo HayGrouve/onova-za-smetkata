@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createGuestSessionToken,
   getOrCreateGuestDeviceId,
@@ -129,6 +129,133 @@ describe('localSeatStore', () => {
       }),
     )
     expect(localSeatStore.read('bill_a')).toBeNull()
+  })
+})
+
+describe('a phone whose storage refuses to save', () => {
+  const ani = {
+    billId: 'bill_a',
+    participantId: 'ani',
+    sessionToken: 'ani-token',
+    shareToken: 'share-1',
+  }
+  const bobi = { ...ani, participantId: 'bobi', sessionToken: 'bobi-token' }
+
+  /** A page of its own: nothing remembered from the tests before. */
+  async function openPage() {
+    vi.resetModules()
+    return await import('./local-seat-store.ts')
+  }
+
+  /** Reads work, writes throw — until `free()`. */
+  function fullStorage() {
+    const storage = createStorage()
+    const setItem = storage.setItem.bind(storage)
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    return {
+      storage,
+      /** Another tab, or this one once there is room. */
+      saveAnyway: (session: object) =>
+        setItem(STORAGE_KEY, JSON.stringify(session)),
+      free: () => {
+        storage.setItem = setItem
+      },
+    }
+  }
+
+  /** Touching the storage at all throws, as with cookies blocked. */
+  function blockStorage(name: 'localStorage' | 'sessionStorage') {
+    vi.stubGlobal(name, undefined)
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError')
+      },
+    })
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createStorage())
+    vi.stubGlobal('sessionStorage', createStorage())
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['blocked', () => blockStorage('localStorage')],
+    ['missing', () => vi.stubGlobal('localStorage', undefined)],
+    ['full', () => vi.stubGlobal('localStorage', fullStorage().storage)],
+  ])('%s: keeps the seat while the page is open', async (_, breakStorage) => {
+    breakStorage()
+    const { localSeatStore: store } = await openPage()
+    expect(store.read('bill_a')).toBeNull()
+    store.write({ ...ani, coveredParticipantIds: ['bobi'] })
+    expect(store.read('bill_a')).toEqual({
+      ...ani,
+      coveredParticipantIds: ['bobi'],
+    })
+    expect(store.read('bill_b')).toBeNull()
+
+    store.clear('bill_b')
+    expect(store.read('bill_a')).not.toBeNull()
+    store.clear('bill_a')
+    expect(store.read('bill_a')).toBeNull()
+  })
+
+  it('the seat that could not be saved wins over the older saved one, and clears with it', async () => {
+    const { storage, saveAnyway } = fullStorage()
+    vi.stubGlobal('localStorage', storage)
+    saveAnyway(ani)
+    const { localSeatStore: store } = await openPage()
+    store.write(bobi)
+    expect(store.read('bill_a')).toEqual(bobi)
+    store.clear('bill_a')
+    expect(store.read('bill_a')).toBeNull()
+  })
+
+  it('a cleared seat stays gone when storage will not remove it', async () => {
+    const { storage, saveAnyway } = fullStorage()
+    storage.removeItem = () => {
+      throw new DOMException('blocked', 'SecurityError')
+    }
+    vi.stubGlobal('localStorage', storage)
+    saveAnyway(ani)
+    const { localSeatStore: store } = await openPage()
+    store.clear('bill_a')
+    expect(store.read('bill_a')).toBeNull()
+  })
+
+  it('goes back to storage once a write lands there, from this tab or another', async () => {
+    const { storage, saveAnyway, free } = fullStorage()
+    vi.stubGlobal('localStorage', storage)
+    const { localSeatStore: store } = await openPage()
+    store.write(ani)
+    // Another tab takes a seat, then lets it go: this one is gone with it.
+    saveAnyway(bobi)
+    expect(store.read('bill_a')).toEqual(bobi)
+    storage.removeItem(STORAGE_KEY)
+    expect(store.read('bill_a')).toBeNull()
+
+    store.write(ani)
+    free()
+    store.write(bobi)
+    storage.removeItem(STORAGE_KEY)
+    expect(store.read('bill_a')).toBeNull()
+  })
+
+  it.each([
+    ['blocked', () => blockStorage('sessionStorage')],
+    ['missing', () => vi.stubGlobal('sessionStorage', undefined)],
+    ['full', () => vi.stubGlobal('sessionStorage', fullStorage().storage)],
+  ])('%s: the device id stays the same', async (_, breakStorage) => {
+    breakStorage()
+    const { getOrCreateGuestDeviceId: deviceId } = await openPage()
+    const id = deviceId()
+    expect(id).not.toBe('')
+    expect(deviceId()).toBe(id)
   })
 })
 

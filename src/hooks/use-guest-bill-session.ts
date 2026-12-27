@@ -82,10 +82,13 @@ export function useGuestBillSession(
         setStoreVersion((version) => version + 1)
         return
       }
+      // Replace: Back from the join page must not land here, which would only
+      // send the Guest to join again.
       void navigate({
         to: '/bills/$billId/join',
         params: { billId },
         search: { t: outcome.shareToken },
+        replace: true,
       })
     },
     [billId, navigate],

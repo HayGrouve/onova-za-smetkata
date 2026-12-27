@@ -6,8 +6,15 @@ import type { FunctionReference } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Id } from '../../convex/_generated/dataModel'
 import { createGuestFlowSession } from '#/lib/guest-flow-session/guest-flow-session.ts'
-import type { SeatServer } from '#/lib/guest-flow-session/guest-flow-session.ts'
-import { localSeatStore } from '#/lib/guest-flow-session/local-seat-store.ts'
+import type {
+  FlowOutcome,
+  SeatServer,
+} from '#/lib/guest-flow-session/guest-flow-session.ts'
+import {
+  joinNoticeStore,
+  localSeatStore,
+} from '#/lib/guest-flow-session/local-seat-store.ts'
+import { useGuestSessionHeartbeat } from './use-guest-session-heartbeat.ts'
 import { useGuestBillSession } from './use-guest-bill-session.ts'
 
 vi.mock('convex/react', () => ({ useQuery: vi.fn() }))
@@ -28,8 +35,8 @@ const flow = {
     if (stored)
       localSeatStore.write({ ...stored, coveredParticipantIds: covers })
   }),
-  sessionLost: vi.fn(() => ({ to: 'picker', message: '' })),
-  leaveClaimPage: vi.fn(() => ({ to: 'picker', message: '' })),
+  sessionLost: vi.fn((): FlowOutcome => ({ to: 'picker', message: '' })),
+  leaveClaimPage: vi.fn((): FlowOutcome => ({ to: 'picker', message: '' })),
   switchIdentity: vi.fn(() => ({ to: 'join', shareToken: 'link' })),
 }
 vi.mock('#/lib/guest-flow-session/use-guest-flow-session.ts', () => ({
@@ -60,6 +67,7 @@ let billQueries: Array<Record<string, unknown>> = []
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   billQueries = []
   bill = billFromServer([])
   vi.mocked(useQuery).mockImplementation(((
@@ -156,6 +164,59 @@ describe('a claim page whose seat leaves the bill', () => {
   })
 })
 
+describe('a claim or pay page that hands over to join', () => {
+  // Back must not land on the page that just gave up: it would go to join
+  // again, and the Guest could never leave.
+  const toJoin = { to: '/bills/$billId/join', search: { t: 'link' } }
+
+  function expectReplacedByJoin() {
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ ...toJoin, replace: true }),
+    )
+  }
+
+  it('takes its place in the history when the phone holds no seat', () => {
+    localSeatStore.clear(BILL)
+    flow.leaveClaimPage.mockReturnValueOnce({
+      to: 'join',
+      shareToken: 'link',
+    })
+    renderSession()
+    expect(flow.leaveClaimPage).toHaveBeenCalledWith(
+      'missing-session',
+      'link',
+      expect.anything(),
+    )
+    expectReplacedByJoin()
+  })
+
+  it('takes its place when the seat left the bill, with the news kept', () => {
+    flow.leaveClaimPage.mockReturnValueOnce({
+      to: 'join',
+      shareToken: 'link',
+      message: 'Новина.',
+      notice: true,
+    })
+    bill = {
+      ...billFromServer([]),
+      participants: bill.participants.filter((p) => p._id !== 'ani'),
+      mySeatIds: [],
+    }
+    renderSession()
+    expectReplacedByJoin()
+    expect(joinNoticeStore.read(BILL)).toEqual({ message: 'Новина.' })
+  })
+
+  it('takes its place when a check-in finds the session lost', () => {
+    flow.sessionLost.mockReturnValueOnce({ to: 'join', shareToken: 'link' })
+    renderSession()
+    const onSessionLost = vi.mocked(useGuestSessionHeartbeat).mock.lastCall?.[1]
+    act(() => onSessionLost?.())
+    expectReplacedByJoin()
+  })
+})
+
 describe('„Не съм Ани“', () => {
   it('asks first when the seat would leave the bill; „Остави“ keeps it', async () => {
     bill = { ...billFromServer([]), mayRenameSelf: true }
@@ -181,7 +242,7 @@ describe('„Не съм Ани“', () => {
     await act(() => result.current.handleSwitchIdentity())
     expect(flow.switchIdentity).toHaveBeenCalledTimes(1)
     expect(navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ to: '/bills/$billId/join' }),
+      expect.objectContaining({ to: '/bills/$billId/join', replace: true }),
     )
   })
 
