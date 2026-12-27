@@ -9,7 +9,7 @@ const friendGroupFormSchema = z.object({
     .array(personNameSchema)
     .max(
       FRIEND_GROUP_MAX_MEMBERS,
-      `Групата може да има до ${FRIEND_GROUP_MAX_MEMBERS} участника`,
+      `Групата може да има до ${FRIEND_GROUP_MAX_MEMBERS} участници`,
     )
     .superRefine((names, ctx) => {
       const seen = new Set<string>()
@@ -69,7 +69,7 @@ export function summarizeAddMembersToBill(result: AddMembersToBillResult) {
   if (result.skipped === 0) {
     return result.added === 1
       ? 'Добавен 1 участник'
-      : `Добавени ${result.added} участника`
+      : `Добавени ${result.added} участници`
   }
   return `Добавени ${result.added} · ${result.skipped} вече на сметката`
 }

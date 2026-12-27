@@ -107,27 +107,34 @@ export function FriendGroupEditorSheet({
     setMemberNames(existing.memberNames)
   }, [open, isEdit, existing])
 
-  function addMember(rawName?: string) {
-    const trimmed = (rawName ?? memberInput).trim()
-    if (!trimmed) return
+  /** The members with the typed name among them, or why it cannot join. */
+  function membersWithTyped():
+    { ok: true; names: string[] } | { ok: false; message: string } {
+    const trimmed = memberInput.trim()
+    if (!trimmed) return { ok: true, names: memberNames }
     const parsedName = parseParticipantName(trimmed)
     if (!parsedName.success) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        memberNames: parsedName.error.issues[0]?.message ?? 'Невалидно име',
-      }))
-      return
+      return {
+        ok: false,
+        message: parsedName.error.issues[0]?.message ?? 'Невалидно име',
+      }
     }
     const key = participantNameKey(trimmed)
     if (memberNames.some((member) => participantNameKey(member) === key)) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        memberNames: 'Името вече е в групата',
-      }))
+      return { ok: false, message: 'Името вече е в групата' }
+    }
+    return { ok: true, names: [...memberNames, trimmed] }
+  }
+
+  function addMember() {
+    if (!memberInput.trim()) return
+    const members = membersWithTyped()
+    if (!members.ok) {
+      setFieldErrors((prev) => ({ ...prev, memberNames: members.message }))
       return
     }
     setFieldErrors((prev) => ({ ...prev, memberNames: undefined }))
-    setMemberNames((prev) => [...prev, trimmed])
+    setMemberNames(members.names)
     setMemberInput('')
   }
 
@@ -149,7 +156,19 @@ export function FriendGroupEditorSheet({
   }
 
   async function handleSave() {
-    const parsed = parseFriendGroupInput({ name, memberNames })
+    // A name still in the field counts: Запази must not drop it silently.
+    const members = membersWithTyped()
+    const names = members.ok ? members.names : memberNames
+    const parsed = parseFriendGroupInput({ name, memberNames: names })
+    if (!members.ok) {
+      setFieldErrors({
+        name: parsed.success
+          ? undefined
+          : formatFriendGroupErrors(parsed.error).name,
+        memberNames: members.message,
+      })
+      return
+    }
     if (!parsed.success) {
       // Per-member errors have no field of their own: name the member in the
       // list's message, or Запази would silently do nothing.
@@ -161,7 +180,7 @@ export function FriendGroupEditorSheet({
         memberNames:
           errors.memberNames ??
           (badMessage
-            ? `„${memberNames[Number(badIndex)]}“: ${badMessage}`
+            ? `„${names[Number(badIndex)]}“: ${badMessage}`
             : undefined),
       })
       return
@@ -247,14 +266,23 @@ export function FriendGroupEditorSheet({
               }}
               placeholder="Работа обяд"
               autoComplete="off"
+              aria-invalid={Boolean(fieldErrors.name)}
+              aria-describedby={
+                fieldErrors.name ? 'friend-group-name-error' : undefined
+              }
             />
             {fieldErrors.name ? (
-              <p className="text-sm text-destructive">{fieldErrors.name}</p>
+              <p
+                id="friend-group-name-error"
+                className="text-sm text-destructive"
+              >
+                {fieldErrors.name}
+              </p>
             ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label>Участници в групата</Label>
+            <Label htmlFor="friend-group-member">Участници в групата</Label>
             <div className="flex flex-wrap gap-2">
               {memberNames.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
@@ -280,12 +308,26 @@ export function FriendGroupEditorSheet({
             </div>
             <form className="flex gap-2" onSubmit={handleMemberSubmit}>
               <Input
+                id="friend-group-member"
                 value={memberInput}
-                onChange={(e) => setMemberInput(e.target.value)}
+                onChange={(e) => {
+                  setMemberInput(e.target.value)
+                  if (fieldErrors.memberNames) {
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      memberNames: undefined,
+                    }))
+                  }
+                }}
                 placeholder="Име на участник"
-                aria-label="Име на участник в групата"
                 className="h-11 flex-1"
                 autoComplete="off"
+                aria-invalid={Boolean(fieldErrors.memberNames)}
+                aria-describedby={
+                  fieldErrors.memberNames
+                    ? 'friend-group-member-error'
+                    : undefined
+                }
               />
               <Button
                 type="submit"
@@ -298,7 +340,10 @@ export function FriendGroupEditorSheet({
               </Button>
             </form>
             {fieldErrors.memberNames ? (
-              <p className="text-sm text-destructive">
+              <p
+                id="friend-group-member-error"
+                className="text-sm text-destructive"
+              >
                 {fieldErrors.memberNames}
               </p>
             ) : null}

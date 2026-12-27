@@ -1083,7 +1083,7 @@ describe('adding yourself', () => {
     )
     const bill = await seedBill(t, { guests })
     await expect(addSelf(t, bill, 'Още един')).rejects.toThrow(
-      `Максимум ${BILL_PARTICIPANTS_MAX} участника`,
+      `Максимум ${BILL_PARTICIPANTS_MAX} участници`,
     )
   })
 

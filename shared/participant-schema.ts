@@ -10,7 +10,7 @@ export type ParticipantAddContext = {
 }
 
 const DUPLICATE_MESSAGE = 'Този участник вече е на сметката'
-const CAP_MESSAGE = `Максимум ${BILL_PARTICIPANTS_MAX} участника на сметка`
+const CAP_MESSAGE = `Максимум ${BILL_PARTICIPANTS_MAX} участници на сметка`
 
 /**
  * Duplicate check key: names that look the same on a phone — differing only
