@@ -9,17 +9,6 @@ const STORAGE_KEY = 'onova-guest-participant'
 const DEVICE_KEY = 'onova-guest-device'
 const PENDING_ADD_KEY = 'onova-guest-pending-add'
 
-function canUseLocalStorage(): boolean {
-  try {
-    return (
-      typeof localStorage !== 'undefined' &&
-      typeof localStorage.getItem === 'function'
-    )
-  } catch {
-    return false
-  }
-}
-
 function canUseSessionStorage(): boolean {
   try {
     return (
@@ -31,9 +20,41 @@ function canUseSessionStorage(): boolean {
   }
 }
 
+function savedInStorage(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * What storage would not take (blocked or full), for as long as the page is
+ * open: `raw` stands in for the `over` that storage still holds. Once storage
+ * holds anything else, a later write landed there, here or in another tab,
+ * and that one counts.
+ */
+let unsaved: { raw: string | null; over: string | null } | null = null
+
+function readRaw(): string | null {
+  const saved = savedInStorage()
+  if (unsaved && unsaved.over !== saved) unsaved = null
+  return unsaved ? unsaved.raw : saved
+}
+
+/** Save the session (null removes it), in memory when storage refuses. */
+function writeRaw(raw: string | null): void {
+  try {
+    if (raw === null) localStorage.removeItem(STORAGE_KEY)
+    else localStorage.setItem(STORAGE_KEY, raw)
+    unsaved = null
+  } catch {
+    unsaved = { raw, over: savedInStorage() }
+  }
+}
+
 function readSession(): StoredGuestSession | null {
-  if (!canUseLocalStorage()) return null
-  const raw = localStorage.getItem(STORAGE_KEY)
+  const raw = readRaw()
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as Partial<StoredGuestSession>
@@ -70,12 +91,23 @@ export function createGuestSessionToken(): string {
   return `guest-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+/** The device id when storage would not keep it, while the page is open. */
+let unsavedDeviceId: string | null = null
+
 export function getOrCreateGuestDeviceId(): string {
-  if (!canUseSessionStorage()) return ''
-  const existing = sessionStorage.getItem(DEVICE_KEY)
-  if (existing) return existing
-  const id = createGuestSessionToken()
-  sessionStorage.setItem(DEVICE_KEY, id)
+  try {
+    const existing = sessionStorage.getItem(DEVICE_KEY)
+    if (existing) return existing
+  } catch {
+    // Storage blocked: the page remembers it below.
+  }
+  const id = unsavedDeviceId ?? createGuestSessionToken()
+  try {
+    sessionStorage.setItem(DEVICE_KEY, id)
+    unsavedDeviceId = null
+  } catch {
+    unsavedDeviceId = id
+  }
   return id
 }
 
@@ -86,19 +118,17 @@ function getStoredGuestSession(billId: string): StoredGuestSession | null {
 }
 
 function setStoredGuestSession(session: StoredGuestSession): void {
-  if (!canUseLocalStorage()) return
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+  writeRaw(JSON.stringify(session))
 }
 
 function clearStoredGuestParticipant(billId: string): void {
-  if (!canUseLocalStorage()) return
-  const session = readSession()
-  if (session?.billId === billId) {
-    localStorage.removeItem(STORAGE_KEY)
-  }
+  if (readSession()?.billId === billId) writeRaw(null)
 }
 
-/** One Guest session per browser, kept in localStorage across visits. */
+/**
+ * One Guest session per browser, kept in localStorage across visits — or, when
+ * storage refuses it, until the page closes.
+ */
 export const localSeatStore: SeatStore = {
   read: getStoredGuestSession,
   write: setStoredGuestSession,

@@ -4,18 +4,43 @@ const DISMISSED_HINTS_PREFIX = 'host-onboarding:dismissed:'
 const SHARED_PREFIX = 'host-onboarding:shared:'
 const HANDOFF_DISMISSED_PREFIX = 'host-onboarding:handoff:'
 
+// This runs on every page, Guest pages too. A browser that blocks cookies
+// throws on reading `sessionStorage` itself, `typeof` included, so every
+// access sits in a try: without storage nothing is remembered.
+
+function readItem(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeItem(key: string, value: string | null) {
+  try {
+    if (value === null) sessionStorage.removeItem(key)
+    else sessionStorage.setItem(key, value)
+  } catch {
+    // Storage blocked or full: not remembered.
+  }
+}
+
+function removeItems(matches: (key: string) => boolean) {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (matches(key)) sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Nothing to clear.
+  }
+}
+
 function readSessionFlag(key: string): boolean {
-  if (typeof sessionStorage === 'undefined') return false
-  return sessionStorage.getItem(key) === '1'
+  return readItem(key) === '1'
 }
 
 function writeSessionFlag(key: string, value: boolean) {
-  if (typeof sessionStorage === 'undefined') return
-  if (value) {
-    sessionStorage.setItem(key, '1')
-  } else {
-    sessionStorage.removeItem(key)
-  }
+  writeItem(key, value ? '1' : null)
 }
 
 export function isWelcomeDeferredThisSession(): boolean {
@@ -36,17 +61,7 @@ export function startReplayThisSession() {
 
 /** Clears session-local hint dismissals so replay runs the full scroll+pop chain (#71). */
 export function clearAllDismissedHintsThisSession() {
-  if (typeof sessionStorage === 'undefined') return
-  const keysToRemove: string[] = []
-  for (let index = 0; index < sessionStorage.length; index += 1) {
-    const key = sessionStorage.key(index)
-    if (key?.startsWith(DISMISSED_HINTS_PREFIX)) {
-      keysToRemove.push(key)
-    }
-  }
-  for (const key of keysToRemove) {
-    sessionStorage.removeItem(key)
-  }
+  removeItems((key) => key.startsWith(DISMISSED_HINTS_PREFIX))
 }
 
 export function stopReplayThisSession() {
@@ -58,8 +73,7 @@ function dismissedHintsKey(billId: string) {
 }
 
 export function readDismissedHintIds(billId: string): string[] {
-  if (typeof sessionStorage === 'undefined') return []
-  const raw = sessionStorage.getItem(dismissedHintsKey(billId))
+  const raw = readItem(dismissedHintsKey(billId))
   if (!raw) return []
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -72,25 +86,19 @@ export function readDismissedHintIds(billId: string): string[] {
 }
 
 export function dismissHintThisSession(billId: string, hintId: string) {
-  if (typeof sessionStorage === 'undefined') return
   const current = readDismissedHintIds(billId)
   if (current.includes(hintId)) return
-  sessionStorage.setItem(
-    dismissedHintsKey(billId),
-    JSON.stringify([...current, hintId]),
-  )
+  writeItem(dismissedHintsKey(billId), JSON.stringify([...current, hintId]))
 }
 
 /** When the bill's link was sent from this phone, if it was. */
 export function readSharedAt(billId: string): number | undefined {
-  if (typeof sessionStorage === 'undefined') return undefined
-  const value = Number(sessionStorage.getItem(`${SHARED_PREFIX}${billId}`))
+  const value = Number(readItem(`${SHARED_PREFIX}${billId}`))
   return value > 0 ? value : undefined
 }
 
 export function markSharedThisSession(billId: string, now: number) {
-  if (typeof sessionStorage === 'undefined') return
-  sessionStorage.setItem(`${SHARED_PREFIX}${billId}`, String(now))
+  writeItem(`${SHARED_PREFIX}${billId}`, String(now))
 }
 
 export function isHandoffDismissedThisSession(billId: string): boolean {
@@ -103,22 +111,12 @@ export function dismissHandoffThisSession(billId: string) {
 
 /** Clears session-local onboarding flags (welcome defer, replay, hints, shares). */
 export function clearHostOnboardingSession() {
-  if (typeof sessionStorage === 'undefined') return
-  const keysToRemove: string[] = []
-  for (let index = 0; index < sessionStorage.length; index += 1) {
-    const key = sessionStorage.key(index)
-    if (!key) continue
-    if (
+  removeItems(
+    (key) =>
       key === WELCOME_DEFERRED_KEY ||
       key === REPLAY_KEY ||
       key.startsWith(DISMISSED_HINTS_PREFIX) ||
       key.startsWith(SHARED_PREFIX) ||
-      key.startsWith(HANDOFF_DISMISSED_PREFIX)
-    ) {
-      keysToRemove.push(key)
-    }
-  }
-  for (const key of keysToRemove) {
-    sessionStorage.removeItem(key)
-  }
+      key.startsWith(HANDOFF_DISMISSED_PREFIX),
+  )
 }

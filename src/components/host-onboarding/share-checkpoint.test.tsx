@@ -85,7 +85,23 @@ beforeEach(() => {
   world.share.mockClear()
   world.mutate.mockClear()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+// The provider wraps every page, Guest pages too: with cookies blocked,
+// reading either storage throws, and the join page must still open.
+it('renders the page when the browser blocks storage', () => {
+  for (const storage of ['localStorage', 'sessionStorage'] as const) {
+    vi.spyOn(window, storage, 'get').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+  }
+  expect(() => window.sessionStorage).toThrow()
+  renderShare()
+  expect(screen.getByText('share')).toBeTruthy()
+})
 
 describe('sharing with no payment details', () => {
   it('asks once, also with Напътствия off, and „Сподели без“ still shares', async () => {
