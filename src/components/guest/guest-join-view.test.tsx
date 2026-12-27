@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { GuestJoinView } from './guest-join-view.tsx'
 
@@ -42,7 +48,10 @@ vi.mock('#/hooks/use-guest-join-flow.ts', () => ({
   useGuestJoinFlow: () => flow,
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 function renderPage(participants: Seat[], taken: string[] = []) {
   flow = joinFlow(participants, taken)
@@ -94,6 +103,59 @@ describe('the name field on the join page', () => {
   })
 })
 
+const yesButton = () => screen.getByRole('button', { name: 'Да, аз съм' })
+
+/** Enter on whatever has the focus, as a browser does it: a press nobody stops clicks a button. */
+function pressEnter({ repeat = false } = {}) {
+  const target = document.activeElement
+  if (!target) return
+  const goesOn = fireEvent.keyDown(target, { key: 'Enter', repeat })
+  if (goesOn && target instanceof HTMLButtonElement) fireEvent.click(target)
+}
+
+describe('the Enter that sends the name', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    renderPage([host, ani, bobi])
+    fireEvent.click(screen.getByRole('button', { name: 'Няма ме' }))
+    typeAndGo('Ани')
+    expect(document.activeElement).toBe(yesButton())
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const wait = (ms: number) => vi.advanceTimersByTime(ms)
+
+  it('held down, never answers „Ти ли си …?“', () => {
+    for (let held = 0; held < 3000; held += 50) {
+      pressEnter({ repeat: true })
+      wait(50)
+    }
+    expect(flow.join).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 80, 200, 400])(
+    'pressed twice, %i ms apart, does not answer it either',
+    (gap) => {
+      wait(gap)
+      pressEnter()
+      expect(flow.join).not.toHaveBeenCalled()
+    },
+  )
+
+  it('a press on purpose afterwards takes the seat', () => {
+    pressEnter({ repeat: true })
+    wait(600)
+    pressEnter()
+    expect(flow.join).toHaveBeenCalledWith('ani')
+  })
+
+  it('so does a tap or a screen reader, which send no key', () => {
+    wait(600)
+    fireEvent.click(yesButton())
+    expect(flow.join).toHaveBeenCalledWith('ani')
+  })
+})
+
 describe('a name already on the bill', () => {
   function offerAni() {
     const page = renderPage([host, ani, bobi])
@@ -102,6 +164,26 @@ describe('a name already on the bill', () => {
     expect(screen.getByText('Ти ли си Ани?')).toBeTruthy()
     return page
   }
+
+  it('the question takes the focus to „Да, аз съм“, which carries it', () => {
+    offerAni()
+
+    const yes = yesButton()
+    expect(document.activeElement).toBe(yes)
+    const question = document.getElementById(
+      yes.getAttribute('aria-describedby') ?? '',
+    )
+    expect(question?.textContent).toBe('Ти ли си Ани?')
+    // Focus announces it; a live region around it would say it twice.
+    expect(question?.closest('[aria-live], [role="status"]')).toBeNull()
+  })
+
+  it('„Не“ gives the focus back to the field, after the name', async () => {
+    offerAni()
+    fireEvent.click(screen.getByRole('button', { name: 'Не' }))
+    await waitFor(() => expect(document.activeElement).toBe(nameField()))
+    expect(nameField().selectionStart).toBe(nameField().value.length)
+  })
 
   it('the offered seat taken live says so and leaves room for a letter', () => {
     const page = offerAni()
@@ -188,7 +270,8 @@ describe('a typed name whose seat is free now', () => {
     fireEvent.click(goButton())
     expect(screen.getByText('Ти ли си Ани?')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: 'Твоето име' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Да, аз съм' }))
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 600)
+    fireEvent.click(yesButton())
     expect(flow.join).toHaveBeenCalledWith('ani')
   })
 

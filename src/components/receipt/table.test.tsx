@@ -98,3 +98,47 @@ describe('holding a seat on the rail', () => {
     )
   })
 })
+
+describe('what a seat in the row says', () => {
+  const boby: RailSeat = {
+    seat: { ...dani.seat, id: 'boby', label: 'Боби', name: 'Боби' },
+    joined: true,
+    status: 'paid',
+    presence: 'платено',
+  }
+
+  it('a Guest’s row reads each seat’s state after its name', () => {
+    render(
+      <SeatsRail seats={[dani, boby]} meId="dani" label="Хората на масата" />,
+    )
+    const row = screen.getByRole('group', { name: 'Хората на масата' })
+    expect(Array.from(row.children, seatText)).toEqual([
+      ['Ти', 'излезе'],
+      ['Боби', 'платено'],
+    ])
+  })
+
+  it('the column, which shows the state, and the Host’s button say it once', () => {
+    render(<SeatsRail seats={[boby]} orientation="column" />)
+    expect(screen.getAllByText('платено')).toHaveLength(1)
+    cleanup()
+
+    render(<SeatsRail seats={[boby]} onSeat={() => undefined} />)
+    expect(
+      screen.getByRole('button', { name: 'Избери Боби. платено' }),
+    ).toBeTruthy()
+    expect(screen.queryByText('платено')).toBeNull()
+  })
+})
+
+/** The pieces of text a screen reader reads in a seat, in order. */
+function seatText(seat: Element): string[] {
+  const walker = document.createTreeWalker(seat, NodeFilter.SHOW_TEXT)
+  const pieces: string[] = []
+  while (walker.nextNode()) {
+    const node = walker.currentNode
+    if (!node.parentElement?.closest('[aria-hidden]'))
+      pieces.push(node.textContent ?? '')
+  }
+  return pieces
+}

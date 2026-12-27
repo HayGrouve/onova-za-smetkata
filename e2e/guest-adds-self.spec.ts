@@ -9,6 +9,7 @@ import {
 } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
 import { configureRevolut } from './helpers/payment-settings'
+import { DOUBLE_TAP_MS } from '../src/lib/double-tap'
 import type { Page } from '@playwright/test'
 
 /** A new bill with a restaurant and lines; no names typed. */
@@ -119,6 +120,8 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   const mimiPhone = await openJoinPage(browser, joinUrl)
   await typeOwnName(mimiPhone.page, mimi.toLowerCase())
   await expect(mimiPhone.page.getByText(`Ти ли си ${mimi}?`)).toBeVisible()
+  // For a moment the question ignores presses that belong to „Влез“.
+  await mimiPhone.page.waitForTimeout(DOUBLE_TAP_MS)
   await mimiPhone.page.getByRole('button', { name: 'Да, аз съм' }).click()
   await expectOnClaimPage(mimiPhone.page)
   await expect(mimiPhone.page.getByText(`Ти си ${mimi}`)).toBeVisible()
