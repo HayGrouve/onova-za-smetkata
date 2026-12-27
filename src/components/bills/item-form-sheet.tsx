@@ -1,5 +1,5 @@
 import { MinusIcon, PlusIcon, Trash2Icon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -74,6 +74,13 @@ export function ItemFormSheet({
   const [quantity, setQuantity] = useState('1')
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [saving, setSaving] = useState(false)
+  /**
+   * Set as a save starts, before any re-render, and let go only once its
+   * result has rendered: until then Enter still meets the form of that save.
+   */
+  const saveLockRef = useRef(false)
+  /** Counted up with each result, so each one lets go of the lock. */
+  const [savesEnded, setSavesEnded] = useState(0)
   /** The line as this sheet first showed it; only edited fields are saved. */
   const openedWithRef = useRef<ItemFormValues | null>(null)
 
@@ -99,6 +106,10 @@ export function ItemFormSheet({
     // Reset only when the sheet opens for an item (or for adding).
   }, [open, itemKey])
 
+  useLayoutEffect(() => {
+    saveLockRef.current = false
+  }, [savesEnded])
+
   function clearError(field: ItemField) {
     setFieldErrors((prev) => ({ ...prev, [field]: undefined }))
   }
@@ -111,6 +122,10 @@ export function ItemFormSheet({
   }
 
   async function save(options: { addAnother: boolean }) {
+    // Enter submits past the disabled buttons, and also while the closed
+    // sheet slides out.
+    if (saveLockRef.current || !open) return
+
     const validated = validateItemAddForm({
       name,
       priceInput: price,
@@ -134,6 +149,7 @@ export function ItemFormSheet({
         : {}),
     }
 
+    saveLockRef.current = true
     setSaving(true)
     try {
       if (!(await onSave(validated.data, changes))) return
@@ -149,6 +165,7 @@ export function ItemFormSheet({
       }
     } finally {
       setSaving(false)
+      setSavesEnded((ended) => ended + 1)
     }
   }
 
