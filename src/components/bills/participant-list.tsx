@@ -120,6 +120,10 @@ export function ParticipantList({
       await addParticipant({ billId, name: validated.name })
       nameInputRef.current?.focus()
     } catch (error) {
+      if (participantName === undefined) {
+        // Refused: give the name back, unless the next one is already typed.
+        setName((current) => (current.trim() ? current : raw))
+      }
       toast.error(getConvexErrorMessage(error))
     }
   }
@@ -179,7 +183,7 @@ export function ParticipantList({
       toast.success(
         result.removedCount === 1
           ? '1 гост е премахнат'
-          : `${result.removedCount} госта са премахнати`,
+          : `${result.removedCount} гости са премахнати`,
       )
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
@@ -226,6 +230,7 @@ export function ParticipantList({
           className="flex-1"
           autoComplete="off"
           aria-invalid={Boolean(nameError)}
+          aria-describedby={nameError ? 'participant-name-error' : undefined}
         />
         <Button type="submit" variant="secondary" disabled={!name.trim()}>
           <UserPlusIcon className={ICON.button} aria-hidden />
@@ -233,7 +238,10 @@ export function ParticipantList({
         </Button>
       </div>
       {nameError ? (
-        <p className="text-[11px] font-semibold text-destructive">
+        <p
+          id="participant-name-error"
+          className="text-[11px] font-semibold text-destructive"
+        >
           {nameError}
         </p>
       ) : null}

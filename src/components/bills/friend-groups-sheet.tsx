@@ -92,7 +92,7 @@ export function FriendGroupsSheet({
                         <p className="truncate font-medium">{group.name}</p>
                         <p className="text-sm text-muted-foreground">
                           {group.memberCount}{' '}
-                          {group.memberCount === 1 ? 'участник' : 'участника'}
+                          {group.memberCount === 1 ? 'участник' : 'участници'}
                         </p>
                       </div>
                       <ChevronRightIcon

@@ -84,7 +84,7 @@ export function getItemDeleteCopy(name: string): ConfirmOptions {
 export function getParticipantRemoveCopy(name: string): ConfirmOptions {
   return withDefaults({
     title: 'Премахване на участник?',
-    description: `Бройките на ${name} стават свободни.`,
+    description: `Бройките на ${name} стават ничии.`,
     confirmLabel: 'Премахни',
   })
 }
@@ -119,7 +119,7 @@ export function getSeatMergeCopy(from: string, into: string): ConfirmOptions {
 }
 
 export function getClearAllGuestsCopy(count: number): ConfirmOptions {
-  const guestLabel = count === 1 ? '1 гост' : `${count} госта`
+  const guestLabel = count === 1 ? '1 гост' : `${count} гости`
   return withDefaults({
     title: 'Изчистване на всички гости?',
     description: `${guestLabel} и разпределенията им ще бъдат премахнати от сметката. Домакинът остава.`,

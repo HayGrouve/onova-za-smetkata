@@ -155,10 +155,17 @@ function BillEditorContent({
           placeholder="Заведение"
           className="paper-input font-display text-[22px] font-bold uppercase"
           aria-invalid={Boolean(fieldErrors.restaurantName)}
-          aria-describedby="restaurantName-hint"
+          aria-describedby={
+            fieldErrors.restaurantName
+              ? 'restaurantName-error restaurantName-hint'
+              : 'restaurantName-hint'
+          }
         />
         {fieldErrors.restaurantName ? (
-          <p className="mt-1 text-[11px] font-semibold text-destructive">
+          <p
+            id="restaurantName-error"
+            className="mt-1 text-[11px] font-semibold text-destructive"
+          >
             {fieldErrors.restaurantName}
           </p>
         ) : null}

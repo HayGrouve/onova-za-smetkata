@@ -92,7 +92,7 @@ describe('validateParticipantAdd', () => {
     )
     expect(result.ok).toBe(false)
     if (!result.ok) {
-      expect(result.message).toBe('Максимум 50 участника на сметка')
+      expect(result.message).toBe('Максимум 50 участници на сметка')
     }
   })
 

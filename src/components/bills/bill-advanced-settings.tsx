@@ -69,9 +69,12 @@ export function BillAdvancedSettings({
             placeholder="Незадължителна бележка"
             className="h-11"
             aria-invalid={Boolean(noteError)}
+            aria-describedby={noteError ? 'note-error' : undefined}
           />
           {noteError ? (
-            <p className="text-xs text-destructive">{noteError}</p>
+            <p id="note-error" className="text-xs text-destructive">
+              {noteError}
+            </p>
           ) : null}
         </div>
         <div className="flex flex-col gap-1.5">
@@ -83,9 +86,12 @@ export function BillAdvancedSettings({
             onChange={(e) => onDateChange(e.target.value)}
             className="h-11"
             aria-invalid={Boolean(dateError)}
+            aria-describedby={dateError ? 'date-error' : undefined}
           />
           {dateError ? (
-            <p className="text-xs text-destructive">{dateError}</p>
+            <p id="date-error" className="text-xs text-destructive">
+              {dateError}
+            </p>
           ) : null}
         </div>
       </CollapsibleContent>

@@ -72,7 +72,7 @@ export function HostUnitDrawer({
                 Бр. {index + 1}
                 <span className="block text-ink-muted">
                   {ids.length === 0
-                    ? 'свободна'
+                    ? 'ничия'
                     : ids.length === 1
                       ? formatEur(each)
                       : `по ${formatEur(each)}`}

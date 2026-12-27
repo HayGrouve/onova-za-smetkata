@@ -1,6 +1,6 @@
 import { useMutation } from 'convex/react'
 import { UsersIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '#/components/ui/button.tsx'
 import { Checkbox } from '#/components/ui/checkbox.tsx'
@@ -45,6 +45,7 @@ export function FriendGroupAddPreviewSheet({
   const addToBill = useMutation(api.friendGroups.addToBill)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [adding, setAdding] = useState(false)
+  const openedForRef = useRef<Id<'friendGroups'> | null>(null)
 
   const currentNames = useMemo(
     () => new Set(participants.map((p) => participantNameKey(p.name))),
@@ -64,7 +65,16 @@ export function FriendGroupAddPreviewSheet({
   }, [group, currentNames])
 
   useEffect(() => {
-    if (!open || !group) return
+    if (!open || !group) {
+      openedForRef.current = null
+      return
+    }
+
+    // Ticks start once per opening: the bill's list is live, and an update to
+    // it must not tick again someone the Host unticked.
+    if (openedForRef.current === group._id) return
+    openedForRef.current = group._id
+
     const initial = new Set<string>()
     for (const row of rows) {
       if (!row.alreadyOnBill) {
