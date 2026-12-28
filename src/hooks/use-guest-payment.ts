@@ -170,6 +170,10 @@ export function useGuestPayment({
   // needs the amount too, and copying it records nothing.
   const canCopyAmount = !locked && !transferWaiting && amountCents > 0
 
+  // The IBAN follows the other ways to pay: only while this phone may pay, or
+  // for the transfer it already marked (the bank app may need it again).
+  const canCopyIban = canPay || transferInitiated
+
   const paymentNote = buildRevolutPaymentNote(
     restaurantName,
     [payerId, ...coveredIds].map((id) => labels[id] ?? ''),
@@ -206,7 +210,7 @@ export function useGuestPayment({
   }
 
   async function copyIban() {
-    if (!iban || transferWaiting) return
+    if (!iban || !canCopyIban || busy) return
     if (canPay) {
       setBusy(true)
       const recorded = await recordTransfer()
@@ -275,6 +279,7 @@ export function useGuestPayment({
     copyAmount,
     copyForBank,
     canCopyAmount,
+    canCopyIban,
     cancelPending,
     pendingStatusLabel: COMBINED_PAYMENT_MESSAGES.statusPending,
   }

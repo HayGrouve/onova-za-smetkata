@@ -41,7 +41,11 @@ afterEach(() => {
 })
 
 /** Боби's phone, covering Ани; Вики is at the table too. Each owes 3,00 €. */
-function payStep(waitingSeatIds: string[] | undefined, aniOwes = 300) {
+function payStep(
+  waitingSeatIds: string[] | undefined,
+  aniOwes = 300,
+  locked = false,
+) {
   return renderHook(() =>
     useGuestPayment({
       billId: 'bill' as Id<'bills'>,
@@ -56,7 +60,7 @@ function payStep(waitingSeatIds: string[] | undefined, aniOwes = 300) {
       ],
       labels: {},
       restaurantName: 'Механа',
-      locked: false,
+      locked,
       waitingSeatIds,
     }),
   ).result
@@ -105,6 +109,25 @@ describe('a transfer from another phone waits for the Host', () => {
 
   it('a server that does not send the list yet locks nothing', () => {
     expect(payStep(undefined).current.canPay).toBe(true)
+  })
+})
+
+describe('someone else is paying for this Guest', () => {
+  it('copies no IBAN, like the other ways to pay', async () => {
+    const payment = payStep(undefined, 300, true)
+    expect(payment.current.canCopyIban).toBe(false)
+    await act(() => payment.current.copyIban())
+    expect(copy).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('still copies it for a transfer this phone already marked', async () => {
+    pending = { transferInitiatedAt: 1, totalCents: 600 }
+    const payment = payStep(undefined)
+    expect(payment.current.canCopyIban).toBe(true)
+    await act(() => payment.current.copyIban())
+    expect(copy).toHaveBeenCalledOnce()
+    expect(call).not.toHaveBeenCalled()
   })
 })
 

@@ -530,7 +530,7 @@ function BankDetails({
           type="button"
           variant="outline"
           className="shrink-0"
-          disabled={payment.busy}
+          disabled={!payment.canCopyIban || payment.busy}
           onClick={() => void payment.copyIban()}
         >
           <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
