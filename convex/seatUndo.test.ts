@@ -115,6 +115,18 @@ describe('undoing the removal of a person', () => {
     )
   })
 
+  it('the person stands where they stood in the list, for everyone', async () => {
+    const t = setupConvex()
+    const { bill, ani } = await sharedTable(t)
+    const listed = async () => {
+      const data = await bill.host.query(api.bills.get, { billId: bill.billId })
+      return data.participants.map((seat) => seat.name)
+    }
+    const before = await listed()
+    await undo(bill, await removeSeat(bill, ani))
+    expect(await listed()).toEqual(before)
+  })
+
   it('a repeated tap gives the same seat, once', async () => {
     const t = setupConvex()
     const { bill, pizza, ani } = await sharedTable(t)
