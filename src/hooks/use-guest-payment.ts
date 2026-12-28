@@ -8,6 +8,7 @@ import {
   buildRevolutPaymentNote,
   buildRevolutUrl,
 } from '#/lib/payment-settings.ts'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { launchRevolut } from '#/lib/revolut-launch.ts'
 import { getCoveredParticipantIds } from '../../shared/combined-payment'
 import { formatEurInput } from '../../shared/validation/eur'
@@ -73,6 +74,7 @@ export function useGuestPayment({
   /** Other Guests picked while the server is still saving the pick. */
   const [optimisticIds, setOptimisticIds] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
+  const [revolutBlocked, setRevolutBlocked] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
 
   const remainingOf = (id: string) =>
@@ -180,12 +182,15 @@ export function useGuestPayment({
     [payerId, ...coveredIds].map((id) => labels[id] ?? ''),
   )
 
+  const revolutUrl = revolutUsername
+    ? buildRevolutUrl(revolutUsername, amountCents, paymentNote)
+    : null
+
   function payWithRevolut() {
-    if (!revolutUsername || !canPay) return
-    const url = buildRevolutUrl(revolutUsername, amountCents, paymentNote)
+    if (!revolutUrl || !canPay) return
     setBusy(true)
     void launchRevolut({
-      url,
+      url: revolutUrl,
       openWindow: (targetUrl) => window.open(targetUrl),
       copyAmount: () => {
         void copyToClipboard(formatEurInput(amountCents))
@@ -194,12 +199,31 @@ export function useGuestPayment({
     })
       .then((result) => {
         if (result === 'blocked') {
-          toast.error('Revolut не можа да се отвори')
+          setRevolutBlocked(true)
         } else if (result === 'opened') {
           toast.success('Отворен Revolut')
         }
       })
       .finally(() => setBusy(false))
+  }
+
+  /** The plain link was tapped: the browser follows it, so it is on its way. */
+  async function followRevolutLink() {
+    if (!canPay || busy) return
+    setBusy(true)
+    void copyToClipboard(formatEurInput(amountCents))
+    await recordTransfer()
+    setBusy(false)
+  }
+
+  /** For a chat app's browser that follows no link: paste it in a real one. */
+  async function copyRevolutLink() {
+    if (!revolutUrl || !canPay || busy) return
+    const copying = copyToClipboard(revolutUrl)
+    setBusy(true)
+    if (!(await copying)) toast.error('Неуспешно копиране')
+    else if (await recordTransfer()) toast.success(PAY_COPY.revolutLinkCopied)
+    setBusy(false)
   }
 
   /** „Ще дам в брой“: the Host confirms once the money is in hand. */
@@ -284,6 +308,11 @@ export function useGuestPayment({
     busy,
     toggleExtra,
     payWithRevolut,
+    /** The browser opened no window for Revolut: offer the link itself. */
+    revolutBlocked,
+    revolutUrl,
+    followRevolutLink,
+    copyRevolutLink,
     promiseCash,
     copyIban,
     /** The last „Копирай IBAN“ copied nothing, so nothing was marked. */

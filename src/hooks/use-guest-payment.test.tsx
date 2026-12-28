@@ -131,6 +131,38 @@ describe('someone else is paying for this Guest', () => {
   })
 })
 
+describe('a phone that blocks the Revolut window', () => {
+  async function blocked() {
+    openWindow.mockReturnValue(null)
+    const payment = payStep(undefined)
+    expect(payment.current.revolutBlocked).toBe(false)
+    await act(async () => {
+      payment.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    expect(payment.current.revolutBlocked).toBe(true)
+    expect(call).not.toHaveBeenCalled()
+    return payment
+  }
+
+  it('gets a plain link to the same payment, marked as sent when tapped', async () => {
+    const payment = await blocked()
+    expect(payment.current.revolutUrl).toBe(openWindow.mock.lastCall?.[0])
+    await act(() => payment.current.followRevolutLink())
+    expect(call).toHaveBeenCalledOnce()
+  })
+
+  it('can copy the link instead; a failed copy marks nothing', async () => {
+    const payment = await blocked()
+    copy.mockResolvedValueOnce(false)
+    await act(() => payment.current.copyRevolutLink())
+    expect(call).not.toHaveBeenCalled()
+    await act(() => payment.current.copyRevolutLink())
+    expect(copy).toHaveBeenLastCalledWith(payment.current.revolutUrl)
+    expect(call).toHaveBeenCalledOnce()
+  })
+})
+
 describe('„Копирай IBAN“', () => {
   it('writes to the clipboard within the tap, before the server is asked', async () => {
     const payment = payStep(undefined)

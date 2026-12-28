@@ -466,7 +466,9 @@ export function GuestPayView({
               />
             ) : (
               <div className="space-y-4">
-                {payment.hasRevolut ? (
+                {payment.revolutBlocked && payment.revolutUrl ? (
+                  <RevolutLink payment={payment} url={payment.revolutUrl} />
+                ) : payment.hasRevolut ? (
                   <Button
                     type="button"
                     size="lg"
@@ -530,6 +532,54 @@ export function GuestPayView({
         </motion.div>
       </div>
     </SeatsProvider>
+  )
+}
+
+/**
+ * The browser blocked the Revolut window. A link the Guest taps themselves is
+ * not a pop-up, so it goes through where `window.open` did not.
+ */
+function RevolutLink({
+  payment,
+  url,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+  url: string
+}) {
+  const disabled = !payment.canPay || payment.busy
+  return (
+    <div role="alert" className="space-y-2">
+      <p className="text-[12px] leading-relaxed">{PAY_COPY.revolutBlocked}</p>
+      <Button
+        asChild
+        size="lg"
+        className="min-h-14 w-full text-[15px] aria-disabled:pointer-events-none aria-disabled:opacity-45"
+      >
+        <a
+          href={url}
+          aria-disabled={disabled}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => {
+            if (disabled) event.preventDefault()
+            else void payment.followRevolutLink()
+          }}
+        >
+          <SendIcon className="size-4" strokeWidth={1.75} aria-hidden />
+          {PAY_COPY.revolutOpen}
+        </a>
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        disabled={disabled}
+        onClick={() => void payment.copyRevolutLink()}
+      >
+        <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
+        {PAY_COPY.revolutCopyLink}
+      </Button>
+    </div>
   )
 }
 

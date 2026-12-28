@@ -21,6 +21,12 @@ export const PAY_COPY = {
     'IBAN не се копира. Задръж върху него и го копирай. После отбележи превода, за да го види домакинът.',
   copyFailedSent: 'IBAN не се копира. Задръж върху него и го копирай.',
   markTransfer: 'Ще платя по този IBAN',
+  /** The browser blocked the Revolut window. */
+  revolutBlocked:
+    'Браузърът спря прозореца на Revolut. Отвори го от линка или го копирай и го постави в друг браузър.',
+  revolutOpen: 'Отвори Revolut',
+  revolutCopyLink: 'Копирай линка',
+  revolutLinkCopied: 'Линкът за Revolut е копиран',
   recipient: 'Получател',
   recipientCopied: 'Получателят е копиран',
   reason: 'Основание',
