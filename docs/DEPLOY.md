@@ -262,6 +262,19 @@ Production follows `main`, so the way back is a new commit on `main`. Never forc
 
 3. **Schema or data changes need their own plan.** Convex checks existing rows against the schema on deploy: a revert that drops a field fails while rows still have it. Keep the field in the schema as optional until the rows are cleaned up. A revert does not undo what a backfill or the newer functions already wrote.
 
+### Release `fix/fix-round` (December 2026): what the schema must keep
+
+Before merging a revert of this release, put these back into `convex/schema.ts` in the revert PR. The first group is what the deploy checks: without it the deploy fails as soon as one row has the field (tried on a local deployment, where the older code with only these added deployed and read the newer rows).
+
+- `restored: v.optional(v.literal(true))` in `bills.seatMerges[]`
+- `foreign: v.optional(receiptCurrencyValidator)` on `billReceipts`
+- `foreign: v.optional(foreignReadValidator)` on `receiptScans` and on `quickScans`
+- the validators those use: `rateSourceValidator`, `foreignReadValidator`, `receiptCurrencyValidator`
+
+Tables missing from the schema do not fail a deploy, but keep `removedSeats` and `exchangeRates` (with `ecbRatesValidator`) so their rows stay typed until they are cleared. The older code neither reads nor sweeps them: once it is live, clear `removedSeats` by hand in the dashboard, because it holds names of removed people. `exchangeRates` is one row of public rates and may stay.
+
+The rest needs nothing: the index `by_guestSessionId` on `combinedPaymentRequests` comes back with the revert, bills hold plain euro lines whatever the receipt was in, and the older functions pass over the extra fields. One thing to know: a read still waiting for a rate has lines priced 0, which the older check asks the Host to fill in. The frontend alone may go back too (step 2): the older pages work with the new functions.
+
 ## Domains
 
 `https://smetkata.onovaza.com` is the production domain (canonical, share links, `sitemap.xml`, `robots.txt`); `onovaza.com/smetkata` 308s there from the hub. The old addresses redirect to it with path and query: `onova-za-smetkata.com` and `www.onova-za-smetkata.com` as Vercel domain redirects (308), `onova-za-smetkata.vercel.app` by a project routing rule (HayGrouve/onova-za-smetkata#212, step 2.8). onova-za-smetkata.com is not renewed and lapses on 2027-07-08.
