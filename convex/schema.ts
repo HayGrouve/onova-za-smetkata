@@ -158,6 +158,8 @@ export default defineSchema({
           fromId: v.id('participants'),
           fromName: v.string(),
           intoId: v.id('participants'),
+          /** Not a merge: a removed seat the Host brought back („Отмени“). */
+          restored: v.optional(v.literal(true)),
         }),
       ),
     ),
@@ -233,6 +235,59 @@ export default defineSchema({
      */
     creatorTokenHash: v.optional(v.string()),
   }).index('by_billId', ['billId']),
+
+  /**
+   * What a seat held when the Host removed it, kept for „Отмени“
+   * (`lib/seatUndo.ts`). Ids in it may be gone from the bill by then. Rows
+   * past `SEAT_UNDO_MS` are swept; the bill takes its own along.
+   */
+  removedSeats: defineTable({
+    billId: v.id('bills'),
+    /** The seat as it was; its id is never used again. */
+    seatId: v.id('participants'),
+    name: v.string(),
+    sortOrder: v.number(),
+    addedByGuest: v.optional(v.literal(true)),
+    creatorTokenHash: v.optional(v.string()),
+    units: v.array(
+      v.object({
+        itemId: v.id('items'),
+        itemName: v.string(),
+        /** The line's count then: another count may renumber its Units. */
+        quantity: v.number(),
+        unitIndex: v.number(),
+        sharedWith: v.array(v.id('participants')),
+      }),
+    ),
+    /** Payment rows that cancelled out and went with the seat. */
+    payments: v.array(
+      v.object({
+        participantId: v.id('participants'),
+        amountCents: v.number(),
+        note: v.optional(v.string()),
+        paidAt: v.number(),
+        paidByParticipantId: v.optional(v.id('participants')),
+        refundToParticipantId: v.optional(v.id('participants')),
+      }),
+    ),
+    /** Phones that covered the seat for their own Guest. */
+    coveredBySessionIds: v.array(v.id('guestSessions')),
+    /** Rejected requests the removal settled, with the time it stamped. */
+    settledRejections: v.array(
+      v.object({
+        requestId: v.id('combinedPaymentRequests'),
+        seenAt: v.number(),
+      }),
+    ),
+    /** The money on the bill right after: anything else is new since. */
+    paymentIds: v.array(v.id('payments')),
+    sentRequestIds: v.array(v.id('combinedPaymentRequests')),
+    removedAt: v.number(),
+    /** The seat it came back as: a repeated tap gets the same answer. */
+    restoredAs: v.optional(v.id('participants')),
+  })
+    .index('by_billId', ['billId'])
+    .index('by_removedAt', ['removedAt']),
 
   items: defineTable({
     billId: v.id('bills'),

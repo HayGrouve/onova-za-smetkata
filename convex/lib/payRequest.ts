@@ -35,7 +35,11 @@ import { validateReceivedTransfer } from '../../shared/payment-amount-schema'
 import { assertBillDraft } from './assertBillDraft'
 import { loadBillRelations } from './billListSummary'
 import { isGuestSessionLive } from './guestSession'
-import { billTotalsOf, isRejectionSettled } from './rejectionNotice'
+import {
+  billTotalsOf,
+  isRejectionSettled,
+  openRejections,
+} from './rejectionNotice'
 import { hashSessionToken } from './sessionTokenHash'
 import type { GuestActor } from './guestSession'
 import { assertRateLimit } from './rateLimit'
@@ -603,6 +607,21 @@ export async function onCoveredSeatsChanging(
 }
 
 /**
+ * A seat this phone covered is back on the bill („Отмени“): a request it has
+ * not sent yet was priced without that seat, so it goes. A Sent one was
+ * already there when the seat left, and stays.
+ */
+export async function onCoveredSeatRestored(
+  ctx: MutationCtx,
+  session: Doc<'guestSessions'>,
+): Promise<void> {
+  const pending = await pendingPayRequestOf(ctx, session)
+  if (pending && !isAwaitingHostConfirmation(pending)) {
+    await resolve(ctx, pending, 'cancelled')
+  }
+}
+
+/**
  * A phone took a seat: it inherits the seat's Sent transfer if that very phone
  * sent it (same session token) and its old session is gone. A phone that sat
  * in the Revolut app past the session TTL comes back with a new session, and
@@ -697,22 +716,14 @@ export async function onSeatsMerging(
  * rejected request the phone has not dealt with yet names the kept seat.
  * Left on a seat that is gone, it would count as settled.
  */
-async function moveRejectionsToSeat(
+export async function moveRejectionsToSeat(
   ctx: MutationCtx,
   billId: Id<'bills'>,
   fromId: Id<'participants'>,
   intoId: Id<'participants'>,
 ): Promise<void> {
-  const rejected = await ctx.db
-    .query('combinedPaymentRequests')
-    .withIndex('by_billId_status', (q) =>
-      q.eq('billId', billId).eq('status', 'rejected'),
-    )
-    .collect()
-  for (const request of rejected) {
-    if (request.rejectionSeenAt != null || !involvesSeat(request, fromId)) {
-      continue
-    }
+  for (const request of await openRejections(ctx, billId)) {
+    if (!involvesSeat(request, fromId)) continue
     const payerId =
       request.payerParticipantId === fromId
         ? intoId

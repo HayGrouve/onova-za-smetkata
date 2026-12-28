@@ -15,6 +15,7 @@ import {
   renameSeat,
   seatHasPaymentRows,
 } from './lib/seats'
+import { keepForUndo, restoreSeat, seatHoldings } from './lib/seatUndo'
 import { SEAT_MERGE_MESSAGES } from '../shared/guest-flow-messages'
 import { PARTICIPANT_MESSAGES } from '../shared/participant-messages'
 import { nextSortOrder } from '../shared/sort-order'
@@ -95,8 +96,10 @@ export const add = mutation({
   },
 })
 
+/** A seat leaves the bill. `undoId` brings it back for a while (`restore`). */
 export const remove = mutation({
   args: { participantId: v.id('participants') },
+  returns: v.object({ undoId: v.id('removedSeats') }),
   handler: async (ctx, args) => {
     const participant = await ctx.db.get(args.participantId)
     if (!participant) {
@@ -111,8 +114,30 @@ export const remove = mutation({
       throw new ConvexError(PARTICIPANT_MESSAGES.hostSeatStays)
     }
 
+    const held = await seatHoldings(ctx, participant)
     await removeSeat(ctx, participant, bill)
     await touchBill(ctx, participant.billId)
+    return { undoId: await keepForUndo(ctx, participant, held) }
+  },
+})
+
+/**
+ * „Отмени“ after `remove`: the person is back with everything they had, or —
+ * when the time is up or the bill changed under it — nothing happens and the
+ * Host is told why. Safe to repeat: every call answers with the same seat.
+ */
+export const restore = mutation({
+  args: { undoId: v.id('removedSeats') },
+  returns: v.object({ participantId: v.id('participants') }),
+  handler: async (ctx, args) => {
+    const removed = await ctx.db.get(args.undoId)
+    if (!removed) throw new ConvexError(PARTICIPANT_MESSAGES.undoExpired)
+    const bill = await requireBillOwner(ctx, removed.billId)
+    if (removed.restoredAs) return { participantId: removed.restoredAs }
+    assertBillDraft(bill)
+    const participantId = await restoreSeat(ctx, bill, removed, Date.now())
+    await touchBill(ctx, bill._id)
+    return { participantId }
   },
 })
 

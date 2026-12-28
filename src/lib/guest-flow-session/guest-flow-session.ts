@@ -223,30 +223,42 @@ export function takenSeats(
   return taken
 }
 
-export type SeatMerge = { fromId: string; fromName: string; intoId: string }
+export type SeatMerge = {
+  fromId: string
+  fromName: string
+  intoId: string
+  /** A removed seat the Host brought back: the same person, a new id. */
+  restored?: true
+}
 
 /**
  * The Host merged this phone's seat away: its old name and the seat it became
- * (following later merges). Null when the seat was simply removed.
+ * (following later merges). `restored` when it is still the same person's
+ * seat, removed and brought back. Null when the seat was simply removed.
  */
 export function seatMergedInto(
   merges: SeatMerge[],
   participantId: string,
   participants: Array<{ _id: string }>,
-): { fromName: string; intoId: string } | null {
+): { fromName: string; intoId: string; restored?: true } | null {
   const latestFrom = (id: string) =>
     [...merges].reverse().find((merge) => merge.fromId === id)
   const first = latestFrom(participantId)
   if (!first) return null
-  let intoId = first.intoId
+  let { intoId, restored } = first
   // At most one hop per merge: a chain never loops forever.
   for (const _hop of merges) {
     const next = latestFrom(intoId)
     if (!next) break
     intoId = next.intoId
+    restored = restored && next.restored
   }
   if (!participants.some((p) => p._id === intoId)) return null
-  return { fromName: first.fromName, intoId }
+  return {
+    fromName: first.fromName,
+    intoId,
+    ...(restored ? { restored } : {}),
+  }
 }
 
 /**
@@ -258,6 +270,8 @@ export type MergedSeat = {
   intoId: string
   intoName: string
   intoHost?: boolean
+  /** Removed and brought back: to the Guest nothing happened. */
+  restored?: true
 }
 
 /** The phone now holds the kept seat; „Не съм …“ is the way out. */
@@ -466,7 +480,7 @@ export function createGuestFlowSession(deps: {
             withoutEmptyCovers({ ...seat, coveredParticipantIds: [] }),
           )
         }
-        return merged
+        return merged && !merged.restored
           ? {
               to: 'claim',
               message: mergedHereMessage(merged.intoName),
@@ -474,7 +488,11 @@ export function createGuestFlowSession(deps: {
             }
           : { to: 'claim' }
       } catch (error) {
-        if (merged && classifyClaimFailure(error) !== 'rate-limited') {
+        if (
+          merged &&
+          !merged.restored &&
+          classifyClaimFailure(error) !== 'rate-limited'
+        ) {
           store.clear(billId)
           return {
             to: 'picker',
@@ -610,6 +628,9 @@ export function createGuestFlowSession(deps: {
           // The phone took another seat meanwhile: stay, on that one.
           return { to: 'claim' }
         }
+        // Removed and brought back while this phone was away: keep the
+        // session, and the join page takes the seat again without a word.
+        if (merged?.restored) return { to: 'join', shareToken }
         if (merged?.heldHere && !merged.intoHost && stored) {
           store.write({
             ...stored,

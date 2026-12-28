@@ -57,6 +57,7 @@ import type * as lib_receiptRate from "../lib/receiptRate.js";
 import type * as lib_receiptStorage from "../lib/receiptStorage.js";
 import type * as lib_rejectionNotice from "../lib/rejectionNotice.js";
 import type * as lib_seatHandoff from "../lib/seatHandoff.js";
+import type * as lib_seatUndo from "../lib/seatUndo.js";
 import type * as lib_seats from "../lib/seats.js";
 import type * as lib_sessionTokenHash from "../lib/sessionTokenHash.js";
 import type * as lib_shareToken from "../lib/shareToken.js";
@@ -130,6 +131,7 @@ declare const fullApi: ApiFromModules<{
   "lib/receiptStorage": typeof lib_receiptStorage;
   "lib/rejectionNotice": typeof lib_rejectionNotice;
   "lib/seatHandoff": typeof lib_seatHandoff;
+  "lib/seatUndo": typeof lib_seatUndo;
   "lib/seats": typeof lib_seats;
   "lib/sessionTokenHash": typeof lib_sessionTokenHash;
   "lib/shareToken": typeof lib_shareToken;

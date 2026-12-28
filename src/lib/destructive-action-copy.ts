@@ -84,7 +84,7 @@ export function getItemDeleteCopy(name: string): ConfirmOptions {
 export function getParticipantRemoveCopy(name: string): ConfirmOptions {
   return withDefaults({
     title: 'Премахване на участник?',
-    description: `Бройките на ${name} стават ничии.`,
+    description: `Бройките на ${name} стават ничии. До 30 секунди след това можеш да отмениш.`,
     confirmLabel: 'Премахни',
   })
 }

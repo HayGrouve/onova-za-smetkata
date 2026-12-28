@@ -57,11 +57,19 @@ export function validateParticipantAdd(
     return { ok: false, message: DUPLICATE_MESSAGE, field: 'name' }
   }
 
-  if (context.participantCount >= BILL_PARTICIPANTS_MAX) {
-    return { ok: false, message: CAP_MESSAGE, field: 'name' }
-  }
+  const room = validateParticipantCount(context.participantCount)
+  if (!room.ok) return { ...room, field: 'name' }
 
   return { ok: true, name: trimmedName }
+}
+
+/** One more person fits on a bill that has `count`. */
+export function validateParticipantCount(
+  count: number,
+): { ok: true } | { ok: false; message: string } {
+  return count >= BILL_PARTICIPANTS_MAX
+    ? { ok: false, message: CAP_MESSAGE }
+    : { ok: true }
 }
 
 /** The seat whose name looks the same as `name` on a phone, if any. */

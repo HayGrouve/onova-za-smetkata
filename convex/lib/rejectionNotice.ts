@@ -64,20 +64,27 @@ export function isRejectionSettled(
   )
 }
 
+/** Rejected requests whose sender may still see „не вижда превода ти“. */
+export async function openRejections(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+): Promise<PayRequest[]> {
+  const rejected = await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_billId_status', (q) =>
+      q.eq('billId', billId).eq('status', 'rejected'),
+    )
+    .collect()
+  return rejected.filter((request) => request.rejectionSeenAt == null)
+}
+
 /** After any edit: settled rejections stay gone even if a seat owes again. */
 export async function clearSettledRejections(
   ctx: MutationCtx,
   bill: Doc<'bills'>,
   relations: BillRelations,
 ): Promise<void> {
-  const open = (
-    await ctx.db
-      .query('combinedPaymentRequests')
-      .withIndex('by_billId_status', (q) =>
-        q.eq('billId', bill._id).eq('status', 'rejected'),
-      )
-      .collect()
-  ).filter((request) => request.rejectionSeenAt == null)
+  const open = await openRejections(ctx, bill._id)
   if (open.length === 0) return
   const totals = billTotalsOf(bill, relations)
   const now = Date.now()

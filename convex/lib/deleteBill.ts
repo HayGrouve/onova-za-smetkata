@@ -6,11 +6,12 @@ import { endGuestSessionsForBill } from './guestSession'
 import { clearGuidedBillReference } from './hostOnboardingBillHooks'
 import { onBillDeleted } from './payRequest'
 import { deleteReceiptScansForBill } from './receiptStorage'
+import { forgetRemovedSeats } from './seatUndo'
 
 /**
  * Deletes a bill and everything that hangs off it: receipt scans and photos,
- * Guest sessions, Pay requests, lines with their Unit memberships, seats and
- * payments. Callers check who may delete it.
+ * Guest sessions, Pay requests, lines with their Unit memberships, seats (removed
+ * ones kept for an undo too) and payments. Callers check who may delete it.
  */
 export async function deleteBillWithRelations(
   ctx: MutationCtx,
@@ -19,6 +20,7 @@ export async function deleteBillWithRelations(
   await deleteReceiptScansForBill(ctx, bill._id)
   await endGuestSessionsForBill(ctx, bill._id)
   await onBillDeleted(ctx, bill._id)
+  await forgetRemovedSeats(ctx, bill._id)
 
   const { participants, items, payments } = await loadBillRelations(
     ctx,
