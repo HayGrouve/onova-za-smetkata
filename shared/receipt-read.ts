@@ -54,6 +54,8 @@ const SMALLER_UNIT = /^(гр?|gr?|грама?|мл|ml|сл|cl|дл|dl)$/i
 const GRAM_OR_ML = /^(гр?|gr?|грама?|мл|ml)$/i
 /** Nobody is served less than this many grams or millilitres. */
 const LEAST_GRAMS = 10
+/** Nothing on a menu costs this much a gram: such a price is a portion's. */
+const PORTION_PRICE_EUR = 0.5
 
 /** The printed unit when it is one of weight or volume, else empty. */
 function weightUnit(unit: string | undefined): string {
@@ -88,17 +90,32 @@ function unitInName(name: string, quantity: number): string {
 
 /**
  * Whether a whole number with a unit counts portions, the unit read off the
- * name: a few „мл“ or „г“, or „Кола 0,5 л“ × 2 whose price adds up. „Картофи
- * 2 кг“ × 2 is the weight itself.
+ * name: a few „мл“ or „г“, a round of „Кола 330 мл“ × 12 whose printed total
+ * is that many portion prices, or „Кола 0,5 л“ × 2 whose price adds up.
+ * „Картофи 2 кг“ × 2 is the weight itself.
  */
 function countsPortions(
   name: string,
   quantity: number,
   unit: string,
-  addsUp: boolean,
+  {
+    addsUp,
+    totalPrinted,
+    unitPriceEur,
+  }: { addsUp: boolean; totalPrinted: boolean; unitPriceEur: number },
 ): boolean {
   if (!unit || !isWholeCount(quantity)) return false
-  if (GRAM_OR_ML.test(unit)) return quantity < LEAST_GRAMS
+  if (GRAM_OR_ML.test(unit)) {
+    return (
+      quantity < LEAST_GRAMS ||
+      (addsUp &&
+        totalPrinted &&
+        unitPriceEur >= PORTION_PRICE_EUR &&
+        sizesInName(name).some(
+          (size) => GRAM_OR_ML.test(size.unit) && size.amount !== quantity,
+        ))
+    )
+  }
   return (
     quantity > 1 &&
     addsUp &&
@@ -169,12 +186,12 @@ function lineFromRead(raw: RawReceiptLine): ScannedLine {
   const nameUnit = quantity > 1 ? unitInName(name, quantity) : ''
   const portions =
     !nameUnit &&
-    countsPortions(
-      name,
-      quantity,
-      printedUnit,
-      lineTotalCents <= 0 || lineTotalCents === unitPriceCents * quantity,
-    )
+    countsPortions(name, quantity, printedUnit, {
+      addsUp:
+        lineTotalCents <= 0 || lineTotalCents === unitPriceCents * quantity,
+      totalPrinted: lineTotalCents > 0,
+      unitPriceEur: raw.unitPriceEur,
+    })
   const unit = portions ? '' : printedUnit || nameUnit
   // The unit was worked out, not read.
   const guessed = unit !== printedUnit

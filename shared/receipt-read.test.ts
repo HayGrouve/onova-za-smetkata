@@ -218,6 +218,48 @@ describe('any weight or volume is one Unit', () => {
     },
   )
 
+  it.each([
+    ['Кола 330 мл', 12, 'мл', 3.5],
+    ['Кола 330 мл', 12, 'г', 3.5],
+    ['Хлебче 80 гр.', 24, 'гр.', 0.6],
+    ['Бира 500 мл', 10, 'мл', 4.2],
+  ])(
+    'a round of „%s“ × %s „%s“ is portions too',
+    (name, quantity, quantityUnit, unitPriceEur) => {
+      const total = Math.round(quantity * unitPriceEur * 100)
+      expect(
+        readLine({
+          name,
+          quantity,
+          quantityUnit,
+          unitPriceEur,
+          lineTotalEur: total / 100,
+        }),
+      ).toEqual({
+        name,
+        unitPriceCents: total / quantity,
+        quantity,
+        confidence: 'low',
+      })
+    },
+  )
+
+  it('grams beside another size stay a weight by their price or total', () => {
+    const grams = (unitPriceEur: number, lineTotalEur?: number) =>
+      readLine({
+        name: 'Сьомга 200 г',
+        quantity: 250,
+        quantityUnit: 'г',
+        unitPriceEur,
+        lineTotalEur,
+      })
+    // Priced per gram, per kilo, per portion, and with no total to go by.
+    expect(grams(0.05, 12.5)).toMatchObject({ quantity: 1 })
+    expect(grams(38, 9.5)).toMatchObject({ quantity: 1, unitPriceCents: 950 })
+    expect(grams(12, 12)).toMatchObject({ quantity: 1, unitPriceCents: 1200 })
+    expect(grams(12)).toMatchObject({ quantity: 1, unitPriceCents: 1200 })
+  })
+
   it('a whole weight stays a weight beside its own size or another price', () => {
     const weighed = (name: string, quantityUnit: string, total: number) =>
       readLine({
