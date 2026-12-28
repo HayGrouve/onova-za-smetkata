@@ -12,7 +12,7 @@ Guest flows (share tokens, `guestSessions`) are unchanged.
 
 - **Clerk** — Host sign-in UI (Google + email) and user profile. Not checkout, not subscriptions.
 - **Convex** — `users.clerkSubject` mapping; monthly bill/OCR quota counters and mutation enforcement (`hostTier`).
-- **TanStack Start** — `ClerkProvider` → `ConvexProviderWithClerk`; `clerkMiddleware()` in `src/start.ts`.
+- **TanStack Start** — `ClerkProvider` → `ConvexProviderWithAuth` with `useSessionToken`, which keeps the session through a lost connection; `clerkMiddleware()` in `src/start.ts`.
 
 Google OAuth consent screen branding is configured in the **Clerk Dashboard** (plus Google Cloud credentials for production), not Convex Auth redirect URIs on `*.convex.site`.
 
