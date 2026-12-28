@@ -105,21 +105,28 @@ async function loadSeatHoldingRequests(
 
 // ── Reads ────────────────────────────────────────────────────────────────
 
+/**
+ * A session's pending requests, by its session and status index.
+ */
+async function pendingForSession(
+  ctx: QueryCtx | MutationCtx,
+  sessionId: Id<'guestSessions'>,
+): Promise<PayRequest[]> {
+  return await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_guestSessionId_status', (q) =>
+      q.eq('guestSessionId', sessionId).eq('status', 'pending'),
+    )
+    .collect()
+}
+
 /** This phone's pending request — a Reservation or Sent — if it has one. */
 export async function pendingPayRequestOf(
   ctx: QueryCtx | MutationCtx,
   session: Doc<'guestSessions'>,
 ): Promise<PayRequest | null> {
-  const requests = await ctx.db
-    .query('combinedPaymentRequests')
-    .withIndex('by_guestSessionId', (q) => q.eq('guestSessionId', session._id))
-    .collect()
-  return (
-    requests.find(
-      (request) =>
-        request.billId === session.billId && request.status === 'pending',
-    ) ?? null
-  )
+  const requests = await pendingForSession(ctx, session._id)
+  return requests.find((request) => request.billId === session.billId) ?? null
 }
 
 /** Sent requests the Host still has to confirm or reject. */
@@ -326,6 +333,48 @@ async function priceForPhone(
   return { ...priced, coveredParticipantIds }
 }
 
+/** Cancelled rows cleared per new request; one phone leaves at most one. */
+const CANCELLED_CLEARED = 100
+
+/**
+ * A new request takes the place of the ones this phone cancelled, so a bill
+ * holds at most one cancelled request per session.
+ */
+async function clearCancelled(
+  ctx: MutationCtx,
+  sessionId: Id<'guestSessions'>,
+): Promise<void> {
+  const cancelled = await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_guestSessionId_status', (q) =>
+      q.eq('guestSessionId', sessionId).eq('status', 'cancelled'),
+    )
+    .take(CANCELLED_CLEARED)
+  for (const request of cancelled) await ctx.db.delete(request._id)
+}
+
+/**
+ * The phone sends again, so what it was told about an earlier transfer is
+ * over: cancelling the new one does not bring the old notice back.
+ */
+async function forgetRejections(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  senderTokenHash: string,
+): Promise<void> {
+  const sent = await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_billId_senderTokenHash', (q) =>
+      q.eq('billId', billId).eq('senderTokenHash', senderTokenHash),
+    )
+    .collect()
+  for (const request of sent) {
+    if (request.status === 'rejected' && request.rejectionSeenAt == null) {
+      await ctx.db.patch(request._id, { rejectionSeenAt: Date.now() })
+    }
+  }
+}
+
 async function writePending(
   ctx: MutationCtx,
   guest: GuestActor,
@@ -334,6 +383,9 @@ async function writePending(
   sent: { method: PayMethod } | null,
 ): Promise<PayRequest> {
   const solo = priced.coveredParticipantIds.length === 0
+  const senderTokenHash = await hashSessionToken(guest.session.sessionToken)
+  if (sent) await forgetRejections(ctx, guest.bill._id, senderTokenHash)
+  if (!existing) await clearCancelled(ctx, guest.session._id)
   const fields = {
     coveredParticipantIds: solo ? undefined : priced.coveredParticipantIds,
     coveredAmountsByParticipant: solo
@@ -346,7 +398,7 @@ async function writePending(
       ? {
           transferInitiatedAt: Date.now(),
           method: sent.method,
-          senderTokenHash: await hashSessionToken(guest.session.sessionToken),
+          senderTokenHash,
         }
       : {}),
   }
@@ -527,12 +579,8 @@ export async function onGuestSessionEnded(
   ctx: MutationCtx,
   sessionId: Id<'guestSessions'>,
 ): Promise<void> {
-  const requests = await ctx.db
-    .query('combinedPaymentRequests')
-    .withIndex('by_guestSessionId', (q) => q.eq('guestSessionId', sessionId))
-    .collect()
-  for (const request of requests) {
-    if (request.status === 'pending' && !isAwaitingHostConfirmation(request)) {
+  for (const request of await pendingForSession(ctx, sessionId)) {
+    if (!isAwaitingHostConfirmation(request)) {
       await resolve(ctx, request, 'cancelled')
     }
   }

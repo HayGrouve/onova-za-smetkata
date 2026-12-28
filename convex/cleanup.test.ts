@@ -11,6 +11,7 @@ import {
   reserve,
   seedBill,
   setupConvex,
+  setupConvexWithReadLimit,
   uploadFile,
 } from './test.setup'
 
@@ -101,6 +102,41 @@ describe('the cleanup cron', () => {
     expect(left.scans).toBe(0)
     expect(left.unsent).toBe('cancelled')
     expect(left.sent).toBe('pending')
+  })
+
+  it('signs a quiet phone off when all its requests are settled', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = setupConvexWithReadLimit(200)
+    const bill = await seedBill(t)
+    const seat = bill.seats['Ани']
+    const { sessionToken } = await joinAsGuest(t, bill, seat)
+    for (let batch = 0; batch < 3; batch++) {
+      await t.run(async (ctx) => {
+        const session = await ctx.db
+          .query('guestSessions')
+          .withIndex('by_sessionToken', (q) =>
+            q.eq('sessionToken', sessionToken),
+          )
+          .unique()
+        for (let index = 0; index < 100; index++) {
+          await ctx.db.insert('combinedPaymentRequests', {
+            billId: bill.billId,
+            payerParticipantId: seat,
+            payerAmountCents: 300,
+            coveredAmountCents: 0,
+            totalCents: 300,
+            status: 'cancelled',
+            guestSessionId: session!._id,
+            createdAt: Date.now(),
+          })
+        }
+      })
+    }
+    vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1)
+    await t.mutation(internal.guestSessions.endQuiet, {})
+    expect(
+      await t.run((ctx) => ctx.db.query('guestSessions').first()),
+    ).toBeNull()
   })
 
   it('stale buckets behind thousands of live usage counters still go', async () => {

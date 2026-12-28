@@ -312,7 +312,7 @@ export default defineSchema({
     senderTokenHash: v.optional(v.string()),
   })
     .index('by_billId_status', ['billId', 'status'])
-    .index('by_guestSessionId', ['guestSessionId'])
+    .index('by_guestSessionId_status', ['guestSessionId', 'status'])
     .index('by_billId_senderTokenHash', ['billId', 'senderTokenHash']),
 
   paymentSettings: defineTable({

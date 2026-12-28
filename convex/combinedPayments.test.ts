@@ -1075,6 +1075,67 @@ describe('a rejected transfer', () => {
   })
 })
 
+describe('requests a phone is done with', () => {
+  async function rowsOf(t: TestConvex, billId: Id<'bills'>) {
+    return await t.run((ctx) =>
+      ctx.db
+        .query('combinedPaymentRequests')
+        .withIndex('by_billId_status', (q) => q.eq('billId', billId))
+        .collect(),
+    )
+  }
+
+  it('give way to the next one when the Guest changes their mind', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    const { sessionToken } = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const phone = { billId: bill.billId, sessionToken }
+    for (let round = 0; round < 4; round++) {
+      await reserve(t, {
+        ...phone,
+        otherParticipantIds: [bill.seats['Боби']],
+      })
+      await t.mutation(api.combinedPayments.reserve, {
+        ...phone,
+        otherParticipantIds: [],
+      })
+      const { requestId } = await t.mutation(
+        api.combinedPayments.recordTransfer,
+        { ...phone, otherParticipantIds: [] },
+      )
+      await t.mutation(api.combinedPayments.cancel, { ...phone, requestId })
+    }
+    expect(await rowsOf(t, bill.billId)).toHaveLength(1)
+  })
+
+  it('a rejection the phone answered with a new transfer never comes back', async () => {
+    const t = setupConvex()
+    const bill = await seedClaimedBill(t)
+    const { sessionToken } = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const phone = { billId: bill.billId, sessionToken }
+    const first = await t.mutation(api.combinedPayments.recordTransfer, {
+      ...phone,
+      otherParticipantIds: [],
+    })
+    await bill.host.mutation(api.combinedPayments.reject, {
+      billId: bill.billId,
+      requestId: first.requestId,
+    })
+    const second = await t.mutation(api.combinedPayments.recordTransfer, {
+      ...phone,
+      otherParticipantIds: [],
+    })
+    await t.mutation(api.combinedPayments.cancel, {
+      ...phone,
+      requestId: second.requestId,
+    })
+    await reserve(t, { ...phone, otherParticipantIds: [bill.seats['Боби']] })
+    expect(
+      await t.query(api.combinedPayments.getRejectedForGuest, phone),
+    ).toBeNull()
+  })
+})
+
 describe('who may act on a pay request', () => {
   it('another phone cannot send or cancel someone else’s request', async () => {
     const t = setupConvex()
