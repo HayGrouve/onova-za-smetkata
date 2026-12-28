@@ -13,6 +13,7 @@ import { buildLiveReceipt } from './live-receipt'
 import type { LiveReceipt } from './live-receipt'
 import { validateItemAddArgs } from './item-schema'
 import {
+  AS_EURO,
   convertForeignRead,
   rateOfRead,
   relineAtRate,
@@ -273,15 +274,43 @@ export function replaceQuickBillWithForeign(
 }
 
 /**
- * Price the receipt's lines at a rate the Host corrected. Lines they typed,
- * or changed the price or count of, stay; so do amounts they set.
+ * A receipt read as euro, as its own currency has it: every amount, one the
+ * Host typed too, is what the paper says.
+ */
+function readAsEuro(bill: QuickBill): QuickBillForeign {
+  return {
+    read: {
+      currency: AS_EURO.currency,
+      items: bill.lines.map(({ name, unitPriceCents, quantity }) => ({
+        name,
+        unitPriceCents,
+        quantity,
+        confidence: 'high',
+      })),
+      receiptTotal: bill.receiptTotalCents ?? undefined,
+      discount: bill.discountCents ?? 0,
+      service: bill.serviceCents ?? 0,
+    },
+    rate: AS_EURO,
+    lines: bill.lines.map(({ id, unitPriceCents, quantity }, from) => ({
+      id,
+      from,
+      unitPriceCents,
+      quantity,
+    })),
+  }
+}
+
+/**
+ * Price the receipt's lines at a rate the Host gives. Lines they typed, or
+ * changed the price or count of, stay; so do amounts they set. On a receipt
+ * read as euro until now all of them turn, for all are in its currency.
  */
 export function setQuickBillRate(
   bill: QuickBill,
   rate: ReceiptRate,
 ): QuickBill {
-  const { foreign } = bill
-  if (!foreign) return bill
+  const foreign = bill.foreign ?? readAsEuro(bill)
   const before = foreign.rate
     ? convertForeignRead(foreign.read, foreign.rate.perEur)
     : { discountCents: 0, serviceCents: 0 }

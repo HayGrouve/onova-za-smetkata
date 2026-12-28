@@ -319,6 +319,8 @@ export interface ReceiptTileView {
    * own, going in by itself (no „?“ yet), so there is nothing to check.
    */
   reviewDisabled: boolean
+  /** Its lines went in as euro: the Host may still say it was another currency. */
+  maybeForeign: boolean
   badge: 'waiting' | 'warn' | 'done' | null
 }
 
@@ -388,6 +390,7 @@ export function receiptTileView({
       .join(' '),
     action: waiting || held ? 'review' : imported ? 'readAgain' : 'read',
     reviewDisabled: held !== null && held.receiptId !== waitingReceiptId,
+    maybeForeign: imported && !waiting && !held && !receipt.foreign,
     badge: waiting
       ? 'waiting'
       : off || failed

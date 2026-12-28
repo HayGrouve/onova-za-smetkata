@@ -589,6 +589,35 @@ describe('a receipt that is not in euro', () => {
     ])
   })
 
+  it('turns a receipt read as euro into the currency the Host names', () => {
+    const euro = replaceQuickBillLines(createQuickBill({ now: NOW }), {
+      lines: [
+        { name: 'Fish', unitPriceCents: 800, quantity: 2 },
+        { name: 'Beer', unitPriceCents: 300, quantity: 1 },
+      ],
+      receiptTotalCents: 2200,
+      serviceCents: 200,
+    })
+    const [fish, beer] = euro.lines
+    // Corrected by the photo, so in the receipt's money too.
+    let bill = updateQuickBillLine(euro, beer.id, { unitPriceCents: 400 })
+    bill = setQuickBillLineForEveryone(bill, fish.id, true)
+    const named = setQuickBillRate(bill, pound(0.8))
+    expect(linesOf(named)).toEqual([
+      ['Fish', 1000, 2],
+      ['Beer', 500, 1],
+    ])
+    expect(named.lines[0]).toMatchObject({ id: fish.id, forEveryone: true })
+    expect(named).toMatchObject({ receiptTotalCents: 2750, serviceCents: 250 })
+    expect(summarizeQuickBill(named).receiptMismatch).toBeNull()
+    expect(parseQuickBill(JSON.parse(JSON.stringify(named)))).toEqual(named)
+    // Corrected once more, from what the paper says.
+    expect(linesOf(setQuickBillRate(named, pound(0.5)))).toEqual([
+      ['Fish', 1600, 2],
+      ['Beer', 800, 1],
+    ])
+  })
+
   it('a photo in euro taken after it leaves nothing of the currency', () => {
     expect(
       replaceQuickBillLines(atRate(), { lines: [] }).foreign,

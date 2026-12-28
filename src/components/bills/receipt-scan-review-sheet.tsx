@@ -11,7 +11,10 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ForeignMoney } from '#/components/bills/foreign-money.tsx'
+import {
+  ForeignMoney,
+  NotInEuroButton,
+} from '#/components/bills/foreign-money.tsx'
 import { ReceiptTapToFullscreen } from '#/components/bills/receipt-tap-to-fullscreen.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -45,6 +48,7 @@ import {
 } from '../../../shared/receipt-currency.ts'
 import type {
   ConvertedRead,
+  ForeignRead,
   ReceiptRate,
 } from '../../../shared/receipt-currency.ts'
 import { EXTRA_LABELS, billExtraRows } from '../../../shared/bill-extras.ts'
@@ -69,6 +73,8 @@ export interface ReceiptScanReviewSheetProps {
   receiptUrl?: string | null
   /** The read looks like this receipt on the bill (its number), if any. */
   duplicateOfNumber?: number | null
+  /** Read again because it is not in euro: ask for its currency at once. */
+  asksCurrency?: boolean
   /** The lines went in; the caller says so (with „Махни редовете“). */
   /** Lines are in: the status under the photos says so (no toast). */
   onImportSuccess: (lines: ImportedLine[]) => void
@@ -142,6 +148,34 @@ function convertedAt(
     discountCents: 0,
     serviceCents: 0,
     adjustedUnits: 0,
+  }
+}
+
+/** A receipt read as euro, as the amounts on screen have it, in hundredths. */
+function printedRead(
+  rows: readonly ReviewRow[],
+  extras: { discountCents: number; serviceCents: number },
+  receiptTotalCents: number | undefined,
+): ForeignRead {
+  return {
+    currency: 'EUR',
+    items: rows.map((row) => {
+      const valid = validateReceiptImportRow({
+        name: MISSING_LINE_NAME,
+        priceInput: row.priceInput,
+        quantityInput: row.quantity,
+      })
+      return {
+        name: row.name,
+        // One that cannot go in yet stays empty, to be typed.
+        unitPriceCents: valid.ok ? valid.data.unitPriceCents : 0,
+        quantity: valid.ok ? valid.data.quantity : 1,
+        confidence: row.confidence,
+      }
+    }),
+    receiptTotal: receiptTotalCents,
+    discount: extras.discountCents,
+    service: extras.serviceCents,
   }
 }
 
@@ -265,6 +299,7 @@ export function ReceiptScanReviewSheet({
   receiptPosition,
   receiptUrl = null,
   duplicateOfNumber = null,
+  asksCurrency = false,
   onImportSuccess,
   onRemovePhoto,
   scanReviewGuidance,
@@ -276,6 +311,10 @@ export function ReceiptScanReviewSheet({
   const [extras, setExtras] = useState({ discountCents: 0, serviceCents: 0 })
   /** The rate the lines are in euro at, for a receipt not in euro. */
   const [rate, setRate] = useState<ReceiptRate | null>(null)
+  /** Read as euro, and the Host says it is not: in which currency? */
+  const [asking, setAsking] = useState(false)
+  /** What such a receipt says, once they named it. */
+  const [notEuro, setNotEuro] = useState<ForeignRead | null>(null)
   /** The one line open for editing. */
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -308,6 +347,8 @@ export function ReceiptScanReviewSheet({
         )
       : (scanReady.extractedItems ?? []).map((item) => rowFromLine(item))
     setRate(readRate)
+    setNotEuro(null)
+    setAsking(asksCurrency && !scanReady.foreign)
     const firstInvalid = initial.findIndex(
       (row) =>
         !validateReceiptImportRow({
@@ -328,7 +369,7 @@ export function ReceiptScanReviewSheet({
     // With no rate yet every line waits for the same thing, said above.
     const waitsForRate = scanReady.foreign !== undefined && readRate === null
     setEditingIndex(firstInvalid === -1 || waitsForRate ? null : firstInvalid)
-  }, [scanReady])
+  }, [scanReady, asksCurrency])
 
   // „Сравни“ or a new line: bring that line into view.
   useEffect(() => {
@@ -360,27 +401,51 @@ export function ReceiptScanReviewSheet({
   }, [open, scan, onOpenChange])
 
   /** The receipt's euro amounts at the rate on screen. */
-  const foreign = scanReady?.foreign
+  const foreign = scanReady?.foreign ?? notEuro
   const converted = foreign ? convertedAt(foreign, rate) : null
 
   /** The Host corrected the currency or its rate: price the read lines again. */
   function applyRate(next: ReceiptRate) {
-    if (!foreign || !converted) return
-    const at = convertedAt(foreign, next)
+    if (foreign && converted) {
+      priceAt(next, foreign, converted, rows)
+      return
+    }
+    // Read as euro until now: every amount, one typed here too, is what the
+    // paper says, so all of them are in its currency.
+    const printed = printedRead(rows, extras, scanReady?.receiptTotalCents)
+    setNotEuro(printed)
+    setAsking(false)
+    priceAt(
+      next,
+      printed,
+      extras,
+      rows.map((row, from) => ({ ...row, from, typed: false })),
+    )
+  }
+
+  function priceAt(
+    next: ReceiptRate,
+    read: ForeignRead,
+    /** The discount and service charge it had until now, in euro. */
+    before: { discountCents: number; serviceCents: number },
+    current: ReviewRow[],
+  ) {
+    const at = convertedAt(read, next)
     setRate(next)
-    setRows((prev) =>
+    setRows(
       relineAtRate({
-        current: prev,
+        current,
         converted: at.items,
         fromOf: (row) => row.from,
         isTyped: (row) => row.typed === true,
-        make: (line, before) => ({
+        make: (line, row) => ({
           ...rowFromLine(line, line.from),
-          ...(before
+          ...(row
             ? {
-                name: before.name,
-                confidence: before.confidence,
-                removed: before.removed,
+                name: row.name,
+                confidence: row.confidence,
+                removed: row.removed,
+                added: row.added,
               }
             : {}),
         }),
@@ -390,11 +455,11 @@ export function ReceiptScanReviewSheet({
     // An amount the Host took off or put in stays theirs.
     setExtras((prev) => ({
       discountCents:
-        prev.discountCents === converted.discountCents
+        prev.discountCents === before.discountCents
           ? at.discountCents
           : prev.discountCents,
       serviceCents:
-        prev.serviceCents === converted.serviceCents
+        prev.serviceCents === before.serviceCents
           ? at.serviceCents
           : prev.serviceCents,
     }))
@@ -510,7 +575,7 @@ export function ReceiptScanReviewSheet({
           linesCents,
           extras,
           receiptTotalCents,
-          noRate: foreign !== undefined && rate === null,
+          noRate: foreign !== null && rate === null,
           doubtful: rows.flatMap((row, index) => {
             if (row.removed || row.confidence !== 'low') return []
             const valid = validateReceiptImportRow({
@@ -584,8 +649,9 @@ export function ReceiptScanReviewSheet({
     }
   }
 
+  // While the currency is asked, the amounts on screen are not known to be euro.
   const importDisabled =
-    isSubmitting || keptCount === 0 || selection.ok === false
+    isSubmitting || asking || keptCount === 0 || selection.ok === false
   const importLabel = isSubmitting ? (
     <>
       <Loader2Icon
@@ -695,7 +761,18 @@ export function ReceiptScanReviewSheet({
           </div>
         </SheetHeader>
 
-        {foreign && duplicateOfNumber === null ? (
+        {asking && scanReady && duplicateOfNumber === null ? (
+          <div className="px-4 pb-3">
+            <ForeignMoney
+              currency=""
+              receiptTotal={scanReady.receiptTotalCents}
+              rate={null}
+              adjustedUnits={0}
+              onRate={applyRate}
+              onKeepEuro={() => setAsking(false)}
+            />
+          </div>
+        ) : foreign && duplicateOfNumber === null ? (
           <div className="px-4 pb-3">
             <ForeignMoney
               currency={foreign.currency}
@@ -920,6 +997,12 @@ export function ReceiptScanReviewSheet({
                       {formatEur(receiptTotalCents)}
                     </span>
                   </div>
+                )}
+                {foreign || asking || nothingRead ? null : (
+                  <NotInEuroButton
+                    className="-mb-2 self-start"
+                    onClick={() => setAsking(true)}
+                  />
                 )}
               </div>
             )}

@@ -544,6 +544,22 @@ describe('useReceiptScan', () => {
     expect(hook.result.current.importMode).toBe('replaceReceipt')
   })
 
+  it('asks for the currency of a receipt read again because it is not in euro', async () => {
+    store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
+    const hook = renderScan()
+    await act(async () => {
+      await hook.result.current.scanReceipt(rid(1), { notInEuro: true })
+    })
+    await serve(hook, { latestScan: doneScan(5, 1) })
+    expect(hook.result.current.reviewSheetOpen).toBe(true)
+    expect(hook.result.current.reviewAsksCurrency).toBe(true)
+    expect(hook.result.current.importMode).toBe('replaceReceipt')
+    // Closed and opened again, it still asks.
+    act(() => hook.result.current.setReviewSheetOpen(false))
+    act(() => hook.result.current.reopenReview())
+    expect(hook.result.current.reviewAsksCurrency).toBe(true)
+  })
+
   it('holds every other read while a closed read again of a photo already read waits', async () => {
     store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
     const hook = renderScan()
@@ -674,28 +690,32 @@ describe('useReceiptScan', () => {
     ])
   })
 
-  it('adds no read of a photo already read (lines from before they knew their receipt) by itself', async () => {
-    const unlinked = [
-      { _id: 'i0', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
-      { _id: 'i1', name: 'Бира', unitPriceCents: 300, quantity: 2 },
-    ] as unknown as Items
-    store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
-    const hook = renderScan(unlinked)
-    await act(async () => {
-      await hook.result.current.scanReceipt(rid(1))
-    })
-    // Which lines are its own is unknown: the Host is asked, and adds.
-    expect(hook.result.current.preScanDialogOpen).toBe(true)
-    await act(async () => {
-      await hook.result.current.handlePreScanChoice('add')
-    })
-    expect(startedFor()).toEqual(['r1'])
-    await serve(hook, { latestScan: doneScan(5, 1) })
-    // A trusted read, but its lines may be on the bill already: checked.
-    expect(mutations['receiptScan:importScannedItems']).not.toHaveBeenCalled()
-    expect(hook.result.current.reviewSheetOpen).toBe(true)
-    expect(hook.result.current.importMode).toBe('add')
-  })
+  it.each([false, true])(
+    'adds no read of a photo already read (lines from before they knew their receipt) by itself (not in euro: %s)',
+    async (notInEuro) => {
+      const unlinked = [
+        { _id: 'i0', name: 'Шопска', unitPriceCents: 700, quantity: 1 },
+        { _id: 'i1', name: 'Бира', unitPriceCents: 300, quantity: 2 },
+      ] as unknown as Items
+      store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
+      const hook = renderScan(unlinked)
+      await act(async () => {
+        await hook.result.current.scanReceipt(rid(1), { notInEuro })
+      })
+      // Which lines are its own is unknown: the Host is asked, and adds.
+      expect(hook.result.current.preScanDialogOpen).toBe(true)
+      await act(async () => {
+        await hook.result.current.handlePreScanChoice('add')
+      })
+      expect(startedFor()).toEqual(['r1'])
+      await serve(hook, { latestScan: doneScan(5, 1) })
+      expect(hook.result.current.reviewAsksCurrency).toBe(notInEuro)
+      // A trusted read, but its lines may be on the bill already: checked.
+      expect(mutations['receiptScan:importScannedItems']).not.toHaveBeenCalled()
+      expect(hook.result.current.reviewSheetOpen).toBe(true)
+      expect(hook.result.current.importMode).toBe('add')
+    },
+  )
 
   it('shows no „?“ on a photo while its own trusted read goes in', async () => {
     let finish: (value: unknown) => void = () => undefined

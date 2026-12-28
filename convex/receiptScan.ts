@@ -32,6 +32,7 @@ import {
   takeReceiptExtrasOff,
   UNREAD_RECEIPT,
 } from './lib/receiptExtras'
+import { isUsableList } from './lib/receiptRate'
 import { receiptsOfBill, receiptsWithWaitingReads } from './lib/billReceipts'
 import {
   BILL_RECEIPT_MESSAGES,
@@ -239,7 +240,12 @@ async function importedTotal(
   scan: Doc<'receiptScans'>,
   corrected: { currency: string; perEur: number } | undefined,
 ): Promise<Pick<Doc<'billReceipts'>, 'receiptTotalCents' | 'foreign'>> {
-  const { foreign } = scan
+  // Read as euro, and the Host names another currency: what was read is in it.
+  const foreign =
+    scan.foreign ??
+    (corrected && corrected.currency !== 'EUR'
+      ? { currency: 'EUR', receiptTotal: scan.receiptTotalCents }
+      : null)
   if (!foreign) {
     return { receiptTotalCents: scan.receiptTotalCents, foreign: undefined }
   }
@@ -264,9 +270,9 @@ async function importedTotal(
     rate !== null &&
     rate.currency === asked?.currency &&
     rate.perEur === asked.perEur
-  const listed = asked
-    ? knownRate(asked.currency, await ctx.db.query('exchangeRates').first())
-    : null
+  const list = await ctx.db.query('exchangeRates').first()
+  const usable = list && isUsableList(list.fetchedAt, Date.now()) ? list : null
+  const listed = asked ? knownRate(asked.currency, usable) : null
   const rate = same(own) ? own : same(listed) ? listed : asked
   return {
     receiptTotalCents: rate ? totalAt(rate.perEur) : undefined,
@@ -306,7 +312,8 @@ export const importScannedItems = mutation({
     serviceCents: v.optional(v.number()),
     /**
      * For a receipt not in euro: the currency and rate the Host saw the lines
-     * in, when they are not the scan's own. „EUR“ when it was in euro after all.
+     * in, when they are not the scan's own. „EUR“ when it was in euro after
+     * all; also there when only the Host says a receipt is not in euro.
      */
     rate: v.optional(v.object({ currency: v.string(), perEur: v.number() })),
   },

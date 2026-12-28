@@ -51,6 +51,29 @@ export type ReceiptCurrency = Pick<
   'currency' | 'perEur' | 'rateSource' | 'rateDate' | 'receiptTotal'
 >
 
+/**
+ * What the Host may pick from, whatever is known of the rates just now: what
+ * the ECB lists, then neighbours and trips it does not (their rate is typed).
+ */
+const PICKABLE = [
+  ...['AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'CZK', 'DKK', 'GBP', 'HKD', 'HUF'],
+  ...['IDR', 'ILS', 'INR', 'ISK', 'JPY', 'KRW', 'MXN', 'MYR', 'NOK', 'NZD'],
+  ...['PHP', 'PLN', 'RON', 'SEK', 'SGD', 'THB', 'TRY', 'USD', 'ZAR'],
+  ...['RSD', 'MKD', 'ALL', 'BAM', 'MDL', 'UAH', 'GEL', 'EGP', 'AED'],
+]
+
+/** Every currency to choose, with the receipt's own and any the ECB adds. */
+export function currencyChoices(
+  ecb: EcbRates | null,
+  current: string,
+): string[] {
+  const codes = new Set([...PICKABLE, ...Object.keys(ecb?.rates ?? {})])
+  if (current) codes.add(current)
+  codes.delete('EUR')
+  codes.delete('BGN')
+  return ['BGN', 'EUR', ...[...codes].sort()]
+}
+
 const CURRENCY_CODE = /^[A-Z]{3}$/
 /** Any rate past these is a typing mistake. */
 const RATE_MIN = 0.001
@@ -131,6 +154,13 @@ export function rateOfRead(
     source: read.rateSource ?? 'host',
     ...(read.rateDate !== undefined ? { date: read.rateDate } : {}),
   }
+}
+
+/** Read as euro: the amounts as they are, until the Host names a currency. */
+export const AS_EURO: ReceiptRate = {
+  currency: 'EUR',
+  perEur: 1,
+  source: 'host',
 }
 
 /** „0,8654“ or „1.95583“ as typed; null when it is no rate. */

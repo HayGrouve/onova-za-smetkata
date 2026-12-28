@@ -109,7 +109,12 @@ export function ReceiptTapToFullscreen({
                 alt={alt}
                 className={cn(
                   'w-full rounded-lg object-contain',
-                  actions || caption ? 'max-h-[70vh]' : 'max-h-[90vh]',
+                  // Room for what is under it, on a phone too.
+                  actions
+                    ? 'max-h-[60vh]'
+                    : caption
+                      ? 'max-h-[70vh]'
+                      : 'max-h-[90vh]',
                 )}
               />
             ) : (

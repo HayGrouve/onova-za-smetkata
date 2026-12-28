@@ -119,4 +119,15 @@ describe('ReceiptStrip viewer', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Бележка 1 от 2, / }))
     expect(screen.getByRole('button', { name: 'Прочети отново' })).toBeTruthy()
   })
+
+  it('has a quiet way to say an imported receipt is not in euro', () => {
+    const { onScan } = renderStrip(null)
+    const quiet = () => screen.queryByRole('button', { name: /^Не е в евро/ })
+    fireEvent.click(screen.getByRole('button', { name: /^Бележка 1 от 2, / }))
+    fireEvent.click(quiet()!)
+    expect(onScan).toHaveBeenCalledWith('r1', { notInEuro: true })
+    // Nothing read yet: nothing to say of its currency.
+    fireEvent.click(screen.getByRole('button', { name: 'Бележка 2 от 2' }))
+    expect(quiet()).toBeNull()
+  })
 })

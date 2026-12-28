@@ -15,6 +15,7 @@ export const hostCounterKey = {
   quickUpload: (host: HostAkaunt) => `upload:quick:${host.clerkSubject}`,
   newBill: (host: HostAkaunt) => `bill:new:${host.clerkSubject}`,
   ocr: (host: HostAkaunt) => `ocr:user:${host.clerkSubject}`,
+  rates: (host: HostAkaunt) => `rates:${host.clerkSubject}`,
   checkout: (host: HostAkaunt) => `checkout:${host.clerkSubject}`,
   checkoutSync: (host: HostAkaunt) => `checkout-sync:${host.clerkSubject}`,
   /** Monthly usage, which the Free tier's quotas read. */
@@ -47,6 +48,7 @@ export async function deleteHostCounters(
     hostCounterKey.quickUpload(host),
     hostCounterKey.newBill(host),
     hostCounterKey.ocr(host),
+    hostCounterKey.rates(host),
     hostCounterKey.checkout(host),
     hostCounterKey.checkoutSync(host),
   ]) {

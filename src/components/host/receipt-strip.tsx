@@ -60,7 +60,11 @@ export function ReceiptStrip({
   /** Uploading or reading: no receipt may change meanwhile. */
   busy: boolean
   canAdd: boolean
-  onScan: (receiptId: Id<'billReceipts'>) => void
+  /** `notInEuro`: the Host says so, so the read asks for its currency. */
+  onScan: (
+    receiptId: Id<'billReceipts'>,
+    options?: { notInEuro: boolean },
+  ) => void
   /** Opens the waiting read's check (the status's „Провери редовете“). */
   onReview: () => void
   /** Confirms first, then calls `onConfirmed`; true once the photo is gone. */
@@ -179,6 +183,20 @@ export function ReceiptStrip({
                         Махни снимката
                       </Button>
                     </div>
+                    {view.maybeForeign ? (
+                      <Button
+                        type="button"
+                        variant="link"
+                        disabled={busy}
+                        className="min-h-11 self-center px-0 text-[12px] font-normal text-ink-muted underline decoration-dotted underline-offset-4"
+                        onClick={() => {
+                          close()
+                          onScan(receipt._id, { notInEuro: true })
+                        }}
+                      >
+                        Не е в евро? Прочети я отново
+                      </Button>
+                    ) : null}
                   </div>
                 )}
               />

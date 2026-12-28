@@ -232,13 +232,33 @@ describe('the ECB rates kept on the server', () => {
     expect(later.foreign?.perEur).toBeUndefined()
   })
 
-  it('are shown to a signed-in Host only', async () => {
+  it('are fetched when the Host picks a currency by hand, before any read', async () => {
     const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
+    await host.mutation(api.bills.create, {})
+    const list = { date: '2026-12-28', rates: { GBP: 0.8 } }
+    expect(await host.action(api.exchangeRates.forHost, {})).toEqual(list)
+    expect(await host.action(api.exchangeRates.forHost, {})).toEqual(list)
+    expect(world.ecbCalls).toBe(1)
+  })
+
+  it('are as old for a currency picked by hand as for a read, never older', async () => {
+    const t = setupConvex()
+    const host = t.withIdentity(HOST_IDENTITY)
     await (await newBill(t)).read(POUNDS)
-    expect(await t.query(api.exchangeRates.latest, {})).toBeNull()
-    expect(
-      await t.withIdentity(HOST_IDENTITY).query(api.exchangeRates.latest, {}),
-    ).toEqual({ date: '2026-12-28', rates: { GBP: 0.8 } })
+    world.gbp = null
+    vi.advanceTimersByTime(6 * DAY_MS)
+    expect(await host.action(api.exchangeRates.forHost, {})).toMatchObject({
+      date: '2026-12-28',
+    })
+    vi.advanceTimersByTime(2 * DAY_MS)
+    expect(await host.action(api.exchangeRates.forHost, {})).toBeNull()
+  })
+
+  it('are for a signed-in Host only', async () => {
+    const t = setupConvex()
+    await expect(t.action(api.exchangeRates.forHost, {})).rejects.toThrow()
+    expect(world.ecbCalls).toBe(0)
   })
 })
 
@@ -292,6 +312,38 @@ describe('what stays with the bill', () => {
       currency: 'BGN',
       rateSource: 'fixed',
     })
+  })
+
+  it('is not called the ECB’s once the kept list is too old', async () => {
+    const t = setupConvex()
+    const bill = await newBill(t)
+    const scan = await bill.read({ ...POUNDS, currency: 'RSD' })
+    vi.advanceTimersByTime(8 * DAY_MS)
+    await bill.importAll(scan, { rate: { currency: 'GBP', perEur: 0.8 } })
+    const [receipt] = await bill.receipts()
+    expect(receipt.foreign).toMatchObject({ perEur: 0.8, rateSource: 'host' })
+    expect(receipt.foreign?.rateDate).toBeUndefined()
+  })
+
+  it('is the currency the Host names for a receipt that names none', async () => {
+    const bill = await newBill(setupConvex())
+    const scan = await bill.read({ ...POUNDS, currency: undefined })
+    expect(scan.foreign).toBeUndefined()
+    await bill.importAll(scan, {
+      rate: { currency: 'BGN', perEur: 1.95583 },
+      items: [{ name: 'Fish and chips', unitPriceCents: 675, quantity: 3 }],
+    })
+    expect(await bill.receipts()).toMatchObject([
+      {
+        receiptTotalCents: 2229,
+        foreign: {
+          currency: 'BGN',
+          perEur: 1.95583,
+          rateSource: 'fixed',
+          receiptTotal: 4360,
+        },
+      },
+    ])
   })
 
   it('is no currency at all once the Host says it was in euro', async () => {

@@ -1,11 +1,14 @@
-import { useConvexAuth, useQuery } from 'convex/react'
+import { useAction, useConvexAuth } from 'convex/react'
 import { CoinsIcon } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { formatEur } from '#/lib/format-currency.ts'
+import { cn } from '#/lib/utils.ts'
 import {
+  AS_EURO,
+  currencyChoices,
   formatForeign,
   formatRate,
   formatRateInput,
@@ -17,9 +20,6 @@ import type { EcbRates, ReceiptRate } from '../../../shared/receipt-currency.ts'
 import { api } from '../../../convex/_generated/api'
 
 const NO_RATE_FIELD = new Set(['', 'EUR', 'BGN'])
-/** Neighbours and trips the ECB list lacks: the Host types their rate. */
-const UNLISTED = ['RSD', 'MKD', 'ALL', 'BAM', 'MDL', 'UAH', 'GEL', 'EGP', 'AED']
-
 function currencyName(code: string): string {
   try {
     const name = new Intl.DisplayNames('bg', { type: 'currency' }).of(code)
@@ -27,14 +27,6 @@ function currencyName(code: string): string {
   } catch {
     return code
   }
-}
-
-function currencyOptions(ecb: EcbRates | null, current: string): string[] {
-  const codes = new Set([...Object.keys(ecb?.rates ?? {}), ...UNLISTED])
-  if (current) codes.add(current)
-  codes.delete('EUR')
-  codes.delete('BGN')
-  return ['BGN', 'EUR', ...[...codes].sort()]
 }
 
 /** What the read says and why a rate is asked for. */
@@ -61,6 +53,8 @@ function summaryOf(
 /**
  * A receipt that is not in euro: its total, the rate the lines were converted
  * at with its date, and a way to correct both. Without a rate it asks for one.
+ * For a receipt read as euro that the Host says was not (`onKeepEuro`), it
+ * asks which currency straight away.
  */
 export function ForeignMoney({
   currency,
@@ -68,6 +62,7 @@ export function ForeignMoney({
   rate,
   adjustedUnits,
   onRate,
+  onKeepEuro,
 }: {
   /** As read; empty when the photo does not tell. */
   currency: string
@@ -76,8 +71,10 @@ export function ForeignMoney({
   /** Units a cent off their own rounding, so the total comes out. */
   adjustedUnits: number
   onRate: (rate: ReceiptRate) => void
+  /** Still in euro: „Отказ“, or euro picked, puts the question away. */
+  onKeepEuro?: () => void
 }) {
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(onKeepEuro !== undefined)
   return (
     <section
       aria-label="Валута на бележката"
@@ -90,7 +87,9 @@ export function ForeignMoney({
           aria-hidden
         />
         <span className="min-w-0 flex-1">
-          {summaryOf(currency, rate, receiptTotal)}
+          {onKeepEuro
+            ? 'В каква валута е бележката?'
+            : summaryOf(currency, rate, receiptTotal)}
           {rate && rate.currency !== 'EUR' ? (
             <span className="block font-normal text-ink-muted">
               {formatRate(rate)}
@@ -109,10 +108,11 @@ export function ForeignMoney({
         <RateForm
           currency={rate?.currency ?? currency}
           rate={rate}
-          onCancel={() => setEditing(false)}
+          onCancel={onKeepEuro ?? (() => setEditing(false))}
           onRate={(next) => {
             setEditing(false)
-            onRate(next)
+            if (onKeepEuro && next.currency === 'EUR') onKeepEuro()
+            else onRate(next)
           }}
         />
       ) : (
@@ -123,11 +123,61 @@ export function ForeignMoney({
           className="ml-5.5 min-h-11 self-start"
           onClick={() => setEditing(true)}
         >
-          {rate ? 'Смени валута или курс' : 'Въведи курс'}
+          {rate
+            ? 'Смени валута или курс'
+            : currency
+              ? 'Въведи курс'
+              : 'Избери валута'}
         </Button>
       )}
     </section>
   )
+}
+
+/** The quiet way in for a receipt read as euro that names no currency. */
+export function NotInEuroButton({
+  className,
+  onClick,
+}: {
+  className?: string
+  onClick: () => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="link"
+      className={cn(
+        'min-h-11 px-0 text-[12px] font-normal text-ink-muted underline decoration-dotted underline-offset-4',
+        className,
+      )}
+      onClick={onClick}
+    >
+      Не е в евро?
+    </Button>
+  )
+}
+
+/**
+ * The ECB's rates, asked for once the form is open; undefined until they are
+ * here. Null when there are none, or no answer: the Host types the rate.
+ */
+function useEcbRates(): EcbRates | null | undefined {
+  const { isAuthenticated } = useConvexAuth()
+  const load = useAction(api.exchangeRates.forHost)
+  const [rates, setRates] = useState<EcbRates | null>()
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let gone = false
+    void load({})
+      .catch(() => null)
+      .then((list) => {
+        if (!gone) setRates(list)
+      })
+    return () => {
+      gone = true
+    }
+  }, [isAuthenticated, load])
+  return isAuthenticated ? rates : null
 }
 
 function RateForm({
@@ -141,19 +191,27 @@ function RateForm({
   onCancel: () => void
   onRate: (rate: ReceiptRate) => void
 }) {
-  const { isAuthenticated } = useConvexAuth()
-  const ecb = useQuery(api.exchangeRates.latest, isAuthenticated ? {} : 'skip')
+  const ecb = useEcbRates()
   const [currency, setCurrency] = useState(initialCurrency)
-  const [typed, setTyped] = useState(rate ? formatRateInput(rate.perEur) : '')
+  /** Null until the Host types: the known rate shows, also when it comes late. */
+  const [typed, setTyped] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
   const asksRate = !NO_RATE_FIELD.has(currency)
+  const known = knownRate(currency, ecb ?? null)
+  const offered = rate?.currency === currency ? rate : known
+  const shown = typed ?? (offered ? formatRateInput(offered.perEur) : '')
+  const hint =
+    offered || typed !== null
+      ? null
+      : ecb === undefined
+        ? 'Търсим курса. Можеш и да го напишеш.'
+        : 'Нямаме курс за тази валута. Напиши го, или откажи и напиши цените в евро.'
 
   function pick(next: string) {
     setCurrency(next)
     setError(null)
-    const known = knownRate(next, ecb ?? null)
-    setTyped(known ? formatRateInput(known.perEur) : '')
+    setTyped(null)
   }
 
   function submit() {
@@ -162,11 +220,10 @@ function RateForm({
       return
     }
     if (currency === 'EUR') {
-      onRate({ currency, perEur: 1, source: 'host' })
+      onRate(AS_EURO)
       return
     }
-    const known = knownRate(currency, ecb ?? null)
-    const perEur = asksRate ? parseRateInput(typed) : (known?.perEur ?? null)
+    const perEur = asksRate ? parseRateInput(shown) : (known?.perEur ?? null)
     if (perEur === null) {
       setError('Напиши колко струва едно евро, например 117,2.')
       return
@@ -195,7 +252,7 @@ function RateForm({
           className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 text-base focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none md:text-sm"
         >
           {currency === '' ? <option value="">Избери</option> : null}
-          {currencyOptions(ecb ?? null, initialCurrency).map((code) => (
+          {currencyChoices(ecb ?? null, initialCurrency).map((code) => (
             <option key={code} value={code}>
               {currencyName(code)}
             </option>
@@ -207,17 +264,28 @@ function RateForm({
           <Label htmlFor={`${id}-rate`}>1 € в {currency}</Label>
           <Input
             id={`${id}-rate`}
-            value={typed}
+            value={shown}
             inputMode="decimal"
             autoComplete="off"
             className="h-11"
             aria-invalid={error !== null}
-            aria-describedby={error ? `${id}-error` : undefined}
+            aria-describedby={
+              error ? `${id}-error` : hint ? `${id}-hint` : undefined
+            }
             onChange={(event) => {
               setTyped(event.target.value)
               setError(null)
             }}
           />
+          {hint && !error ? (
+            <p
+              id={`${id}-hint`}
+              role="status"
+              className="text-xs text-ink-muted"
+            >
+              {hint}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {error ? (
