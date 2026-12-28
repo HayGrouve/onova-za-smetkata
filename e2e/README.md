@@ -38,6 +38,7 @@ Run these locally before merge when you touch guest/host browser flows. In CI, t
    ```
 
    The tests run against **whatever functions sit on dev Convex**: when your branch changes `convex/`, push it with `npx convex dev --once` (or keep `npx convex dev` running) before trusting a local or CI run. CI and PR previews share that one dev deployment.
+   `DEV_MODE=true` also raises its limit on new bills from 60 to 1000 an hour, so several runs can follow each other.
 
 5. **Run tests** (terminal 2):
 

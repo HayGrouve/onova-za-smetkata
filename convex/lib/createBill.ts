@@ -2,6 +2,7 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx } from '../_generated/server'
 import { planHostParticipantOnBillCreate } from '../../shared/host-bill-participant'
 import { createShareToken } from './shareToken'
+import { isDevModeEnabled } from './devMode'
 import { hostCounterKey } from './hostCounters'
 import { assertRateLimit } from './rateLimit'
 import { touchBill } from './touchBill'
@@ -13,6 +14,8 @@ import {
 
 /** One a minute, all hour: no table gets near it. */
 const BILLS_PER_HOST_PER_HOUR = 60
+/** On the dev deployment all browser test runs share one Host. */
+const DEV_BILLS_PER_HOST_PER_HOUR = 1000
 
 /** How many of the Host's newest drafts „Нова сметка“ looks through. */
 const DRAFTS_TO_CHECK = 20
@@ -77,7 +80,7 @@ export async function createBillForOwner(
   await assertRateLimit(
     ctx,
     hostCounterKey.newBill(owner),
-    BILLS_PER_HOST_PER_HOUR,
+    isDevModeEnabled() ? DEV_BILLS_PER_HOST_PER_HOUR : BILLS_PER_HOST_PER_HOUR,
     3_600_000,
     'Твърде много нови сметки за един час. Опитай по-късно.',
   )

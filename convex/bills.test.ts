@@ -246,6 +246,29 @@ describe('how many bills a Host may start in an hour', () => {
   })
 })
 
+describe('the hourly bill limit where the browser tests run', () => {
+  /** The 61st new bill of the hour. */
+  async function oneTooMany(deployment: string) {
+    vi.stubEnv('DEV_MODE', 'true')
+    vi.stubEnv('CONVEX_DEPLOYMENT', deployment)
+    try {
+      const host = setupConvex().withIdentity(HOST_IDENTITY)
+      for (let index = 0; index < 60; index++) await startBill(host)
+      return await host.mutation(api.bills.create, {}).then(
+        () => 'created',
+        () => 'refused',
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }
+
+  it('is higher on the dev deployment, never on production', async () => {
+    expect(await oneTooMany('dev:striped-shepherd-984')).toBe('created')
+    expect(await oneTooMany('prod:coordinated-warbler-782')).toBe('refused')
+  })
+})
+
 describe('what the home page asks about a Host’s bills', () => {
   it('is only whether there are any', async () => {
     const t = setupConvex()
