@@ -24,8 +24,9 @@ export interface AppHeaderMenuItemDescriptor {
   label: string
   variant?: 'default' | 'destructive'
   disabled?: boolean
+  /** Faded, but a tap works and says what is in the way. */
+  blocked?: boolean
   hidden?: boolean
-  tooltip?: string
   /** Set on a switch: whether it is on. */
   checked?: boolean
 }
@@ -34,38 +35,22 @@ export interface AppHeaderMenuConfigInput {
   routeContext: AppHeaderRouteContext
   billStatus?: 'draft' | 'final'
   participantCount: number
-  /** True when validateBillForFinalize passes excluding unpaid guest checks. */
-  finalizeValidationPasses: boolean
-  unpaidCount: number
+  /** Something still keeps the bill open (free Units, someone owes). */
+  closeBlocked: boolean
   /** Guests may add their own seat from the link (absent counts as yes). */
   guestsMayAdd?: boolean
 }
 
-const FINALIZE_UNPAID_TOOLTIP =
-  'Всички гости трябва да платят, преди да приключиш сметката.'
-
-export { FINALIZE_UNPAID_TOOLTIP }
-
+/** Never disabled: while it is blocked, the tap says why, as in the footer. */
 function finalizeItem(
   input: AppHeaderMenuConfigInput,
 ): AppHeaderMenuItemDescriptor {
-  const isDraft = input.billStatus === 'draft'
-  const hidden = !isDraft
-  const disabled =
-    !input.finalizeValidationPasses ||
-    input.unpaidCount > 0 ||
-    input.billStatus !== 'draft'
-  const tooltip =
-    input.finalizeValidationPasses && input.unpaidCount > 0
-      ? FINALIZE_UNPAID_TOOLTIP
-      : undefined
-
+  const hidden = input.billStatus !== 'draft'
   return {
     id: 'finalizeBill',
     label: 'Приключи сметката',
     hidden,
-    disabled: hidden ? undefined : disabled,
-    tooltip: hidden ? undefined : tooltip,
+    blocked: hidden ? undefined : input.closeBlocked,
   }
 }
 

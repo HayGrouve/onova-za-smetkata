@@ -63,9 +63,8 @@ import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
+import { buildCloseBlockers } from '#/lib/close-blockers.ts'
 import {
-  CLOSE_BLOCKED_COPY,
-  getCloseBlockedCopy,
   getCloseWithMoneyBackCopy,
   getEvenSplitCopy,
   EVEN_SPLIT_COPY,
@@ -76,6 +75,7 @@ import {
   calculateBillTotals,
   validateBillForFinalize,
 } from '../../../shared/bill-calculations.ts'
+import type { ValidationError } from '../../../shared/bill-calculations.ts'
 import {
   billContextOf,
   toBillCalculationSnapshot,
@@ -556,18 +556,8 @@ function HostBillTable({
       })}
       labels={labels}
       outstandingCents={receipt.outstandingCents}
-      unpaid={slips.filter(
-        (slip) => slip.status === 'owes' || slip.status === 'pending',
-      )}
-      finalizeErrors={finalizeErrors
-        // Unpaid people are listed one by one, and free Units counted as
-        // the receipt counts them, in the footer instead.
-        .filter(
-          (error) =>
-            error.code !== 'unpaid_participants' &&
-            error.code !== 'empty_units',
-        )
-        .map((error) => error.message)}
+      slips={slips}
+      finalizeErrors={finalizeErrors}
     />
   )
 
@@ -1030,7 +1020,7 @@ function PhaseActions({
   split,
   labels,
   outstandingCents,
-  unpaid,
+  slips,
   finalizeErrors,
 }: {
   billId: Id<'bills'>
@@ -1063,8 +1053,8 @@ function PhaseActions({
   split: EvenSplitSeats
   labels: Record<string, string>
   outstandingCents: number
-  unpaid: HostSlipModel[]
-  finalizeErrors: string[]
+  slips: HostSlipModel[]
+  finalizeErrors: ValidationError[]
 }) {
   const navigate = useNavigate()
   const giveBack = giveBackOf(
@@ -1214,27 +1204,21 @@ function PhaseActions({
     }
   }
 
-  // Why „Приключи“ cannot close yet, one sentence each: free Units first,
-  // counted the way the receipt counts them.
-  const freeUnitsLine =
-    freeUnits === 0 ? null : CLOSE_BLOCKED_COPY.freeUnits(freeUnits)
-  const missing = [...(freeUnitsLine ? [freeUnitsLine] : []), ...finalizeErrors]
-  const reasonOf = (slip: HostSlipModel) =>
-    slip.status === 'pending'
-      ? CLOSE_BLOCKED_COPY.waits(slip.seat.label)
-      : CLOSE_BLOCKED_COPY.owes(
-          slip.seat.label,
-          formatEur(Math.max(0, slip.totals.balanceCents)),
-        )
-  const blockedBy = [...missing, ...unpaid.map(reasonOf)]
+  const blockers = buildCloseBlockers({
+    freeUnits,
+    validationErrors: finalizeErrors,
+    seats: slips.map((slip) => ({
+      label: slip.seat.label,
+      status: slip.status,
+      balanceCents: slip.totals.balanceCents,
+      requestId: slip.pending?.requestId,
+    })),
+  })
   // Money to give back never blocks: closing asks about it once.
-  const blocked = blockedBy.length > 0
+  const blocked = blockers !== null
   // Under „Приключи“ only a glimpse: who waits is on the payment above, and
   // the tap lists everything.
-  const reasons = [
-    ...missing,
-    ...unpaid.filter((slip) => slip.status !== 'pending').map(reasonOf),
-  ]
+  const reasons = blockers?.glimpse ?? []
   const shownReasons =
     reasons.length > DOCK_REASONS_MAX + 1
       ? [
@@ -1246,21 +1230,9 @@ function PhaseActions({
   async function finalize() {
     // Nothing may sit on top of either dialog.
     toast.dismiss()
-    if (blocked) {
-      const understood = await confirm(
-        getCloseBlockedCopy({
-          open: blockedBy,
-          leadsToFix: freeUnitsLine !== null,
-          waiting: new Set(
-            unpaid.flatMap((slip) =>
-              slip.status === 'pending' && slip.pending
-                ? [slip.pending.requestId]
-                : [],
-            ),
-          ).size,
-        }),
-      )
-      if (understood && freeUnitsLine) {
+    if (blockers) {
+      const understood = await confirm(blockers.copy)
+      if (understood && blockers.leadsToTable) {
         onPhase?.('table')
         flashSplitRest()
       }

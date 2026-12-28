@@ -22,13 +22,16 @@ import {
 import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
-  CLOSE_BLOCKED_COPY,
   getBillDeleteCopy,
-  getCloseBlockedCopy,
   getCloseWithMoneyBackCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
-import { scrollToFirstGiveBack } from '#/lib/scroll-to-give-back.ts'
+import { closeBlockersOfBill } from '#/lib/close-blockers.ts'
+import { stepForPhase } from '#/components/receipt/timeline.tsx'
+import {
+  flashSplitRest,
+  scrollToFirstGiveBack,
+} from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
@@ -78,8 +81,6 @@ export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
   unpaidCount: number
-  /** Free Units and the like: the bill cannot close yet. */
-  finalizeValidationPasses: boolean
   /** Overpay still to give back: Приключи asks once before closing. */
   giveBack?: GiveBack | null
 }
@@ -88,15 +89,12 @@ export function useBillHeaderMenuActions({
   billId,
   billData,
   unpaidCount,
-  finalizeValidationPasses,
   giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
   const { confirm, choose } = useConfirmAction()
   const { shareJoinLink } = useHostOnboarding()
   const finalizeBill = useMutation(api.bills.finalize)
-  // A waiting transfer blocks closing before any give-back question, as in
-  // the footer.
   const pendingRequests = useQuery(
     api.combinedPayments.listPendingForBill,
     billId && billData?.bill.status === 'draft' ? { billId } : 'skip',
@@ -128,6 +126,41 @@ export function useBillHeaderMenuActions({
     if (!billSnapshot) return null
     return calculateBillTotals(billSnapshot.calculationInput)
   }, [billSnapshot])
+
+  // Why the bill cannot close yet, as in the footer.
+  const closeBlockers = useMemo(() => {
+    if (billData?.bill.status !== 'draft') return null
+    return closeBlockersOfBill({
+      ...billData,
+      sentRequests: pendingRequests ?? [],
+    })
+  }, [billData, pendingRequests])
+
+  /** The tap on „Приключи сметката“: the footer's reasons, then its asks. */
+  async function startFinalize() {
+    // Nothing may sit on top of either dialog.
+    toast.dismiss()
+    if (closeBlockers) {
+      const understood = await confirm(closeBlockers.copy)
+      if (understood && closeBlockers.leadsToTable && billId) {
+        await navigate({
+          to: '/bills/$billId',
+          params: { billId },
+          search: { step: stepForPhase('table') },
+        })
+        flashSplitRest()
+      }
+      return
+    }
+    if (giveBack) {
+      // Money still to give back is asked once, then closing goes on.
+      const choice = await choose(getCloseWithMoneyBackCopy(giveBack))
+      if (choice === 'confirm') scrollToFirstGiveBack()
+      if (choice === 'secondary') await handleFinalize()
+      return
+    }
+    setFinalizeOpen(true)
+  }
 
   async function handleShareJoinLink() {
     if (!billId || !billData?.bill.shareToken) return
@@ -236,27 +269,7 @@ export function useBillHeaderMenuActions({
         setRotateOpen(true)
         break
       case 'finalizeBill':
-        // Nothing may sit on top of either dialog.
-        toast.dismiss()
-        if (pendingRequests && pendingRequests.length > 0 && billData) {
-          const labels = buildParticipantLabels(billData.participants)
-          void confirm(
-            getCloseBlockedCopy({
-              open: pendingRequests.map((request) =>
-                CLOSE_BLOCKED_COPY.waits(
-                  labels[request.payerParticipantId] ?? 'Участник',
-                ),
-              ),
-              waiting: pendingRequests.length,
-            }),
-          )
-        } else if (giveBack && unpaidCount === 0 && finalizeValidationPasses) {
-          // Money still to give back is asked once, then closing goes on.
-          void choose(getCloseWithMoneyBackCopy(giveBack)).then((choice) => {
-            if (choice === 'confirm') scrollToFirstGiveBack()
-            if (choice === 'secondary') void handleFinalize()
-          })
-        } else setFinalizeOpen(true)
+        void startFinalize()
         break
       case 'deleteBill':
         void handleDeleteWithConfirm()
@@ -367,6 +380,6 @@ export function useBillHeaderMenuActions({
   return {
     handleBillAction,
     dialogs,
-    isDeleting,
+    closeBlocked: closeBlockers !== null,
   }
 }

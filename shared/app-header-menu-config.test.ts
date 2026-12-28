@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildAppHeaderMenuConfig,
-  FINALIZE_UNPAID_TOOLTIP,
-} from './app-header-menu-config'
+import { buildAppHeaderMenuConfig } from './app-header-menu-config'
 import type { AppHeaderMenuConfigInput } from './app-header-menu-config'
 
 function input(
@@ -12,8 +9,7 @@ function input(
     routeContext: 'home',
     billStatus: undefined,
     participantCount: 0,
-    finalizeValidationPasses: true,
-    unpaidCount: 0,
+    closeBlocked: false,
     ...overrides,
   }
 }
@@ -94,32 +90,16 @@ describe('buildAppHeaderMenuConfig', () => {
       ).toEqual(['shareBillText', 'rotateShareToken', 'deleteBill'])
     })
 
-    it('enables finalize when validation passes and all guests paid', () => {
-      const item = buildAppHeaderMenuConfig(base).find(
-        (i) => i.id === 'finalizeBill',
-      )
-      expect(item?.disabled).toBe(false)
-      expect(item?.tooltip).toBeUndefined()
-    })
-
-    it('disables finalize with tooltip when guests are unpaid', () => {
-      const item = buildAppHeaderMenuConfig({
-        ...base,
-        unpaidCount: 2,
-      }).find((i) => i.id === 'finalizeBill')
-      expect(item?.disabled).toBe(true)
-      expect(item?.tooltip).toBe(FINALIZE_UNPAID_TOOLTIP)
-    })
-
-    it('disables finalize without tooltip for other validation failures', () => {
-      const item = buildAppHeaderMenuConfig({
-        ...base,
-        finalizeValidationPasses: false,
-        unpaidCount: 0,
-      }).find((i) => i.id === 'finalizeBill')
-      expect(item?.disabled).toBe(true)
-      expect(item?.tooltip).toBeUndefined()
-    })
+    it.each([true, false])(
+      'finalize can always be tapped, faded while blocked (%s)',
+      (closeBlocked) => {
+        const item = buildAppHeaderMenuConfig({ ...base, closeBlocked }).find(
+          (i) => i.id === 'finalizeBill',
+        )
+        expect(item?.disabled).toBeFalsy()
+        expect(item?.blocked).toBe(closeBlocked)
+      },
+    )
   })
 
   describe('summary draft', () => {
