@@ -22,6 +22,7 @@ import {
   toBillCalculationSnapshot,
 } from '../../shared/bill-calculation-snapshot'
 import {
+  getCoveredAmountsFromRequest,
   getCoveredParticipantIds,
   holdsCoveredSeats,
   isAwaitingHostConfirmation,
@@ -640,6 +641,53 @@ export async function onSeatsMerging(
     throw new ConvexError(COMBINED_PAYMENT_MESSAGES.participantHasTransfer)
   }
   await onSeatRemoved(ctx, billId, fromId)
+  await moveRejectionsToSeat(ctx, billId, fromId, intoId)
+}
+
+/**
+ * „<Host> не вижда превода ти“ is about money, so it follows the money: a
+ * rejected request the phone has not dealt with yet names the kept seat.
+ * Left on a seat that is gone, it would count as settled.
+ */
+async function moveRejectionsToSeat(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  fromId: Id<'participants'>,
+  intoId: Id<'participants'>,
+): Promise<void> {
+  const rejected = await ctx.db
+    .query('combinedPaymentRequests')
+    .withIndex('by_billId_status', (q) =>
+      q.eq('billId', billId).eq('status', 'rejected'),
+    )
+    .collect()
+  for (const request of rejected) {
+    if (request.rejectionSeenAt != null || !involvesSeat(request, fromId)) {
+      continue
+    }
+    const payerId =
+      request.payerParticipantId === fromId
+        ? intoId
+        : request.payerParticipantId
+    let payerCents = request.payerAmountCents
+    const covered: Record<Id<'participants'>, number> = {}
+    for (const [id, cents] of Object.entries(
+      getCoveredAmountsFromRequest(request),
+    )) {
+      const seatId = id === fromId ? intoId : (id as Id<'participants'>)
+      if (seatId === payerId) payerCents += cents
+      else covered[seatId] = (covered[seatId] ?? 0) + cents
+    }
+    const coveredIds = Object.keys(covered) as Id<'participants'>[]
+    await ctx.db.patch(request._id, {
+      payerParticipantId: payerId,
+      payerAmountCents: payerCents,
+      coveredParticipantId: undefined,
+      coveredParticipantIds: coveredIds.length > 0 ? coveredIds : undefined,
+      coveredAmountsByParticipant: coveredIds.length > 0 ? covered : undefined,
+      coveredAmountCents: request.totalCents - payerCents,
+    })
+  }
 }
 
 /**

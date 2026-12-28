@@ -169,6 +169,60 @@ describe('the Host merges two seats of one person', () => {
     ])
   })
 
+  describe('while a rejected transfer is still open', () => {
+    /** Вања's phone paid for Ванката and Ани; the Host did not see the money. */
+    async function rejectedForTwo(t: TestConvex) {
+      const bill = await seedTwoSeats(t)
+      const { Ванката: vanka, Ани: ani } = bill.seats
+      await hostTakesUnits(bill, bill.itemIds[0], [vanka, ani])
+      const phone = await joinAsGuest(t, bill, vanka, [ani])
+      const { requestId } = await t.mutation(
+        api.combinedPayments.recordTransfer,
+        {
+          billId: bill.billId,
+          sessionToken: phone.sessionToken,
+          otherParticipantIds: [],
+        },
+      )
+      await bill.host.mutation(api.combinedPayments.reject, {
+        billId: bill.billId,
+        requestId,
+      })
+      const notice = () =>
+        t.query(api.combinedPayments.getRejectedForGuest, {
+          billId: bill.billId,
+          sessionToken: phone.sessionToken,
+        })
+      return { bill, phone, notice, requestId }
+    }
+
+    // The merged seat is paid last: until then the notice is still open.
+    it.each([
+      { from: 'Ванката', into: 'Иван', cash: { Ани: 300, Иван: 300 } },
+      { from: 'Ани', into: 'Иван', cash: { Ванката: 300, Иван: 300 } },
+      { from: 'Ани', into: 'Ванката', cash: { Ванката: 600 } },
+    ])(
+      '$from merged into $into: the phone hears about it until it is paid',
+      async ({ from, into, cash }) => {
+        const t = setupConvex()
+        const { bill, notice, requestId } = await rejectedForTwo(t)
+        await bill.host.mutation(api.participants.merge, {
+          fromId: bill.seats[from],
+          intoId: bill.seats[into],
+        })
+        for (const [name, amountCents] of Object.entries(cash)) {
+          expect(await notice()).toEqual({ requestId, totalCents: 600 })
+          await bill.host.mutation(api.payments.add, {
+            billId: bill.billId,
+            participantId: bill.seats[name],
+            amountCents,
+          })
+        }
+        expect(await notice()).toBeNull()
+      },
+    )
+  })
+
   it('the phone holding the merged-away seat now holds the kept seat', async () => {
     const t = setupConvex()
     const bill = await seedTwoSeats(t)
