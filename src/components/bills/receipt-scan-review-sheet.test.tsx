@@ -6,16 +6,22 @@ import {
   scanProblemLines,
 } from './receipt-scan-review-sheet.tsx'
 import type { Id } from '../../../convex/_generated/dataModel'
+import { getFunctionName } from 'convex/server'
+import type { FunctionReference } from 'convex/server'
 import { toast } from 'sonner'
 
 const scanId = 'scan1' as Id<'receiptScans'>
 const billId = 'bill1' as Id<'bills'>
 let scan: Record<string, unknown> | null
-let mutate: () => Promise<unknown>
+let mutate: (args?: unknown) => Promise<unknown>
 
 vi.mock('convex/react', () => ({
-  useQuery: () => scan,
-  useMutation: () => () => mutate(),
+  useConvexAuth: () => ({ isAuthenticated: true }),
+  useQuery: (query: unknown) =>
+    getFunctionName(query as FunctionReference<'query'>).startsWith('exchange')
+      ? { date: '2026-12-28', rates: { GBP: 0.8, USD: 1.25 } }
+      : scan,
+  useMutation: () => (args: unknown) => mutate(args),
 }))
 
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
@@ -424,5 +430,103 @@ describe('the scan review', () => {
   it('makes the photo easy to find', () => {
     renderSheet({ receiptUrl: 'https://img/1' })
     expect(screen.getByRole('button', { name: 'Виж снимката' })).toBeTruthy()
+  })
+})
+
+describe('a receipt that is not in euro', () => {
+  const items = [line('Fish', 800, 'high'), line('Beer', 400, 'high')]
+  const foreign = { currency: 'GBP', items, receiptTotal: 1200, discount: 0 }
+  const priceOf = (name: string) =>
+    plain(screen.getByRole('button', { name: `Промени ${name}` }).textContent)
+  const box = () =>
+    plain(screen.getByRole('region', { name: /^Валута/ }).textContent)
+  function setRate(perEur: string, currency?: string) {
+    fireEvent.click(screen.getByRole('button', { name: /курс$/ }))
+    if (currency) {
+      fireEvent.change(screen.getByLabelText('Валута'), {
+        target: { value: currency },
+      })
+    }
+    fireEvent.change(screen.getByLabelText(/^1 € в/), {
+      target: { value: perEur },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Сметни наново' }))
+  }
+
+  beforeEach(() => {
+    scan = {
+      _id: scanId,
+      billId,
+      status: 'done',
+      receiptTotalCents: 1500,
+      extractedItems: [line('Fish', 1000, 'high'), line('Beer', 500, 'high')],
+      foreign: {
+        ...foreign,
+        service: 0,
+        perEur: 0.8,
+        rateSource: 'ecb',
+        rateDate: '2026-12-28',
+      },
+    }
+  })
+
+  it('shows its own amounts, the rate and the day of it', () => {
+    renderSheet()
+    expect(box()).toContain('12,00 GBP = 15,00 €')
+    expect(box()).toContain('1 € = 0,8 GBP (ЕЦБ, 28.12.2026)')
+    expect(priceOf('Fish')).toContain('8,00 GBP')
+    expect(priceOf('Fish')).toContain('10,00 €')
+    expect(screen.queryByRole('list', { name: 'За проверка' })).toBeNull()
+  })
+
+  it('takes a corrected rate, keeps a typed price and sends the rate', async () => {
+    const sent = vi.fn().mockResolvedValue({ lines: [] })
+    mutate = sent
+    renderSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Промени Beer' }))
+    fireEvent.change(screen.getByLabelText('Цена за бройка (€), ред 2'), {
+      target: { value: '9,00' },
+    })
+    setRate('0,5')
+    expect(priceOf('Fish')).toContain('16,00 €')
+    expect(priceOf('Beer')).toContain('9,00 €')
+    expect(box()).toContain('въведен от теб')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Добави 2 реда' }))
+    })
+    expect(sent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rate: { currency: 'GBP', perEur: 0.5 },
+        items: [
+          { name: 'Fish', unitPriceCents: 1600, quantity: 1 },
+          { name: 'Beer', unitPriceCents: 900, quantity: 1 },
+        ],
+      }),
+    )
+  })
+
+  it('another listed currency brings its ECB rate with the day', () => {
+    renderSheet()
+    setRate('1,25', 'USD')
+    expect(box()).toContain('1 € = 1,25 USD (ЕЦБ, 28.12.2026)')
+    expect(priceOf('Fish')).toContain('6,40 €')
+  })
+
+  it('without a rate asks for one and holds the import', () => {
+    scan = {
+      ...scan,
+      receiptTotalCents: undefined,
+      extractedItems: items.map((item) => ({ ...item, unitPriceCents: 0 })),
+      foreign: { ...foreign, currency: 'RSD', service: 0 },
+    }
+    renderSheet()
+    expect(box()).toContain('нямаме курс')
+    const add = screen.getByRole('button', { name: 'Добави 2 реда' })
+    expect(add).toHaveProperty('disabled', true)
+    expect(document.body.textContent).not.toContain('Няма обща сума')
+    setRate('117,2')
+    expect(priceOf('Fish')).toContain('0,07 €')
+    expect(add).toHaveProperty('disabled', false)
   })
 })

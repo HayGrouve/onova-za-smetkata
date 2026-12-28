@@ -17,6 +17,7 @@ import { validateItemAddArgs } from '../../shared/item-schema.ts'
 import {
   createQuickBill,
   replaceQuickBillLines,
+  replaceQuickBillWithForeign,
 } from '../../shared/quick-bill.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -169,13 +170,18 @@ export function useQuickScanResult(stored: StoredQuickBill | null) {
       updateQuickBill((current) =>
         stillThis(current)
           ? {
-              bill: replaceQuickBillLines(current.bill, {
-                lines,
-                restaurantName: scan.restaurantName,
-                receiptTotalCents: scan.receiptTotalCents,
-                discountCents: scan.discountCents,
-                serviceCents: scan.serviceCents,
-              }),
+              bill: scan.foreign
+                ? replaceQuickBillWithForeign(current.bill, {
+                    read: scan.foreign,
+                    restaurantName: scan.restaurantName,
+                  })
+                : replaceQuickBillLines(current.bill, {
+                    lines,
+                    restaurantName: scan.restaurantName,
+                    receiptTotalCents: scan.receiptTotalCents,
+                    discountCents: scan.discountCents,
+                    serviceCents: scan.serviceCents,
+                  }),
               scan: { phase: 'read' },
             }
           : current,

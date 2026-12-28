@@ -8,7 +8,7 @@ import {
   query,
 } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
-import { extractedItemValidator } from './schema'
+import { extractedItemValidator, foreignReadValidator } from './schema'
 import { getOptionalAuthUserId, requireAuth, requireHost } from './lib/auth'
 import { hostCounterKey } from './lib/hostCounters'
 import { assertOcrStartQuota } from './lib/hostTier'
@@ -127,6 +127,7 @@ export const get = query({
       receiptTotalCents: v.optional(v.number()),
       discountCents: v.optional(v.number()),
       serviceCents: v.optional(v.number()),
+      foreign: v.optional(foreignReadValidator),
       errorMessage: v.optional(v.string()),
     }),
   ),
@@ -141,6 +142,7 @@ export const get = query({
       receiptTotalCents: scan.receiptTotalCents,
       discountCents: scan.discountCents,
       serviceCents: scan.serviceCents,
+      foreign: scan.foreign,
       errorMessage: scan.errorMessage,
     }
   },
@@ -193,6 +195,7 @@ export const markDone = internalMutation({
     receiptTotalCents: v.optional(v.number()),
     discountCents: v.optional(v.number()),
     serviceCents: v.optional(v.number()),
+    foreign: v.optional(foreignReadValidator),
   },
   handler: async (ctx, args) => {
     const { scanId, ...rest } = args

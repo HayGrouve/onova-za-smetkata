@@ -23,8 +23,8 @@ export interface ExtraState {
   part: ReceiptExtraPart
 }
 
-function clamp(cents: number): number {
-  return Math.min(EUR_CENTS_MAX, Math.max(0, cents))
+function clamp(cents: number, max = EUR_CENTS_MAX): number {
+  return Math.min(max, Math.max(0, cents))
 }
 
 /** A receipt's lines go in, with the amount printed on it (0 for none). */
@@ -84,9 +84,11 @@ export function reconcileReceiptExtras(read: {
   discountCents: number
   serviceCents: number
   totalCents: number | undefined
+  /** More than a bill in euro takes, for a receipt in another currency. */
+  maxCents?: number
 }): { discountCents: number; serviceCents: number } {
-  const discountCents = clamp(read.discountCents)
-  const serviceCents = clamp(read.serviceCents)
+  const discountCents = clamp(read.discountCents, read.maxCents)
+  const serviceCents = clamp(read.serviceCents, read.maxCents)
   if (read.totalCents === undefined) return { discountCents, serviceCents }
   const options = [
     { discountCents, serviceCents },

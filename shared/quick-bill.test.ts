@@ -17,8 +17,10 @@ import {
   removeQuickBillLine,
   renameQuickBillSeat,
   replaceQuickBillLines,
+  replaceQuickBillWithForeign,
   setQuickBillExtra,
   setQuickBillLineForEveryone,
+  setQuickBillRate,
   setQuickBillSeatCount,
   shareQuickBillUnit,
   splitQuickBillLeftovers,
@@ -507,5 +509,89 @@ describe('keeping it for a while', () => {
     expect(parseQuickBill(JSON.parse(JSON.stringify(bill)))).toEqual(bill)
     expect(parseQuickBill({ version: 0 })).toBeNull()
     expect(parseQuickBill('нещо')).toBeNull()
+  })
+})
+
+describe('a receipt that is not in euro', () => {
+  const pound = (perEur: number) => ({
+    currency: 'GBP',
+    perEur,
+    source: 'host' as const,
+  })
+  const read = {
+    currency: 'GBP',
+    items: [
+      { name: 'Fish', unitPriceCents: 800, quantity: 2 },
+      { name: 'Beer', unitPriceCents: 400, quantity: 1 },
+    ].map((line) => ({ ...line, confidence: 'high' as const })),
+    receiptTotal: 2200,
+    discount: 0,
+    service: 200,
+  }
+  const atRate = () =>
+    replaceQuickBillWithForeign(createQuickBill({ now: NOW }), {
+      read: { ...read, perEur: 0.8, rateSource: 'ecb', rateDate: '2026-12-28' },
+    })
+  const linesOf = (bill: QuickBill) =>
+    bill.lines.map((line) => [line.name, line.unitPriceCents, line.quantity])
+
+  it('comes in at the rate read with it, and survives storage', () => {
+    const bill = atRate()
+    expect(linesOf(bill)).toEqual([
+      ['Fish', 1000, 2],
+      ['Beer', 500, 1],
+    ])
+    expect(bill).toMatchObject({ receiptTotalCents: 2750, serviceCents: 250 })
+    expect(summarizeQuickBill(bill).receiptMismatch).toBeNull()
+    expect(parseQuickBill(JSON.parse(JSON.stringify(bill)))).toEqual(bill)
+  })
+
+  it('has no lines until the Host gives a rate, then all of them', () => {
+    const waiting = replaceQuickBillWithForeign(createQuickBill({ now: NOW }), {
+      read,
+    })
+    expect(waiting.lines).toEqual([])
+    expect(waiting.receiptTotalCents).toBeNull()
+    expect(linesOf(setQuickBillRate(waiting, pound(0.5)))).toEqual([
+      ['Fish', 1600, 2],
+      ['Beer', 800, 1],
+    ])
+  })
+
+  it('a corrected rate keeps what the Host typed, took out and marked', () => {
+    let bill = atRate()
+    const [fish, beer] = bill.lines
+    bill = setQuickBillLineForEveryone(bill, fish.id, true)
+    bill = updateQuickBillLine(bill, beer.id, { unitPriceCents: 777 })
+    bill = addQuickBillLine(bill, {
+      name: 'Хляб',
+      unitPriceCents: 100,
+      quantity: 1,
+    })
+    bill = setQuickBillExtra(bill, 'service', 0)
+    const corrected = setQuickBillRate(bill, pound(0.5))
+    expect(linesOf(corrected)).toEqual([
+      ['Fish', 1600, 2],
+      ['Beer', 777, 1],
+      ['Хляб', 100, 1],
+    ])
+    expect(corrected.lines[0]).toMatchObject({ id: fish.id, forEveryone: true })
+    expect(corrected.serviceCents).toBe(0)
+    expect(corrected.receiptTotalCents).toBe(4400)
+
+    const without = setQuickBillRate(
+      removeQuickBillLine(corrected, fish.id),
+      pound(1),
+    )
+    expect(linesOf(without)).toEqual([
+      ['Beer', 777, 1],
+      ['Хляб', 100, 1],
+    ])
+  })
+
+  it('a photo in euro taken after it leaves nothing of the currency', () => {
+    expect(
+      replaceQuickBillLines(atRate(), { lines: [] }).foreign,
+    ).toBeUndefined()
   })
 })

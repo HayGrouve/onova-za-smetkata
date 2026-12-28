@@ -11,6 +11,17 @@ import { withPrintedExtras } from './bill-receipts'
 import type { UnitRef } from './claim-groups'
 import { buildLiveReceipt } from './live-receipt'
 import type { LiveReceipt } from './live-receipt'
+import { validateItemAddArgs } from './item-schema'
+import {
+  convertForeignRead,
+  rateOfRead,
+  relineAtRate,
+} from './receipt-currency'
+import type {
+  ConvertedLine,
+  ForeignRead,
+  ReceiptRate,
+} from './receipt-currency'
 import { TIP_PRESETS } from './tip-calculations'
 import type { TipPercent } from './tip-calculations'
 import { planReleaseUnit, planShareUnit, planTakeUnit } from './unit-claim-plan'
@@ -61,6 +72,8 @@ export interface QuickBill {
   restaurantName: string
   /** The total printed on the receipt, when the scan read one. */
   receiptTotalCents: number | null
+  /** A receipt not in euro: its own amounts and the rate used. */
+  foreign?: QuickBillForeign
   /** From the receipt or typed; absent on a quick bill from before them. */
   discountCents?: number
   serviceCents?: number
@@ -71,6 +84,20 @@ export interface QuickBill {
   roundForCash: boolean
   /** Next line id suffix; ids are never reused within one quick bill. */
   lineSeq: number
+}
+
+export interface QuickBillForeign {
+  read: ForeignRead
+  /** Null until the Host gives one: no line of the receipt is in yet. */
+  rate: ReceiptRate | null
+  /** The bill's lines that came from the receipt, as they went in. */
+  lines: {
+    id: string
+    /** Its place among the lines read. */
+    from: number
+    unitPriceCents: number
+    quantity: number
+  }[]
 }
 
 export interface QuickBillLineInput {
@@ -222,6 +249,109 @@ export function replaceQuickBillLines(
     ),
     claims: [],
     lineSeq: bill.lineSeq + scan.lines.length,
+    foreign: undefined,
+  }
+}
+
+/**
+ * A receipt that is not in euro: its lines at the rate read with it, or none
+ * until the Host gives one (a number in another currency is never euro).
+ */
+export function replaceQuickBillWithForeign(
+  bill: QuickBill,
+  scan: { read: ForeignRead; restaurantName?: string },
+): QuickBill {
+  const empty: QuickBill = {
+    ...replaceQuickBillLines(bill, {
+      lines: [],
+      restaurantName: scan.restaurantName,
+    }),
+    foreign: { read: scan.read, rate: null, lines: [] },
+  }
+  const rate = rateOfRead(scan.read)
+  return rate ? setQuickBillRate(empty, rate) : empty
+}
+
+/**
+ * Price the receipt's lines at a rate the Host corrected. Lines they typed,
+ * or changed the price or count of, stay; so do amounts they set.
+ */
+export function setQuickBillRate(
+  bill: QuickBill,
+  rate: ReceiptRate,
+): QuickBill {
+  const { foreign } = bill
+  if (!foreign) return bill
+  const before = foreign.rate
+    ? convertForeignRead(foreign.read, foreign.rate.perEur)
+    : { discountCents: 0, serviceCents: 0 }
+  const after = convertForeignRead(foreign.read, rate.perEur)
+  const readAs = new Map(foreign.lines.map((line) => [line.id, line]))
+  const changed = (line: QuickBillLine) => {
+    const was = readAs.get(line.id)
+    return (
+      was?.unitPriceCents !== line.unitPriceCents ||
+      was.quantity !== line.quantity
+    )
+  }
+
+  let lineSeq = bill.lineSeq
+  const fromOf = new Map<string, number>()
+  const taken = new Set<string>()
+  const make = (
+    line: ConvertedLine,
+    old: QuickBillLine | undefined,
+  ): QuickBillLine => {
+    const id = old && !taken.has(old.id) ? old.id : `l${lineSeq++}`
+    taken.add(id)
+    fromOf.set(id, line.from)
+    const made = newLine(id, {
+      name: old?.name ?? line.name,
+      unitPriceCents: line.unitPriceCents,
+      quantity: line.quantity,
+    })
+    return { ...made, forEveryone: old?.forEveryone ?? false }
+  }
+  const lines = relineAtRate({
+    current: bill.lines,
+    // Lines the bill editor would refuse are dropped, as in euro.
+    converted: after.items.filter((line) => validateItemAddArgs(line).ok),
+    fromOf: (line: QuickBillLine) => readAs.get(line.id)?.from,
+    isTyped: changed,
+    make,
+    missing: foreign.rate ? 'leaveOut' : 'bringIn',
+  })
+  const kept = new Map(lines.map((line) => [line.id, line]))
+  return {
+    ...bill,
+    lines,
+    lineSeq,
+    receiptTotalCents: after.receiptTotalCents ?? null,
+    discountCents:
+      (bill.discountCents ?? 0) === before.discountCents
+        ? after.discountCents
+        : bill.discountCents,
+    serviceCents:
+      (bill.serviceCents ?? 0) === before.serviceCents
+        ? after.serviceCents
+        : bill.serviceCents,
+    claims: bill.claims.filter(
+      (claim) => claim.unitIndex < (kept.get(claim.itemId)?.quantity ?? 0),
+    ),
+    foreign: {
+      read: foreign.read,
+      rate,
+      lines: lines.flatMap((line) => {
+        const from = fromOf.get(line.id)
+        if (from !== undefined) {
+          const { id, unitPriceCents, quantity } = line
+          return [{ id, from, unitPriceCents, quantity }]
+        }
+        // Typed over: still the receipt's line, still the Host's price.
+        const was = readAs.get(line.id)
+        return was ? [was] : []
+      }),
+    },
   }
 }
 
@@ -545,12 +675,49 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
 
 const centsSchema = z.number().int().min(0).max(EUR_CENTS_MAX)
 
+const foreignSchema = z.object({
+  read: z.object({
+    currency: z.string(),
+    perEur: z.number().optional(),
+    rateSource: z.enum(['fixed', 'ecb', 'host']).optional(),
+    rateDate: z.string().optional(),
+    items: z.array(
+      z.object({
+        name: z.string(),
+        unitPriceCents: z.number(),
+        quantity: z.number(),
+        confidence: z.enum(['high', 'low']),
+      }),
+    ),
+    receiptTotal: z.number().optional(),
+    discount: z.number(),
+    service: z.number(),
+  }),
+  rate: z
+    .object({
+      currency: z.string(),
+      perEur: z.number().positive(),
+      source: z.enum(['fixed', 'ecb', 'host']),
+      date: z.string().optional(),
+    })
+    .nullable(),
+  lines: z.array(
+    z.object({
+      id: z.string(),
+      from: z.number().int().min(0),
+      unitPriceCents: z.number(),
+      quantity: z.number(),
+    }),
+  ),
+})
+
 const quickBillSchema = z.object({
   version: z.literal(1),
   createdAt: z.number(),
   updatedAt: z.number(),
   restaurantName: z.string().max(RESTAURANT_NAME_MAX),
   receiptTotalCents: z.number().int().min(0).nullable(),
+  foreign: foreignSchema.optional(),
   discountCents: centsSchema.optional(),
   serviceCents: centsSchema.optional(),
   lines: z.array(

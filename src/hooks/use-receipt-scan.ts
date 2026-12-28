@@ -359,6 +359,7 @@ export function useReceiptScan({
           receiptTotalCents: latestScan.receiptTotalCents,
           discountCents: latestScan.discountCents,
           serviceCents: latestScan.serviceCents,
+          foreign: latestScan.foreign,
         },
         request: requestRef.current,
         receipts: listedReceipts,

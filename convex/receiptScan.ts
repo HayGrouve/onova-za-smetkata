@@ -8,11 +8,19 @@ import {
   query,
 } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
-import type { Id } from './_generated/dataModel'
-import schema, { extractedItemValidator } from './schema'
+import type { Doc, Id } from './_generated/dataModel'
+import schema, { extractedItemValidator, foreignReadValidator } from './schema'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { assertLinesFit } from './lib/billLines'
 import { requireBillOwner } from './lib/auth'
+import {
+  isCurrencyCode,
+  isUsableRate,
+  knownRate,
+  rateOfRead,
+  toEurCents,
+} from '../shared/receipt-currency'
+import type { ReceiptRate } from '../shared/receipt-currency'
 import { restaurantNameSchema } from '../shared/validation/fields'
 import { validateReceiptImportItems } from '../shared/receipt-import-schema'
 import { assertRateLimit } from './lib/rateLimit'
@@ -222,6 +230,56 @@ const importedLineValidator = v.object({
   quantity: v.number(),
 })
 
+/**
+ * The printed total in euro, and the rate it was made with, to stay with the
+ * receipt. Where a rate comes from is worked out here, not told by the phone.
+ */
+async function importedTotal(
+  ctx: MutationCtx,
+  scan: Doc<'receiptScans'>,
+  corrected: { currency: string; perEur: number } | undefined,
+): Promise<Pick<Doc<'billReceipts'>, 'receiptTotalCents' | 'foreign'>> {
+  const { foreign } = scan
+  if (!foreign) {
+    return { receiptTotalCents: scan.receiptTotalCents, foreign: undefined }
+  }
+  const { receiptTotal } = foreign
+  const totalAt = (perEur: number) =>
+    receiptTotal === undefined ? undefined : toEurCents(receiptTotal, perEur)
+  if (corrected?.currency === 'EUR') {
+    return { receiptTotalCents: totalAt(1), foreign: undefined }
+  }
+  if (
+    corrected &&
+    !(isCurrencyCode(corrected.currency) && isUsableRate(corrected.perEur))
+  ) {
+    throw new ConvexError('Невалиден курс.')
+  }
+
+  const own = rateOfRead(foreign)
+  const asked: ReceiptRate | null = corrected
+    ? { ...corrected, source: 'host' }
+    : own
+  const same = (rate: ReceiptRate | null) =>
+    rate !== null &&
+    rate.currency === asked?.currency &&
+    rate.perEur === asked.perEur
+  const listed = asked
+    ? knownRate(asked.currency, await ctx.db.query('exchangeRates').first())
+    : null
+  const rate = same(own) ? own : same(listed) ? listed : asked
+  return {
+    receiptTotalCents: rate ? totalAt(rate.perEur) : undefined,
+    foreign: {
+      currency: rate?.currency ?? foreign.currency,
+      ...(rate
+        ? { perEur: rate.perEur, rateSource: rate.source, rateDate: rate.date }
+        : {}),
+      receiptTotal,
+    },
+  }
+}
+
 export const importScannedItems = mutation({
   args: {
     scanId: v.id('receiptScans'),
@@ -246,6 +304,11 @@ export const importScannedItems = mutation({
      */
     discountCents: v.optional(v.number()),
     serviceCents: v.optional(v.number()),
+    /**
+     * For a receipt not in euro: the currency and rate the Host saw the lines
+     * in, when they are not the scan's own. „EUR“ when it was in euro after all.
+     */
+    rate: v.optional(v.object({ currency: v.string(), perEur: v.number() })),
   },
   returns: v.object({ lines: v.array(importedLineValidator) }),
   handler: async (ctx, args) => {
@@ -278,6 +341,18 @@ export const importScannedItems = mutation({
     if (!validated.ok) {
       throw new ConvexError(validated.message)
     }
+
+    if (
+      scan.foreign &&
+      scan.foreign.perEur === undefined &&
+      !args.rate &&
+      validated.data.some((item) => item.unitPriceCents === 0)
+    ) {
+      throw new ConvexError(
+        'Бележката не е в евро. Напиши курса или цените в евро.',
+      )
+    }
+    const total = await importedTotal(ctx, scan, args.rate)
 
     const existing = await ctx.db
       .query('items')
@@ -350,7 +425,7 @@ export const importScannedItems = mutation({
     if (receipt) {
       await ctx.db.patch(receipt._id, {
         importedAt: now,
-        receiptTotalCents: scan.receiptTotalCents,
+        ...total,
         ...part,
         dismissedAt: undefined,
       })
@@ -513,6 +588,7 @@ export const markDone = internalMutation({
     serviceCents: v.optional(v.number()),
     itemsTotalCents: v.number(),
     totalsMismatch: v.boolean(),
+    foreign: v.optional(foreignReadValidator),
   },
   handler: async (ctx, args) => {
     const { scanId, ...rest } = args

@@ -8,6 +8,47 @@ export const extractedItemValidator = v.object({
   confidence: v.union(v.literal('high'), v.literal('low')),
 })
 
+export const rateSourceValidator = v.union(
+  v.literal('fixed'),
+  v.literal('ecb'),
+  v.literal('host'),
+)
+
+/**
+ * A receipt in another currency (`shared/receipt-currency.ts`): what it says
+ * in its own, in hundredths, and the rate its euro amounts were made with.
+ */
+export const foreignReadValidator = v.object({
+  /** ISO code; empty when the photo does not tell. */
+  currency: v.string(),
+  /** How much of it one euro is; absent when no rate was known. */
+  perEur: v.optional(v.number()),
+  rateSource: v.optional(rateSourceValidator),
+  /** The day of an ECB rate, „2026-12-24“. */
+  rateDate: v.optional(v.string()),
+  items: v.array(extractedItemValidator),
+  receiptTotal: v.optional(v.number()),
+  discount: v.number(),
+  service: v.number(),
+})
+
+/** The ECB's daily list: how much of each currency one euro is. */
+export const ecbRatesValidator = v.object({
+  date: v.string(),
+  rates: v.record(v.string(), v.number()),
+})
+
+/** What stays with a receipt whose lines went in from another currency. */
+export const receiptCurrencyValidator = v.object({
+  currency: v.string(),
+  /** Absent: the Host typed the prices in euro. */
+  perEur: v.optional(v.number()),
+  rateSource: v.optional(rateSourceValidator),
+  rateDate: v.optional(v.string()),
+  /** The total printed on it, in hundredths of its currency. */
+  receiptTotal: v.optional(v.number()),
+})
+
 export default defineSchema({
   users: defineTable({
     clerkSubject: v.string(),
@@ -174,6 +215,8 @@ export default defineSchema({
      * import clears it.
      */
     dismissedAt: v.optional(v.number()),
+    /** Its own currency and the rate, when it was not in euro. */
+    foreign: v.optional(receiptCurrencyValidator),
   })
     .index('by_billId', ['billId', 'createdAt'])
     .index('by_storageId', ['storageId']),
@@ -354,6 +397,11 @@ export default defineSchema({
     serviceCents: v.optional(v.number()),
     itemsTotalCents: v.optional(v.number()),
     totalsMismatch: v.optional(v.boolean()),
+    /**
+     * Set for a receipt not in euro. The fields above then hold its euro
+     * amounts, or prices of 0 and no total while no rate is known.
+     */
+    foreign: v.optional(foreignReadValidator),
     errorMessage: v.optional(v.string()),
     createdAt: v.number(),
   })
@@ -380,11 +428,19 @@ export default defineSchema({
     receiptTotalCents: v.optional(v.number()),
     discountCents: v.optional(v.number()),
     serviceCents: v.optional(v.number()),
+    /** As in `receiptScans`. */
+    foreign: v.optional(foreignReadValidator),
     errorMessage: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index('by_createdAt', ['createdAt'])
     .index('by_storageId', ['storageId']),
+
+  /** One row: the ECB's latest daily rates (`exchangeRates.ts`). */
+  exchangeRates: defineTable({
+    ...ecbRatesValidator.fields,
+    fetchedAt: v.number(),
+  }),
 
   hostOnboarding: defineTable({
     userId: v.id('users'),

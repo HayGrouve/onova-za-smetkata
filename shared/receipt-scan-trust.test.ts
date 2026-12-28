@@ -45,6 +45,16 @@ describe('isScanTrustworthy', () => {
     ).toBe(true)
   })
 
+  it('never trusts a receipt in another currency: the Host sees the rate', () => {
+    expect(
+      isScanTrustworthy({
+        items: [shopska, beer],
+        receiptTotalCents: 2660,
+        foreign: {},
+      }),
+    ).toBe(false)
+  })
+
   it('trusts lines that add up with the printed discount and service charge', () => {
     const scan = { items: [shopska, beer], receiptTotalCents: 2500 }
     expect(isScanTrustworthy(scan)).toBe(false)

@@ -1,4 +1,5 @@
 import { v } from 'convex/values'
+import { receiptCurrencyValidator } from './schema'
 import { mutation, query } from './_generated/server'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { requireBillOwner } from './lib/auth'
@@ -76,6 +77,7 @@ export const listReceipts = query({
       discountCents: v.optional(v.number()),
       serviceCents: v.optional(v.number()),
       dismissedAt: v.optional(v.number()),
+      foreign: v.optional(receiptCurrencyValidator),
       waitingScanId: v.optional(v.id('receiptScans')),
       url: v.union(v.string(), v.null()),
     }),
@@ -102,6 +104,7 @@ export const listReceipts = query({
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }
           : {}),
+        ...(receipt.foreign !== undefined ? { foreign: receipt.foreign } : {}),
         ...(receipt.waitingScanId !== undefined
           ? { waitingScanId: receipt.waitingScanId }
           : {}),
