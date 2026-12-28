@@ -12,6 +12,11 @@ export const PAY_COPY = {
   cancelTransfer: 'Отмени, няма превод',
   noDetails: (host: string) =>
     `Още няма Revolut или IBAN за плащане. Дай парите в брой или питай ${host}.`,
+  /** „Копирай IBAN“ copied nothing: nothing is marked until the Guest says so. */
+  copyFailed:
+    'IBAN не се копира. Задръж върху него и го копирай. После отбележи превода, за да го види домакинът.',
+  copyFailedSent: 'IBAN не се копира. Задръж върху него и го копирай.',
+  markTransfer: 'Ще платя по този IBAN',
   recipient: 'Получател',
   recipientCopied: 'Получателят е копиран',
   reason: 'Основание',

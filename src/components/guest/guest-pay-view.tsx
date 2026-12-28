@@ -537,6 +537,24 @@ function BankDetails({
           Копирай IBAN
         </Button>
       </div>
+      {payment.copyFailed ? (
+        <div role="alert" className="space-y-2 py-1 text-[12px]">
+          <p className="leading-relaxed">
+            {payment.canPay ? PAY_COPY.copyFailed : PAY_COPY.copyFailedSent}
+          </p>
+          {payment.canPay ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={payment.busy}
+              onClick={() => void payment.markTransfer()}
+            >
+              {PAY_COPY.markTransfer}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {recipientName ? (
         <BankField
           label={PAY_COPY.recipient}

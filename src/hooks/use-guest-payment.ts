@@ -73,6 +73,7 @@ export function useGuestPayment({
   /** Other Guests picked while the server is still saving the pick. */
   const [optimisticIds, setOptimisticIds] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
 
   const remainingOf = (id: string) =>
     balances.find((balance) => balance.participantId === id)?.remainingCents ??
@@ -209,21 +210,29 @@ export function useGuestPayment({
     setBusy(false)
   }
 
+  /**
+   * Copies the IBAN, then marks the transfer as sent. In that order: Safari
+   * lets a page write to the clipboard only within the tap itself, not after
+   * waiting for the server, and a transfer whose IBAN never got copied is not
+   * on its way.
+   */
   async function copyIban() {
     if (!iban || !canCopyIban || busy) return
-    if (canPay) {
-      setBusy(true)
-      const recorded = await recordTransfer()
-      setBusy(false)
-      if (!recorded) return
-    }
     // Only the IBAN: a bank's IBAN field does not take "amount, newline, IBAN".
-    const copied = await copyToClipboard(iban)
-    if (copied) {
-      toast.success('IBAN е копиран')
-    } else {
-      toast.error('Неуспешно копиране')
-    }
+    const copying = copyToClipboard(iban)
+    setBusy(true)
+    const copied = await copying
+    setCopyFailed(!copied)
+    if (copied && (await recordTransfer())) toast.success('IBAN е копиран')
+    setBusy(false)
+  }
+
+  /** The IBAN did not copy and the Guest took it by hand: they say it is sent. */
+  async function markTransfer() {
+    if (!canPay || busy) return
+    setBusy(true)
+    if (await recordTransfer()) setCopyFailed(false)
+    setBusy(false)
   }
 
   /** Copies just the amount for the bank's amount field; records nothing. */
@@ -276,6 +285,9 @@ export function useGuestPayment({
     payWithRevolut,
     promiseCash,
     copyIban,
+    /** The last „Копирай IBAN“ copied nothing, so nothing was marked. */
+    copyFailed,
+    markTransfer,
     copyAmount,
     copyForBank,
     canCopyAmount,

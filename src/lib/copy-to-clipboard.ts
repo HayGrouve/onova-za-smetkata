@@ -1,3 +1,7 @@
+/**
+ * Call it straight from the tap, before any `await`: Safari refuses a
+ * clipboard write once the tap is over. False when nothing was copied.
+ */
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && 'clipboard' in navigator) {
     try {

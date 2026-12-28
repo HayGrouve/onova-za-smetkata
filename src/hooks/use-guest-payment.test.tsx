@@ -131,6 +131,42 @@ describe('someone else is paying for this Guest', () => {
   })
 })
 
+describe('„Копирай IBAN“', () => {
+  it('writes to the clipboard within the tap, before the server is asked', async () => {
+    const payment = payStep(undefined)
+    let tap: Promise<void> | undefined
+    act(() => {
+      tap = payment.current.copyIban()
+      // Still inside the tap: iOS refuses a write that comes any later.
+      expect(copy).toHaveBeenCalledOnce()
+      expect(call).not.toHaveBeenCalled()
+    })
+    await act(() => tap!)
+    expect(call).toHaveBeenCalledOnce()
+    expect(payment.current.copyFailed).toBe(false)
+  })
+
+  it('marks nothing as sent when the copy failed', async () => {
+    copy.mockResolvedValueOnce(false)
+    const payment = payStep(undefined)
+    await act(() => payment.current.copyIban())
+    expect(call).not.toHaveBeenCalled()
+    expect(payment.current.copyFailed).toBe(true)
+  })
+
+  it('a Guest who copied it by hand marks the transfer themselves', async () => {
+    copy.mockResolvedValueOnce(false)
+    const payment = payStep(undefined)
+    await act(() => payment.current.copyIban())
+    await act(() => payment.current.markTransfer())
+    expect(call).toHaveBeenCalledOnce()
+    expect(call).toHaveBeenCalledWith(
+      expect.not.objectContaining({ method: 'cash' }),
+    )
+    expect(payment.current.copyFailed).toBe(false)
+  })
+})
+
 describe('„Ще дам в брой“', () => {
   it('marks the payment as cash and opens nothing', async () => {
     const payment = payStep(undefined)
