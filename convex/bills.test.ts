@@ -227,6 +227,8 @@ describe('„Нова сметка“ on a draft nobody has touched', () => {
 
 describe('how many bills a Host may start in an hour', () => {
   it('has a limit of its own', async () => {
+    // Whatever .env.local says, this is the limit outside the dev deployment.
+    vi.stubEnv('DEV_MODE', '')
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const t = setupConvex()
@@ -242,6 +244,7 @@ describe('how many bills a Host may start in an hour', () => {
       await expect(host.mutation(api.bills.create, {})).resolves.toBeTruthy()
     } finally {
       vi.useRealTimers()
+      vi.unstubAllEnvs()
     }
   })
 })
