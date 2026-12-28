@@ -1,5 +1,5 @@
 import { MinusIcon, PlusIcon, Trash2Icon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -81,11 +81,19 @@ export function ItemFormSheet({
   const saveLockRef = useRef(false)
   /** Counted up with each result, so each one lets go of the lock. */
   const [savesEnded, setSavesEnded] = useState(0)
+  /**
+   * Counted up each time the sheet opens. A slow save may end after the sheet
+   * was closed and opened again: it must not close or clear the new line.
+   */
+  const openingRef = useRef(0)
   /** The line as this sheet first showed it; only edited fields are saved. */
   const openedWithRef = useRef<ItemFormValues | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
+    openingRef.current += 1
+    saveLockRef.current = false
+    setSaving(false)
     setName(item?.name ?? defaultName ?? '')
     setPrice(
       item
@@ -149,10 +157,13 @@ export function ItemFormSheet({
         : {}),
     }
 
+    const opening = openingRef.current
+    const stillThisOpening = () => openingRef.current === opening
     saveLockRef.current = true
     setSaving(true)
     try {
-      if (!(await onSave(validated.data, changes))) return
+      const saved = await onSave(validated.data, changes)
+      if (!saved || !stillThisOpening()) return
       if (options.addAnother) {
         setName('')
         setPrice('')
@@ -164,8 +175,10 @@ export function ItemFormSheet({
         onOpenChange(false)
       }
     } finally {
-      setSaving(false)
-      setSavesEnded((ended) => ended + 1)
+      if (stillThisOpening()) {
+        setSaving(false)
+        setSavesEnded((ended) => ended + 1)
+      }
     }
   }
 
