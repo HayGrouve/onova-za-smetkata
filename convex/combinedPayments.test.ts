@@ -307,6 +307,50 @@ describe('a transfer the Share shrank under', () => {
   })
 })
 
+describe('a Share above 9 999 €', () => {
+  async function seedWedding(t: TestConvex) {
+    const bill = await seedBill(t, {
+      guests: ['Ани'],
+      items: [{ name: 'Кетъринг', unitPriceCents: 600_000, quantity: 2 }],
+    })
+    await hostTakesUnits(bill, bill.itemIds[0], [
+      bill.seats['Ани'],
+      bill.seats['Ани'],
+    ])
+    return bill
+  }
+
+  it('is confirmed when it comes as a transfer', async () => {
+    const t = setupConvex()
+    const bill = await seedWedding(t)
+    const { sessionToken } = await joinAsGuest(t, bill, bill.seats['Ани'])
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      { billId: bill.billId, sessionToken, otherParticipantIds: [] },
+    )
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    expect(await paymentsFor(t, bill.seats['Ани'])).toEqual([
+      expect.objectContaining({ amountCents: 1_200_000 }),
+    ])
+  })
+
+  it('is recorded by the Host as cash, and never above the Share', async () => {
+    const t = setupConvex()
+    const bill = await seedWedding(t)
+    const pay = (amountCents: number) =>
+      bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: bill.seats['Ани'],
+        amountCents,
+      })
+    await expect(pay(1_200_001)).rejects.toThrow('надвишава')
+    await pay(1_200_000)
+  })
+})
+
 describe('money that went back counts as not paid', () => {
   /** Ани sends 6,00 € for six 1,00 € beers, then three go back: 3,00 € over. */
   async function aniOverpaidThree(t: TestConvex) {
