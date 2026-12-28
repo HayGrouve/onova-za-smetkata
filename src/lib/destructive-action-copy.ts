@@ -388,8 +388,9 @@ export const CLOSE_BLOCKED_COPY = {
   title: 'Още не можеш да приключиш',
   /** The button only closes the dialog. */
   understood: 'Разбрах',
-  /** The button takes the Host where the fix is. */
+  /** The button takes the Host where the fix is; „Затвори“ stays here. */
   show: 'Покажи',
+  close: 'Затвори',
   freeUnits: (count: number) =>
     count === 1
       ? '1 бройка е ничия. Дай я на някого в „На масата“.'
@@ -424,7 +425,7 @@ export function getCloseBlockedCopy(blocked: {
     confirmLabel: blocked.leadsToFix
       ? CLOSE_BLOCKED_COPY.show
       : CLOSE_BLOCKED_COPY.understood,
-    cancelLabel: null,
+    cancelLabel: blocked.leadsToFix ? CLOSE_BLOCKED_COPY.close : null,
     variant: 'default',
   })
 }

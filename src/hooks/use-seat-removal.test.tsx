@@ -74,6 +74,29 @@ it('a refusal says why', async () => {
   expect(toast.success).not.toHaveBeenCalled()
 })
 
+it('a lost connection keeps the undo at hand, a refusal does not', async () => {
+  restore
+    .mockRejectedValueOnce(new Error('Connection lost'))
+    .mockRejectedValueOnce(
+      Object.assign(new Error('x'), { data: 'Мина твърде много време.' }),
+    )
+  const { options, tap } = await removeAni()
+  await act(async () => tap())
+  const [text, failed] = vi.mocked(toast.error).mock.calls[0]
+  expect(text).toBe('Не успяхме да върнем Ани.')
+  expect(failed?.id).toBe(options.id)
+  const again = failed?.action as unknown as {
+    label: string
+    onClick: (event: { preventDefault: () => void }) => void
+  }
+  expect(again.label).toBe('Опитай пак')
+  await act(async () => again.onClick({ preventDefault: vi.fn() }))
+  expect(restore).toHaveBeenCalledTimes(2)
+  const [refusal, refused] = vi.mocked(toast.error).mock.calls[1]
+  expect(refusal).toBe('Мина твърде много време.')
+  expect(refused?.action).toBeUndefined()
+})
+
 it('a removal the server refuses offers no undo', async () => {
   remove.mockRejectedValueOnce(new Error('Отказ'))
   const { result } = renderHook(() => useSeatRemoval())

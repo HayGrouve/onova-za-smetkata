@@ -172,9 +172,13 @@ describe('getCloseBlockedCopy', () => {
       confirmLabel: CLOSE_BLOCKED_COPY.understood,
       cancelLabel: null,
     })
+    // „Покажи“ goes elsewhere: a plain close stays beside it.
     expect(
-      getCloseBlockedCopy({ open: ['x'], leadsToFix: true }).confirmLabel,
-    ).toBe(CLOSE_BLOCKED_COPY.show)
+      getCloseBlockedCopy({ open: ['x'], leadsToFix: true }),
+    ).toMatchObject({
+      confirmLabel: CLOSE_BLOCKED_COPY.show,
+      cancelLabel: CLOSE_BLOCKED_COPY.close,
+    })
   })
 
   it('keeps the reasons in order, free Units first', () => {

@@ -1,9 +1,10 @@
 import { useMutation } from 'convex/react'
 import { useCallback } from 'react'
 import { toast } from 'sonner'
+import type { Action } from 'sonner'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
-import { getConvexErrorMessage } from '#/lib/convex-error.ts'
+import { getConvexErrorData } from '#/lib/convex-error.ts'
 
 /**
  * How long „Отмени“ stays on screen (named in `getParticipantRemoveCopy`).
@@ -42,25 +43,35 @@ export function useSeatRemoval() {
           await restore({ undoId })
           toast.success(`${label} е отново на масата.`, { id, duration: 4_000 })
         } catch (error) {
-          toast.error(getConvexErrorMessage(error), {
+          undoing = false
+          const refusal = getConvexErrorData(error)
+          if (refusal !== null) {
+            toast.error(refusal, { id, duration: REFUSAL_SHOWN_MS })
+            return
+          }
+          // Not the server's answer (the network, a hiccup): ask again.
+          toast.error(`Не успяхме да върнем ${label}.`, {
             id,
-            duration: REFUSAL_SHOWN_MS,
+            duration: UNDO_SHOWN_MS,
+            action: undoButton('Опитай пак'),
           })
         }
       }
+
+      const undoButton = (text: string): Action => ({
+        label: text,
+        onClick: (event) => {
+          // The same ticket goes on to say how it went.
+          event.preventDefault()
+          void undo()
+        },
+      })
 
       toast('Участникът е премахнат', {
         id,
         description: label,
         duration: UNDO_SHOWN_MS,
-        action: {
-          label: 'Отмени',
-          onClick: (event) => {
-            // The same ticket goes on to say how it went.
-            event.preventDefault()
-            void undo()
-          },
-        },
+        action: undoButton('Отмени'),
       })
     },
     [remove, restore],

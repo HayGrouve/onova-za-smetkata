@@ -502,15 +502,22 @@ export function createGuestFlowSession(deps: {
         }
         if (classifyClaimFailure(error) === 'seat-lost') {
           store.clear(billId)
-          // The Host freed the seat on purpose: news, not an error.
-          return getConvexErrorData(error) ===
-            GUEST_FLOW_MESSAGES.seatFreedByHost
-            ? {
-                to: 'picker',
-                message: GUEST_FLOW_MESSAGES.seatFreedByHost,
-                notice: true,
-              }
-            : { to: 'picker', message: GUEST_FLOW_MESSAGES.sessionLostRedirect }
+          // The Host freed the seat or took it off: news, not an error.
+          const why = getConvexErrorData(error)
+          if (why === GUEST_FLOW_MESSAGES.seatFreedByHost) {
+            return { to: 'picker', message: why, notice: true }
+          }
+          if (why === GUEST_FLOW_MESSAGES.participantNotOnBill) {
+            return {
+              to: 'picker',
+              message: GUEST_FLOW_MESSAGES.seatRemoved,
+              notice: true,
+            }
+          }
+          return {
+            to: 'picker',
+            message: GUEST_FLOW_MESSAGES.sessionLostRedirect,
+          }
         }
         // A rate limit, a dropped connection, a server hiccup: the seat may
         // still be ours, so keep the session — tapping the seat retries it.
@@ -648,14 +655,14 @@ export function createGuestFlowSession(deps: {
           }
         }
         store.clear(billId)
-        return merged
-          ? {
-              to: 'join',
-              shareToken,
-              message: mergedAwayMessage(merged),
-              notice: true,
-            }
-          : { to: 'join', shareToken, message: GUEST_FLOW_MESSAGES.seatRemoved }
+        return {
+          to: 'join',
+          shareToken,
+          message: merged
+            ? mergedAwayMessage(merged)
+            : GUEST_FLOW_MESSAGES.seatRemoved,
+          notice: true,
+        }
       }
       return { to: 'join', shareToken }
     },

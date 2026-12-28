@@ -161,6 +161,20 @@ describe('opening the join link again', () => {
     expect(store.current()).toBeNull()
   })
 
+  it('a seat the Host removed meanwhile: the names come with the reason', async () => {
+    const store = memoryStore({ ...aniOnThisPhone, coveredParticipantIds: [] })
+    const { server } = fakeServer(
+      refusal(GUEST_FLOW_MESSAGES.participantNotOnBill),
+    )
+
+    expect(await flowWith(store, server).resume(LINK)).toEqual({
+      to: 'picker',
+      message: GUEST_FLOW_MESSAGES.seatRemoved,
+      notice: true,
+    })
+    expect(store.current()).toBeNull()
+  })
+
   it('a dropped connection keeps the session for a tap to retry', async () => {
     const store = memoryStore(aniOnThisPhone)
     const { server } = fakeServer(new Error('fetch failed'), new Error('again'))
@@ -541,6 +555,8 @@ describe('on the claim and pay pages', () => {
       to: 'join',
       shareToken: LINK,
       message: GUEST_FLOW_MESSAGES.seatRemoved,
+      // Above the names until one is picked, not a toast gone too soon.
+      notice: true,
     })
     expect(store.current()).toBeNull()
   })
