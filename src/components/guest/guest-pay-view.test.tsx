@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { getFunctionName } from 'convex/server'
+import { useMutation, useQuery } from 'convex/react'
+import type { FunctionReference } from 'convex/server'
+import type { ComponentProps } from 'react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Id } from '../../../convex/_generated/dataModel'
+import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
+import { GuestPayView } from './guest-pay-view.tsx'
+
+vi.mock('convex/react', () => ({ useQuery: vi.fn(), useMutation: vi.fn() }))
+vi.mock('sonner', () => ({
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+}))
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
+  useCanGoBack: () => false,
+  useRouter: () => ({ state: { location: { state: {} } }, history: {} }),
+}))
+
+type Props = ComponentProps<typeof GuestPayView>
+
+const BOBI = 'bobi' as Id<'participants'>
+/** This phone's own request, as the server has it. */
+let pending: Record<string, unknown> | null
+let paidCents: number
+const send = vi.fn<() => Promise<unknown>>()
+
+beforeEach(() => {
+  pending = null
+  paidCents = 0
+  send.mockReset().mockResolvedValue({})
+  vi.mocked(useMutation).mockReturnValue(
+    send as unknown as ReturnType<typeof useMutation>,
+  )
+  vi.mocked(useQuery).mockImplementation(((
+    query: FunctionReference<'query'>,
+  ) => {
+    const name = getFunctionName(query)
+    if (name === 'paymentSettings:getForGuest') {
+      return { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
+    }
+    return name === 'combinedPayments:getPendingForGuest' ? pending : null
+  }) as typeof useQuery)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+/** Боби owes 3,00 € at a table with the Host. */
+function props(sessionCheck: SessionCheck): Props {
+  return {
+    billId: 'bill' as Id<'bills'>,
+    shareToken: 'link',
+    sessionToken: 'token',
+    payerId: BOBI,
+    mySeatIds: [BOBI],
+    activeSeats: [],
+    labels: { host: 'Цвети', bobi: 'Боби' },
+    readOnly: false,
+    sessionCheck,
+    pendingCover: null,
+    heldElsewhereIds: [],
+    data: {
+      bill: { restaurantName: 'Механа', status: 'draft' },
+      hostParticipantId: 'host',
+      participants: [
+        { _id: 'host', name: 'Цвети', sortOrder: 0 },
+        { _id: BOBI, name: 'Боби', sortOrder: 1 },
+      ],
+      items: [
+        {
+          _id: 'soup',
+          name: 'Супа',
+          quantity: 1,
+          unitPriceCents: 300,
+          sortOrder: 0,
+        },
+      ],
+      assignments: [{ itemId: 'soup', participantId: BOBI, unitIndex: 0 }],
+      participantBalances: [
+        {
+          participantId: BOBI,
+          name: 'Боби',
+          owedCents: 300,
+          paidCents,
+          remainingCents: 300 - paidCents,
+          sent: null,
+          overpaid: [],
+          overpaidCents: 0,
+          returned: [],
+          holdsMoney: false,
+        },
+      ],
+      waitingTransferSeatIds: [],
+      sentByMeCents: paidCents,
+    } as unknown as Props['data'],
+  }
+}
+
+function payPage(sessionCheck: SessionCheck) {
+  const view = render(<GuestPayView {...props(sessionCheck)} />)
+  return (next: SessionCheck) =>
+    view.rerender(<GuestPayView {...props(next)} />)
+}
+
+const amount = () => screen.queryByTestId('pay-total')
+const button = (name: string) => screen.queryByRole('button', { name })
+const waits = () => screen.queryByText(PAY_COPY.waitsForConnection)
+
+it('asks for no money until a check-in confirms the seat, then does', () => {
+  const becomes = payPage('checking')
+  expect(amount()).toBeNull()
+  expect(waits()).toBeNull()
+  becomes('unconfirmed')
+  expect(amount()).toBeNull()
+  expect(button('Плати с Revolut')).toBeNull()
+  expect(button(PAY_COPY.cash)).toBeNull()
+  // Calm, and never a dead end.
+  expect(waits()).not.toBeNull()
+  expect(button('Обратно към бележката')).not.toBeNull()
+  expect(button('Презареди')).not.toBeNull()
+  becomes('checked')
+  expect(amount()?.textContent).toContain('3,00')
+  expect(button('Плати с Revolut')).not.toBeNull()
+})
+
+it('keeps a marked transfer and its bank details while the connection is gone', () => {
+  pending = {
+    _id: 'request',
+    transferInitiatedAt: 1,
+    totalCents: 300,
+    allocations: [{ participantId: BOBI, amountCents: 300 }],
+    payerParticipantId: BOBI,
+  }
+  const becomes = payPage('checked')
+  becomes('unconfirmed')
+  expect(waits()).toBeNull()
+  expect(amount()?.textContent).toContain('3,00')
+  expect(screen.queryByText('BG80 BNBG 9661 1020 3456 78')).not.toBeNull()
+})
+
+it('keeps a paid Slip in view: it asks for nothing', () => {
+  paidCents = 300
+  payPage('unconfirmed')
+  expect(waits()).toBeNull()
+  expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Платено')
+})
+
+it('a payment on its way when the connection goes is still on its way after', async () => {
+  let recorded: (value: unknown) => void = () => undefined
+  send.mockImplementationOnce(
+    () => new Promise((resolve) => (recorded = resolve)),
+  )
+  const becomes = payPage('checked')
+  fireEvent.click(button(PAY_COPY.cash)!)
+  becomes('unconfirmed')
+  expect(waits()).not.toBeNull()
+  becomes('checked')
+  // Not offered a second time while the first one is being sent.
+  expect(button(PAY_COPY.cash)).toHaveProperty('disabled', true)
+  expect(button('Плати с Revolut')).toHaveProperty('disabled', true)
+  expect(send).toHaveBeenCalledOnce()
+  await act(async () => {
+    recorded({})
+    await Promise.resolve()
+  })
+  expect(button(PAY_COPY.cash)).toHaveProperty('disabled', false)
+})

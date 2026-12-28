@@ -1,5 +1,9 @@
 /** What the Pay step says about the ways to pay and what waits. */
 export const PAY_COPY = {
+  /** The phone could not confirm its seat: no amount to pay meanwhile. */
+  waitsForConnection: 'Проверяваме връзката',
+  waitsForConnectionWhy:
+    'Сумата ще се покаже, щом се свържем. Опитваме сами. Ако се бави, провери интернета.',
   cash: 'Ще дам в брой',
   /** Under the big number while the Host has not confirmed yet. */
   cashLabel: 'Ще дадеш в брой',

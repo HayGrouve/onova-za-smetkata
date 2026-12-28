@@ -269,6 +269,7 @@ export function useGuestPayment({
     recipientName,
     paymentNote,
     pending,
+    pendingLoaded: pending !== undefined,
     transferInitiated,
     /** What waits for the Host is cash this phone promised. */
     cashPromised,

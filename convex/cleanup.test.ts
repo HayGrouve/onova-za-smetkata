@@ -4,7 +4,7 @@ import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { CLEANUP_BATCH_SIZE } from './cleanup'
 import crons from './crons'
-import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
+import { GUEST_SESSION_TTL_MS } from '../shared/validation/constants'
 import {
   hostTakesUnits,
   joinAsGuest,

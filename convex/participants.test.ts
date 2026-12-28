@@ -17,7 +17,7 @@ import {
   unitMembers,
 } from './test.setup'
 import type { TestConvex } from './test.setup'
-import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
+import { GUEST_SESSION_TTL_MS } from '../shared/validation/constants'
 
 afterEach(() => {
   vi.useRealTimers()

@@ -26,7 +26,7 @@ vi.mock('#/components/confirm-action-provider.tsx', () => ({
   useConfirmAction: () => ({ confirm }),
 }))
 vi.mock('#/hooks/use-guest-session-heartbeat.ts', () => ({
-  useGuestSessionHeartbeat: vi.fn(),
+  useGuestSessionHeartbeat: vi.fn(() => 'checked'),
 }))
 
 const flow = {
@@ -262,5 +262,29 @@ describe('„Не съм Ани“', () => {
     }
     expect(confirm).not.toHaveBeenCalled()
     expect(flow.switchIdentity).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('whether the session was checked', () => {
+  it('needs the server to confirm it and to still name the seat', () => {
+    expect(renderSession().result.current.sessionCheck).toBe('checked')
+    bill = { ...billFromServer([]), mySeatIds: [] }
+    expect(renderSession().result.current.sessionCheck).toBe('checking')
+    expect(vi.mocked(useGuestSessionHeartbeat).mock.lastCall?.[2]).toBe(true)
+    bill = billFromServer([])
+    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('unconfirmed')
+    expect(renderSession().result.current.sessionCheck).toBe('unconfirmed')
+    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('checked')
+  })
+
+  it('a closed bill needs no session', () => {
+    bill = {
+      ...billFromServer([]),
+      mySeatIds: [],
+      bill: { status: 'final', guestsMayAdd: true },
+    }
+    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('unconfirmed')
+    expect(renderSession().result.current.sessionCheck).toBe('checked')
+    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('checked')
   })
 })

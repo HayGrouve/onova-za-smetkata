@@ -98,9 +98,18 @@ export function useGuestBillSession(
     follow(flow.sessionLost(shareToken))
   }, [flow, follow, shareToken])
 
-  useGuestSessionHeartbeat(
-    data?.bill.status === 'final' ? null : storedSession,
+  const final = data?.bill.status === 'final'
+  // The server no longer names this phone's seat: its session ended there.
+  const seatMissing = Boolean(
+    data &&
+    !final &&
+    storedSession &&
+    !data.mySeatIds.some((id) => id === storedSession.participantId),
+  )
+  const sessionCheck = useGuestSessionHeartbeat(
+    final ? null : storedSession,
     handleSessionLost,
+    seatMissing,
   )
 
   const gate = claimPageGate({
@@ -197,7 +206,16 @@ export function useGuestBillSession(
     storedSession: gate.status === 'ready' ? gate.session : storedSession,
     participantId,
     mySeatIds,
-    readOnly: data?.bill.status === 'final',
+    readOnly: final,
+    /**
+     * Whether the server confirmed the session lately; a closed bill needs
+     * none, and a seat it stopped naming is being asked about.
+     */
+    sessionCheck: final
+      ? ('checked' as const)
+      : seatMissing && sessionCheck === 'checked'
+        ? ('checking' as const)
+        : sessionCheck,
     labels,
     handleSwitchIdentity,
   }

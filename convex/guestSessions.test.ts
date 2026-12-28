@@ -14,8 +14,8 @@ import {
   GUEST_ADD_BILL_RATE_WINDOW_MS,
   GUEST_ADD_RATE_MAX,
   GUEST_ADD_RATE_WINDOW_MS,
+  GUEST_SESSION_TTL_MS,
 } from '../shared/validation/constants'
-import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
 import { FREED_SESSION_MS } from './lib/seatHandoff'
 import { hashSessionToken } from './lib/sessionTokenHash'
 import { loadBillRelations } from './lib/billListSummary'

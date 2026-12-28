@@ -3,12 +3,10 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages'
 import { sessionSeatIds } from '../../shared/guest-seat-selection'
+import { GUEST_SESSION_TTL_MS } from '../../shared/validation/constants'
 import { getOptionalAuthUserId } from './auth'
 import { isBillOwner } from './bill_ownership'
 import { onGuestSessionEnded } from './payRequest'
-
-/** Session expires if no heartbeat within this window. */
-export const GUEST_SESSION_TTL_MS = 90_000
 
 /**
  * `now` is required on purpose: only mutations and sweeps may decide liveness.

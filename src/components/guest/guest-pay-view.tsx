@@ -20,12 +20,17 @@ import {
 import { moneyBackForPhone, settledBigNumber } from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { Perforation } from '#/components/receipt/paper.tsx'
+import {
+  ReceiptLoading,
+  ReceiptMessage,
+} from '#/components/receipt/receipt-states.tsx'
 import { SeatsProvider } from '#/components/receipt/seats.tsx'
 import { ShareLines } from '#/components/receipt/share-lines.tsx'
 import { Stamp } from '#/components/receipt/stamp.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { useGuestPayment } from '#/hooks/use-guest-payment.ts'
+import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
@@ -54,6 +59,8 @@ export interface GuestPayViewProps {
   activeSeats: ActiveSeats | undefined
   labels: Record<string, string>
   readOnly: boolean
+  /** The server confirmed lately that this phone still holds its seat. */
+  sessionCheck: SessionCheck
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   heldElsewhereIds: string[]
 }
@@ -73,6 +80,7 @@ export function GuestPayView({
   activeSeats,
   labels,
   readOnly,
+  sessionCheck,
   pendingCover,
   heldElsewhereIds,
 }: GuestPayViewProps) {
@@ -168,6 +176,19 @@ export function GuestPayView({
       search: { t: shareToken },
       replace: true,
     })
+  }
+
+  // No amount to pay before the seat is known to be still this phone's, nor
+  // before it is known whether a transfer is already on its way. A sent one
+  // stays in view (the bank app may need its details again), and so does a
+  // paid Slip: neither asks for money.
+  if (!readOnly && !pending && !settled) {
+    if (sessionCheck === 'unconfirmed') {
+      return <PayWaitsForConnection onBack={backToReceipt} />
+    }
+    if (sessionCheck === 'checking' || !payment.pendingLoaded) {
+      return <ReceiptLoading />
+    }
   }
 
   return (
@@ -702,5 +723,43 @@ function PayForRow({
       <span className="leader" aria-hidden />
       <span className="money shrink-0">{formatEur(amountCents)}</span>
     </button>
+  )
+}
+
+/**
+ * The phone lost the bill for longer than its seat is held: nothing to pay
+ * until the server confirms the seat again, which it asks for by itself.
+ */
+function PayWaitsForConnection({ onBack }: { onBack: () => void }) {
+  return (
+    <>
+      <BillHeaderSlot>
+        <Timeline phase="settle" />
+      </BillHeaderSlot>
+      <ReceiptMessage
+        title={PAY_COPY.waitsForConnection}
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={onBack}>
+              <ArrowLeftIcon
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              Обратно към бележката
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => window.location.reload()}
+            >
+              Презареди
+            </Button>
+          </div>
+        }
+      >
+        <p role="status">{PAY_COPY.waitsForConnectionWhy}</p>
+      </ReceiptMessage>
+    </>
   )
 }
