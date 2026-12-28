@@ -1180,6 +1180,43 @@ describe('requests a phone is done with', () => {
   })
 })
 
+it('each screen gets only what it shows of a request', async () => {
+  const t = setupConvex()
+  const bill = await seedClaimedBill(t)
+  const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+  const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
+  const { requestId } = await t.mutation(api.combinedPayments.recordTransfer, {
+    billId: bill.billId,
+    sessionToken: ani.sessionToken,
+    otherParticipantIds: [bill.seats['Боби']],
+  })
+  const onScreen = {
+    _id: requestId,
+    coveredParticipantIds: [bill.seats['Боби']],
+    totalCents: 600,
+    transferInitiatedAt: expect.any(Number),
+  }
+  const as = (sessionToken: string) => ({ billId: bill.billId, sessionToken })
+  expect(
+    await t.query(
+      api.combinedPayments.getPendingForGuest,
+      as(ani.sessionToken),
+    ),
+  ).toEqual(onScreen)
+  expect(
+    await bill.host.query(api.combinedPayments.listPendingForBill, {
+      billId: bill.billId,
+    }),
+  ).toEqual([{ ...onScreen, payerParticipantId: bill.seats['Ани'] }])
+  // The covered Guest hears who pays and their own part, not the whole sum.
+  expect(
+    await t.query(
+      api.combinedPayments.getPendingCoverForGuest,
+      as(bobi.sessionToken),
+    ),
+  ).toEqual({ payerName: 'Ани', coveredAmountCents: 300 })
+})
+
 describe('who may act on a pay request', () => {
   it('another phone cannot send or cancel someone else’s request', async () => {
     const t = setupConvex()
