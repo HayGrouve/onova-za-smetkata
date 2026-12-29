@@ -333,7 +333,11 @@ export function receiptCurrencyNote(receipt: ReceiptCurrency): string {
   return [
     receipt.receiptTotal === undefined
       ? null
-      : `На бележката: ${formatForeign(receipt.receiptTotal, receipt.currency)}.`,
+      : // „лв.“ brings its own full stop.
+        `На бележката: ${formatForeign(receipt.receiptTotal, receipt.currency)}.`.replace(
+          /\.\.$/,
+          '.',
+        ),
     rate ? `${formatRate(rate)}.` : 'Цените в евро са въведени от теб.',
   ]
     .filter(Boolean)

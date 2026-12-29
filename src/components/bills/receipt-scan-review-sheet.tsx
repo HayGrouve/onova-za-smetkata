@@ -772,7 +772,8 @@ export function ReceiptScanReviewSheet({
               onKeepEuro={() => setAsking(false)}
             />
           </div>
-        ) : foreign && duplicateOfNumber === null ? (
+        ) : foreign ? (
+          // On a duplicate too: „Добави ги пак“ takes the lines at this rate.
           <div className="px-4 pb-3">
             <ForeignMoney
               currency={foreign.currency}

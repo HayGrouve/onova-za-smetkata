@@ -6,6 +6,7 @@ import {
   knownRate,
   parseEcbRates,
   parseRateInput,
+  receiptCurrencyNote,
   relineAtRate,
 } from './receipt-currency'
 import type { ConvertedLine } from './receipt-currency'
@@ -215,4 +216,23 @@ describe('relineAtRate', () => {
     expect(reline([{ from: 0, cents: 1 }], 'leaveOut')).toHaveLength(1)
     expect(reline([], 'bringIn')).toHaveLength(2)
   })
+})
+
+it.each([
+  [
+    'BGN',
+    1.95583,
+    'На бележката: 23,50 лв. 1 € = 1,95583 лв. (фиксиран курс).',
+  ],
+  ['GBP', 0.8, 'На бележката: 23,50 GBP. 1 € = 0,8 GBP (въведен от теб).'],
+])('ends each sentence about a %s receipt once', (currency, perEur, note) => {
+  const rateSource = currency === 'BGN' ? 'fixed' : 'host'
+  expect(
+    receiptCurrencyNote({
+      currency,
+      perEur,
+      rateSource,
+      receiptTotal: 2350,
+    }).replaceAll('\u00a0', ' '),
+  ).toBe(note)
 })

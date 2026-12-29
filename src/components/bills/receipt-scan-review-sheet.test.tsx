@@ -483,6 +483,12 @@ describe('a receipt that is not in euro', () => {
     expect(screen.queryByRole('list', { name: 'За проверка' })).toBeNull()
   })
 
+  it('shows the rate also when it looks like a receipt already in', () => {
+    renderSheet({ duplicateOfNumber: 1, onRemovePhoto: vi.fn() })
+    expect(screen.getByRole('button', { name: 'Добави ги пак' })).toBeTruthy()
+    expect(box()).toContain('1 € = 0,8 GBP (ЕЦБ, 28.12.2026)')
+  })
+
   it('takes a corrected rate, keeps a typed price and sends the rate', async () => {
     const sent = vi.fn().mockResolvedValue({ lines: [] })
     mutate = sent

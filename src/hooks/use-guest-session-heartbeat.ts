@@ -132,7 +132,11 @@ export function useGuestSessionHeartbeat(
     function pingWhenBack() {
       if (document.visibilityState !== 'visible') return
       // Its timers slept too: what they would have said is said now.
-      if (!vouch()) show('checking')
+      if (!vouch()) {
+        show('checking')
+        // Also when a check-in from before is still out and `ping` only waits.
+        expiry = setTimeout(() => show('unconfirmed'), SLOW_ANSWER_MS)
+      }
       void ping()
     }
 
