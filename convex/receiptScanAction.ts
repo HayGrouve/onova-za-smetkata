@@ -40,6 +40,7 @@ export const runScan = internalAction({
       receiptTotalCents: reading.receiptTotalCents,
       discountCents: reading.discountCents,
       serviceCents: reading.serviceCents,
+      foreign: reading.foreign,
       itemsTotalCents: reading.itemsTotalCents,
       totalsMismatch: reading.totalsMismatch,
     })

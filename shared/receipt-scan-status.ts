@@ -17,6 +17,7 @@ import {
 } from './bill-receipts'
 import type { PrintedExtras, ReceiptState } from './bill-receipts'
 import { formatEur } from './format-eur'
+import { receiptCurrencyNote } from './receipt-currency'
 import { RECEIPT_IMAGE_MESSAGES, scanFailureKind } from './receipt-image'
 import { isScanTrustworthy } from './receipt-scan-trust'
 import type { ScannedLine } from './receipt-scan-trust'
@@ -121,6 +122,7 @@ export function decideFinishedScan({
     receiptTotalCents?: number
     discountCents?: number
     serviceCents?: number
+    foreign?: object
   }
   request: ScanRequest
   receipts: readonly ReceiptState[]
@@ -317,6 +319,8 @@ export interface ReceiptTileView {
    * own, going in by itself (no „?“ yet), so there is nothing to check.
    */
   reviewDisabled: boolean
+  /** Its lines went in as euro: the Host may still say it was another currency. */
+  maybeForeign: boolean
   badge: 'waiting' | 'warn' | 'done' | null
 }
 
@@ -378,9 +382,15 @@ export function receiptTileView({
             : 'Още не е прочетена.'
   return {
     label,
-    caption: `${position}. ${caption}`,
+    caption: [
+      `${position}. ${caption}`,
+      imported && receipt.foreign ? receiptCurrencyNote(receipt.foreign) : null,
+    ]
+      .filter(Boolean)
+      .join(' '),
     action: waiting || held ? 'review' : imported ? 'readAgain' : 'read',
     reviewDisabled: held !== null && held.receiptId !== waitingReceiptId,
+    maybeForeign: imported && !waiting && !held && !receipt.foreign,
     badge: waiting
       ? 'waiting'
       : off || failed

@@ -16,6 +16,11 @@ export function setupConvex() {
   return convexTest(schema, modules)
 }
 
+/** A backend with its own limit on the rows one function reads. */
+export function setupConvexWithReadLimit(documentsRead: number) {
+  return convexTest({ schema, modules, transactionLimits: { documentsRead } })
+}
+
 export type TestConvex = ReturnType<typeof setupConvex>
 
 type SignedIn = ReturnType<TestConvex['withIdentity']>

@@ -218,4 +218,72 @@ describe('ItemFormSheet', () => {
     await act(async () => settles[1].resolve(true))
     expect(onOpenChange).not.toHaveBeenCalled()
   })
+
+  describe('closed during a slow save and opened again', () => {
+    function reopenDuringSave() {
+      const { onSave, settles } = pendingSave()
+      const onOpenChange = vi.fn()
+      const sheet = (open: boolean) => (
+        <ItemFormSheet
+          open={open}
+          onOpenChange={onOpenChange}
+          onSave={onSave}
+        />
+      )
+      const { rerender } = render(sheet(true))
+      return {
+        onSave,
+        settles,
+        onOpenChange,
+        reopen: () => {
+          rerender(sheet(false))
+          rerender(sheet(true))
+        },
+      }
+    }
+
+    it.each([
+      ['saved', true],
+      ['refused', false],
+    ])('the first line being %s leaves the new one alone', async (_, saved) => {
+      const { onSave, settles, onOpenChange, reopen } = reopenDuringSave()
+      fillLine('Бира', '3,50')
+      pressEnter()
+      reopen()
+      fillLine('Салата', '6,20')
+
+      await act(async () => settles[0].resolve(saved))
+      expect(onOpenChange).not.toHaveBeenCalled()
+      expect(nameField().value).toBe('Салата')
+
+      pressEnter()
+      expect(onSave).toHaveBeenCalledTimes(2)
+      await act(async () => settles[1].resolve(true))
+      expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+    })
+
+    it('„Добави и още един“ does not clear the new line', async () => {
+      const { settles, reopen } = reopenDuringSave()
+      fillLine('Бира', '3,50')
+      fireEvent.click(screen.getByRole('button', { name: 'Добави и още един' }))
+      reopen()
+      fillLine('Салата', '6,20')
+      await act(async () => settles[0].resolve(true))
+      expect(nameField().value).toBe('Салата')
+      expect(priceField().value).toBe('6,20')
+    })
+
+    it('the new line saves without waiting, and only its own save frees it', async () => {
+      const { onSave, settles, reopen } = reopenDuringSave()
+      fillLine('Бира', '3,50')
+      pressEnter()
+      reopen()
+      fillLine('Салата', '6,20')
+      pressEnter()
+      expect(onSave).toHaveBeenCalledTimes(2)
+      await act(async () => settles[0].resolve(true))
+      pressEnter()
+      expect(onSave).toHaveBeenCalledTimes(2)
+    })
+  })
 })

@@ -5,7 +5,6 @@ import {
   ConvexReactClient,
   useMutation,
 } from 'convex/react'
-import { ConvexProviderWithClerk } from 'convex/react-clerk'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../convex/_generated/api'
 import { assertConvexUrlForBuild } from '#/lib/env.ts'
@@ -13,6 +12,7 @@ import { getClerkPublishableKey } from '#/lib/clerk-env.ts'
 import { SubscriptionProvider } from '#/components/subscription/subscription-provider.tsx'
 import { HostAuthContext } from '#/hooks/use-host-auth.ts'
 import type { HostAuthState } from '#/hooks/use-host-auth.ts'
+import { useSessionToken } from '#/hooks/use-session-token.ts'
 import { isGuestPage } from '../../../shared/app-header-route-context.ts'
 
 const convexUrl = assertConvexUrlForBuild()
@@ -70,11 +70,11 @@ function ClerkTree({ client, publishableKey, children }: ClerkTreeProps) {
   return (
     <ClerkProvider publishableKey={publishableKey}>
       <ClerkHostAuth>
-        <ConvexProviderWithClerk client={client} useAuth={useAuth}>
+        <ConvexProviderWithAuth client={client} useAuth={useSessionToken}>
           <EnsureConvexUser>
             <SubscriptionProvider>{children}</SubscriptionProvider>
           </EnsureConvexUser>
-        </ConvexProviderWithClerk>
+        </ConvexProviderWithAuth>
       </ClerkHostAuth>
     </ClerkProvider>
   )

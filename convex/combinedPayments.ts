@@ -1,4 +1,6 @@
 import { v } from 'convex/values'
+import type { Infer } from 'convex/values'
+import type { Doc, Id } from './_generated/dataModel'
 import { mutation, query } from './_generated/server'
 import { requireBillOwner } from './lib/auth'
 import { findGuest, requireGuest } from './lib/guestSession'
@@ -14,22 +16,50 @@ import {
   sentPayRequestsForBill,
   rejectionForPhone,
 } from './lib/payRequest'
-import { getCoveredAmountsFromRequest } from '../shared/combined-payment'
+import {
+  getCoveredAmountsFromRequest,
+  getCoveredParticipantIds,
+} from '../shared/combined-payment'
 
 const priced = v.object({
   requestId: v.id('combinedPaymentRequests'),
   totalCents: v.number(),
 })
 
+/** What a screen shows of a pending request. */
+const shownRequest = v.object({
+  _id: v.id('combinedPaymentRequests'),
+  coveredParticipantIds: v.array(v.id('participants')),
+  totalCents: v.number(),
+  method: v.optional(v.literal('cash')),
+  transferInitiatedAt: v.optional(v.number()),
+})
+
+function toShownRequest(
+  request: Doc<'combinedPaymentRequests'>,
+): Infer<typeof shownRequest> {
+  return {
+    _id: request._id,
+    coveredParticipantIds: getCoveredParticipantIds(
+      request,
+    ) as Id<'participants'>[],
+    totalCents: request.totalCents,
+    method: request.method,
+    transferInitiatedAt: request.transferInitiatedAt,
+  }
+}
+
 export const getPendingForGuest = query({
   args: {
     billId: v.id('bills'),
     sessionToken: v.string(),
   },
+  returns: v.union(shownRequest, v.null()),
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
     if (!guest) return null
-    return await pendingPayRequestOf(ctx, guest.session)
+    const pending = await pendingPayRequestOf(ctx, guest.session)
+    return pending && toShownRequest(pending)
   },
 })
 
@@ -77,9 +107,16 @@ export const dismissRejection = mutation({
 
 export const listPendingForBill = query({
   args: { billId: v.id('bills') },
+  returns: v.array(
+    shownRequest.extend({ payerParticipantId: v.id('participants') }),
+  ),
   handler: async (ctx, args) => {
     await requireBillOwner(ctx, args.billId)
-    return await sentPayRequestsForBill(ctx, args.billId)
+    const sent = await sentPayRequestsForBill(ctx, args.billId)
+    return sent.map((request) => ({
+      ...toShownRequest(request),
+      payerParticipantId: request.payerParticipantId,
+    }))
   },
 })
 
@@ -88,6 +125,10 @@ export const getPendingCoverForGuest = query({
     billId: v.id('bills'),
     sessionToken: v.string(),
   },
+  returns: v.union(
+    v.object({ payerName: v.string(), coveredAmountCents: v.number() }),
+    v.null(),
+  ),
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
     if (!guest) return null
@@ -98,12 +139,9 @@ export const getPendingCoverForGuest = query({
     const payer = await ctx.db.get(cover.payerParticipantId)
     const coveredAmounts = getCoveredAmountsFromRequest(cover)
     return {
-      requestId: cover._id,
-      payerParticipantId: cover.payerParticipantId,
       payerName: payer?.name ?? 'Участник',
       coveredAmountCents:
         coveredAmounts[participantId] ?? cover.coveredAmountCents,
-      totalCents: cover.totalCents,
     }
   },
 })

@@ -50,7 +50,7 @@ function assertSeatHoldsNoMoney(
   }
 }
 
-async function billPaymentsOf(
+export async function billPaymentsOf(
   ctx: QueryCtx | MutationCtx,
   billId: Id<'bills'>,
 ) {
@@ -61,7 +61,7 @@ async function billPaymentsOf(
 }
 
 /** A payment row names the seat: on it, sent by it, or given back to it. */
-function namesSeat(payment: Doc<'payments'>, seatId: string) {
+export function namesSeat(payment: Doc<'payments'>, seatId: string) {
   return (
     payment.participantId === seatId ||
     payment.paidByParticipantId === seatId ||

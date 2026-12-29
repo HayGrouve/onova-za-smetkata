@@ -1,5 +1,6 @@
 import { countedExtras } from './bill-calculations'
 import type { BillExtras } from './bill-calculations'
+import type { ReceiptCurrency } from './receipt-currency'
 
 /** Receipt photos one bill may hold (e.g. a few shops for one party). */
 export const MAX_RECEIPTS_PER_BILL = 10
@@ -22,6 +23,8 @@ export interface ReceiptState {
   serviceCents?: number
   /** Set when the Host turned its read down; cleared when it is read again. */
   dismissedAt?: number
+  /** Its own currency and the rate, when it was not in euro. */
+  foreign?: ReceiptCurrency
 }
 
 function isImported(receipt: ReceiptState): boolean {

@@ -8,6 +8,7 @@ import {
   buildRevolutPaymentNote,
   buildRevolutUrl,
 } from '#/lib/payment-settings.ts'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { launchRevolut } from '#/lib/revolut-launch.ts'
 import { getCoveredParticipantIds } from '../../shared/combined-payment'
 import { formatEurInput } from '../../shared/validation/eur'
@@ -73,6 +74,8 @@ export function useGuestPayment({
   /** Other Guests picked while the server is still saving the pick. */
   const [optimisticIds, setOptimisticIds] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
+  const [revolutBlocked, setRevolutBlocked] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
 
   const remainingOf = (id: string) =>
     balances.find((balance) => balance.participantId === id)?.remainingCents ??
@@ -170,17 +173,24 @@ export function useGuestPayment({
   // needs the amount too, and copying it records nothing.
   const canCopyAmount = !locked && !transferWaiting && amountCents > 0
 
+  // The IBAN follows the other ways to pay: only while this phone may pay, or
+  // for the transfer it already marked (the bank app may need it again).
+  const canCopyIban = canPay || transferInitiated
+
   const paymentNote = buildRevolutPaymentNote(
     restaurantName,
     [payerId, ...coveredIds].map((id) => labels[id] ?? ''),
   )
 
+  const revolutUrl = revolutUsername
+    ? buildRevolutUrl(revolutUsername, amountCents, paymentNote)
+    : null
+
   function payWithRevolut() {
-    if (!revolutUsername || !canPay) return
-    const url = buildRevolutUrl(revolutUsername, amountCents, paymentNote)
+    if (!revolutUrl || !canPay) return
     setBusy(true)
     void launchRevolut({
-      url,
+      url: revolutUrl,
       openWindow: (targetUrl) => window.open(targetUrl),
       copyAmount: () => {
         void copyToClipboard(formatEurInput(amountCents))
@@ -189,12 +199,31 @@ export function useGuestPayment({
     })
       .then((result) => {
         if (result === 'blocked') {
-          toast.error('Revolut не можа да се отвори')
+          setRevolutBlocked(true)
         } else if (result === 'opened') {
           toast.success('Отворен Revolut')
         }
       })
       .finally(() => setBusy(false))
+  }
+
+  /** The plain link was tapped: the browser follows it, so it is on its way. */
+  async function followRevolutLink() {
+    if (!canPay || busy) return
+    setBusy(true)
+    void copyToClipboard(formatEurInput(amountCents))
+    await recordTransfer()
+    setBusy(false)
+  }
+
+  /** For a chat app's browser that follows no link: paste it in a real one. */
+  async function copyRevolutLink() {
+    if (!revolutUrl || !canPay || busy) return
+    const copying = copyToClipboard(revolutUrl)
+    setBusy(true)
+    if (!(await copying)) toast.error('Неуспешно копиране')
+    else if (await recordTransfer()) toast.success(PAY_COPY.revolutLinkCopied)
+    setBusy(false)
   }
 
   /** „Ще дам в брой“: the Host confirms once the money is in hand. */
@@ -205,21 +234,29 @@ export function useGuestPayment({
     setBusy(false)
   }
 
+  /**
+   * Copies the IBAN, then marks the transfer as sent. In that order: Safari
+   * lets a page write to the clipboard only within the tap itself, not after
+   * waiting for the server, and a transfer whose IBAN never got copied is not
+   * on its way.
+   */
   async function copyIban() {
-    if (!iban || transferWaiting) return
-    if (canPay) {
-      setBusy(true)
-      const recorded = await recordTransfer()
-      setBusy(false)
-      if (!recorded) return
-    }
+    if (!iban || !canCopyIban || busy) return
     // Only the IBAN: a bank's IBAN field does not take "amount, newline, IBAN".
-    const copied = await copyToClipboard(iban)
-    if (copied) {
-      toast.success('IBAN е копиран')
-    } else {
-      toast.error('Неуспешно копиране')
-    }
+    const copying = copyToClipboard(iban)
+    setBusy(true)
+    const copied = await copying
+    setCopyFailed(!copied)
+    if (copied && (await recordTransfer())) toast.success('IBAN е копиран')
+    setBusy(false)
+  }
+
+  /** The IBAN did not copy and the Guest took it by hand: they say it is sent. */
+  async function markTransfer() {
+    if (!canPay || busy) return
+    setBusy(true)
+    if (await recordTransfer()) setCopyFailed(false)
+    setBusy(false)
   }
 
   /** Copies just the amount for the bank's amount field; records nothing. */
@@ -256,6 +293,7 @@ export function useGuestPayment({
     recipientName,
     paymentNote,
     pending,
+    pendingLoaded: pending !== undefined,
     transferInitiated,
     /** What waits for the Host is cash this phone promised. */
     cashPromised,
@@ -270,11 +308,20 @@ export function useGuestPayment({
     busy,
     toggleExtra,
     payWithRevolut,
+    /** The browser opened no window for Revolut: offer the link itself. */
+    revolutBlocked,
+    revolutUrl,
+    followRevolutLink,
+    copyRevolutLink,
     promiseCash,
     copyIban,
+    /** The last „Копирай IBAN“ copied nothing, so nothing was marked. */
+    copyFailed,
+    markTransfer,
     copyAmount,
     copyForBank,
     canCopyAmount,
+    canCopyIban,
     cancelPending,
     pendingStatusLabel: COMBINED_PAYMENT_MESSAGES.statusPending,
   }

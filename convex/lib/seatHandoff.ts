@@ -114,6 +114,31 @@ export async function rememberMerge(
   await ctx.db.patch(bill._id, { seatMerges })
 }
 
+/**
+ * A removed seat came back under a new id: what the Host freed from it still
+ * holds the same phones back, and phones that remember the old id find it.
+ */
+export async function rememberRestoredSeat(
+  ctx: MutationCtx,
+  bill: Doc<'bills'>,
+  seat: { fromId: Id<'participants'>; name: string },
+  intoId: Id<'participants'>,
+): Promise<void> {
+  if (bill.freedSessions?.some((entry) => entry.seatId === seat.fromId)) {
+    await ctx.db.patch(bill._id, {
+      freedSessions: bill.freedSessions.map((entry) =>
+        entry.seatId === seat.fromId ? { ...entry, seatId: intoId } : entry,
+      ),
+    })
+  }
+  await rememberMerge(ctx, bill, {
+    fromId: seat.fromId,
+    fromName: seat.name,
+    intoId,
+    restored: true,
+  })
+}
+
 /** Seats a phone may remember at most: its own plus every Covered seat. */
 const REMEMBERED_SEATS_MAX = 12
 

@@ -36,15 +36,18 @@ export function scanTotalsGapCents(
  * it read at least one line, every line is read with certainty and could be
  * added by hand as it stands (a name, a price above zero), and the lines add
  * up to the total printed on the receipt, its discount and service charge
- * counted. Anything else opens the review.
+ * counted. Anything else opens the review, and so does a receipt in another
+ * currency: the Host sees its amounts and the rate first.
  */
 export function isScanTrustworthy(
   scan: PrintedExtras & {
     items: readonly ScannedLine[]
     receiptTotalCents?: number
+    foreign?: object
   },
 ): boolean {
   const { items, receiptTotalCents } = scan
+  if (scan.foreign) return false
   if (items.length === 0) return false
   if (receiptTotalCents === undefined || receiptTotalCents <= 0) return false
   for (const item of items) {

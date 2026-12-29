@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from './_generated/api'
 import { CLAIM_MESSAGES } from '../shared/claim-messages'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
-import { GUEST_SESSION_TTL_MS } from './lib/guestSession'
+import { GUEST_SESSION_TTL_MS } from '../shared/validation/constants'
 import {
   hostTakesUnits,
   joinAsGuest,

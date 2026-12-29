@@ -11,6 +11,7 @@ import {
 } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
+import { useSeatRemoval } from '#/hooks/use-seat-removal.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import {
   getParticipantRemoveCopy,
@@ -42,7 +43,7 @@ export function SeatManageSection({
   const seats = useSeats()
   const seat = seatOf(participantId)
   const merge = useMutation(api.participants.merge)
-  const remove = useMutation(api.participants.remove)
+  const removeSeat = useSeatRemoval()
   const freeSeat = useMutation(api.guestSessions.freeSeat)
   const { confirm } = useConfirmAction()
   const [busy, setBusy] = useState(false)
@@ -87,12 +88,9 @@ export function SeatManageSection({
     }
   }
 
-  async function removeSeat() {
+  async function handleRemove() {
     if (!(await confirm(getParticipantRemoveCopy(label)))) return
-    if (await run(() => remove({ participantId }))) {
-      toast('Участникът е премахнат')
-      onGone()
-    }
+    if (await run(() => removeSeat(participantId, label))) onGone()
   }
 
   return (
@@ -168,7 +166,7 @@ export function SeatManageSection({
         variant="ghost"
         className="self-start text-muted-foreground hover:text-destructive"
         disabled={busy}
-        onClick={() => void removeSeat()}
+        onClick={() => void handleRemove()}
       >
         <Trash2Icon className="size-4" aria-hidden />
         Премахни {label}

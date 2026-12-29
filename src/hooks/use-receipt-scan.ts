@@ -142,6 +142,7 @@ export function useReceiptScan({
   const [confirming, setConfirming] = useState(false)
   const [preScanReceiptId, setPreScanReceiptId] =
     useState<Id<'billReceipts'> | null>(null)
+  const [preScanNotInEuro, setPreScanNotInEuro] = useState(false)
   const [importMode, setImportMode] = useState<ScanImportMode>('add')
   const [reviewSheetOpen, setReviewSheetOpen] = useState(false)
   const [activeScanId, setActiveScanId] = useState<Id<'receiptScans'> | null>(
@@ -153,6 +154,7 @@ export function useReceiptScan({
   /** The receipt on the bill the reviewed read looks like, if any. */
   const [reviewDuplicateOf, setReviewDuplicateOf] =
     useState<Id<'billReceipts'> | null>(null)
+  const [reviewAsksCurrency, setReviewAsksCurrency] = useState(false)
   /**
    * The lines reads put in, said under the photos (with „Махни редовете“ for added
    * ones) until the Host's next action or until the Host touches them.
@@ -181,7 +183,11 @@ export function useReceiptScan({
   const reviewsRef = useRef(
     new Map<
       Id<'receiptScans'>,
-      { mode: ScanImportMode; duplicateOf: Id<'billReceipts'> | null }
+      {
+        mode: ScanImportMode
+        duplicateOf: Id<'billReceipts'> | null
+        notInEuro: boolean
+      }
     >(),
   )
   /** The scan this phone's request turned into, once seen reading. */
@@ -199,7 +205,12 @@ export function useReceiptScan({
    * when it goes onto the bill by itself, until its lines are in).
    */
   const requestRef = useRef<
-    (NonNullable<ScanRequest> & { receiptId: Id<'billReceipts'> }) | null
+    | (NonNullable<ScanRequest> & {
+        receiptId: Id<'billReceipts'>
+        /** The Host says it is not in euro: its review asks for the currency. */
+        notInEuro: boolean
+      })
+    | null
   >(null)
   const latestScanRef = useRef(latestScan)
   latestScanRef.current = latestScan
@@ -311,8 +322,10 @@ export function useReceiptScan({
     scan: Pick<Scan, '_id' | 'receiptId'>,
     mode: ScanImportMode,
     duplicateOf: Id<'billReceipts'> | null = null,
+    notInEuro = false,
   ) {
-    reviewsRef.current.set(scan._id, { mode, duplicateOf })
+    reviewsRef.current.set(scan._id, { mode, duplicateOf, notInEuro })
+    setReviewAsksCurrency(notInEuro)
     setImportMode(mode)
     setActiveScanId(scan._id)
     setActiveReceiptId(scan.receiptId)
@@ -359,6 +372,7 @@ export function useReceiptScan({
           receiptTotalCents: latestScan.receiptTotalCents,
           discountCents: latestScan.discountCents,
           serviceCents: latestScan.serviceCents,
+          foreign: latestScan.foreign,
         },
         request: requestRef.current,
         receipts: listedReceipts,
@@ -379,11 +393,15 @@ export function useReceiptScan({
         void importByItself(latestScan)
         return
       }
+      const notInEuro =
+        requestRef.current?.receiptId === latestScan.receiptId &&
+        requestRef.current?.notInEuro === true
       clearRequest()
       openReview(
         latestScan,
         decision.mode,
         decision.duplicateOf as Id<'billReceipts'> | null,
+        notInEuro,
       )
     }
     if (
@@ -496,7 +514,11 @@ export function useReceiptScan({
     ])
   }
 
-  function beginScan(receiptId: Id<'billReceipts'>, mode: ScanImportMode) {
+  function beginScan(
+    receiptId: Id<'billReceipts'>,
+    mode: ScanImportMode,
+    notInEuro = false,
+  ) {
     // A second tap before the first scan lands must not start (and, once
     // refused, clear) the request that carries the Host's chosen mode.
     if (requestRef.current) return
@@ -509,6 +531,7 @@ export function useReceiptScan({
     const request = {
       receiptId,
       mode,
+      notInEuro,
       receiptWasUnread:
         receipts.find((r) => r._id === receiptId)?.importedAt === undefined,
     }
@@ -539,7 +562,10 @@ export function useReceiptScan({
    */
   async function scanReceipt(
     receiptId: Id<'billReceipts'>,
-    { byHost = true }: { byHost?: boolean } = {},
+    {
+      byHost = true,
+      notInEuro = false,
+    }: { byHost?: boolean; notInEuro?: boolean } = {},
   ) {
     if (isOcrBusy) return
     // At most one read waits for its check: another photo's holds this one.
@@ -558,6 +584,7 @@ export function useReceiptScan({
     })
     if (start.mode === 'ask') {
       setPreScanReceiptId(receiptId)
+      setPreScanNotInEuro(notInEuro)
       setPreScanDialogOpenState(true)
       return
     }
@@ -569,7 +596,7 @@ export function useReceiptScan({
         setConfirming(false)
       }
     }
-    beginScan(receiptId, start.mode)
+    beginScan(receiptId, start.mode, notInEuro)
   }
 
   const nextScan = nextReceiptToScan(receipts)
@@ -698,7 +725,7 @@ export function useReceiptScan({
           return
         }
       }
-      beginScan(receiptId, mode)
+      beginScan(receiptId, mode, preScanNotInEuro)
     } finally {
       choosingRef.current = false
       setConfirming(false)
@@ -907,6 +934,8 @@ export function useReceiptScan({
         unreviewedScan,
         opened?.mode ??
           importModeForUnrequestedScan(receipts, unreviewedScan.receiptId),
+        null,
+        opened?.notInEuro,
       )
       setDuplicateCheckScanId(unreviewedScan._id)
     },
@@ -934,6 +963,8 @@ export function useReceiptScan({
       reviewDuplicateOf === null
         ? null
         : (receiptPosition(receipts, reviewDuplicateOf)?.number ?? null),
+    /** Read again as not in euro: the review asks for its currency. */
+    reviewAsksCurrency,
     reviewReceiptUrl: activeReceipt?.url ?? null,
     reviewReceiptPosition: receiptPosition(receipts, activeReceiptId),
   }

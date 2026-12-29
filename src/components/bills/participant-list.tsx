@@ -15,6 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
+import { useSeatRemoval } from '#/hooks/use-seat-removal.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import {
@@ -71,7 +72,7 @@ export function ParticipantList({
   const nameInputRef = useRef<HTMLInputElement>(null)
   const addParticipant = useMutation(api.participants.add)
   const addGroupToBill = useMutation(api.friendGroups.addToBill)
-  const removeParticipant = useMutation(api.participants.remove)
+  const removeSeat = useSeatRemoval()
   const removeAllGuests = useMutation(api.participants.removeAllGuests)
   const recentNames = useQuery(api.participants.listRecentNames, { limit: 12 })
   const friendGroups = useQuery(api.friendGroups.list, {})
@@ -149,25 +150,8 @@ export function ParticipantList({
     const label = labels[participant._id] ?? participant.name
     const confirmed = await confirm(getParticipantRemoveCopy(label))
     if (!confirmed) return
-    await handleRemove(participant)
-  }
-
-  async function handleRemove(participant: Doc<'participants'>) {
     try {
-      await removeParticipant({ participantId: participant._id })
-      toast('Участникът е премахнат', {
-        duration: 5000,
-        action: {
-          label: 'Отмени',
-          onClick: () => {
-            // Not handleAdd: this closure's participant list still holds the
-            // removed seat, so its duplicate check would always refuse.
-            addParticipant({ billId, name: participant.name }).catch(
-              (error: unknown) => toast.error(getConvexErrorMessage(error)),
-            )
-          },
-        },
-      })
+      await removeSeat(participant._id, label)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     }

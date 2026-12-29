@@ -8,6 +8,47 @@ export const extractedItemValidator = v.object({
   confidence: v.union(v.literal('high'), v.literal('low')),
 })
 
+export const rateSourceValidator = v.union(
+  v.literal('fixed'),
+  v.literal('ecb'),
+  v.literal('host'),
+)
+
+/**
+ * A receipt in another currency (`shared/receipt-currency.ts`): what it says
+ * in its own, in hundredths, and the rate its euro amounts were made with.
+ */
+export const foreignReadValidator = v.object({
+  /** ISO code; empty when the photo does not tell. */
+  currency: v.string(),
+  /** How much of it one euro is; absent when no rate was known. */
+  perEur: v.optional(v.number()),
+  rateSource: v.optional(rateSourceValidator),
+  /** The day of an ECB rate, „2026-12-24“. */
+  rateDate: v.optional(v.string()),
+  items: v.array(extractedItemValidator),
+  receiptTotal: v.optional(v.number()),
+  discount: v.number(),
+  service: v.number(),
+})
+
+/** The ECB's daily list: how much of each currency one euro is. */
+export const ecbRatesValidator = v.object({
+  date: v.string(),
+  rates: v.record(v.string(), v.number()),
+})
+
+/** What stays with a receipt whose lines went in from another currency. */
+export const receiptCurrencyValidator = v.object({
+  currency: v.string(),
+  /** Absent: the Host typed the prices in euro. */
+  perEur: v.optional(v.number()),
+  rateSource: v.optional(rateSourceValidator),
+  rateDate: v.optional(v.string()),
+  /** The total printed on it, in hundredths of its currency. */
+  receiptTotal: v.optional(v.number()),
+})
+
 export default defineSchema({
   users: defineTable({
     clerkSubject: v.string(),
@@ -117,6 +158,8 @@ export default defineSchema({
           fromId: v.id('participants'),
           fromName: v.string(),
           intoId: v.id('participants'),
+          /** Not a merge: a removed seat the Host brought back („Отмени“). */
+          restored: v.optional(v.literal(true)),
         }),
       ),
     ),
@@ -174,6 +217,8 @@ export default defineSchema({
      * import clears it.
      */
     dismissedAt: v.optional(v.number()),
+    /** Its own currency and the rate, when it was not in euro. */
+    foreign: v.optional(receiptCurrencyValidator),
   })
     .index('by_billId', ['billId', 'createdAt'])
     .index('by_storageId', ['storageId']),
@@ -190,6 +235,59 @@ export default defineSchema({
      */
     creatorTokenHash: v.optional(v.string()),
   }).index('by_billId', ['billId']),
+
+  /**
+   * What a seat held when the Host removed it, kept for „Отмени“
+   * (`lib/seatUndo.ts`). Ids in it may be gone from the bill by then. Rows
+   * past `SEAT_UNDO_MS` are swept; the bill takes its own along.
+   */
+  removedSeats: defineTable({
+    billId: v.id('bills'),
+    /** The seat as it was; its id is never used again. */
+    seatId: v.id('participants'),
+    name: v.string(),
+    sortOrder: v.number(),
+    addedByGuest: v.optional(v.literal(true)),
+    creatorTokenHash: v.optional(v.string()),
+    units: v.array(
+      v.object({
+        itemId: v.id('items'),
+        itemName: v.string(),
+        /** The line's count then: another count may renumber its Units. */
+        quantity: v.number(),
+        unitIndex: v.number(),
+        sharedWith: v.array(v.id('participants')),
+      }),
+    ),
+    /** Payment rows that cancelled out and went with the seat. */
+    payments: v.array(
+      v.object({
+        participantId: v.id('participants'),
+        amountCents: v.number(),
+        note: v.optional(v.string()),
+        paidAt: v.number(),
+        paidByParticipantId: v.optional(v.id('participants')),
+        refundToParticipantId: v.optional(v.id('participants')),
+      }),
+    ),
+    /** Phones that covered the seat for their own Guest. */
+    coveredBySessionIds: v.array(v.id('guestSessions')),
+    /** Rejected requests the removal settled, with the time it stamped. */
+    settledRejections: v.array(
+      v.object({
+        requestId: v.id('combinedPaymentRequests'),
+        seenAt: v.number(),
+      }),
+    ),
+    /** The money on the bill right after: anything else is new since. */
+    paymentIds: v.array(v.id('payments')),
+    sentRequestIds: v.array(v.id('combinedPaymentRequests')),
+    removedAt: v.number(),
+    /** The seat it came back as: a repeated tap gets the same answer. */
+    restoredAs: v.optional(v.id('participants')),
+  })
+    .index('by_billId', ['billId'])
+    .index('by_removedAt', ['removedAt']),
 
   items: defineTable({
     billId: v.id('bills'),
@@ -312,7 +410,7 @@ export default defineSchema({
     senderTokenHash: v.optional(v.string()),
   })
     .index('by_billId_status', ['billId', 'status'])
-    .index('by_guestSessionId', ['guestSessionId'])
+    .index('by_guestSessionId_status', ['guestSessionId', 'status'])
     .index('by_billId_senderTokenHash', ['billId', 'senderTokenHash']),
 
   paymentSettings: defineTable({
@@ -354,6 +452,11 @@ export default defineSchema({
     serviceCents: v.optional(v.number()),
     itemsTotalCents: v.optional(v.number()),
     totalsMismatch: v.optional(v.boolean()),
+    /**
+     * Set for a receipt not in euro. The fields above then hold its euro
+     * amounts, or prices of 0 and no total while no rate is known.
+     */
+    foreign: v.optional(foreignReadValidator),
     errorMessage: v.optional(v.string()),
     createdAt: v.number(),
   })
@@ -380,11 +483,19 @@ export default defineSchema({
     receiptTotalCents: v.optional(v.number()),
     discountCents: v.optional(v.number()),
     serviceCents: v.optional(v.number()),
+    /** As in `receiptScans`. */
+    foreign: v.optional(foreignReadValidator),
     errorMessage: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index('by_createdAt', ['createdAt'])
     .index('by_storageId', ['storageId']),
+
+  /** One row: the ECB's latest daily rates (`exchangeRates.ts`). */
+  exchangeRates: defineTable({
+    ...ecbRatesValidator.fields,
+    fetchedAt: v.number(),
+  }),
 
   hostOnboarding: defineTable({
     userId: v.id('users'),

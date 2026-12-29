@@ -37,3 +37,5 @@ export const GUEST_ADD_BILL_RATE_WINDOW_MS = 5 * 60_000
 /** `joinAsNew` retries of one session token (cheap: no claim limits). */
 export const GUEST_JOIN_RETRY_RATE_MAX = 30
 export const GUEST_JOIN_RETRY_RATE_WINDOW_MS = 60_000
+/** A Guest session lapses without a heartbeat for this long. */
+export const GUEST_SESSION_TTL_MS = 90_000

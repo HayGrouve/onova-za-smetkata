@@ -112,7 +112,7 @@ Local testing: use a Stripe sandbox and `stripe listen --forward-to https://<dev
 - **Guest sessions:** Assignment mutations require a valid guest session token or host auth. Expired sessions must re-claim a name on the join page.
 - **Guest payment privacy:** `getForGuest` returns `myPayments` only — never the full payments list.
 - **Host payment details:** Anyone with the link sees the Host's Revolut name and IBAN while the bill is open, since that is how Guests pay. Once the bill is closed `paymentSettings.getForGuest` returns neither (empty, so an open tab keeps working); the Host still sees their own (`paymentSettings.get`). Nobody is cut off: a bill only closes when every Share is paid (`assertBillCanFinalize`). The hub's privacy policy describes this, so change them together.
-- **DEV_MODE:** Enables dev-only mutations (e.g. onboarding reset) only when `DEV_MODE=true` on an **explicit dev deployment allowlist** (`striped-shepherd-984` plus optional `CONVEX_DEV_DEPLOYMENTS`). Never set `DEV_MODE=true` on production. Host E2E auth uses **Clerk Testing Tokens**, not `DEV_MODE`.
+- **DEV_MODE:** Enables dev-only mutations (e.g. onboarding reset) only when `DEV_MODE=true` on an **explicit dev deployment allowlist** (`striped-shepherd-984` plus optional `CONVEX_DEV_DEPLOYMENTS`). It also raises the hourly limit on new bills from 60 to 1000 per Host, because every browser test run shares one test Host. Never set `DEV_MODE=true` on production. Host E2E auth uses **Clerk Testing Tokens**, not `DEV_MODE`.
 - **Guest identity risk:** Guest names are claimable without accounts; if a session expires (~90s without heartbeat), another device can claim the same name. Document as accepted product risk for accountless guests.
 - **Rate limits:** Guest claims are limited per actor and per bill; assignment toggles, heartbeats, releases, and receipt uploads are rate-limited server-side. New bills are limited per Host and hour, and a bill holds at most 300 lines (`BILL_ITEMS_MAX`). Receipt scans are limited per Host and hour, per Host and day (`OCR_SCANS_PER_HOST_PER_DAY`, 60, kept by Акаунт id so „Изтрий данните“ does not reset it), and for all Hosts together per day (`OCR_SCANS_PER_DAY`), all in `convex/lib/ocrStart.ts`.
 - **Cleanup cron:** `cleanup.run` purges expired guest sessions, stale rate-limit buckets, and old terminal receipt scans every 6 hours (registered in `convex/crons.ts`).
@@ -261,6 +261,19 @@ Production follows `main`, so the way back is a new commit on `main`. Never forc
 2. **Faster stopgap, frontend only.** Promote the previous production deployment in the Vercel dashboard (or run `vercel rollback`). This does **not** roll back Convex functions, so use it only when the old frontend works with the functions that are live now, and still follow with the revert or a fix. After that next release, check in the Vercel dashboard that production serves the new deployment and not the promoted old one.
 
 3. **Schema or data changes need their own plan.** Convex checks existing rows against the schema on deploy: a revert that drops a field fails while rows still have it. Keep the field in the schema as optional until the rows are cleaned up. A revert does not undo what a backfill or the newer functions already wrote.
+
+### Release `fix/fix-round` (December 2026): what the schema must keep
+
+Before merging a revert of this release, put these back into `convex/schema.ts` in the revert PR. The first group is what the deploy checks: without it the deploy fails as soon as one row has the field (tried on a local deployment, where the older code with only these added deployed and read the newer rows).
+
+- `restored: v.optional(v.literal(true))` in `bills.seatMerges[]`
+- `foreign: v.optional(receiptCurrencyValidator)` on `billReceipts`
+- `foreign: v.optional(foreignReadValidator)` on `receiptScans` and on `quickScans`
+- the validators those use: `rateSourceValidator`, `foreignReadValidator`, `receiptCurrencyValidator`
+
+Tables missing from the schema do not fail a deploy, but keep `removedSeats` and `exchangeRates` (with `ecbRatesValidator`) so their rows stay typed until they are cleared. The older code neither reads nor sweeps them: once it is live, clear `removedSeats` by hand in the dashboard, because it holds names of removed people. `exchangeRates` is one row of public rates and may stay.
+
+The rest needs nothing: the index `by_guestSessionId` on `combinedPaymentRequests` comes back with the revert, bills hold plain euro lines whatever the receipt was in, and the older functions pass over the extra fields. One thing to know: a read still waiting for a rate has lines priced 0, which the older check asks the Host to fill in. The frontend alone may go back too (step 2): the older pages work with the new functions.
 
 ## Domains
 

@@ -117,12 +117,12 @@ export function nonNegativeCentsSchema(label = 'Сумата') {
     .max(EUR_CENTS_MAX, 'Невалидна сума.')
 }
 
+/** A payment: the caller caps it at the Share, which may pass one field's limit. */
 export function positiveCentsSchema(label = 'Сумата') {
   return z
     .number()
     .int(`${label} трябва да е цяло число.`)
     .min(1, `${label} трябва да е положителна.`)
-    .max(EUR_CENTS_MAX, 'Невалидна сума.')
 }
 
 export const billDateSchema = z

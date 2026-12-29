@@ -36,6 +36,7 @@ export const run = internalAction({
       receiptTotalCents: reading.receiptTotalCents,
       discountCents: reading.discountCents,
       serviceCents: reading.serviceCents,
+      foreign: reading.foreign,
     })
   },
 })

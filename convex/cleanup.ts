@@ -2,6 +2,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import { internalMutation } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
+import { SEAT_UNDO_MS } from '../shared/participant-messages'
 import { endQuietGuestSessions } from './lib/guestSession'
 import { deleteStoredPhoto, isPhotoHeld } from './lib/receiptStorage'
 
@@ -145,6 +146,14 @@ export const run = internalMutation({
       await ctx.db.delete(scan._id)
     }
 
+    const removedSeats = await ctx.db
+      .query('removedSeats')
+      .withIndex('by_removedAt', (q) => q.lt('removedAt', now - SEAT_UNDO_MS))
+      .take(CLEANUP_BATCH_SIZE)
+    for (const seat of removedSeats) {
+      await ctx.db.delete(seat._id)
+    }
+
     const webhookEvents = await ctx.db
       .query('processedWebhookEvents')
       .withIndex('by_processedAt', (q) =>
@@ -160,6 +169,7 @@ export const run = internalMutation({
       bucketCursor !== undefined ||
       scans.length === CLEANUP_BATCH_SIZE ||
       quickScans.length === CLEANUP_BATCH_SIZE ||
+      removedSeats.length === CLEANUP_BATCH_SIZE ||
       webhookEvents.length === CLEANUP_BATCH_SIZE
     if (moreLeft) {
       await ctx.scheduler.runAfter(0, internal.cleanup.run, {

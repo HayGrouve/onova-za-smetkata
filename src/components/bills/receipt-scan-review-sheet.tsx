@@ -11,6 +11,10 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import {
+  ForeignMoney,
+  NotInEuroButton,
+} from '#/components/bills/foreign-money.tsx'
 import { ReceiptTapToFullscreen } from '#/components/bills/receipt-tap-to-fullscreen.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
@@ -35,6 +39,18 @@ import {
   scanLinesTotalCents,
   scanTotalsGapCents,
 } from '../../../shared/receipt-scan-trust.ts'
+import type { ScannedLine } from '../../../shared/receipt-scan-trust.ts'
+import {
+  convertForeignRead,
+  formatForeign,
+  rateOfRead,
+  relineAtRate,
+} from '../../../shared/receipt-currency.ts'
+import type {
+  ConvertedRead,
+  ForeignRead,
+  ReceiptRate,
+} from '../../../shared/receipt-currency.ts'
 import { EXTRA_LABELS, billExtraRows } from '../../../shared/bill-extras.ts'
 import type { PrintedExtras } from '../../../shared/bill-receipts.ts'
 import { cn } from '#/lib/utils.ts'
@@ -57,6 +73,8 @@ export interface ReceiptScanReviewSheetProps {
   receiptUrl?: string | null
   /** The read looks like this receipt on the bill (its number), if any. */
   duplicateOfNumber?: number | null
+  /** Read again because it is not in euro: ask for its currency at once. */
+  asksCurrency?: boolean
   /** The lines went in; the caller says so (with „Махни редовете“). */
   /** Lines are in: the status under the photos says so (no toast). */
   onImportSuccess: (lines: ImportedLine[]) => void
@@ -74,6 +92,10 @@ interface ReviewRow {
   confidence: 'high' | 'low'
   /** Taken out by the Host: not imported, can be put back. */
   removed: boolean
+  /** For a receipt not in euro: its place among the lines as printed. */
+  from?: number
+  /** Its price or count was typed here: a new rate leaves them. */
+  typed?: boolean
   /** Added here, not read: taking it out drops it altogether. */
   added?: boolean
   /** A new line's fields not left yet: their errors wait until then. */
@@ -88,6 +110,73 @@ const NEW_ROW: ReviewRow = {
   removed: false,
   added: true,
   quiet: ['name', 'price', 'quantity'],
+}
+
+function rowFromLine(item: ScannedLine, from?: number): ReviewRow {
+  return {
+    name: item.name,
+    // No price yet: to be typed, or to come with the rate.
+    priceInput:
+      from !== undefined && item.unitPriceCents === 0
+        ? ''
+        : formatEurInput(item.unitPriceCents),
+    quantity: String(item.quantity),
+    confidence: item.confidence,
+    removed: false,
+    ...(from !== undefined ? { from } : {}),
+    ...(from !== undefined && item.unitPriceCents === 0
+      ? { quiet: ['price' as const] }
+      : {}),
+  }
+}
+
+/**
+ * A receipt not in euro at a rate, or with no rate yet: then its lines are
+ * there with no price.
+ */
+function convertedAt(
+  foreign: Parameters<typeof convertForeignRead>[0],
+  rate: ReceiptRate | null,
+): ConvertedRead {
+  if (rate) return convertForeignRead(foreign, rate.perEur)
+  return {
+    items: foreign.items.map((item, from) => ({
+      ...item,
+      unitPriceCents: 0,
+      from,
+    })),
+    discountCents: 0,
+    serviceCents: 0,
+    adjustedUnits: 0,
+  }
+}
+
+/** A receipt read as euro, as the amounts on screen have it, in hundredths. */
+function printedRead(
+  rows: readonly ReviewRow[],
+  extras: { discountCents: number; serviceCents: number },
+  receiptTotalCents: number | undefined,
+): ForeignRead {
+  return {
+    currency: 'EUR',
+    items: rows.map((row) => {
+      const valid = validateReceiptImportRow({
+        name: MISSING_LINE_NAME,
+        priceInput: row.priceInput,
+        quantityInput: row.quantity,
+      })
+      return {
+        name: row.name,
+        // One that cannot go in yet stays empty, to be typed.
+        unitPriceCents: valid.ok ? valid.data.unitPriceCents : 0,
+        quantity: valid.ok ? valid.data.quantity : 1,
+        confidence: row.confidence,
+      }
+    }),
+    receiptTotal: receiptTotalCents,
+    discount: extras.discountCents,
+    service: extras.serviceCents,
+  }
 }
 
 /** The name a line for a missing sum starts with, selected to type over. */
@@ -129,6 +218,7 @@ export function scanProblemLines({
   receiptTotalCents,
   doubtful,
   unnamedCents = [],
+  noRate = false,
 }: {
   nothingRead: boolean
   linesCents: number
@@ -138,6 +228,8 @@ export function scanProblemLines({
   doubtful: DoubtfulLine[]
   /** Lines still named „Пропуснат ред“, by what each costs. */
   unnamedCents?: number[]
+  /** Not in euro and no rate yet: the currency box asks, not „no total“. */
+  noRate?: boolean
 }): ScanProblem[] {
   const problems: ScanProblem[] = []
   if (nothingRead) {
@@ -146,9 +238,10 @@ export function scanProblemLines({
   }
   const diff = scanTotalsGapCents(linesCents, receiptTotalCents, extras)
   if (receiptTotalCents === undefined) {
-    problems.push({
-      text: 'Няма обща сума на снимката. Сравни редовете с бележката.',
-    })
+    if (!noRate)
+      problems.push({
+        text: 'Няма обща сума на снимката. Сравни редовете с бележката.',
+      })
   } else if (diff !== 0) {
     problems.push(
       diff < 0
@@ -206,6 +299,7 @@ export function ReceiptScanReviewSheet({
   receiptPosition,
   receiptUrl = null,
   duplicateOfNumber = null,
+  asksCurrency = false,
   onImportSuccess,
   onRemovePhoto,
   scanReviewGuidance,
@@ -215,6 +309,12 @@ export function ReceiptScanReviewSheet({
 
   const [rows, setRows] = useState<ReviewRow[]>([])
   const [extras, setExtras] = useState({ discountCents: 0, serviceCents: 0 })
+  /** The rate the lines are in euro at, for a receipt not in euro. */
+  const [rate, setRate] = useState<ReceiptRate | null>(null)
+  /** Read as euro, and the Host says it is not: in which currency? */
+  const [asking, setAsking] = useState(false)
+  /** What such a receipt says, once they named it. */
+  const [notEuro, setNotEuro] = useState<ForeignRead | null>(null)
   /** The one line open for editing. */
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -240,13 +340,15 @@ export function ReceiptScanReviewSheet({
     if (!scanReady) return
     if (initializedScanIdRef.current === scanReady._id) return
     initializedScanIdRef.current = scanReady._id
-    const initial = (scanReady.extractedItems ?? []).map((item) => ({
-      name: item.name,
-      priceInput: formatEurInput(item.unitPriceCents),
-      quantity: String(item.quantity),
-      confidence: item.confidence,
-      removed: false,
-    }))
+    const readRate = scanReady.foreign ? rateOfRead(scanReady.foreign) : null
+    const initial = scanReady.foreign
+      ? convertedAt(scanReady.foreign, readRate).items.map((item) =>
+          rowFromLine(item, item.from),
+        )
+      : (scanReady.extractedItems ?? []).map((item) => rowFromLine(item))
+    setRate(readRate)
+    setNotEuro(null)
+    setAsking(asksCurrency && !scanReady.foreign)
     const firstInvalid = initial.findIndex(
       (row) =>
         !validateReceiptImportRow({
@@ -264,8 +366,10 @@ export function ReceiptScanReviewSheet({
     // A line that cannot go in opens ready to fix. A doubtful one stays
     // closed: the box above names it once, with „Вярно е“. The list opens
     // at its top, in the receipt's order.
-    setEditingIndex(firstInvalid === -1 ? null : firstInvalid)
-  }, [scanReady])
+    // With no rate yet every line waits for the same thing, said above.
+    const waitsForRate = scanReady.foreign !== undefined && readRate === null
+    setEditingIndex(firstInvalid === -1 || waitsForRate ? null : firstInvalid)
+  }, [scanReady, asksCurrency])
 
   // „Сравни“ or a new line: bring that line into view.
   useEffect(() => {
@@ -295,6 +399,72 @@ export function ReceiptScanReviewSheet({
   useEffect(() => {
     if (open && scan === null) onOpenChange(false)
   }, [open, scan, onOpenChange])
+
+  /** The receipt's euro amounts at the rate on screen. */
+  const foreign = scanReady?.foreign ?? notEuro
+  const converted = foreign ? convertedAt(foreign, rate) : null
+
+  /** The Host corrected the currency or its rate: price the read lines again. */
+  function applyRate(next: ReceiptRate) {
+    if (foreign && converted) {
+      priceAt(next, foreign, converted, rows)
+      return
+    }
+    // Read as euro until now: every amount, one typed here too, is what the
+    // paper says, so all of them are in its currency.
+    const printed = printedRead(rows, extras, scanReady?.receiptTotalCents)
+    setNotEuro(printed)
+    setAsking(false)
+    priceAt(
+      next,
+      printed,
+      extras,
+      rows.map((row, from) => ({ ...row, from, typed: false })),
+    )
+  }
+
+  function priceAt(
+    next: ReceiptRate,
+    read: ForeignRead,
+    /** The discount and service charge it had until now, in euro. */
+    before: { discountCents: number; serviceCents: number },
+    current: ReviewRow[],
+  ) {
+    const at = convertedAt(read, next)
+    setRate(next)
+    setRows(
+      relineAtRate({
+        current,
+        converted: at.items,
+        fromOf: (row) => row.from,
+        isTyped: (row) => row.typed === true,
+        make: (line, row) => ({
+          ...rowFromLine(line, line.from),
+          ...(row
+            ? {
+                name: row.name,
+                confidence: row.confidence,
+                removed: row.removed,
+                added: row.added,
+              }
+            : {}),
+        }),
+        missing: 'bringIn',
+      }),
+    )
+    // An amount the Host took off or put in stays theirs.
+    setExtras((prev) => ({
+      discountCents:
+        prev.discountCents === before.discountCents
+          ? at.discountCents
+          : prev.discountCents,
+      serviceCents:
+        prev.serviceCents === before.serviceCents
+          ? at.serviceCents
+          : prev.serviceCents,
+    }))
+    setEditingIndex(null)
+  }
 
   function setExtra(kind: 'discount' | 'service', cents: number) {
     setExtras((prev) =>
@@ -382,8 +552,20 @@ export function ReceiptScanReviewSheet({
     })
     return validated.ok ? [validated.data] : []
   })
+  /** What the receipt prints for one of a line, when it is not in euro. */
+  const printedPrice = (row: ReviewRow) => {
+    if (!foreign || row.from === undefined || rate?.currency === 'EUR') {
+      return null
+    }
+    return formatForeign(
+      foreign.items[row.from].unitPriceCents,
+      rate?.currency ?? foreign.currency,
+    )
+  }
   const linesCents = scanLinesTotalCents(keptLines)
-  const receiptTotalCents = scanReady?.receiptTotalCents
+  const receiptTotalCents = converted
+    ? converted.receiptTotalCents
+    : scanReady?.receiptTotalCents
   const nothingRead = scanReady !== undefined && rows.length === 0
   // A duplicate says one thing, under the title; the rest is noise.
   const problems =
@@ -393,6 +575,7 @@ export function ReceiptScanReviewSheet({
           linesCents,
           extras,
           receiptTotalCents,
+          noRate: foreign !== null && rate === null,
           doubtful: rows.flatMap((row, index) => {
             if (row.removed || row.confidence !== 'low') return []
             const valid = validateReceiptImportRow({
@@ -448,6 +631,9 @@ export function ReceiptScanReviewSheet({
         selectedIndexes: importSelection.checkedIndexes,
         updateRestaurantName: false,
         ...extras,
+        ...(foreign && rate
+          ? { rate: { currency: rate.currency, perEur: rate.perEur } }
+          : {}),
         items: importSelection.data.map((item) => ({
           name: item.name,
           unitPriceCents: item.unitPriceCents,
@@ -463,8 +649,9 @@ export function ReceiptScanReviewSheet({
     }
   }
 
+  // While the currency is asked, the amounts on screen are not known to be euro.
   const importDisabled =
-    isSubmitting || keptCount === 0 || selection.ok === false
+    isSubmitting || asking || keptCount === 0 || selection.ok === false
   const importLabel = isSubmitting ? (
     <>
       <Loader2Icon
@@ -573,6 +760,30 @@ export function ReceiptScanReviewSheet({
             ) : null}
           </div>
         </SheetHeader>
+
+        {asking && scanReady && duplicateOfNumber === null ? (
+          <div className="px-4 pb-3">
+            <ForeignMoney
+              currency=""
+              receiptTotal={scanReady.receiptTotalCents}
+              rate={null}
+              adjustedUnits={0}
+              onRate={applyRate}
+              onKeepEuro={() => setAsking(false)}
+            />
+          </div>
+        ) : foreign ? (
+          // On a duplicate too: „Добави ги пак“ takes the lines at this rate.
+          <div className="px-4 pb-3">
+            <ForeignMoney
+              currency={foreign.currency}
+              receiptTotal={foreign.receiptTotal}
+              rate={rate}
+              adjustedUnits={converted?.adjustedUnits ?? 0}
+              onRate={applyRate}
+            />
+          </div>
+        ) : null}
 
         {problems.length > 0 ? (
           // Outside the list, so it stays in view while the list opens on
@@ -712,6 +923,7 @@ export function ReceiptScanReviewSheet({
                     >
                       <ReviewRowView
                         row={row}
+                        printed={printedPrice(row)}
                         index={index}
                         editing={editingIndex === index}
                         errors={
@@ -787,6 +999,12 @@ export function ReceiptScanReviewSheet({
                     </span>
                   </div>
                 )}
+                {foreign || asking || nothingRead ? null : (
+                  <NotInEuroButton
+                    className="-mb-2 self-start"
+                    onClick={() => setAsking(true)}
+                  />
+                )}
               </div>
             )}
             <div className={cn('flex gap-2', duplicateFirst && 'flex-col')}>
@@ -844,6 +1062,7 @@ function ExtraProblemButton({
 
 function ReviewRowView({
   row,
+  printed,
   index,
   editing,
   errors: allErrors,
@@ -855,6 +1074,8 @@ function ReviewRowView({
   onRemove,
 }: {
   row: ReviewRow
+  /** „3,50 лв.“: the unit price as printed, when it is not in euro. */
+  printed: string | null
   index: number
   editing: boolean
   errors?: Partial<Record<'name' | 'price' | 'quantity' | 'note', string>>
@@ -922,6 +1143,16 @@ function ReviewRowView({
       priceInput: row.priceInput,
       quantityInput: row.quantity,
     })
+    const euro = validated.ok
+      ? `${validated.data.quantity} × ${formatEur(validated.data.unitPriceCents)}`
+      : null
+    // „12 × 1,79 € (3,50 лв.)“; with no euro price yet „12 × 3,50 лв.“.
+    const sums =
+      printed === null
+        ? euro
+        : euro
+          ? `${euro} (${printed})`
+          : `${row.quantity} × ${printed}`
     return (
       <button
         type="button"
@@ -954,10 +1185,7 @@ function ReviewRowView({
             firstError && 'font-semibold text-destructive',
           )}
         >
-          {firstError ??
-            (validated.ok
-              ? `${validated.data.quantity} × ${formatEur(validated.data.unitPriceCents)}`
-              : null)}
+          {firstError ?? sums}
         </span>
       </button>
     )
@@ -1004,14 +1232,18 @@ function ReviewRowView({
         className="flex gap-2 text-[11px] font-semibold text-ink-muted"
         aria-hidden
       >
-        <span className="flex-1">Цена за бройка (€)</span>
+        <span className="flex-1">
+          Цена за бройка (€){printed ? `, на бележката ${printed}` : null}
+        </span>
         <span className="invisible">×</span>
         <span className="w-16">Бройки</span>
       </div>
       <div className="-mt-1 flex items-center gap-2">
         <Input
           value={row.priceInput}
-          onChange={(e) => onChange({ priceInput: e.target.value })}
+          onChange={(e) =>
+            onChange({ priceInput: e.target.value, typed: true })
+          }
           onBlur={leave('price')}
           onKeyDown={doneOnEnter}
           name={`items.${index}.price`}
@@ -1028,7 +1260,7 @@ function ReviewRowView({
         </span>
         <Input
           value={row.quantity}
-          onChange={(e) => onChange({ quantity: e.target.value })}
+          onChange={(e) => onChange({ quantity: e.target.value, typed: true })}
           onBlur={leave('quantity')}
           onKeyDown={doneOnEnter}
           name={`items.${index}.quantity`}

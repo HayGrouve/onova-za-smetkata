@@ -204,7 +204,6 @@ export function AppHeader() {
   const billMenuEligibility = useMemo(() => {
     if (!bill || !showHostActions) {
       return {
-        finalizeValidationPasses: false,
         unpaidCount: 0,
         giveBack: null,
       }
@@ -219,7 +218,6 @@ export function AppHeader() {
       billContextOf(bill.bill),
     )
     return getBillFinalizeEligibility({
-      restaurantName: bill.bill.restaurantName,
       snapshot,
       participants: Object.entries(
         buildParticipantLabels(bill.participants),
@@ -230,25 +228,23 @@ export function AppHeader() {
     })
   }, [bill, showHostActions])
 
+  const { handleBillAction, dialogs, closeBlocked } = useBillHeaderMenuActions({
+    billId,
+    billData: bill,
+    unpaidCount: billMenuEligibility.unpaidCount,
+    giveBack: billMenuEligibility.giveBack,
+  })
+
   const billMenuItems = useMemo(() => {
     if (!showHostActions || !billId) return []
     return buildAppHeaderMenuConfig({
       routeContext,
       billStatus: bill?.bill.status,
       participantCount: bill?.participants.length ?? 0,
-      finalizeValidationPasses: billMenuEligibility.finalizeValidationPasses,
-      unpaidCount: billMenuEligibility.unpaidCount,
+      closeBlocked,
       guestsMayAdd: bill?.bill.guestsMayAdd,
     })
-  }, [bill, billId, billMenuEligibility, routeContext, showHostActions])
-
-  const { handleBillAction, dialogs } = useBillHeaderMenuActions({
-    billId,
-    billData: bill,
-    unpaidCount: billMenuEligibility.unpaidCount,
-    finalizeValidationPasses: billMenuEligibility.finalizeValidationPasses,
-    giveBack: billMenuEligibility.giveBack,
-  })
+  }, [bill, billId, closeBlocked, routeContext, showHostActions])
 
   const billMenuEnabled =
     showHostActions &&

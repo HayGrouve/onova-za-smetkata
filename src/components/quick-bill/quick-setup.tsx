@@ -10,6 +10,10 @@ import {
   UsersIcon,
 } from 'lucide-react'
 import { ExtraFields } from '#/components/bills/extra-fields.tsx'
+import {
+  ForeignMoney,
+  NotInEuroButton,
+} from '#/components/bills/foreign-money.tsx'
 import { ItemFormSheet } from '#/components/bills/item-form-sheet.tsx'
 import { QuickCameraButton } from '#/components/quick-bill/quick-camera-button.tsx'
 import {
@@ -44,11 +48,20 @@ import {
   removeQuickBillLine,
   setQuickBillExtra,
   setQuickBillLineForEveryone,
+  setQuickBillRate,
   setQuickBillSeatCount,
   summarizeQuickBill,
   updateQuickBillLine,
 } from '../../../shared/quick-bill.ts'
-import type { QuickBill, QuickBillLine } from '../../../shared/quick-bill.ts'
+import type {
+  QuickBill,
+  QuickBillForeign,
+  QuickBillLine,
+} from '../../../shared/quick-bill.ts'
+import {
+  convertForeignRead,
+  formatForeign,
+} from '../../../shared/receipt-currency.ts'
 
 const UPLOAD_CUT_OFF = 'Качването прекъсна. Снимай бележката отново.'
 const SCAN_TOO_SLOW = 'Бележката се чете твърде дълго. Снимай я отново.'
@@ -82,6 +95,8 @@ export function QuickSetup({
   const { bill, scan } = stored
   const [editing, setEditing] = useState<QuickBillLine | null>(null)
   const [adding, setAdding] = useState(false)
+  /** Read as euro, and the Host says it is not: in which currency? */
+  const [asking, setAsking] = useState(false)
   const summary = summarizeQuickBill(bill)
 
   const inFlight =
@@ -103,7 +118,15 @@ export function QuickSetup({
     scan.phase === 'uploading' || scan.phase === 'reading'
       ? quickScanPhotoUrl(scan.attempt)
       : null
-  const canStart = !reading && bill.lines.length > 0
+  const foreign = bill.foreign ? foreignView(bill.foreign) : null
+  /** Its lines come in once the Host gives a rate. */
+  const waitsForRate = foreign !== null && foreign.rate === null
+  /** Only a photo that was read may be in another currency. */
+  const maybeForeign =
+    scan.phase === 'read' && foreign === null && bill.lines.length > 0
+  const asksCurrency = maybeForeign && asking
+  // Until the currency is known, the amounts are not known to be euro.
+  const canStart = !reading && !asksCurrency && bill.lines.length > 0
 
   /** Typing a line by hand, or going on with the lines there are, answers a failed read. */
   function settleScan() {
@@ -193,6 +216,20 @@ export function QuickSetup({
               </div>
             ) : null}
 
+            {foreign ? (
+              <div className="mb-3">
+                <ForeignMoney
+                  currency={foreign.read.currency}
+                  receiptTotal={foreign.read.receiptTotal}
+                  rate={foreign.rate}
+                  adjustedUnits={foreign.adjustedUnits}
+                  onRate={(rate) =>
+                    editQuickBill((b) => setQuickBillRate(b, rate))
+                  }
+                />
+              </div>
+            ) : null}
+
             {bill.lines.length > 0 ? (
               <>
                 <p className="pb-1 text-[11px] leading-relaxed text-ink-muted">
@@ -204,12 +241,13 @@ export function QuickSetup({
                     <SetupLine
                       key={line.id}
                       line={line}
+                      printed={foreign?.printed.get(line.id) ?? null}
                       onEdit={() => setEditing(line)}
                     />
                   ))}
                 </ul>
               </>
-            ) : !failure ? (
+            ) : !failure && !waitsForRate ? (
               <p className="py-4 text-center text-[12px] text-ink-muted">
                 Не намерихме редове на снимката. Добави ги ръчно.
               </p>
@@ -251,6 +289,24 @@ export function QuickSetup({
                 />
               ) : null}
             </ReceiptTotals>
+            {asksCurrency ? (
+              // Where „Не е в евро?“ was tapped, not up at the top.
+              <div className="mt-3">
+                <ForeignMoney
+                  currency=""
+                  receiptTotal={bill.receiptTotalCents ?? undefined}
+                  rate={null}
+                  adjustedUnits={0}
+                  onRate={(rate) => {
+                    setAsking(false)
+                    editQuickBill((b) => setQuickBillRate(b, rate))
+                  }}
+                  onKeepEuro={() => setAsking(false)}
+                />
+              </div>
+            ) : maybeForeign ? (
+              <NotInEuroButton onClick={() => setAsking(true)} />
+            ) : null}
             {summary.receiptMismatch ? (
               <p
                 className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed font-semibold"
@@ -320,11 +376,37 @@ export function QuickSetup({
   )
 }
 
+/** The receipt's own amounts, for the lines that came from it. */
+function foreignView({ read, rate, lines }: QuickBillForeign) {
+  const currency = rate?.currency ?? read.currency
+  return {
+    read,
+    rate,
+    adjustedUnits: rate
+      ? convertForeignRead(read, rate.perEur).adjustedUnits
+      : 0,
+    /** „3,50 лв.“ by line id. */
+    printed: new Map(
+      currency === 'EUR'
+        ? []
+        : lines.flatMap((line): [string, string][] => {
+            const item = read.items.at(line.from)
+            return item
+              ? [[line.id, formatForeign(item.unitPriceCents, currency)]]
+              : []
+          }),
+    ),
+  }
+}
+
 function SetupLine({
   line,
+  printed,
   onEdit,
 }: {
   line: QuickBillLine
+  /** The unit price as printed, when the receipt is not in euro. */
+  printed: string | null
   onEdit: () => void
 }) {
   return (
@@ -346,6 +428,7 @@ function SetupLine({
           {line.quantity > 1
             ? `${line.quantity} × ${formatEur(line.unitPriceCents)}`
             : '1 бр.'}
+          {printed ? ` (${printed})` : null}
         </span>
       </button>
       <button

@@ -20,12 +20,17 @@ import {
 import { moneyBackForPhone, settledBigNumber } from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { Perforation } from '#/components/receipt/paper.tsx'
+import {
+  ReceiptLoading,
+  ReceiptMessage,
+} from '#/components/receipt/receipt-states.tsx'
 import { SeatsProvider } from '#/components/receipt/seats.tsx'
 import { ShareLines } from '#/components/receipt/share-lines.tsx'
 import { Stamp } from '#/components/receipt/stamp.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { useGuestPayment } from '#/hooks/use-guest-payment.ts'
+import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
@@ -54,6 +59,8 @@ export interface GuestPayViewProps {
   activeSeats: ActiveSeats | undefined
   labels: Record<string, string>
   readOnly: boolean
+  /** The server confirmed lately that this phone still holds its seat. */
+  sessionCheck: SessionCheck
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   heldElsewhereIds: string[]
 }
@@ -73,6 +80,7 @@ export function GuestPayView({
   activeSeats,
   labels,
   readOnly,
+  sessionCheck,
   pendingCover,
   heldElsewhereIds,
 }: GuestPayViewProps) {
@@ -170,6 +178,19 @@ export function GuestPayView({
     })
   }
 
+  // No amount to pay before the seat is known to be still this phone's, nor
+  // before it is known whether a transfer is already on its way. A sent one
+  // stays in view (the bank app may need its details again), and so does a
+  // paid Slip: neither asks for money.
+  if (!readOnly && !pending && !settled) {
+    if (sessionCheck === 'unconfirmed') {
+      return <PayWaitsForConnection onBack={backToReceipt} />
+    }
+    if (sessionCheck === 'checking' || !payment.pendingLoaded) {
+      return <ReceiptLoading />
+    }
+  }
+
   return (
     <SeatsProvider
       participants={data.participants}
@@ -178,7 +199,7 @@ export function GuestPayView({
       <BillHeaderSlot>
         <Timeline phase="settle" final={readOnly} />
       </BillHeaderSlot>
-      <div className="mx-auto w-full max-w-[460px] px-3 pt-3 pb-24 sm:pt-8">
+      <div className="mx-auto w-full max-w-[460px] px-3 pt-3 pb-24 max-sm:overflow-x-clip sm:pt-8">
         <Button
           type="button"
           variant="ghost"
@@ -445,7 +466,9 @@ export function GuestPayView({
               />
             ) : (
               <div className="space-y-4">
-                {payment.hasRevolut ? (
+                {payment.revolutBlocked && payment.revolutUrl ? (
+                  <RevolutLink payment={payment} url={payment.revolutUrl} />
+                ) : payment.hasRevolut ? (
                   <Button
                     type="button"
                     size="lg"
@@ -512,6 +535,54 @@ export function GuestPayView({
   )
 }
 
+/**
+ * The browser blocked the Revolut window. A link the Guest taps themselves is
+ * not a pop-up, so it goes through where `window.open` did not.
+ */
+function RevolutLink({
+  payment,
+  url,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+  url: string
+}) {
+  const disabled = !payment.canPay || payment.busy
+  return (
+    <div role="alert" className="space-y-2">
+      <p className="text-[12px] leading-relaxed">{PAY_COPY.revolutBlocked}</p>
+      <Button
+        asChild
+        size="lg"
+        className="min-h-14 w-full text-[15px] aria-disabled:pointer-events-none aria-disabled:opacity-45"
+      >
+        <a
+          href={url}
+          aria-disabled={disabled}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => {
+            if (disabled) event.preventDefault()
+            else void payment.followRevolutLink()
+          }}
+        >
+          <SendIcon className="size-4" strokeWidth={1.75} aria-hidden />
+          {PAY_COPY.revolutOpen}
+        </a>
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        disabled={disabled}
+        onClick={() => void payment.copyRevolutLink()}
+      >
+        <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
+        {PAY_COPY.revolutCopyLink}
+      </Button>
+    </div>
+  )
+}
+
 /** IBAN, recipient and reason, each copied on its own for the bank's form. */
 function BankDetails({
   payment,
@@ -530,13 +601,31 @@ function BankDetails({
           type="button"
           variant="outline"
           className="shrink-0"
-          disabled={payment.busy}
+          disabled={!payment.canCopyIban || payment.busy}
           onClick={() => void payment.copyIban()}
         >
           <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
           Копирай IBAN
         </Button>
       </div>
+      {payment.copyFailed ? (
+        <div role="alert" className="space-y-2 py-1 text-[12px]">
+          <p className="leading-relaxed">
+            {payment.canPay ? PAY_COPY.copyFailed : PAY_COPY.copyFailedSent}
+          </p>
+          {payment.canPay ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={payment.busy}
+              onClick={() => void payment.markTransfer()}
+            >
+              {PAY_COPY.markTransfer}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {recipientName ? (
         <BankField
           label={PAY_COPY.recipient}
@@ -684,5 +773,43 @@ function PayForRow({
       <span className="leader" aria-hidden />
       <span className="money shrink-0">{formatEur(amountCents)}</span>
     </button>
+  )
+}
+
+/**
+ * The phone lost the bill for longer than its seat is held: nothing to pay
+ * until the server confirms the seat again, which it asks for by itself.
+ */
+function PayWaitsForConnection({ onBack }: { onBack: () => void }) {
+  return (
+    <>
+      <BillHeaderSlot>
+        <Timeline phase="settle" />
+      </BillHeaderSlot>
+      <ReceiptMessage
+        title={PAY_COPY.waitsForConnection}
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={onBack}>
+              <ArrowLeftIcon
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              Обратно към бележката
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => window.location.reload()}
+            >
+              Презареди
+            </Button>
+          </div>
+        }
+      >
+        <p role="status">{PAY_COPY.waitsForConnectionWhy}</p>
+      </ReceiptMessage>
+    </>
   )
 }

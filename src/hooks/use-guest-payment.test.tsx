@@ -41,7 +41,11 @@ afterEach(() => {
 })
 
 /** Боби's phone, covering Ани; Вики is at the table too. Each owes 3,00 €. */
-function payStep(waitingSeatIds: string[] | undefined, aniOwes = 300) {
+function payStep(
+  waitingSeatIds: string[] | undefined,
+  aniOwes = 300,
+  locked = false,
+) {
   return renderHook(() =>
     useGuestPayment({
       billId: 'bill' as Id<'bills'>,
@@ -56,7 +60,7 @@ function payStep(waitingSeatIds: string[] | undefined, aniOwes = 300) {
       ],
       labels: {},
       restaurantName: 'Механа',
-      locked: false,
+      locked,
       waitingSeatIds,
     }),
   ).result
@@ -105,6 +109,93 @@ describe('a transfer from another phone waits for the Host', () => {
 
   it('a server that does not send the list yet locks nothing', () => {
     expect(payStep(undefined).current.canPay).toBe(true)
+  })
+})
+
+describe('someone else is paying for this Guest', () => {
+  it('copies no IBAN, like the other ways to pay', async () => {
+    const payment = payStep(undefined, 300, true)
+    expect(payment.current.canCopyIban).toBe(false)
+    await act(() => payment.current.copyIban())
+    expect(copy).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('still copies it for a transfer this phone already marked', async () => {
+    pending = { transferInitiatedAt: 1, totalCents: 600 }
+    const payment = payStep(undefined)
+    expect(payment.current.canCopyIban).toBe(true)
+    await act(() => payment.current.copyIban())
+    expect(copy).toHaveBeenCalledOnce()
+    expect(call).not.toHaveBeenCalled()
+  })
+})
+
+describe('a phone that blocks the Revolut window', () => {
+  async function blocked() {
+    openWindow.mockReturnValue(null)
+    const payment = payStep(undefined)
+    expect(payment.current.revolutBlocked).toBe(false)
+    await act(async () => {
+      payment.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    expect(payment.current.revolutBlocked).toBe(true)
+    expect(call).not.toHaveBeenCalled()
+    return payment
+  }
+
+  it('gets a plain link to the same payment, marked as sent when tapped', async () => {
+    const payment = await blocked()
+    expect(payment.current.revolutUrl).toBe(openWindow.mock.lastCall?.[0])
+    await act(() => payment.current.followRevolutLink())
+    expect(call).toHaveBeenCalledOnce()
+  })
+
+  it('can copy the link instead; a failed copy marks nothing', async () => {
+    const payment = await blocked()
+    copy.mockResolvedValueOnce(false)
+    await act(() => payment.current.copyRevolutLink())
+    expect(call).not.toHaveBeenCalled()
+    await act(() => payment.current.copyRevolutLink())
+    expect(copy).toHaveBeenLastCalledWith(payment.current.revolutUrl)
+    expect(call).toHaveBeenCalledOnce()
+  })
+})
+
+describe('„Копирай IBAN“', () => {
+  it('writes to the clipboard within the tap, before the server is asked', async () => {
+    const payment = payStep(undefined)
+    let tap: Promise<void> | undefined
+    act(() => {
+      tap = payment.current.copyIban()
+      // Still inside the tap: iOS refuses a write that comes any later.
+      expect(copy).toHaveBeenCalledOnce()
+      expect(call).not.toHaveBeenCalled()
+    })
+    await act(() => tap!)
+    expect(call).toHaveBeenCalledOnce()
+    expect(payment.current.copyFailed).toBe(false)
+  })
+
+  it('marks nothing as sent when the copy failed', async () => {
+    copy.mockResolvedValueOnce(false)
+    const payment = payStep(undefined)
+    await act(() => payment.current.copyIban())
+    expect(call).not.toHaveBeenCalled()
+    expect(payment.current.copyFailed).toBe(true)
+  })
+
+  it('a Guest who copied it by hand marks the transfer themselves', async () => {
+    copy.mockResolvedValueOnce(false)
+    const payment = payStep(undefined)
+    await act(() => payment.current.copyIban())
+    await act(() => payment.current.markTransfer())
+    expect(call).toHaveBeenCalledOnce()
+    expect(call).toHaveBeenCalledWith(
+      expect.not.objectContaining({ method: 'cash' }),
+    )
+    expect(payment.current.copyFailed).toBe(false)
   })
 })
 

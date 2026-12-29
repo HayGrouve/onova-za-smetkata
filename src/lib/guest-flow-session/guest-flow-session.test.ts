@@ -161,6 +161,20 @@ describe('opening the join link again', () => {
     expect(store.current()).toBeNull()
   })
 
+  it('a seat the Host removed meanwhile: the names come with the reason', async () => {
+    const store = memoryStore({ ...aniOnThisPhone, coveredParticipantIds: [] })
+    const { server } = fakeServer(
+      refusal(GUEST_FLOW_MESSAGES.participantNotOnBill),
+    )
+
+    expect(await flowWith(store, server).resume(LINK)).toEqual({
+      to: 'picker',
+      message: GUEST_FLOW_MESSAGES.seatRemoved,
+      notice: true,
+    })
+    expect(store.current()).toBeNull()
+  })
+
   it('a dropped connection keeps the session for a tap to retry', async () => {
     const store = memoryStore(aniOnThisPhone)
     const { server } = fakeServer(new Error('fetch failed'), new Error('again'))
@@ -541,6 +555,8 @@ describe('on the claim and pay pages', () => {
       to: 'join',
       shareToken: LINK,
       message: GUEST_FLOW_MESSAGES.seatRemoved,
+      // Above the names until one is picked, not a toast gone too soon.
+      notice: true,
     })
     expect(store.current()).toBeNull()
   })
@@ -732,6 +748,76 @@ describe('a seat the Host merged away', () => {
       ...aniOnThisPhone,
       participantId: 'maria',
       coveredParticipantIds: ['bobi'],
+    })
+  })
+
+  describe('a seat removed and brought back', () => {
+    const back = [
+      {
+        fromId: 'ani',
+        fromName: 'Ани',
+        intoId: 'ani-2',
+        restored: true as const,
+      },
+    ]
+    const aniBack = {
+      fromName: 'Ани',
+      intoId: 'ani-2',
+      intoName: 'Ани',
+      restored: true as const,
+    }
+
+    it('is still the same person’s, until the Host merges it', () => {
+      expect(seatMergedInto(back, 'ani', [{ _id: 'ani-2' }])).toEqual({
+        fromName: 'Ани',
+        intoId: 'ani-2',
+        restored: true,
+      })
+      expect(
+        seatMergedInto(
+          [...back, { fromId: 'ani-2', fromName: 'Ани', intoId: 'maria' }],
+          'ani',
+          participants,
+        ),
+      ).toEqual({ fromName: 'Ани', intoId: 'maria' })
+    })
+
+    it('is taken again without a word by a phone that slept through it', async () => {
+      const store = memoryStore(aniOnThisPhone)
+      const { server, claims } = fakeServer()
+      const flow = flowWith(store, server)
+
+      expect(
+        flow.leaveClaimPage('seat-removed', LINK, {
+          removedSeatId: 'ani',
+          merged: { ...aniBack, heldHere: false },
+        }),
+      ).toEqual({ to: 'join', shareToken: LINK })
+      expect(await flow.resume(LINK, { merged: aniBack })).toEqual({
+        to: 'claim',
+      })
+      expect(claims).toEqual([
+        expect.objectContaining({
+          participantId: 'ani-2',
+          sessionToken: 'ani-token',
+        }),
+      ])
+      expect(store.current()?.participantId).toBe('ani-2')
+    })
+
+    it('that another phone took meanwhile is picked again, not called a merge', async () => {
+      const store = memoryStore(aniOnThisPhone)
+      const { server } = fakeServer(
+        refusal(GUEST_FLOW_MESSAGES.nameTaken),
+        refusal(GUEST_FLOW_MESSAGES.nameTaken),
+      )
+      expect(
+        await flowWith(store, server).resume(LINK, { merged: aniBack }),
+      ).toEqual({
+        to: 'picker',
+        message: GUEST_FLOW_MESSAGES.sessionLostRedirect,
+      })
+      expect(store.current()).toBeNull()
     })
   })
 

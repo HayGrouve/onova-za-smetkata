@@ -23,6 +23,7 @@ export const UNREAD_RECEIPT = {
   serviceCents: undefined,
   discountTyped: undefined,
   serviceTyped: undefined,
+  foreign: undefined,
 } as const
 
 function partOf(

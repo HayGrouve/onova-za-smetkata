@@ -43,11 +43,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '#/components/ui/tooltip.tsx'
 import { ICON } from '#/lib/app-icons.ts'
 import { SUPPORT_EMAIL, mailtoHref } from '#/lib/contact.ts'
 import { HUB_HOME_LABEL, HUB_HOME_URL } from '#/lib/hub-links.ts'
@@ -121,38 +116,21 @@ function BillMenuItem({
       </DropdownMenuCheckboxItem>
     )
   }
-  const menuItem = (
+  return (
     <DropdownMenuItem
       variant={item.variant}
       disabled={item.disabled}
+      data-blocked={item.blocked || undefined}
+      className={cn(item.blocked && 'text-muted-foreground')}
       onSelect={(event) => {
-        if (item.disabled) {
-          event.preventDefault()
-          return
-        }
         event.preventDefault()
-        onSelect()
+        if (!item.disabled) onSelect()
       }}
     >
       <Icon className={ICON.button} aria-hidden />
       {item.label}
     </DropdownMenuItem>
   )
-
-  if (item.disabled && item.tooltip) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="block w-full">{menuItem}</span>
-        </TooltipTrigger>
-        <TooltipContent side="left" className="max-w-xs text-center">
-          {item.tooltip}
-        </TooltipContent>
-      </Tooltip>
-    )
-  }
-
-  return menuItem
 }
 
 function HostSettingsMenuItems({

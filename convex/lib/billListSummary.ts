@@ -41,7 +41,10 @@ export async function loadBillRelations(ctx: QueryCtx, billId: Id<'bills'>) {
       .query('participants')
       .withIndex('by_billId', (q) => q.eq('billId', billId))
       .collect()
-  ).map(toPublicParticipant)
+  )
+    // Not the order of the rows: a seat brought back („Отмени“) is a new one.
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map(toPublicParticipant)
 
   const items = await ctx.db
     .query('items')

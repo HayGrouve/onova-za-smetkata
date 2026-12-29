@@ -5,19 +5,88 @@ import {
   RECEIPT_IMAGE_MESSAGES,
   receiptImageProblem,
 } from '../../shared/receipt-image'
-import type { ReceiptRead } from '../../shared/receipt-read'
+import { receiptRate } from './receiptRate'
+import {
+  convertForeignRead,
+  currencyFromScan,
+} from '../../shared/receipt-currency'
+import type { ForeignRead, ReceiptRate } from '../../shared/receipt-currency'
+import { receiptFromRead } from '../../shared/receipt-read'
+import type { RawReceipt, ReceiptRead } from '../../shared/receipt-read'
 import {
   scanLinesTotalCents,
   scanTotalsGapCents,
 } from '../../shared/receipt-scan-trust'
 
+/** The amounts in euro, and beside them what a foreign receipt says. */
+type EurRead = ReceiptRead & { foreign?: ForeignRead }
+
 export type ReceiptReading =
-  | (ReceiptRead & {
+  | (EurRead & {
       ok: true
       itemsTotalCents: number
       totalsMismatch: boolean
     })
   | { ok: false; errorMessage: string }
+
+/**
+ * A receipt in another currency, in euro at `rate`. With no rate its lines
+ * have no price and it has no total: a number in another currency must never
+ * pass for euro, on a phone with an older version of the app either.
+ */
+export function foreignRead(
+  raw: RawReceipt,
+  currency: string,
+  rate: ReceiptRate | null,
+): EurRead {
+  const {
+    restaurantName,
+    receiptTotalCents,
+    discountCents,
+    serviceCents,
+    items,
+  } = receiptFromRead(raw, {
+    perEur: rate?.perEur,
+    maxCents: Number.MAX_SAFE_INTEGER,
+  })
+  const foreign: ForeignRead = {
+    currency,
+    ...(rate
+      ? {
+          perEur: rate.perEur,
+          rateSource: rate.source,
+          ...(rate.date !== undefined ? { rateDate: rate.date } : {}),
+        }
+      : {}),
+    items,
+    ...(receiptTotalCents !== undefined
+      ? { receiptTotal: receiptTotalCents }
+      : {}),
+    discount: discountCents,
+    service: serviceCents,
+  }
+  const name = restaurantName !== undefined ? { restaurantName } : {}
+  if (!rate) {
+    return {
+      ...name,
+      foreign,
+      items: items.map((item) => ({ ...item, unitPriceCents: 0 })),
+      discountCents: 0,
+      serviceCents: 0,
+    }
+  }
+  const converted = convertForeignRead(foreign, rate.perEur)
+  return {
+    ...name,
+    foreign,
+    items: converted.items.map(({ from: _from, ...item }) => item),
+    ...(converted.receiptTotalCents !== undefined
+      ? { receiptTotalCents: converted.receiptTotalCents }
+      : {}),
+    discountCents: converted.discountCents,
+    serviceCents: converted.serviceCents,
+  }
+}
 
 /**
  * Read a stored receipt photo with Gemini. Never throws: a failure comes back
@@ -62,7 +131,12 @@ export async function readReceiptPhoto(
     const buffer = Buffer.from(await blob.arrayBuffer())
     const base64 = buffer.toString('base64')
 
-    const result = await scanReceiptImage(apiKey, base64, mimeType)
+    const raw = await scanReceiptImage(apiKey, base64, mimeType)
+    const currency = currencyFromScan(raw.currency)
+    const result =
+      currency === 'EUR'
+        ? receiptFromRead(raw)
+        : foreignRead(raw, currency, await receiptRate(ctx, currency))
     const itemsTotalCents = scanLinesTotalCents(result.items)
     return {
       ok: true,

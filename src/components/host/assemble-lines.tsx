@@ -114,7 +114,9 @@ export function AssembleLines({
             failedReceiptId={receiptScan.failedReceiptId}
             busy={receiptScan.isOcrBusy}
             canAdd={receiptScan.canAddReceipt}
-            onScan={(receiptId) => void receiptScan.scanReceipt(receiptId)}
+            onScan={(receiptId, options) =>
+              void receiptScan.scanReceipt(receiptId, options)
+            }
             onReview={() => receiptScan.reopenReview()}
             onRemove={receiptScan.removeReceiptPhoto}
             onTakePhoto={receiptScan.openCamera}
