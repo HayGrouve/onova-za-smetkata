@@ -199,7 +199,7 @@ export function GuestPayView({
       <BillHeaderSlot>
         <Timeline phase="settle" final={readOnly} />
       </BillHeaderSlot>
-      <div className="mx-auto w-full max-w-[460px] px-3 pt-3 pb-24 sm:pt-8">
+      <div className="mx-auto w-full max-w-[460px] px-3 pt-3 pb-24 max-sm:overflow-x-clip sm:pt-8">
         <Button
           type="button"
           variant="ghost"
