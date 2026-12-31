@@ -35,6 +35,8 @@ export const COMBINED_PAYMENT_MESSAGES = {
   /** This seat's payment, sent from another phone, waits for the Host. */
   ownTransferWaiting:
     'Вече е отбелязано плащане от това име и чака домакина. Не плащай втори път.',
+  /** A bill remembers so many taps at most (`PAY_INTENTS_PER_BILL`). */
+  tooManyTaps: 'По тази сметка вече има твърде много отбелязани плащания.',
   participantHasTransfer:
     'За този участник има отбелязано плащане. Първо го потвърди или отхвърли.',
   transfersAwaitingHost:

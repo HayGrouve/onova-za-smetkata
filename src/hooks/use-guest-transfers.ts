@@ -1,4 +1,5 @@
 import { useConvex, useQueries } from 'convex/react'
+import type { FunctionReturnType } from 'convex/server'
 import { ConvexHttpClient } from 'convex/browser'
 import {
   useEffect,
@@ -76,19 +77,23 @@ function useIntents(from: TransferOutbox): TransferIntent[] {
   return useSyncExternalStore(from.subscribe, from.list, () => NONE)
 }
 
+const NO_IDS: string[] = []
+
 /**
  * Seats this phone marked a payment for: the bill says if one was merged away.
  * Only grows, so a payment that arrives does not load the bill anew.
  */
 export function useMarkedSeatIds(billId: string): string[] {
   const intents = useIntents(useOutbox())
-  const [seatIds, setSeatIds] = useState<string[]>([])
+  const [marked, setMarked] = useState({ billId, seatIds: NO_IDS })
+  // The router keeps the page when only the bill in the address changes.
+  const seatIds = marked.billId === billId ? marked.seatIds : NO_IDS
   const added = intents
     .filter((one) => one.billId === billId && !seatIds.includes(one.seatId))
     .map((one) => one.seatId)
   if (added.length === 0) return seatIds
   const next = [...new Set([...seatIds, ...added])]
-  setSeatIds(next)
+  setMarked({ billId, seatIds: next })
   return next
 }
 
@@ -99,7 +104,15 @@ type BillForPayments = BillNow & {
     owedCents: number
     remainingCents: number
   }>
+  /** On a closed bill: who paid for a seat instead of its own Guest. */
+  coveredSeats?: Array<{ participantId: string; payerName: string }>
 }
+
+/** What the server says of a payment it has. */
+type Arrival = FunctionReturnType<
+  typeof api.combinedPayments.getTransferArrival
+> &
+  object
 
 /** The seat a payment was marked for, wherever the Host merged it since. */
 function seatNow(intent: TransferIntent, bill: BillNow | undefined): string {
@@ -114,8 +127,9 @@ function seatNow(intent: TransferIntent, bill: BillNow | undefined): string {
 /**
  * This bill's marked payments, in two: `mine`, for the seat this phone holds,
  * which it sends by itself; and `lost`, which it cannot send any more (the
- * seat was removed, or another phone has it, or the bill is closed) and the
- * Host does not know of. Nobody but the Guest can tell the Host about those.
+ * seat was removed, or another phone has it, or the bill is closed) or that
+ * came after someone else had paid (`coveredBy`), so the Host does not know of
+ * it. Nobody but the Guest can tell the Host about those.
  */
 function useBillPayments(
   box: TransferOutbox,
@@ -129,6 +143,12 @@ function useBillPayments(
     [all, billId],
   )
 
+  /** Those the server is not known to have. */
+  const unknown = useMemo(
+    () => intents.filter((one) => !one.coveredBy),
+    [intents],
+  )
+
   // Asked on the page's own socket, so the answer comes together with the
   // request itself: the slip goes from „not sent“ to „Чака“ in one step. Also
   // when the server took the payment and only its answer was lost. A closed
@@ -138,50 +158,59 @@ function useBillPayments(
     useMemo(
       () =>
         Object.fromEntries(
-          (closed ? [] : intents).map(({ intentId }) => [
+          (closed ? [] : unknown).map(({ intentId }) => [
             intentId,
             {
-              query: api.combinedPayments.isTransferDelivered,
+              query: api.combinedPayments.getTransferArrival,
               args: { billId, intentId },
             },
           ]),
         ),
-      [intents, billId, closed],
+      [unknown, billId, closed],
     ),
-  ) as Record<string, boolean | Error | undefined>
-  const arrivedIds = intents
-    .map((one) => one.intentId)
-    .filter((id) => arrived[id] === true)
-    .join(' ')
+  ) as Record<string, Arrival | null | Error | undefined>
   useEffect(() => {
-    for (const id of arrivedIds.split(' ')) if (id) box.drop(id)
-  }, [box, arrivedIds])
+    for (const { intentId } of unknown) {
+      const arrival = arrived[intentId]
+      if (!arrival || arrival instanceof Error) continue
+      if (arrival.coveredByName) box.covered(intentId, arrival.coveredByName)
+      else box.drop(intentId)
+    }
+  }, [box, unknown, arrived])
 
   const mine = closed
     ? []
-    : intents.filter(
+    : unknown.filter(
         (one) => one.seatId === seatId || seatNow(one, bill) === seatId,
       )
+  /** The seat owes nothing any more. */
   const settled = (one: TransferIntent) =>
     bill?.participantBalances.some(
       (seat) =>
         seat.participantId === seatNow(one, bill) &&
         seat.owedCents > 0 &&
         seat.remainingCents <= 0,
-    )
-  const lost = !bill
-    ? []
-    : intents.filter(
-        (one) =>
-          !one.delivered &&
-          !one.dismissed &&
-          !mine.includes(one) &&
-          (closed
-            ? !settled(one)
-            : arrived[one.intentId] !== undefined &&
-              arrived[one.intentId] !== true),
-      )
-  return { mine, lost }
+    ) ?? false
+  const payerOnClosed = (one: TransferIntent) =>
+    bill?.coveredSeats?.find(
+      (seat) => seat.participantId === seatNow(one, bill),
+    )?.payerName
+
+  /** Null when there is nothing to tell. */
+  function told(one: TransferIntent): TransferIntent | null {
+    if (one.dismissed) return null
+    if (one.coveredBy) return one
+    if (one.delivered || mine.includes(one)) return null
+    if (!closed) {
+      const arrival = arrived[one.intentId]
+      return arrival === null || arrival instanceof Error ? one : null
+    }
+    if (!settled(one)) return one
+    const coveredBy = payerOnClosed(one)
+    return coveredBy ? { ...one, coveredBy } : null
+  }
+  const lost = !bill ? [] : intents.map(told).filter((one) => one !== null)
+  return { mine, lost, settled }
 }
 
 /** What the join page shows, where this phone holds no seat. */
@@ -220,7 +249,10 @@ export function useGuestTransfers({
   const box = useOutbox()
   const seatId = session?.participantId
   const sessionToken = closed ? undefined : session?.sessionToken
-  const { mine, lost } = useBillPayments(box, billId, bill, { seatId, closed })
+  const { mine, lost, settled } = useBillPayments(box, billId, bill, {
+    seatId,
+    closed,
+  })
   const intent = mine.at(0) ?? null
   // With what the Guest took back and the server has not heard: that goes too.
   const withdrawn = useIntents(box).filter(
@@ -230,10 +262,14 @@ export function useGuestTransfers({
   const unheard = [...withdrawn, ...mine]
 
   const resend = useEffectEvent(() => {
-    if (sessionToken && document.visibilityState === 'visible') {
-      box.resend(unheard, sessionToken)
+    if (!sessionToken || document.visibilityState !== 'visible') return
+    // What refused it is over once the seat is settled (someone else's payment
+    // was confirmed): the server can say now what became of it.
+    for (const one of unheard) {
+      box.resend([one], sessionToken, { asked: settled(one) })
     }
   })
+  const settledAfterRefusal = unheard.some((one) => one.refused && settled(one))
   const undelivered = unheard.some((one) => !one.delivered)
   useEffect(() => {
     if (!sessionToken || !undelivered) return
@@ -249,7 +285,7 @@ export function useGuestTransfers({
       window.removeEventListener('pageshow', again)
       window.removeEventListener('online', again)
     }
-  }, [sessionToken, seatId, undelivered])
+  }, [sessionToken, seatId, undelivered, settledAfterRefusal])
 
   useEffect(() => {
     const onStorage = () => box.changed()

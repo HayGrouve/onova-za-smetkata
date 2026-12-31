@@ -19,7 +19,7 @@ import { useGuestJoinFlow } from './use-guest-join-flow.ts'
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useQueries: (queries: object) =>
-    Object.fromEntries(Object.keys(queries).map((id) => [id, false])),
+    Object.fromEntries(Object.keys(queries).map((id) => [id, null])),
   useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
 }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
+import { toast } from 'sonner'
 import { useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 import type { ComponentProps } from 'react'
@@ -13,7 +14,7 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 import { GuestPayView } from './guest-pay-view.tsx'
 
 /** Whether the server has a payment this phone marked, when asked. */
-const arrived = false
+const arrived = null
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useMutation: () => vi.fn(),
@@ -234,6 +235,11 @@ it('keeps the server’s reason in view when it refuses the payment', async () =
   payPage('checked')
   fireEvent.click(button(PAY_COPY.cash)!)
   await vi.waitFor(() => expect(undelivered()?.textContent).toContain(why))
+  // It will be refused again: the way out is to talk to the Host.
+  expect(undelivered()?.textContent).toContain(
+    'Ако вече даде парите, кажи на Цвети.',
+  )
+  expect(button(PAY_COPY.retryNow)?.dataset.variant).toBe('outline')
   expect(send).toHaveBeenCalledOnce()
 })
 
@@ -243,6 +249,8 @@ it('says what to do about it before the bank’s details', async () => {
   payPage('checked')
   fireEvent.click(button('Плати с Revolut')!)
   await vi.waitFor(() => expect(undelivered()).not.toBeNull())
+  // A toast over the top of the page would hide the warning on the way back.
+  expect(toast.success).not.toHaveBeenCalled()
   for (const name of [PAY_COPY.retryNow, PAY_COPY.cancelTransfer]) {
     expect(
       button(name)!.compareDocumentPosition(

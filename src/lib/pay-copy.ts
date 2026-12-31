@@ -22,8 +22,17 @@ export const PAY_COPY = {
     cash
       ? `${host} още не знае, че ще дадеш в брой. Съобщението ще тръгне само, щом има връзка.`
       : `${host} още не знае за превода ти. Съобщението ще тръгне само, щом има връзка. Не плащай втори път.`,
-  refused: (host: string, why: string) =>
-    `Съобщението не стигна до ${host}. ${why}`,
+  /** Nobody but the Guest can say it now, so the last word is to say it. */
+  refused: (host: string, why: string, cash: boolean) =>
+    `Съобщението не стигна до ${host}. ${why} Ако вече ${cash ? 'даде парите' : 'прати парите'}, кажи на ${host}.`,
+  /** Someone else's payment settled the seat; this one is on nobody's list. */
+  coveredByOther: (
+    payer: string,
+    host: string,
+    amount: string,
+    cash: boolean,
+  ) =>
+    `${payer} вече плати вместо теб. Ако и ти ${cash ? `даде ${amount} в брой` : `прати ${amount}`}, кажи на ${host}.`,
   retryNow: 'Опитай сега',
   /** The phone cannot send it any more, its seat is gone: the Guest has to. */
   lost: (host: string, amount: string, cash: boolean) =>

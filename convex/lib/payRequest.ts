@@ -13,6 +13,7 @@
  * through the `on…` events instead of editing requests themselves.
  */
 import { ConvexError } from 'convex/values'
+import type { WithoutSystemFields } from 'convex/server'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { calculateBillTotals } from '../../shared/bill-calculations'
@@ -40,6 +41,7 @@ import {
   isRejectionSettled,
   openRejections,
 } from './rejectionNotice'
+import { payerInstead } from '../../shared/covering-payment'
 import { mergeChain } from '../../shared/seat-merges'
 import { BILL_PARTICIPANTS_MAX } from '../../shared/validation/constants'
 import { isValidSessionToken } from '../../shared/guest-claim-schema'
@@ -516,7 +518,28 @@ export async function findPayIntent(
 }
 
 /** Taps one delivery may take back; a phone rarely has more than one unheard. */
-const WITHDRAWN_PER_DELIVERY = 20
+const WITHDRAWN_PER_DELIVERY = 5
+
+/**
+ * Taps one bill remembers: ten for each of 50 people. Far below what one
+ * transaction may read and write, so closing or deleting a bill always clears
+ * them all at once, whatever someone with the link sends.
+ */
+export const PAY_INTENTS_PER_BILL = 500
+
+async function rememberPayIntent(
+  ctx: MutationCtx,
+  intent: WithoutSystemFields<Doc<'payIntents'>>,
+): Promise<void> {
+  const known = await ctx.db
+    .query('payIntents')
+    .withIndex('by_billId_intentId', (q) => q.eq('billId', intent.billId))
+    .take(PAY_INTENTS_PER_BILL)
+  if (known.length >= PAY_INTENTS_PER_BILL) {
+    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.tooManyTaps)
+  }
+  await ctx.db.insert('payIntents', intent)
+}
 
 /**
  * `sendPayRequest` for a phone that repeats itself until it hears an answer:
@@ -551,12 +574,37 @@ export async function deliverPayIntent(
   if (await findPayIntent(ctx, guest.bill._id, intentId)) return
   const otherSeatIds = seatsNow(guest, intent.otherSeatIds)
   const sent = await trySend(ctx, guest, otherSeatIds, method)
-  await ctx.db.insert('payIntents', {
+  const coveredById = sent
+    ? undefined
+    : await paidInsteadBy(ctx, guest, otherSeatIds)
+  await rememberPayIntent(ctx, {
     billId: guest.bill._id,
     intentId,
     ...(sent ? { requestId: sent._id } : {}),
     ...(method ? { method } : {}),
+    ...(coveredById ? { coveredById } : {}),
   })
+}
+
+/**
+ * Nothing is owed for the seats of a tap: the Guest who paid for one of them,
+ * the phone's own first. Then the phone's money, if it was sent, is on nobody's
+ * list, and only its Guest can tell the Host.
+ */
+async function paidInsteadBy(
+  ctx: MutationCtx,
+  guest: GuestActor,
+  otherSeatIds: Id<'participants'>[],
+): Promise<Id<'participants'> | undefined> {
+  const payments = await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', guest.bill._id))
+    .collect()
+  for (const seatId of [...guest.seatIds, ...otherSeatIds]) {
+    const payerId = payerInstead(payments, seatId, guest.seatIds)
+    if (payerId) return payerId
+  }
+  return undefined
 }
 
 /**
@@ -605,7 +653,7 @@ async function takeBack(
   const billId = guest.bill._id
   const known = await findPayIntent(ctx, billId, intentId)
   if (!known) {
-    await ctx.db.insert('payIntents', { billId, intentId, withdrawn: true })
+    await rememberPayIntent(ctx, { billId, intentId, withdrawn: true })
     return
   }
   if (known.withdrawn) return

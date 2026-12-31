@@ -36,6 +36,7 @@ import {
   toGuestVisibleBill,
 } from './lib/guestAccess'
 import { firstZodIssueMessage } from '../shared/validation/errors'
+import { payerInstead } from '../shared/covering-payment'
 import { parseBillMetadataPatch } from '../shared/bill-metadata-schema'
 import { createShareToken } from './lib/shareToken'
 import { calculateBillTotals } from '../shared/bill-calculations'
@@ -208,6 +209,13 @@ export const getForGuest = query({
       phoneSeatIds: mySeatIds,
       hostParticipantId: bill.hostParticipantId,
     })
+    const seatMerges = mergesOfSeats(bill.seatMerges ?? [], args.seatIds ?? [])
+    const remembered = [
+      ...(args.seatIds ?? []),
+      ...seatMerges.map((merge) => merge.intoId as string),
+    ]
+    const nameOf = (id: string | undefined) =>
+      participants.find((p) => p._id === id)?.name
     const participantBalances = participants.map((p) => ({
       participantId: p._id,
       name: p.name,
@@ -219,7 +227,27 @@ export const getForGuest = query({
       hostParticipantId: bill.hostParticipantId,
       participants,
       /** Host merges of this phone's remembered seats (`seatIds`). */
-      seatMerges: mergesOfSeats(bill.seatMerges ?? [], args.seatIds ?? []),
+      seatMerges,
+      /**
+       * On a closed bill, which takes no more taps: the remembered seats
+       * someone else paid for. A phone that marked a payment it never heard of
+       * tells the Guest (`getTransferArrival` does that while it is open).
+       */
+      coveredSeats:
+        bill.status === 'final'
+          ? participants.flatMap((p) => {
+              if (!remembered.includes(p._id)) return []
+              const payerId = payerInstead(payments, p._id, [])
+              return payerId
+                ? [
+                    {
+                      participantId: p._id,
+                      payerName: nameOf(payerId) ?? 'Друг гост',
+                    },
+                  ]
+                : []
+            })
+          : [],
       mayRenameSelf,
       items,
       assignments,

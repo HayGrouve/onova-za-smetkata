@@ -279,8 +279,8 @@ The rest needs nothing: the index `by_guestSessionId` on `combinedPaymentRequest
 
 The schema needs nothing back: the only change is a new table, `payIntents`, which the older code neither reads nor clears (ids only, no names). Convex must go out before the frontend, as it does. Going back, the frontend goes first, or both together: the older pages work with the new functions, but new pages that are still open against older functions miss these:
 
-- `combinedPayments.deliverTransfer`, `withdrawTransfer` and `isTransferDelivered` (Guest phones). The page survives (tried on a local deployment): it reads „did it arrive?“ with `useQueries`, which gives the error back. But no payment marked there reaches the Host, and the slip says so („… още не знае за превода ти“) until the page is reloaded. After a reload the older page knows nothing of that payment and offers to pay again.
-- `waitingPayments.listForHost` (the notice on the Host's other screens). A plain `useQuery` for a function that is gone throws while rendering, so check that `src/components/layout/waiting-payments-notice.tsx` guards against it before going back with Convex alone.
+- `combinedPayments.deliverTransfer`, `withdrawTransfer` and `getTransferArrival` (Guest phones). The page survives (tried on a local deployment): it reads „did it arrive?“ with `useQueries`, which gives the error back. But no payment marked there reaches the Host, and the slip says so („… още не знае за превода ти“) until the page is reloaded. After a reload the older page knows nothing of that payment and offers to pay again.
+- `waitingPayments.listForHost` (the notice on the Host's other screens). The strip has its own `CatchBoundary` (`src/components/layout/waiting-payments-notice.tsx`): without the function it shows nothing, the page around it works, and it tries again on the next screen.
 
 ## Domains
 

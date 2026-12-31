@@ -643,10 +643,16 @@ function Undelivered({
         className="border-l-[3px] border-stamp bg-paper-2 p-3 leading-relaxed"
       >
         {refused
-          ? PAY_COPY.refused(hostName, refused)
+          ? PAY_COPY.refused(hostName, refused, cash)
           : PAY_COPY.undelivered(hostName, cash)}
       </p>
-      <Button type="button" className="w-full" onClick={onRetry}>
+      <Button
+        type="button"
+        // Refused again as long as the reason holds: nothing to push for.
+        variant={refused ? 'outline' : 'default'}
+        className="w-full"
+        onClick={onRetry}
+      >
         {PAY_COPY.retryNow}
       </Button>
       <Button

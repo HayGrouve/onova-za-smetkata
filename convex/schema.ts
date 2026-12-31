@@ -426,6 +426,11 @@ export default defineSchema({
     requestId: v.optional(v.id('combinedPaymentRequests')),
     /** How this tap pays; missing for a transfer, as on the request. */
     method: v.optional(v.literal('cash')),
+    /**
+     * It made no request because this Guest had already paid for the seat: the
+     * phone tells its own, who may have sent the money too.
+     */
+    coveredById: v.optional(v.id('participants')),
     /** The Guest took it back. */
     withdrawn: v.optional(v.literal(true)),
   })
