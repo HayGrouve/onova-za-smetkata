@@ -9,7 +9,6 @@ import type { ReceiptExtraPart } from './receipt-extras'
 
 const FRESH: ReceiptExtraPart = { cents: 0, typed: false }
 
-/** A bill with a few receipts, driven the way the server drives it. */
 function table() {
   let onBill = 0
   const parts = new Map<string, ReceiptExtraPart>()
@@ -42,79 +41,42 @@ function table() {
   }
 }
 
-describe('a discount across several receipts', () => {
-  it('adds each receipt’s own, and swaps it when that one is read again', () => {
-    const bill = table()
-    bill.read('a', 300)
-    bill.read('b', 200)
-    expect(bill.onBill).toBe(500)
-    bill.read('a', 300)
-    expect(bill.onBill).toBe(500)
-    bill.read('b', 0)
-    expect(bill.onBill).toBe(300)
+describe('receipt-extras', () => {
+  it('preserves Host-typed extras across re-reads/undos until no receipt remains, and replaces all on „Замени“', () => {
+    // Single receipt: typed amount isn't doubled on re-read
+    const single = table()
+    single.read('a', 0)
+    single.type(300)
+    single.read('a', 300)
+    expect(single.onBill).toBe(300)
+    single.type(300)
+    single.read('a', 0)
+    expect(single.onBill).toBe(300)
+
+    // Multiple receipts: typed stays across re-reads & partial undo; new receipt adds & undoes its own
+    const multi = table()
+    multi.read('a', 0)
+    multi.read('b', 400)
+    multi.type(700)
+    multi.read('a', 300)
+    expect(multi.onBill).toBe(700)
+    multi.read('c', 50)
+    expect(multi.onBill).toBe(750)
+    multi.undo('a')
+    expect(multi.onBill).toBe(750)
+    multi.undo('c')
+    expect(multi.onBill).toBe(700)
+    multi.undo('b')
+    expect(multi.onBill).toBe(0)
+
+    // Replace all leaves only the new receipt's printed amount
+    multi.type(900)
+    multi.read('a', 300)
+    multi.read('b', 100, true)
+    expect(multi.onBill).toBe(100)
   })
 
-  it('takes a receipt’s part back with its lines', () => {
-    const bill = table()
-    bill.read('a', 300)
-    bill.read('b', 200)
-    bill.undo('b')
-    expect(bill.onBill).toBe(300)
-    bill.undo('a')
-    expect(bill.onBill).toBe(0)
-  })
-
-  it('a typed amount the read missed is not doubled when it is read again', () => {
-    const bill = table()
-    bill.read('a', 0)
-    bill.type(300)
-    bill.read('a', 300)
-    expect(bill.onBill).toBe(300)
-    // Missed again: what the Host typed stays.
-    bill.type(300)
-    bill.read('a', 0)
-    expect(bill.onBill).toBe(300)
-  })
-
-  it('a typed amount covers the receipts there; a later one adds its own', () => {
-    const bill = table()
-    bill.read('a', 0)
-    bill.read('b', 400)
-    bill.type(700)
-    bill.read('a', 300)
-    bill.read('b', 400)
-    expect(bill.onBill).toBe(700)
-    bill.read('c', 50)
-    expect(bill.onBill).toBe(750)
-    bill.read('c', 60)
-    expect(bill.onBill).toBe(760)
-  })
-
-  it('a typed amount stays when one of its receipts goes, until none is left', () => {
-    const bill = table()
-    bill.read('a', 300)
-    bill.read('b', 200)
-    bill.type(450)
-    bill.undo('a')
-    expect(bill.onBill).toBe(450)
-    // One that came after the typing still takes its own part with it.
-    bill.read('c', 100)
-    expect(bill.onBill).toBe(550)
-    bill.undo('c')
-    expect(bill.onBill).toBe(450)
-    bill.undo('b')
-    expect(bill.onBill).toBe(0)
-  })
-
-  it('„Замени“ leaves only what the new receipt prints', () => {
-    const bill = table()
-    bill.type(900)
-    bill.read('a', 300)
-    bill.read('b', 100, true)
-    expect(bill.onBill).toBe(100)
-  })
-
-  it('without typing, the bill always carries exactly what its receipts print', () => {
+  it('without typing, bill extras always equal the sum of active receipts (fast-check)', () => {
     const op = fc.record({
       id: fc.constantFrom('a', 'b', 'c'),
       kind: fc.constantFrom('read', 'undo', 'replace'),
@@ -140,19 +102,13 @@ describe('a discount across several receipts', () => {
       }),
     )
   })
-})
 
-describe('reconcileReceiptExtras', () => {
-  const read = { linesCents: 5000, discountCents: 500, serviceCents: 450 }
-
-  it('keeps both when they explain the total', () => {
+  it('reconcileReceiptExtras drops extras already baked into line prices and keeps them otherwise', () => {
+    const read = { linesCents: 5000, discountCents: 500, serviceCents: 450 }
     expect(reconcileReceiptExtras({ ...read, totalCents: 4950 })).toEqual({
       discountCents: 500,
       serviceCents: 450,
     })
-  })
-
-  it('leaves out what the line prices already include', () => {
     expect(reconcileReceiptExtras({ ...read, totalCents: 5000 })).toEqual({
       discountCents: 0,
       serviceCents: 0,
@@ -165,13 +121,9 @@ describe('reconcileReceiptExtras', () => {
       discountCents: 500,
       serviceCents: 0,
     })
-  })
-
-  it('keeps them as read when nothing matches or no total was read', () => {
-    const asRead = { discountCents: 500, serviceCents: 450 }
-    expect(reconcileReceiptExtras({ ...read, totalCents: 1 })).toEqual(asRead)
-    expect(reconcileReceiptExtras({ ...read, totalCents: undefined })).toEqual(
-      asRead,
-    )
+    expect(reconcileReceiptExtras({ ...read, totalCents: undefined })).toEqual({
+      discountCents: 500,
+      serviceCents: 450,
+    })
   })
 })

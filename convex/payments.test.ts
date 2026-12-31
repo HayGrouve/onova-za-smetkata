@@ -23,24 +23,7 @@ async function seedClaimedBill(t: TestConvex) {
 }
 
 describe('the Host recording payments', () => {
-  it('a payment lowers what is Outstanding on the home list', async () => {
-    const t = setupConvex()
-    const bill = await seedClaimedBill(t)
-
-    await bill.host.mutation(api.payments.add, {
-      billId: bill.billId,
-      participantId: bill.seats['Ани'],
-      amountCents: 300,
-    })
-
-    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
-      listBillTotalCents: 600,
-      listOutstandingCents: 300,
-      listCollectedCents: 300,
-    })
-  })
-
-  it('cannot record more than the Share or mark the Host seat', async () => {
+  it('updates home totals, caps cash at the Share, and refuses the Host seat', async () => {
     const t = setupConvex()
     const bill = await seedClaimedBill(t)
     const add = (participantId: typeof bill.hostSeat, amountCents: number) =>
@@ -57,48 +40,43 @@ describe('the Host recording payments', () => {
     await expect(add(bill.hostSeat, 100)).rejects.toThrow(
       'Домакинът не се маркира като платил.',
     )
+
+    await add(bill.seats['Ани'], 100)
+    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
+      listBillTotalCents: 600,
+      listOutstandingCents: 300,
+      listCollectedCents: 300,
+    })
   })
 
-  it('undo removes only the latest payment', async () => {
+  it('undo removes only the newest payment, breaking same-timestamp ties by creation order', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()
     const bill = await seedClaimedBill(t)
-    for (const amountCents of [100, 150]) {
-      await bill.host.mutation(api.payments.add, {
+    const add = (amountCents: number) =>
+      bill.host.mutation(api.payments.add, {
         billId: bill.billId,
         participantId: bill.seats['Ани'],
         amountCents,
       })
-      vi.setSystemTime(Date.now() + 1_000)
-    }
+    const undo = () =>
+      bill.host.mutation(api.payments.undoLast, {
+        billId: bill.billId,
+        participantId: bill.seats['Ани'],
+      })
 
-    await bill.host.mutation(api.payments.undoLast, {
-      billId: bill.billId,
-      participantId: bill.seats['Ани'],
-    })
+    await add(100)
+    vi.setSystemTime(Date.now() + 1_000)
+    await add(50)
+    await add(150)
 
+    await undo()
     expect(await paymentsFor(t, bill.seats['Ани'])).toEqual([
       expect.objectContaining({ amountCents: 100 }),
+      expect.objectContaining({ amountCents: 50 }),
     ])
-  })
 
-  it('undo picks the newest payment even when two share a timestamp', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const bill = await seedClaimedBill(t)
-    for (const amountCents of [100, 150]) {
-      await bill.host.mutation(api.payments.add, {
-        billId: bill.billId,
-        participantId: bill.seats['Ани'],
-        amountCents,
-      })
-    }
-
-    await bill.host.mutation(api.payments.undoLast, {
-      billId: bill.billId,
-      participantId: bill.seats['Ани'],
-    })
-
+    await undo()
     expect(await paymentsFor(t, bill.seats['Ани'])).toEqual([
       expect.objectContaining({ amountCents: 100 }),
     ])

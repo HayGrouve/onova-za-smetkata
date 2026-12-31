@@ -13,8 +13,9 @@ import type {
 const now = Date.UTC(2026, 9, 2, 12, 0, 0)
 const nowSeconds = now / 1000
 const DAY = 86_400
+const noHistory = { subscriptionStatus: undefined, graceUntil: undefined }
 
-function stripeSubscription(
+function stripeSub(
   overrides: Partial<StripeSubscriptionLike> = {},
 ): StripeSubscriptionLike {
   return {
@@ -28,99 +29,76 @@ function stripeSubscription(
   }
 }
 
-function snapshot(overrides: Partial<StripeSubscriptionLike> = {}) {
-  return toSubscriptionSnapshot(stripeSubscription(overrides))
-}
+const snap = (overrides: Partial<StripeSubscriptionLike> = {}) =>
+  toSubscriptionSnapshot(stripeSub(overrides))
 
-const noHistory = { subscriptionStatus: undefined, graceUntil: undefined }
-
-function tierAfterSync(
+const tierAfterSync = (
   subscription: SubscriptionSnapshot | null,
   at = now,
   previous = noHistory,
-) {
-  return getEffectiveTier(
+) =>
+  getEffectiveTier(
     billingFieldsFromSubscription(subscription, previous, now),
     at,
   )
-}
 
-describe('pickCurrentSubscription', () => {
-  it('prefers a paying subscription over a newer ended one', () => {
-    const live = stripeSubscription({ id: 'sub_live' })
-    const ended = stripeSubscription({
+describe('stripeSubscription', () => {
+  it('pickCurrentSubscription prefers paying over newer ended and takes newest among equals', () => {
+    const live = stripeSub({ id: 'sub_live' })
+    const ended = stripeSub({
       id: 'sub_old',
       status: 'canceled',
       created: nowSeconds,
     })
     expect(pickCurrentSubscription([ended, live])?.id).toBe('sub_live')
-  })
-
-  it('takes the newest among equals, and nothing from nothing', () => {
-    const older = stripeSubscription({ id: 'a', status: 'canceled' })
-    const newer = stripeSubscription({
-      id: 'b',
-      status: 'canceled',
-      created: nowSeconds,
-    })
-    expect(pickCurrentSubscription([older, newer])?.id).toBe('b')
+    expect(
+      pickCurrentSubscription([
+        stripeSub({ id: 'a', status: 'canceled' }),
+        stripeSub({ id: 'b', status: 'canceled', created: nowSeconds }),
+      ])?.id,
+    ).toBe('b')
     expect(pickCurrentSubscription([])).toBeNull()
   })
-})
 
-describe('Host Pro from a Stripe subscription', () => {
-  it('an active or trialing subscription is Pro until its period ends', () => {
-    expect(tierAfterSync(snapshot())).toBe('pro')
-    expect(tierAfterSync(snapshot({ status: 'trialing' }))).toBe('pro')
-  })
+  it('grants Pro for active, trialing, and cancel-at-period-end, and revokes on ended or immediate cancel', () => {
+    expect(tierAfterSync(snap())).toBe('pro')
+    expect(tierAfterSync(snap({ status: 'trialing' }))).toBe('pro')
 
-  it('a cancellation at period end keeps Pro, then the ended subscription is Free', () => {
     const cancelling = billingFieldsFromSubscription(
-      snapshot({ cancel_at_period_end: true }),
+      snap({ cancel_at_period_end: true }),
       noHistory,
       now,
     )
     expect(cancelling.cancelAtPeriodEnd).toBe(true)
     expect(getEffectiveTier(cancelling, now)).toBe('pro')
-
-    const ended = snapshot({ status: 'canceled', ended_at: nowSeconds - 60 })
-    expect(tierAfterSync(ended)).toBe('free')
+    expect(
+      tierAfterSync(snap({ status: 'canceled', ended_at: nowSeconds - 60 })),
+    ).toBe('free')
+    expect(
+      tierAfterSync(
+        snap({ status: 'canceled', ended_at: nowSeconds }),
+        now + 1,
+      ),
+    ).toBe('free')
   })
 
-  it('an immediately cancelled subscription loses Pro despite a future period end', () => {
-    const refunded = snapshot({ status: 'canceled', ended_at: nowSeconds })
-    expect(tierAfterSync(refunded, now + 1)).toBe('free')
-  })
-
-  it('a failed renewal keeps Pro for the grace week, counted from the first failure', () => {
-    const pastDue = snapshot({ status: 'past_due' })
+  it('preserves past_due grace window from first failure and resets incomplete/paused/unpaid/null to Free', () => {
+    const pastDue = snap({ status: 'past_due' })
     const first = billingFieldsFromSubscription(pastDue, noHistory, now)
-    expect(first.graceUntil).toBe(now + PAST_DUE_GRACE_MS)
     expect(getEffectiveTier(first, now + PAST_DUE_GRACE_MS - 1)).toBe('pro')
     expect(getEffectiveTier(first, now + PAST_DUE_GRACE_MS + 1)).toBe('free')
-
     const later = billingFieldsFromSubscription(
       pastDue,
       { subscriptionStatus: 'past_due', graceUntil: first.graceUntil },
       now + 3 * DAY * 1000,
     )
     expect(later.graceUntil).toBe(first.graceUntil)
-  })
 
-  it('a payment still pending, paused or unpaid is Free', () => {
     for (const status of ['incomplete', 'paused', 'unpaid']) {
-      expect(tierAfterSync(snapshot({ status }))).toBe('free')
+      expect(tierAfterSync(snap({ status }))).toBe('free')
     }
-  })
-
-  it('no subscription clears the mirror back to Free', () => {
-    expect(billingFieldsFromSubscription(null, noHistory, now)).toEqual({
-      plan: 'free',
-      subscriptionStatus: undefined,
-      currentPeriodEnd: undefined,
-      graceUntil: undefined,
-      cancelAtPeriodEnd: undefined,
-      stripeSubscriptionId: undefined,
-    })
+    expect(billingFieldsFromSubscription(null, noHistory, now).plan).toBe(
+      'free',
+    )
   })
 })

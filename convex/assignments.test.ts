@@ -23,8 +23,8 @@ const twoBeerLines = [
   { name: 'Бира', unitPriceCents: 300, quantity: 2 },
 ]
 
-describe('taking Units', () => {
-  it('two phones taking the same Claim group never land on the same Unit', async () => {
+describe('taking, releasing, and sharing Units', () => {
+  it('claims distinct Units across a Claim group, exhausts cleanly, and releases only solo Units', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { items: twoBeerLines })
     const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
@@ -35,9 +35,12 @@ describe('taking Units', () => {
         ...guest,
       })
 
-    const taken = [await take(ani), await take(bobi), await take(ani)]
-    taken.push(await take(bobi))
-
+    const taken = [
+      await take(ani),
+      await take(bobi),
+      await take(ani),
+      await take(bobi),
+    ]
     expect(taken).toEqual([
       { itemId: bill.itemIds[0], unitIndex: 0 },
       { itemId: bill.itemIds[0], unitIndex: 1 },
@@ -50,37 +53,34 @@ describe('taking Units', () => {
       }
     }
     await expect(take(ani)).rejects.toThrow(CLAIM_MESSAGES.noFreeUnits)
-  })
 
-  it('releasing gives back the last Unit the seat holds alone, never a shared one', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {
+    // Releasing gives back only the last solo Unit, never a shared one.
+    const t2 = setupConvex()
+    const bill2 = await seedBill(t2, {
       items: [{ name: 'Бира', unitPriceCents: 300, quantity: 3 }],
     })
-    const [itemId] = bill.itemIds
-    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
-    await t.mutation(api.assignments.shareUnit, {
+    const [itemId] = bill2.itemIds
+    const ani2 = await joinAsGuest(t2, bill2, bill2.seats['Ани'])
+    await t2.mutation(api.assignments.shareUnit, {
       itemIds: [itemId],
-      ...ani,
-      withParticipantIds: [bill.seats['Боби']],
+      ...ani2,
+      withParticipantIds: [bill2.seats['Боби']],
     })
-    await t.mutation(api.assignments.takeUnit, { itemIds: [itemId], ...ani })
+    await t2.mutation(api.assignments.takeUnit, { itemIds: [itemId], ...ani2 })
 
     await expect(
-      t.mutation(api.assignments.releaseUnit, { itemIds: [itemId], ...ani }),
+      t2.mutation(api.assignments.releaseUnit, { itemIds: [itemId], ...ani2 }),
     ).resolves.toEqual({ itemId, unitIndex: 1 })
     await expect(
-      t.mutation(api.assignments.releaseUnit, { itemIds: [itemId], ...ani }),
+      t2.mutation(api.assignments.releaseUnit, { itemIds: [itemId], ...ani2 }),
     ).rejects.toThrow(CLAIM_MESSAGES.noSoloUnitToRelease)
 
-    const members = await unitMembers(t, itemId)
-    expect(members.get(0)).toEqual([bill.seats['Ани'], bill.seats['Боби']])
+    const members = await unitMembers(t2, itemId)
+    expect(members.get(0)).toEqual([bill2.seats['Ани'], bill2.seats['Боби']])
     expect(members.has(1)).toBe(false)
   })
-})
 
-describe('„Вземи всички“ and its undo', () => {
-  async function table() {
+  it('takeFreeUnits claims all remaining free Units, leaveUnits undoes only that batch, and blocks non-holders', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {
       items: [
@@ -91,63 +91,60 @@ describe('„Вземи всички“ and its undo', () => {
     const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
     const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
     const group = { itemIds: bill.itemIds, ...ani }
-    return { t, bill, ani, bobi, group }
-  }
 
-  it('takes every free Unit in one call and leaves the taken ones', async () => {
-    const { t, bill, bobi, group } = await table()
-    await t.mutation(api.assignments.takeUnit, {
+    const bobiUnit = await t.mutation(api.assignments.takeUnit, {
       itemIds: bill.itemIds,
       ...bobi,
     })
+    const aniFirst = await t.mutation(api.assignments.takeUnit, group)
     const taken = await t.mutation(api.assignments.takeFreeUnits, group)
 
-    // More than the 60 taps a minute a phone may send.
-    expect(taken).toHaveLength(81)
-    const first = await unitMembers(t, bill.itemIds[0])
-    expect(first.get(0)).toEqual([bill.seats['Боби']])
-    expect(first.get(1)).toEqual([bill.seats['Ани']])
+    // More than the 60 taps/min per-phone throttle.
+    expect(taken).toHaveLength(80)
+    const firstLine = await unitMembers(t, bill.itemIds[0])
+    expect(firstLine.get(0)).toEqual([bill.seats['Боби']])
+    expect(firstLine.get(1)).toEqual([bill.seats['Ани']])
     await expect(
       t.mutation(api.assignments.takeFreeUnits, group),
     ).rejects.toThrow(CLAIM_MESSAGES.noFreeUnits)
-  })
 
-  it('undo gives back only what that take saved', async () => {
-    const { t, bill, ani, group } = await table()
-    const [itemId] = bill.itemIds
-    const before = await t.mutation(api.assignments.takeUnit, group)
-    const taken = await t.mutation(api.assignments.takeFreeUnits, group)
+    // Another phone cannot undo for Ани.
+    await expect(
+      t.mutation(api.assignments.leaveUnits, {
+        billId: bill.billId,
+        units: [aniFirst],
+        participantId: ani.participantId,
+        sessionToken: bobi.sessionToken,
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.sessionExpired)
+
+    // Undo releases only what takeFreeUnits claimed, keeping prior units intact.
     await t.mutation(api.assignments.leaveUnits, {
       billId: bill.billId,
       units: taken,
       ...ani,
     })
-    expect(before).toEqual({ itemId, unitIndex: 0 })
-    expect([...(await unitMembers(t, itemId)).keys()]).toEqual([0])
+    expect(bobiUnit).toEqual({ itemId: bill.itemIds[0], unitIndex: 0 })
+    expect(aniFirst).toEqual({ itemId: bill.itemIds[0], unitIndex: 1 })
+    expect([...(await unitMembers(t, bill.itemIds[0])).keys()]).toEqual([0, 1])
     expect((await unitMembers(t, bill.itemIds[1])).size).toBe(0)
   })
 
-  it('no phone can undo for a seat it does not hold', async () => {
-    const { t, bill, ani, bobi, group } = await table()
-    const unit = await t.mutation(api.assignments.takeUnit, group)
-    await expect(
-      t.mutation(api.assignments.leaveUnits, {
-        billId: bill.billId,
-        units: [unit],
-        participantId: ani.participantId,
-        sessionToken: bobi.sessionToken,
-      }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.sessionExpired)
-  })
-})
-
-describe('sharing Units', () => {
-  it('puts the friend on the Unit right away, and either member can change it', async () => {
+  it('shareUnit lets any current member edit the Shared Unit, blocks non-members, and rejects cross-bill seats', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Вики'] })
+    const other = await seedBill(t, { guests: ['Чужд'] })
     const [itemId] = bill.itemIds
     const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
     const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
+
+    await expect(
+      t.mutation(api.assignments.shareUnit, {
+        itemIds: [itemId],
+        ...ani,
+        withParticipantIds: [other.seats['Чужд']],
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.participantNotOnBill)
 
     const unit = await t.mutation(api.assignments.shareUnit, {
       itemIds: [itemId],
@@ -159,7 +156,6 @@ describe('sharing Units', () => {
       bill.seats['Боби'],
     ])
 
-    // Боби is on the Shared Unit, so Боби may swap Ани for Вики.
     await t.mutation(api.assignments.shareUnit, {
       itemIds: [itemId],
       ...bobi,
@@ -171,7 +167,6 @@ describe('sharing Units', () => {
       bill.seats['Вики'],
     ])
 
-    // Ани is off it now and can no longer edit it.
     await expect(
       t.mutation(api.assignments.shareUnit, {
         itemIds: [itemId],
@@ -181,27 +176,14 @@ describe('sharing Units', () => {
       }),
     ).rejects.toThrow(CLAIM_MESSAGES.notOnUnit)
   })
-
-  it('refuses to share with a seat from another bill', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const other = await seedBill(t, { guests: ['Чужд'] })
-    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
-
-    await expect(
-      t.mutation(api.assignments.shareUnit, {
-        itemIds: bill.itemIds,
-        ...ani,
-        withParticipantIds: [other.seats['Чужд']],
-      }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.participantNotOnBill)
-  })
 })
 
-describe('who may claim for a seat', () => {
-  it('a phone can act only for the seats its session holds', async () => {
+describe('seat-actor authorization and validation', () => {
+  it('enforces session ownership across seats and bills, allows Covered seats and Host bypass, and blocks strangers', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { guests: ['Ани', 'Боби', 'Вики'] })
+    const otherBill = await seedBill(t)
+    await seedBill(t, { hostIdentity: { subject: 'user_stranger' } })
     const ani = await joinAsGuest(t, bill, bill.seats['Ани'], [
       bill.seats['Вики'],
     ])
@@ -212,6 +194,7 @@ describe('who may claim for a seat', () => {
         sessionToken: args.sessionToken,
       })
 
+    // Cannot act for an uncovered seat, without a session, or across bills.
     await expect(
       take({
         participantId: bill.seats['Боби'],
@@ -221,21 +204,16 @@ describe('who may claim for a seat', () => {
     await expect(take({ participantId: bill.seats['Ани'] })).rejects.toThrow(
       GUEST_FLOW_MESSAGES.sessionRequired,
     )
-    // A Covered seat is held by the same phone.
     await expect(
-      take({
-        participantId: bill.seats['Вики'],
+      t.mutation(api.assignments.takeUnit, {
+        itemIds: otherBill.itemIds,
+        participantId: otherBill.seats['Ани'],
         sessionToken: ani.sessionToken,
       }),
-    ).resolves.toMatchObject({ unitIndex: 0 })
-  })
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.sessionExpired)
 
-  it('a signed-in stranger is treated like any Guest without a session', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    await seedBill(t, { hostIdentity: { subject: 'user_stranger' } })
+    // Signed-in stranger is treated like an unauthenticated Guest.
     const stranger = t.withIdentity({ subject: 'user_stranger' })
-
     await expect(
       stranger.mutation(api.assignments.takeUnit, {
         itemIds: bill.itemIds,
@@ -248,24 +226,24 @@ describe('who may claim for a seat', () => {
         participantIds: [],
       }),
     ).rejects.toThrow()
-  })
 
-  it('a session from one bill does not open another bill', async () => {
-    const t = setupConvex()
-    const billA = await seedBill(t)
-    const billB = await seedBill(t)
-    const ani = await joinAsGuest(t, billA, billA.seats['Ани'])
-
+    // Covered seat works under the holding phone; Host paints any seat without a session.
     await expect(
-      t.mutation(api.assignments.takeUnit, {
-        itemIds: billB.itemIds,
-        participantId: billB.seats['Ани'],
+      take({
+        participantId: bill.seats['Вики'],
         sessionToken: ani.sessionToken,
       }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.sessionExpired)
+    ).resolves.toMatchObject({ unitIndex: 0 })
+    await bill.host.mutation(api.assignments.takeUnit, {
+      itemIds: bill.itemIds,
+      participantId: bill.seats['Боби'],
+    })
+    expect((await unitMembers(t, bill.itemIds[0])).get(1)).toEqual([
+      bill.seats['Боби'],
+    ])
   })
 
-  it('an expired session cannot claim, and its seat opens for another phone', async () => {
+  it('rejects claims from an expired session and opens the seat to a new phone', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()
     const bill = await seedBill(t)
@@ -285,39 +263,7 @@ describe('who may claim for a seat', () => {
     ).resolves.toMatchObject({ unitIndex: 0 })
   })
 
-  it('the Host paints any seat without a session', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-
-    await bill.host.mutation(api.assignments.takeUnit, {
-      itemIds: bill.itemIds,
-      participantId: bill.seats['Боби'],
-    })
-    expect((await unitMembers(t, bill.itemIds[0])).get(0)).toEqual([
-      bill.seats['Боби'],
-    ])
-  })
-})
-
-describe('claims on a locked or malformed bill', () => {
-  it('nothing can be claimed once the bill is final', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
-    await setBillStatus(t, bill.billId, 'final')
-
-    await expect(
-      t.mutation(api.assignments.takeUnit, { itemIds: bill.itemIds, ...ani }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
-    await expect(
-      bill.host.mutation(api.assignments.assignAll, {
-        billId: bill.billId,
-        participantIds: [],
-      }),
-    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
-  })
-
-  it('a Claim group cannot mix lines from two bills', async () => {
+  it('rejects cross-bill Claim groups, out-of-range Unit indices, and any claim on a final bill', async () => {
     const t = setupConvex()
     const billA = await seedBill(t)
     const billB = await seedBill(t)
@@ -329,86 +275,39 @@ describe('claims on a locked or malformed bill', () => {
         ...ani,
       }),
     ).rejects.toThrow(CLAIM_MESSAGES.invalidItems)
-  })
-
-  it('rejects a Unit index past the line quantity', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
 
     await expect(
       t.mutation(api.assignments.joinUnit, {
-        itemId: bill.itemIds[0],
+        itemId: billA.itemIds[0],
         unitIndex: 2,
         ...ani,
       }),
     ).rejects.toThrow('Невалиден номер на бройка.')
+
+    await setBillStatus(t, billA.billId, 'final')
+    await expect(
+      t.mutation(api.assignments.takeUnit, { itemIds: billA.itemIds, ...ani }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
+    await expect(
+      billA.host.mutation(api.assignments.assignAll, {
+        billId: billA.billId,
+        participantIds: [],
+      }),
+    ).rejects.toThrow(GUEST_FLOW_MESSAGES.billFinalNoEdit)
   })
 })
 
-describe('Host bulk assignment', () => {
-  it('assignAll unassigned_only fills empty lines and leaves claimed ones alone', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {
-      items: [
-        { name: 'Бира', unitPriceCents: 300, quantity: 1 },
-        { name: 'Салата', unitPriceCents: 800, quantity: 1 },
-      ],
-    })
-    const [beer, salad] = bill.itemIds
-    await bill.host.mutation(api.assignments.takeUnit, {
-      itemIds: [beer],
-      participantId: bill.seats['Ани'],
-    })
-
-    await bill.host.mutation(api.assignments.assignAll, {
-      billId: bill.billId,
-      mode: 'unassigned_only',
-      participantIds: [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
-    })
-
-    expect((await unitMembers(t, beer)).get(0)).toEqual([bill.seats['Ани']])
-    expect((await unitMembers(t, salad)).get(0)).toEqual([
-      bill.hostSeat,
-      bill.seats['Ани'],
-      bill.seats['Боби'],
-    ])
-  })
-
-  it('assignAll unassigned_only fills only the free Units of a partly claimed line', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {
-      items: [{ name: 'Бира', unitPriceCents: 500, quantity: 3 }],
-    })
-    const [beer] = bill.itemIds
-    await hostTakesUnits(bill, beer, [bill.seats['Ани'], bill.seats['Ани']])
-
-    await bill.host.mutation(api.assignments.assignAll, {
-      billId: bill.billId,
-      mode: 'unassigned_only',
-      participantIds: [bill.hostSeat, bill.seats['Ани'], bill.seats['Боби']],
-    })
-
-    const units = await unitMembers(t, beer)
-    expect(units.get(0)).toEqual([bill.seats['Ани']])
-    expect(units.get(1)).toEqual([bill.seats['Ани']])
-    expect(units.get(2)).toEqual([
-      bill.hostSeat,
-      bill.seats['Ани'],
-      bill.seats['Боби'],
-    ])
-  })
-
-  it('„Раздели поравно“ leaves out seats that paid or sent a transfer', async () => {
+describe('Host bulk assignment (assignAll)', () => {
+  it('fills only unclaimed Units on empty and partly claimed lines, excluding paid and transfer-pending seats', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {
       guests: ['Ани', 'Боби', 'Мария'],
       items: [
-        { name: 'Бира', unitPriceCents: 300, quantity: 2 },
-        { name: 'Хляб', unitPriceCents: 300, quantity: 1 },
+        { name: 'Бира', unitPriceCents: 300, quantity: 3 },
+        { name: 'Салата', unitPriceCents: 800, quantity: 1 },
       ],
     })
-    const [beer, bread] = bill.itemIds
+    const [beer, salad] = bill.itemIds
     await hostTakesUnits(bill, beer, [bill.seats['Мария'], bill.seats['Ани']])
     await bill.host.mutation(api.payments.add, {
       billId: bill.billId,
@@ -428,25 +327,36 @@ describe('Host bulk assignment', () => {
       participantIds: [bill.hostSeat, bill.seats['Боби']],
     })
 
-    expect((await unitMembers(t, bread)).get(0)).toEqual([
+    const beerUnits = await unitMembers(t, beer)
+    expect(beerUnits.get(0)).toEqual([bill.seats['Мария']])
+    expect(beerUnits.get(1)).toEqual([bill.seats['Ани']])
+    expect(beerUnits.get(2)).toEqual([bill.hostSeat, bill.seats['Боби']])
+    expect((await unitMembers(t, salad)).get(0)).toEqual([
       bill.hostSeat,
       bill.seats['Боби'],
     ])
   })
 
-  it("refuses a split whose people differ from the server's", async () => {
+  it('refuses a stale participant set or an older client omitting participantIds', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {
       items: [{ name: 'Хляб', unitPriceCents: 300, quantity: 2 }],
     })
     const [bread] = bill.itemIds
+    await expect(
+      bill.host.mutation(api.assignments.assignAll, {
+        billId: bill.billId,
+        mode: 'unassigned_only',
+      }),
+    ).rejects.toThrow(CLAIM_MESSAGES.splitNeedsReload)
+    expect((await unitMembers(t, bread)).get(0)).toBeUndefined()
+
     await hostTakesUnits(bill, bread, [bill.seats['Ани']])
     await bill.host.mutation(api.payments.add, {
       billId: bill.billId,
       participantId: bill.seats['Ани'],
       amountCents: 300,
     })
-    // The dialog was opened before Ани paid; now the set is different.
     await expect(
       bill.host.mutation(api.assignments.assignAll, {
         billId: bill.billId,
@@ -454,19 +364,5 @@ describe('Host bulk assignment', () => {
       }),
     ).rejects.toThrow(CLAIM_MESSAGES.splitSeatsChanged)
     expect((await unitMembers(t, bread)).get(1)).toBeUndefined()
-  })
-
-  it('tells an older client to reload instead of blaming a payment', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {
-      items: [{ name: 'Хляб', unitPriceCents: 300, quantity: 2 }],
-    })
-    await expect(
-      bill.host.mutation(api.assignments.assignAll, {
-        billId: bill.billId,
-        mode: 'unassigned_only',
-      }),
-    ).rejects.toThrow(CLAIM_MESSAGES.splitNeedsReload)
-    expect((await unitMembers(t, bill.itemIds[0])).get(0)).toBeUndefined()
   })
 })

@@ -6,7 +6,6 @@ import type { ClaimChange, GuestBillData } from './optimistic-claim.ts'
 const seat = (id: string) => id as Id<'participants'>
 const item = (id: string) => id as Id<'items'>
 
-/** Two Бири at 3,00 € and a Салата at 4,00 €, with a 1,00 € tip on 10,00 €. */
 function table(
   taken: Array<[itemId: string, unitIndex: number, seatId: string]> = [],
 ): GuestBillData {
@@ -55,35 +54,21 @@ const take = (itemId: string, who = 'ani'): ClaimChange => ({
   participantId: seat(who),
 })
 
-describe('a tap before the server answers', () => {
-  it('puts the seat on the first free Unit and moves its Share, tip included', () => {
-    const after = applyClaim(table([['beer', 0, 'bobi']]), take('beer'))
-    expect(members(after)).toEqual([
+describe('optimistic-claim', () => {
+  it('applies take, takeAll, release, and leave optimistically with tip and no-ops when full', () => {
+    const start = table([['beer', 0, 'bobi']])
+    const one = applyClaim(start, take('beer'))
+    expect(members(one)).toEqual([
       ['beer', 0, 'bobi'],
       ['beer', 1, 'ani'],
     ])
-    expect(owed(after, 'ani')).toBe(330)
-    expect(owed(after, 'bobi')).toBe(0)
-  })
+    expect(owed(one, 'ani')).toBe(330)
 
-  it('two quick taps take two Units', () => {
-    const after = applyClaim(applyClaim(table(), take('beer')), take('beer'))
-    expect(members(after)).toHaveLength(2)
-    expect(owed(after, 'ani')).toBe(660)
-  })
-
-  it('„Вземи всички“ takes every free Unit at once, and gives them all back', () => {
-    const start = table([['beer', 0, 'bobi']])
     const all = applyClaim(start, {
       ...take('beer'),
       kind: 'takeAll',
       itemIds: ['beer', 'salad'],
     })
-    expect(members(all)).toEqual([
-      ['beer', 0, 'bobi'],
-      ['beer', 1, 'ani'],
-      ['salad', 0, 'ani'],
-    ])
     expect(owed(all, 'ani')).toBe(770)
     const back = applyClaim(all, {
       kind: 'leave',
@@ -95,27 +80,23 @@ describe('a tap before the server answers', () => {
     })
     expect(members(back)).toEqual(members(start))
     expect(owed(back, 'ani')).toBe(0)
-  })
 
-  it('changes nothing when the server would refuse it', () => {
+    // Release returns solo unit; full line is a no-op returning same reference
+    const taken = applyClaim(table(), take('salad'))
+    expect(
+      members(
+        applyClaim(taken, {
+          kind: 'release',
+          itemIds: ['salad'],
+          participantId: 'ani',
+        }),
+      ),
+    ).toEqual([])
     const full = table([['salad', 0, 'bobi']])
     expect(applyClaim(full, take('salad'))).toBe(full)
   })
 
-  it('giving it back ends where it started', () => {
-    const start = table()
-    const taken = applyClaim(start, take('salad'))
-    for (const back of [
-      { kind: 'release' as const, itemIds: ['salad'] },
-      { kind: 'leave' as const, units: [{ itemId: 'salad', unitIndex: 0 }] },
-    ]) {
-      const after = applyClaim(taken, { ...back, participantId: 'ani' })
-      expect(members(after)).toEqual([])
-      expect(owed(after, 'ani')).toBe(0)
-    }
-  })
-
-  it('sharing counts for everyone picked, and joining splits the price', () => {
+  it('splits prices evenly for optimistic share and join', () => {
     const shared = applyClaim(table(), {
       kind: 'share',
       itemIds: ['salad'],

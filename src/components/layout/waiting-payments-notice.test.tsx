@@ -48,6 +48,7 @@ afterEach(() => {
 })
 
 function open(pathname: string, searchStr = '', isSignedIn = true) {
+  cleanup()
   location = { pathname, searchStr }
   render(
     <HostAuthContext.Provider value={{ isLoaded: true, isSignedIn }}>
@@ -59,37 +60,53 @@ function open(pathname: string, searchStr = '', isSignedIn = true) {
 }
 
 describe('WaitingPaymentsNotice', () => {
-  it.each(['/', '/bills/b9', '/bills/b9/summary', '/abonament', '/quick-bill'])(
-    'on %s names the bill and how many wait, and leads to it',
-    (pathname) => {
+  it('shows on other Host screens, links to step 4, and excludes the current waiting bill', () => {
+    for (const pathname of [
+      '/',
+      '/bills/b9',
+      '/bills/b9/summary',
+      '/abonament',
+      '/quick-bill',
+    ]) {
       const link = open(pathname)
       expect(link?.getAttribute('href')).toBe('/bills/b1?step=4')
       expect(link?.textContent).toContain('Механа')
       expect(link?.textContent).toContain('2 души')
       expect(link?.textContent).toContain('и още 1 сметка')
-    },
-  )
+    }
 
-  it.each([
-    [
-      ['Ани'],
-      2,
-      'Ани чака потвърждение. Механа и още 1 сметка. Отвори сметката',
-    ],
-    [['Ани', 'Боби'], 1, '2 души чакат потвърждение. Механа. Отвори сметката'],
-    [
-      ['Ани'],
-      9,
-      'Ани чака потвърждение. Механа и още 8 сметки. Отвори сметката',
-    ],
-  ])('reads out one clean sentence (%s, %i bills)', (names, count, text) => {
-    waiting = Array.from({ length: count }, (_, i) => ({
-      billId: `b${i}`,
-      restaurantName: 'Механа',
-      names,
-    }))
-    open('/')
-    expect(screen.getByRole('link', { name: text })).toBeTruthy()
+    // On a bill that waits, shows only the other waiting bill (or nothing if none).
+    expect(open('/bills/b1')?.getAttribute('href')).toBe('/bills/b2?step=4')
+    waiting = waiting.slice(0, 1)
+    expect(open('/bills/b1')).toBeNull()
+  })
+
+  it('reads out one clean sentence across singular and plural people and bills', () => {
+    for (const [names, count, text] of [
+      [
+        ['Ани'],
+        2,
+        'Ани чака потвърждение. Механа и още 1 сметка. Отвори сметката',
+      ],
+      [
+        ['Ани', 'Боби'],
+        1,
+        '2 души чакат потвърждение. Механа. Отвори сметката',
+      ],
+      [
+        ['Ани'],
+        9,
+        'Ани чака потвърждение. Механа и още 8 сметки. Отвори сметката',
+      ],
+    ] as const) {
+      waiting = Array.from({ length: count }, (_, i) => ({
+        billId: `b${i}`,
+        restaurantName: 'Механа',
+        names: [...names],
+      }))
+      open('/')
+      expect(screen.getByRole('link', { name: text })).toBeTruthy()
+    }
   })
 
   it('cuts only the names, never „чака“ or how many more bills', () => {
@@ -105,35 +122,28 @@ describe('WaitingPaymentsNotice', () => {
     }
   })
 
-  it('a server without the query leaves the page as it is', () => {
+  it('shows and queries nothing on guest routes, quick-bill guest views, or signed-out sessions', () => {
+    for (const [path, search, auth] of [
+      ['/bills/b1/join', '?t=x', true],
+      ['/bills/b1/claim', '?t=x', true],
+      ['/bills/b1/pay', '?t=x', true],
+      ['/quick-bill', '?view=seats', true],
+      ['/quick-bill', '?view=turn&seat=s1', true],
+      ['/', '', false],
+    ] as const) {
+      expect(open(path, search, auth)).toBeNull()
+      expect(asked).not.toHaveBeenCalled()
+    }
+  })
+
+  it('keeps an empty live region when nothing waits, and leaves the page intact if the query fails', () => {
+    waiting = []
+    open('/')
+    expect(screen.getByRole('status').textContent).toBe('')
+
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     failure = new Error('Could not find public function')
     expect(open('/')).toBeNull()
     expect(screen.getByRole('main').textContent).toBe('Страницата')
-  })
-
-  it('on a bill that waits shows only the other one', () => {
-    expect(open('/bills/b1')?.getAttribute('href')).toBe('/bills/b2?step=4')
-    cleanup()
-    waiting = waiting.slice(0, 1)
-    expect(open('/bills/b1')).toBeNull()
-  })
-
-  it.each([
-    ['/bills/b1/join', '?t=x', true],
-    ['/bills/b1/claim', '?t=x', true],
-    ['/bills/b1/pay', '?t=x', true],
-    ['/quick-bill', '?view=seats', true],
-    ['/quick-bill', '?view=turn&seat=s1', true],
-    ['/', '', false],
-  ])('on %s%s (signed in: %s) shows and asks nothing', (path, search, auth) => {
-    expect(open(path, search, auth)).toBeNull()
-    expect(asked).not.toHaveBeenCalled()
-  })
-
-  it('keeps its live region while nothing waits, so the news is read out', () => {
-    waiting = []
-    open('/')
-    expect(screen.getByRole('status').textContent).toBe('')
   })
 })

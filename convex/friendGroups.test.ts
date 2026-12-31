@@ -25,8 +25,8 @@ async function participantNames(t: TestConvex, billId: SeededBill['billId']) {
     .map((participant) => participant.name)
 }
 
-describe('whose friend group it is', () => {
-  it('another Host can neither change, delete nor use it', async () => {
+describe('friend groups', () => {
+  it('enforces strict Host ownership on read, update, delete, and addToBill in both directions', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const groupId = await bill.host.mutation(api.friendGroups.create, {
@@ -52,7 +52,6 @@ describe('whose friend group it is', () => {
     ]) {
       await expect(attempt).rejects.toThrow('Групата не е намерена.')
     }
-
     expect(
       await bill.host.query(api.friendGroups.get, { groupId }),
     ).toMatchObject({ name: 'Колеги', memberNames: ['Вики', 'Гошо'] })
@@ -62,18 +61,12 @@ describe('whose friend group it is', () => {
     expect(await participantNames(t, strangerBill.billId)).toEqual([
       STRANGER.name,
     ])
-  })
 
-  it('the owner of a bill cannot add someone else’s group to it', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const strangerGroupId = await t
-      .withIdentity(STRANGER)
-      .mutation(api.friendGroups.create, {
-        name: 'Чужда',
-        memberNames: ['Вики'],
-      })
-
+    // A bill owner cannot attach someone else's group to their own bill either.
+    const strangerGroupId = await strangerBill.host.mutation(
+      api.friendGroups.create,
+      { name: 'Чужда', memberNames: ['Вики'] },
+    )
     await expect(
       bill.host.mutation(api.friendGroups.addToBill, {
         billId: bill.billId,
@@ -81,16 +74,22 @@ describe('whose friend group it is', () => {
       }),
     ).rejects.toThrow('Групата не е намерена.')
   })
-})
 
-describe('how many friend groups a Host may keep', () => {
-  const makeGroup = (host: SeededBill['host'], name: string) =>
-    host.mutation(api.friendGroups.create, { name, memberNames: ['Вики'] })
+  it('caps Free Hosts at one group (freeing room on delete) while Pro and billing-off Hosts have no cap', async () => {
+    const makeGroup = (host: SeededBill['host'], name: string) =>
+      host.mutation(api.friendGroups.create, { name, memberNames: ['Вики'] })
 
-  it('a Free Host keeps one group, and deleting it makes room', async () => {
+    // Billing off: multiple groups allowed.
+    const tOff = setupConvex()
+    const hostOff = tOff.withIdentity(HOST_IDENTITY)
+    await makeGroup(hostOff, 'Първа')
+    await makeGroup(hostOff, 'Втора')
+    expect(await hostOff.query(api.friendGroups.listAll, {})).toHaveLength(2)
+
+    // Billing on: Free capped at FREE_FRIEND_GROUPS (1), delete frees slot, Pro lifts cap.
     vi.stubEnv('BILLING_ENABLED', 'true')
-    const t = setupConvex()
-    const host = t.withIdentity(HOST_IDENTITY)
+    const tOn = setupConvex()
+    const host = tOn.withIdentity(HOST_IDENTITY)
     expect(FREE_FRIEND_GROUPS).toBe(1)
 
     const first = await makeGroup(host, 'Първа')
@@ -103,36 +102,19 @@ describe('how many friend groups a Host may keep', () => {
 
     await host.mutation(api.friendGroups.remove, { groupId: first })
     await makeGroup(host, 'Втора')
-  })
 
-  it('a Pro Host is not held to the Free limit', async () => {
-    vi.stubEnv('BILLING_ENABLED', 'true')
-    const t = setupConvex()
-    const host = t.withIdentity(HOST_IDENTITY)
-    await makeGroup(host, 'Първа')
-    await t.run(async (ctx) => {
+    await tOn.run(async (ctx) => {
       const user = await ctx.db.query('users').first()
       await ctx.db.patch(user!._id, {
         plan: 'pro',
         subscriptionStatus: 'active',
       })
     })
-
-    await makeGroup(host, 'Втора')
+    await makeGroup(host, 'Трета')
     expect(await host.query(api.friendGroups.listAll, {})).toHaveLength(2)
   })
 
-  it('while Host Pro billing is off, every Host has Pro limits', async () => {
-    const t = setupConvex()
-    const host = t.withIdentity(HOST_IDENTITY)
-    await makeGroup(host, 'Първа')
-    await makeGroup(host, 'Втора')
-    expect(await host.query(api.friendGroups.listAll, {})).toHaveLength(2)
-  })
-})
-
-describe('putting a group on a bill', () => {
-  it('adds the members and skips names already on the bill', async () => {
+  it('deduplicates existing and normalized names on addToBill and caps at BILL_PARTICIPANTS_MAX', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { guests: ['Ани'] })
     const groupId = await bill.host.mutation(api.friendGroups.create, {
@@ -152,58 +134,46 @@ describe('putting a group on a bill', () => {
       'Вики',
       'Гошо',
     ])
-
     await expect(
       bill.host.mutation(api.friendGroups.addToBill, {
         billId: bill.billId,
         groupId,
       }),
     ).resolves.toEqual({ added: 0, skipped: 3 })
-  })
 
-  it('reads names that look alike as one, within the picked names too', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, { guests: ['Ани'] })
-    const groupId = await bill.host.mutation(api.friendGroups.create, {
-      name: 'Колеги',
-      memberNames: ['Вики'],
-    })
-
+    // Case/whitespace normalization and blank filtering on explicit names.
+    const bill2 = await seedBill(t, { guests: ['Ани'] })
     await expect(
-      bill.host.mutation(api.friendGroups.addToBill, {
-        billId: bill.billId,
+      bill2.host.mutation(api.friendGroups.addToBill, {
+        billId: bill2.billId,
         groupId,
         names: ['  аНи ', 'Вики', 'вики', ' ', 'Гошо'],
       }),
     ).resolves.toEqual({ added: 2, skipped: 2 })
-    expect(await participantNames(t, bill.billId)).toEqual([
+    expect(await participantNames(t, bill2.billId)).toEqual([
       HOST_IDENTITY.name,
       'Ани',
       'Вики',
       'Гошо',
     ])
-  })
 
-  it('stops at the most seats a bill can have', async () => {
-    const t = setupConvex()
-    // The Host's own seat counts: two places are left.
+    // Stops cleanly at BILL_PARTICIPANTS_MAX (Host seat counts toward limit).
     const guests = Array.from(
       { length: BILL_PARTICIPANTS_MAX - 3 },
       (_, index) => `Гост ${index + 1}`,
     )
-    const bill = await seedBill(t, { guests })
-    const groupId = await bill.host.mutation(api.friendGroups.create, {
-      name: 'Колеги',
+    const fullBill = await seedBill(t, { guests })
+    const bigGroup = await fullBill.host.mutation(api.friendGroups.create, {
+      name: 'Голяма',
       memberNames: ['Вики', 'Гошо', 'Дани', 'Ела'],
     })
-
     await expect(
-      bill.host.mutation(api.friendGroups.addToBill, {
-        billId: bill.billId,
-        groupId,
+      fullBill.host.mutation(api.friendGroups.addToBill, {
+        billId: fullBill.billId,
+        groupId: bigGroup,
       }),
     ).resolves.toEqual({ added: 2, skipped: 2 })
-    expect(await participantNames(t, bill.billId)).toHaveLength(
+    expect(await participantNames(t, fullBill.billId)).toHaveLength(
       BILL_PARTICIPANTS_MAX,
     )
   })

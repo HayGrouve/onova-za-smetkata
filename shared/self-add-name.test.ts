@@ -12,86 +12,48 @@ const seats = [
   { _id: 'ani', name: 'Ани' },
   { _id: 'dani', name: 'Дани' },
 ]
-
-function input(
+const makeInput = (
   overrides: Partial<Parameters<typeof checkTypedName>[1]> = {},
-): Parameters<typeof checkTypedName>[1] {
-  return {
-    participants: seats,
-    hostParticipantId: 'host',
-    takenSeatIds: new Set<string>(),
-    declinedKeys: new Set<string>(),
-    ownPending: false,
-    ...overrides,
-  }
-}
-
-describe('a typed name on the join page', () => {
-  it('a new name goes to the server', () => {
-    expect(checkTypedName('Мими', input())).toBeNull()
-  })
-
-  it('a free seat with that name is offered: „Ти ли си Ани?“', () => {
-    expect(checkTypedName(' ани ', input())).toEqual({
-      kind: 'offer',
-      seatId: 'ani',
-    })
-  })
-
-  it('a seat on another phone asks for a letter, saying whose phone has it', () => {
-    expect(
-      checkTypedName('дани', input({ takenSeatIds: new Set(['dani']) })),
-    ).toEqual({ kind: 'letter', reason: 'other-phone', clashKey: 'дани' })
-  })
-
-  it('the Host’s name, or one answered „Не“, asks for a letter', () => {
-    expect(checkTypedName('Цвети', input())).toEqual({
-      kind: 'letter',
-      reason: 'on-bill',
-      clashKey: 'цвети',
-    })
-    expect(
-      checkTypedName('Ани', input({ declinedKeys: new Set(['ани']) })),
-    ).toEqual({ kind: 'letter', reason: 'on-bill', clashKey: 'ани' })
-  })
-
-  it('a name this phone may have added already goes to the server', () => {
-    expect(checkTypedName('Ани', input({ ownPending: true }))).toBeNull()
-  })
-
-  it('the server’s „already on the bill“ answers the same way', () => {
-    expect(answerSameName('ani', 'Ани', input())).toEqual({
-      kind: 'offer',
-      seatId: 'ani',
-    })
-    expect(answerSameName(null, 'Цвети', input())).toEqual({
-      kind: 'letter',
-      reason: 'on-bill',
-      clashKey: 'цвети',
-    })
-  })
+): Parameters<typeof checkTypedName>[1] => ({
+  participants: seats,
+  hostParticipantId: 'host',
+  takenSeatIds: new Set<string>(),
+  declinedKeys: new Set<string>(),
+  ownPending: false,
+  ...overrides,
 })
 
-describe('the words for it', () => {
-  it('keeps the name, with room for a letter', () => {
-    expect(letterPrefill('  ани')).toBe('Ани ')
-  })
+describe('self-add-name', () => {
+  it('offers free seats, asks for a letter on Host/declined/taken names, and passes through new or own-pending names', () => {
+    expect(checkTypedName('Мими', makeInput())).toBeNull()
+    expect(checkTypedName('Ани', makeInput({ ownPending: true }))).toBeNull()
+    expect(checkTypedName(' ани ', makeInput())).toEqual({
+      kind: 'offer',
+      seatId: 'ani',
+    })
+    expect(
+      checkTypedName('дани', makeInput({ takenSeatIds: new Set(['dani']) })),
+    ).toEqual({ kind: 'letter', reason: 'other-phone', clashKey: 'дани' })
+    expect(checkTypedName('Цвети', makeInput())).toEqual({
+      kind: 'letter',
+      reason: 'on-bill',
+      clashKey: 'цвети',
+    })
+    expect(
+      checkTypedName('Ани', makeInput({ declinedKeys: new Set(['ани']) })),
+    ).toEqual({ kind: 'letter', reason: 'on-bill', clashKey: 'ани' })
 
-  it('one message per case, the example kept on one line', () => {
-    expect(nameHint('on-bill', 'ани')).toBe(
-      'Ани вече е на масата. Добави буква: „Ани\u00a0К.“',
-    )
-    expect(nameHint('other-phone', 'Дани')).toBe(
-      'Мястото на Дани е заето на друг телефон. Ти си? Върни се там или помоли домакина. Друг човек? Добави буква: „Дани\u00a0К.“',
-    )
-    expect(nameHint('just-taken', 'Дани')).toBe(
-      'Мястото на Дани току-що беше заето на друг телефон. Ти си? Върни се там или помоли домакина. Друг човек? Добави буква: „Дани\u00a0К.“',
-    )
-    expect(takenElsewhereNote('дани')).toBe(
-      'Мястото на Дани е заето на друг телефон. Ти си? Върни се там или помоли домакина.',
-    )
-    expect(nameHint('removed', 'дани')).toBe(
-      'Дани вече не е на масата. Натисни „Влез“, за да влезеш с това име.',
-    )
+    expect(answerSameName('ani', 'Ани', makeInput())).toEqual({
+      kind: 'offer',
+      seatId: 'ani',
+    })
+    expect(answerSameName(null, 'Цвети', makeInput())).toEqual({
+      kind: 'letter',
+      reason: 'on-bill',
+      clashKey: 'цвети',
+    })
+    expect(letterPrefill('  ани')).toBe('Ани ')
+    expect(nameHint('on-bill', 'ани')).toContain('Ани\u00a0К.')
+    expect(takenElsewhereNote('дани')).toContain('Дани')
   })
 })

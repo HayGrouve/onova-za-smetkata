@@ -44,16 +44,41 @@ async function table(coveredSeats: string[] = []) {
 }
 
 describe('home while a payment waits for the Host', () => {
-  it('says so until the Guest takes it back', async () => {
-    const { t, phone, send, home } = await table()
-    expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
-    const { requestId } = await send()
-    expect(await home()).toEqual({ Ани: [300, 300], Боби: [300, 0] })
-    await t.mutation(api.combinedPayments.cancel, { ...phone, requestId })
-    expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
+  it('tracks waiting amounts across cancel, covered seats, reject, confirm, and legacy bills without summary', async () => {
+    // Solo payment shown until Guest cancels, and read even without cached listWaitingSeats.
+    {
+      const { t, bill, phone, send, home } = await table()
+      expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
+      const { requestId } = await send()
+      expect(await home()).toEqual({ Ани: [300, 300], Боби: [300, 0] })
+      await t.run((ctx) =>
+        ctx.db.patch(bill.billId, { listWaitingSeats: undefined }),
+      )
+      expect(await home()).toEqual({ Ани: [300, 300], Боби: [300, 0] })
+      await t.mutation(api.combinedPayments.cancel, { ...phone, requestId })
+      expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
+    }
+
+    // Covered seats wait together and clear on reject or confirm.
+    {
+      const { bill, send, home } = await table(['Боби'])
+      const first = await send('cash')
+      expect(await home()).toEqual({ Ани: [300, 300], Боби: [300, 300] })
+      await bill.host.mutation(api.combinedPayments.reject, {
+        billId: bill.billId,
+        requestId: first.requestId,
+      })
+      expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
+      const second = await send()
+      await bill.host.mutation(api.combinedPayments.confirm, {
+        billId: bill.billId,
+        requestId: second.requestId,
+      })
+      expect(await home()).toEqual({})
+    }
   })
 
-  it('shows it also while another Unit is free', async () => {
+  it('shows a waiting payment also while another Unit is free', async () => {
     const { bill, send, home } = await table()
     const [itemId] = bill.itemIds
     await bill.host.mutation(api.items.update, { itemId, quantity: 4 })
@@ -66,96 +91,74 @@ describe('home while a payment waits for the Host', () => {
     })
     expect(await home()).toEqual({})
   })
-
-  it('covers the seats the Guest pays for, and ends with reject or confirm', async () => {
-    const { bill, send, home } = await table(['Боби'])
-    const first = await send('cash')
-    expect(await home()).toEqual({ Ани: [300, 300], Боби: [300, 300] })
-    await bill.host.mutation(api.combinedPayments.reject, {
-      billId: bill.billId,
-      requestId: first.requestId,
-    })
-    expect(await home()).toEqual({ Ани: [300, 0], Боби: [300, 0] })
-    const second = await send()
-    await bill.host.mutation(api.combinedPayments.confirm, {
-      billId: bill.billId,
-      requestId: second.requestId,
-    })
-    expect(await home()).toEqual({})
-  })
-
-  it('reads the requests of a bill saved before the summary kept them', async () => {
-    const { t, bill, send, home } = await table()
-    await send()
-    await t.run((ctx) =>
-      ctx.db.patch(bill.billId, { listWaitingSeats: undefined }),
-    )
-    expect(await home()).toEqual({ Ани: [300, 300], Боби: [300, 0] })
-  })
 })
 
 describe('„Ще дам в брой“', () => {
-  it('waits like a transfer and is recorded as cash once confirmed', async () => {
-    const { t, bill, send } = await table(['Боби'])
-    const { requestId, totalCents } = await send('cash')
-    expect(totalCents).toBe(600)
-    const args = { billId: bill.billId, requestId }
-    expect(
-      await bill.host.query(api.combinedPayments.listPendingForBill, {
-        billId: bill.billId,
-      }),
-    ).toEqual([expect.objectContaining({ _id: requestId, method: 'cash' })])
-    await bill.host.mutation(api.combinedPayments.confirm, args)
-    for (const seat of Object.values(bill.seats)) {
-      expect(await paymentsFor(t, seat)).toEqual([
-        expect.objectContaining({
-          amountCents: 300,
-          note: COMBINED_PAYMENT_MESSAGES.cashPaymentNote,
+  it('locks covered seats, confirms with cash note, can switch to transfer after cancel, and reports cash on rejection', async () => {
+    // Waits as cash, locks covered seats against another phone, confirms with cash note.
+    {
+      const { t, bill, send } = await table(['Боби'])
+      const { requestId, totalCents } = await send('cash')
+      expect(totalCents).toBe(600)
+      expect(
+        await bill.host.query(api.combinedPayments.listPendingForBill, {
+          billId: bill.billId,
         }),
-      ])
-    }
-  })
+      ).toEqual([expect.objectContaining({ _id: requestId, method: 'cash' })])
 
-  it('locks the seats it pays for until the Host settles it', async () => {
-    const { t, bill, send } = await table(['Боби'])
-    await send('cash')
-    const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
-    await expect(
-      t.mutation(api.combinedPayments.recordTransfer, {
+      const bobi = await joinAsGuest(t, bill, bill.seats['Боби'])
+      await expect(
+        t.mutation(api.combinedPayments.recordTransfer, {
+          billId: bill.billId,
+          sessionToken: bobi.sessionToken,
+          otherParticipantIds: [],
+        }),
+      ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.payerCoveredByOther)
+
+      await bill.host.mutation(api.combinedPayments.confirm, {
         billId: bill.billId,
-        sessionToken: bobi.sessionToken,
-        otherParticipantIds: [],
-      }),
-    ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.payerCoveredByOther)
-  })
+        requestId,
+      })
+      for (const seat of Object.values(bill.seats)) {
+        expect(await paymentsFor(t, seat)).toEqual([
+          expect.objectContaining({
+            amountCents: 300,
+            note: COMBINED_PAYMENT_MESSAGES.cashPaymentNote,
+          }),
+        ])
+      }
+    }
 
-  it('taken back, the Guest can pay by transfer instead', async () => {
-    const { t, phone, send } = await table()
-    const { requestId } = await send('cash')
-    await t.mutation(api.combinedPayments.cancel, { ...phone, requestId })
-    await send()
-    const pending = await t.query(
-      api.combinedPayments.getPendingForGuest,
-      phone,
-    )
-    expect(pending?.transferInitiatedAt).toBeDefined()
-    expect(pending?.method).toBeUndefined()
-  })
+    // Taken back, the Guest can pay by transfer instead.
+    {
+      const { t, phone, send } = await table()
+      const { requestId } = await send('cash')
+      await t.mutation(api.combinedPayments.cancel, { ...phone, requestId })
+      await send()
+      const pending = await t.query(
+        api.combinedPayments.getPendingForGuest,
+        phone,
+      )
+      expect(pending?.transferInitiatedAt).toBeDefined()
+      expect(pending?.method).toBeUndefined()
+    }
 
-  it('a Reservation sent as cash and rejected tells the phone it was cash', async () => {
-    const { t, bill, phone, send } = await table(['Боби'])
-    await t.mutation(api.combinedPayments.reserve, {
-      ...phone,
-      otherParticipantIds: [bill.seats['Боби']],
-    })
-    const { requestId } = await send('cash')
-    await bill.host.mutation(api.combinedPayments.reject, {
-      billId: bill.billId,
-      requestId,
-    })
-    expect(
-      await t.query(api.combinedPayments.getRejectedForGuest, phone),
-    ).toEqual({ requestId, totalCents: 600, method: 'cash' })
+    // A Reservation sent as cash and rejected tells the phone it was cash.
+    {
+      const { t, bill, phone, send } = await table(['Боби'])
+      await t.mutation(api.combinedPayments.reserve, {
+        ...phone,
+        otherParticipantIds: [bill.seats['Боби']],
+      })
+      const { requestId } = await send('cash')
+      await bill.host.mutation(api.combinedPayments.reject, {
+        billId: bill.billId,
+        requestId,
+      })
+      expect(
+        await t.query(api.combinedPayments.getRejectedForGuest, phone),
+      ).toEqual({ requestId, totalCents: 600, method: 'cash' })
+    }
   })
 })
 
@@ -163,49 +166,45 @@ describe('the notice on the other Host screens', () => {
   const notice = (host: Awaited<ReturnType<typeof table>>['bill']['host']) =>
     host.query(api.waitingPayments.listForHost, {})
 
-  it('names the bill and whose Shares wait, until the Host answers', async () => {
-    const { bill, send } = await table(['Боби'])
-    expect(await notice(bill.host)).toEqual([])
-    const { requestId } = await send()
-    expect(await notice(bill.host)).toEqual([
-      {
+  it('names waiting bills and seats until answered, ignoring bare reservations, closed bills, and other or signed-out users', async () => {
+    // Ignores bare reservations, names bill and seats once sent, clears on confirm.
+    {
+      const { t, bill, phone, send } = await table(['Боби'])
+      expect(await notice(bill.host)).toEqual([])
+      await t.mutation(api.combinedPayments.reserve, {
+        ...phone,
+        otherParticipantIds: [bill.seats['Боби']],
+      })
+      expect(await notice(bill.host)).toEqual([])
+
+      const { requestId } = await send()
+      expect(await notice(bill.host)).toEqual([
+        {
+          billId: bill.billId,
+          restaurantName: 'Механа',
+          names: ['Ани', 'Боби'],
+        },
+      ])
+      await bill.host.mutation(api.combinedPayments.confirm, {
         billId: bill.billId,
-        restaurantName: 'Механа',
-        names: ['Ани', 'Боби'],
-      },
-    ])
-    await bill.host.mutation(api.combinedPayments.confirm, {
-      billId: bill.billId,
-      requestId,
-    })
-    expect(await notice(bill.host)).toEqual([])
-  })
+        requestId,
+      })
+      expect(await notice(bill.host)).toEqual([])
+    }
 
-  it('says nothing while seats are only picked', async () => {
-    const { t, bill, phone } = await table()
-    await t.mutation(api.combinedPayments.reserve, {
-      ...phone,
-      otherParticipantIds: [bill.seats['Боби']],
-    })
-    expect(await notice(bill.host)).toEqual([])
-  })
+    // Hidden from signed-out callers, other Hosts (with or without an account row), and once closed.
+    {
+      const { t, bill, send } = await table()
+      await send()
+      expect(await t.query(api.waitingPayments.listForHost, {})).toEqual([])
+      const stranger = t.withIdentity({ subject: 'user_other' })
+      expect(await notice(stranger)).toEqual([])
+      await startBill(stranger)
+      expect(await notice(stranger)).toEqual([])
 
-  it('shows nothing to another Host or signed out, and does not throw', async () => {
-    const { t, send } = await table()
-    await send()
-    expect(await t.query(api.waitingPayments.listForHost, {})).toEqual([])
-    const stranger = t.withIdentity({ subject: 'user_other' })
-    // Signed in, with no account row yet.
-    expect(await notice(stranger)).toEqual([])
-    await startBill(stranger)
-    expect(await notice(stranger)).toEqual([])
-  })
-
-  it('leaves out a closed bill', async () => {
-    const { t, bill, send } = await table()
-    await send()
-    await setBillStatus(t, bill.billId, 'final')
-    expect(await notice(bill.host)).toEqual([])
+      await setBillStatus(t, bill.billId, 'final')
+      expect(await notice(bill.host)).toEqual([])
+    }
   })
 
   it('finds a payment on an old bill behind many newer ones', async () => {

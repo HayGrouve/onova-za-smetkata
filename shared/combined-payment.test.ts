@@ -34,12 +34,9 @@ function totals(overrides: Record<string, ParticipantTotalsInput>): BillTotals {
 }
 
 describe('participantRemainingCents', () => {
-  it('returns balance for participant', () => {
+  it('returns remaining balance for a known participant and 0 for an unknown one', () => {
     const t = totals({ p1: { owedCents: 1000, paidCents: 200 } })
     expect(participantRemainingCents(t, 'p1')).toBe(800)
-  })
-
-  it('returns 0 for unknown participant', () => {
     expect(participantRemainingCents(totals({}), 'x')).toBe(0)
   })
 })
@@ -58,7 +55,7 @@ describe('pricePayRequest', () => {
     pricePayRequest({ ...base, coveredParticipantIds: [], ...input })
   const refusal = (message: string) => ({ ok: false, message })
 
-  it('prices a payer alone at what they have left', () => {
+  it('prices solo, covered, and already-paid payers at remaining balances', () => {
     expect(price({})).toEqual({
       ok: true,
       payerAmountCents: 850,
@@ -66,15 +63,6 @@ describe('pricePayRequest', () => {
       coveredAmountCents: 0,
       totalCents: 850,
     })
-  })
-
-  it('refuses a payer alone with nothing left', () => {
-    expect(
-      price({ totals: totals({ p1: { owedCents: 850, paidCents: 850 } }) }),
-    ).toEqual(refusal(COMBINED_PAYMENT_MESSAGES.payerNothingOwed))
-  })
-
-  it('adds each covered seat at what it has left', () => {
     expect(price({ coveredParticipantIds: ['p2', 'p3'] })).toEqual({
       ok: true,
       payerAmountCents: 850,
@@ -82,9 +70,6 @@ describe('pricePayRequest', () => {
       coveredAmountCents: 1850,
       totalCents: 2700,
     })
-  })
-
-  it('lets a payer who owes nothing cover someone else', () => {
     expect(
       price({
         coveredParticipantIds: ['p2'],
@@ -96,11 +81,15 @@ describe('pricePayRequest', () => {
     ).toMatchObject({ ok: true, payerAmountCents: 0, totalCents: 1200 })
   })
 
-  it('refuses covering oneself, twice, a paid seat, or one paid elsewhere', () => {
+  it('refuses a paid solo payer, self-covering, duplicates, paid seats, or pending-covered seats', () => {
+    const paidP1 = totals({ p1: { owedCents: 850, paidCents: 850 } })
     const paidP2 = totals({
       p1: { owedCents: 850, paidCents: 0 },
       p2: { owedCents: 1200, paidCents: 1200 },
     })
+    expect(price({ totals: paidP1 })).toEqual(
+      refusal(COMBINED_PAYMENT_MESSAGES.payerNothingOwed),
+    )
     expect(price({ coveredParticipantIds: ['p1'] })).toEqual(
       refusal(COMBINED_PAYMENT_MESSAGES.sameParticipant),
     )
@@ -150,89 +139,51 @@ describe('pricePayRequest', () => {
   })
 })
 
-describe('isAwaitingHostConfirmation', () => {
-  it('true when pending and transfer initiated', () => {
+describe('request status and covered-seat helpers', () => {
+  it('checks awaiting-Host state and covered-seat holds across session and resolution states', () => {
     expect(
       isAwaitingHostConfirmation({
         status: 'pending',
         transferInitiatedAt: 99,
       }),
     ).toBe(true)
-  })
-
-  it('false when pending but not initiated', () => {
     expect(
       isAwaitingHostConfirmation({
         status: 'pending',
         transferInitiatedAt: undefined,
       }),
     ).toBe(false)
-  })
-})
 
-describe('holdsCoveredSeats', () => {
-  it('keeps a reservation while the payer phone is still on the bill', () => {
     expect(holdsCoveredSeats({ status: 'pending' }, true)).toBe(true)
-  })
-
-  it('drops a reservation once the payer session is gone', () => {
     expect(holdsCoveredSeats({ status: 'pending' }, false)).toBe(false)
-  })
-
-  it('keeps a started transfer until the Host resolves it', () => {
     expect(
       holdsCoveredSeats({ status: 'pending', transferInitiatedAt: 5 }, false),
     ).toBe(true)
-  })
-
-  it('never holds seats once resolved', () => {
     expect(
       holdsCoveredSeats({ status: 'cancelled', transferInitiatedAt: 5 }, true),
     ).toBe(false)
   })
-})
 
-describe('isSoloPaymentRequest', () => {
-  it('true without covered participant', () => {
+  it('reads current multi-seat and legacy single-seat shapes for solo check, ids, and amounts', () => {
     expect(isSoloPaymentRequest({})).toBe(true)
-  })
-
-  it('false with covered participant array', () => {
     expect(isSoloPaymentRequest({ coveredParticipantIds: ['p2'] })).toBe(false)
-  })
-
-  it('false with legacy covered participant', () => {
     expect(isSoloPaymentRequest({ coveredParticipantId: 'p2' })).toBe(false)
-  })
-})
 
-describe('getCoveredParticipantIds', () => {
-  it('reads legacy single id', () => {
     expect(getCoveredParticipantIds({ coveredParticipantId: 'p2' })).toEqual([
       'p2',
     ])
-  })
-
-  it('prefers array when present', () => {
     expect(
       getCoveredParticipantIds({
         coveredParticipantIds: ['p2', 'p3'],
         coveredParticipantId: 'p9',
       }),
     ).toEqual(['p2', 'p3'])
-  })
-})
 
-describe('getCoveredAmountsFromRequest', () => {
-  it('reads map when present', () => {
     expect(
       getCoveredAmountsFromRequest({
         coveredAmountsByParticipant: { p2: 100, p3: 200 },
       }),
     ).toEqual({ p2: 100, p3: 200 })
-  })
-
-  it('falls back to legacy single covered amount', () => {
     expect(
       getCoveredAmountsFromRequest({
         coveredParticipantId: 'p2',

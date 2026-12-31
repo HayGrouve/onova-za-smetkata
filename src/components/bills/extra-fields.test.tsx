@@ -6,96 +6,101 @@ import { EXTRA_LABELS } from '../../../shared/bill-extras.ts'
 
 afterEach(cleanup)
 
-function renderFields(start: { lines: number; discount?: number }) {
+function renderFields(start: {
+  lines: number
+  discount?: number
+  service?: number
+}) {
   const onChange = vi.fn()
   const view = render(<div />)
-  const show = (lines: number, discount: number) =>
+  const show = (lines: number, discount: number, service = 0) =>
     view.rerender(
       <ExtraFields
         linesCents={lines}
         discountCents={discount}
-        serviceCents={0}
+        serviceCents={service}
         onChange={onChange}
       />,
     )
-  show(start.lines, start.discount ?? 0)
+  show(start.lines, start.discount ?? 0, start.service ?? 0)
   return { onChange, show }
 }
 
-const field = () => screen.getByLabelText(EXTRA_LABELS.discount)
-const add = () =>
+const discountField = () => screen.getByLabelText(EXTRA_LABELS.discount)
+const addDiscount = () =>
   fireEvent.click(screen.getByRole('button', { name: EXTRA_LABELS.discount }))
-const typeIn = (value: string) =>
-  fireEvent.change(field(), { target: { value } })
+const typeDiscount = (value: string) =>
+  fireEvent.change(discountField(), { target: { value } })
 
 describe('ExtraFields', () => {
-  it('is one button until used, then sends the typed cents', () => {
-    const { onChange } = renderFields({ lines: 4000 })
+  it('handles discount & service € input, preserves in-progress typing over stale saves, and reflects external updates', () => {
+    const { onChange, show } = renderFields({ lines: 4000 })
     expect(screen.queryByRole('textbox')).toBeNull()
-    add()
-    typeIn('4,50')
+
+    addDiscount()
+    typeDiscount('4,50')
     expect(onChange).toHaveBeenLastCalledWith('discount', 450)
+
+    // Stale save coming back does not clobber what is currently being typed.
+    typeDiscount('1')
+    typeDiscount('12')
+    show(4000, 100)
+    expect(discountField()).toHaveProperty('value', '12')
+
+    // Service input sends cents independently.
+    fireEvent.click(screen.getByRole('button', { name: EXTRA_LABELS.service }))
+    fireEvent.change(screen.getByLabelText(EXTRA_LABELS.service), {
+      target: { value: '2,50' },
+    })
+    expect(onChange).toHaveBeenLastCalledWith('service', 250)
+
+    // External update (e.g. receipt scan) populates and updates displayed value.
+    cleanup()
+    const scanned = renderFields({ lines: 4000, discount: 450 })
+    expect(discountField()).toHaveProperty('value', '4,50')
+    scanned.show(4000, 700)
+    expect(discountField()).toHaveProperty('value', '7,00')
   })
 
-  it('turns a percent into cents once; lines edited later only offer the new amount', () => {
+  it('converts percent input once, offers a drift button when lines change, and rejects percent > 100', () => {
     const { onChange, show } = renderFields({ lines: 4000 })
-    add()
+    addDiscount()
     fireEvent.click(screen.getByRole('button', { name: 'В проценти' }))
-    typeIn('10')
+
+    typeDiscount('120')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(discountField().getAttribute('aria-invalid')).toBe('true')
+
+    typeDiscount('10')
     expect(onChange).toHaveBeenLastCalledWith('discount', 400)
     show(4000, 400)
     expect(screen.queryByRole('button', { name: /Промени/ })).toBeNull()
 
+    // Lines change -> saved amount stays until the drift button is clicked.
     show(5000, 400)
     expect(onChange).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: /Промени/ }))
     expect(onChange).toHaveBeenLastCalledWith('discount', 500)
   })
 
-  it('keeps what is being typed when an older save comes back', () => {
-    const { show } = renderFields({ lines: 4000 })
-    add()
-    typeIn('1')
-    typeIn('12')
-    show(4000, 100)
-    expect(field()).toHaveProperty('value', '12')
-  })
-
-  it('shows an amount a receipt read put on the bill', () => {
-    const { show } = renderFields({ lines: 4000, discount: 450 })
-    expect(field()).toHaveProperty('value', '4,50')
-    show(4000, 700)
-    expect(field()).toHaveProperty('value', '7,00')
-  })
-
-  it('says a discount over the lines was limited to them', () => {
-    const { show } = renderFields({ lines: 4396 })
-    add()
-    typeIn('150')
+  it('notes when discount exceeds subtotal and clears empty/punctuation inputs to 0', () => {
+    const { onChange, show } = renderFields({ lines: 4396 })
+    addDiscount()
+    typeDiscount('150')
     show(4396, 15000)
-    expect(field()).toHaveProperty('value', '150')
+    expect(discountField()).toHaveProperty('value', '150')
     expect(screen.getByText(/^Ограничена до 43,96/)).toBeTruthy()
+
     show(20000, 15000)
     expect(screen.queryByText(/^Ограничена/)).toBeNull()
-  })
 
-  it.each(['', ' ', ',', '€'])('reads „%s“ as no discount', (left) => {
-    const { onChange, show } = renderFields({ lines: 4000 })
-    add()
-    typeIn('5')
-    show(4000, 500)
-    typeIn(left || ' ')
-    if (left === '') typeIn('')
-    expect(onChange).toHaveBeenLastCalledWith('discount', 0)
-    expect(field().getAttribute('aria-invalid')).toBe('false')
-  })
-
-  it('refuses a percent above 100 and sends nothing for it', () => {
-    const { onChange } = renderFields({ lines: 4000 })
-    add()
-    fireEvent.click(screen.getByRole('button', { name: 'В проценти' }))
-    typeIn('120')
-    expect(onChange).not.toHaveBeenCalled()
-    expect(field().getAttribute('aria-invalid')).toBe('true')
+    for (const emptyLike of ['', ' ', ',', '€']) {
+      typeDiscount('5')
+      show(20000, 500)
+      typeDiscount(emptyLike || ' ')
+      if (emptyLike === '') typeDiscount('')
+      expect(onChange).toHaveBeenLastCalledWith('discount', 0)
+      expect(discountField().getAttribute('aria-invalid')).toBe('false')
+    }
   })
 })

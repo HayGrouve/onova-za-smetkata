@@ -43,77 +43,29 @@ async function billWithPaymentDetails() {
   return { t, bill, link, allAPhoneReads }
 }
 
-describe("the Host's payment details on the Pay step", () => {
-  it('are there while the bill is open', async () => {
-    const { t, link } = await billWithPaymentDetails()
+describe('Host payment settings and Guest visibility', () => {
+  it('shows details while the bill is open, exposing recipientName to Guests only alongside an IBAN', async () => {
+    const { t, bill, link } = await billWithPaymentDetails()
 
     expect(await t.query(api.paymentSettings.getForGuest, link)).toEqual({
       revolutUsername: REVOLUT,
       iban: IBAN,
       recipientName: RECIPIENT,
     })
-  })
 
-  it('name the recipient only next to an IBAN', async () => {
-    const { t, bill, link } = await billWithPaymentDetails()
+    // Removing IBAN hides recipientName from Guests while keeping it stored for the Host.
     await bill.host.mutation(api.paymentSettings.save, {
       revolutUsername: REVOLUT,
     })
     const settings = await t.query(api.paymentSettings.getForGuest, link)
     expect(settings.revolutUsername).toBe(REVOLUT)
     expect(settings.recipientName).toBeUndefined()
-    // Saved for when an IBAN comes back.
     expect(
       (await bill.host.query(api.paymentSettings.get, {})).recipientName,
     ).toBe(RECIPIENT)
   })
 
-  it('are gone from everything a phone reads once the Host closes the bill', async () => {
-    const { t, bill, link, allAPhoneReads } = await billWithPaymentDetails()
-    expect(await allAPhoneReads()).toContain(IBAN)
-
-    await bill.host.mutation(api.payments.add, {
-      billId: bill.billId,
-      participantId: bill.seats['Ани'],
-      amountCents: 300,
-    })
-    await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
-
-    // Empty, not an error: a tab that was already open must go on working.
-    const settings = await t.query(api.paymentSettings.getForGuest, link)
-    expect(settings.revolutUsername).toBeUndefined()
-    expect(settings.iban).toBeUndefined()
-    expect(settings.recipientName).toBeUndefined()
-    const read = await allAPhoneReads()
-    expect(read).not.toContain(REVOLUT)
-    expect(read).not.toContain(IBAN)
-    expect(read).not.toContain(RECIPIENT)
-  })
-
-  it('stay away from an old closed bill whose Guest still owes', async () => {
-    const { t, bill, link } = await billWithPaymentDetails()
-    await setBillStatus(t, bill.billId, 'final')
-
-    const settings = await t.query(api.paymentSettings.getForGuest, link)
-    expect(settings.revolutUsername).toBeUndefined()
-    expect(settings.iban).toBeUndefined()
-    expect(settings.recipientName).toBeUndefined()
-  })
-
-  it('stay visible to the Host after the bill is closed', async () => {
-    const { t, bill } = await billWithPaymentDetails()
-    await setBillStatus(t, bill.billId, 'final')
-
-    expect(await bill.host.query(api.paymentSettings.get, {})).toEqual({
-      revolutUsername: REVOLUT,
-      iban: IBAN,
-      recipientName: RECIPIENT,
-    })
-  })
-})
-
-describe('saving payment details', () => {
-  it('an older page that does not know „Получател“ keeps it; empty clears it', async () => {
+  it('preserves recipientName when omitted by an older client and clears it on empty string', async () => {
     const { bill } = await billWithPaymentDetails()
     const saved = () => bill.host.query(api.paymentSettings.get, {})
 
@@ -126,16 +78,52 @@ describe('saving payment details', () => {
     })
     expect((await saved()).recipientName).toBeUndefined()
   })
-})
 
-describe('closing a bill', () => {
-  it('is refused while a Guest still owes, so nobody is left without a way to pay', async () => {
-    const { t, bill, link } = await billWithPaymentDetails()
+  it('refuses closing while unpaid, and hides payment details from all Guest endpoints once closed while Host keeps them', async () => {
+    const { t, bill, link, allAPhoneReads } = await billWithPaymentDetails()
+    expect(await allAPhoneReads()).toContain(IBAN)
 
+    // Unpaid Guest blocks finalize so details stay available.
     await expect(
       bill.host.mutation(api.bills.finalize, { billId: bill.billId }),
     ).rejects.toThrow('Маркирай всички участници като платили')
+    expect((await t.query(api.paymentSettings.getForGuest, link)).iban).toBe(
+      IBAN,
+    )
+
+    // Once paid and finalized, no Guest query returns Revolut, IBAN, or recipientName.
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats['Ани'],
+      amountCents: 300,
+    })
+    await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+
     const settings = await t.query(api.paymentSettings.getForGuest, link)
-    expect(settings.iban).toBe(IBAN)
+    expect(settings.revolutUsername).toBeUndefined()
+    expect(settings.iban).toBeUndefined()
+    expect(settings.recipientName).toBeUndefined()
+    const read = await allAPhoneReads()
+    expect(read).not.toContain(REVOLUT)
+    expect(read).not.toContain(IBAN)
+    expect(read).not.toContain(RECIPIENT)
+
+    // Host still reads their own payment settings after closing.
+    expect(await bill.host.query(api.paymentSettings.get, {})).toEqual({
+      revolutUsername: REVOLUT,
+      iban: IBAN,
+      recipientName: RECIPIENT,
+    })
+
+    // A legacy closed bill whose Guest still owes also withholds payment details from Guests.
+    const legacy = await billWithPaymentDetails()
+    await setBillStatus(legacy.t, legacy.bill.billId, 'final')
+    const legacySettings = await legacy.t.query(
+      api.paymentSettings.getForGuest,
+      legacy.link,
+    )
+    expect(legacySettings.revolutUsername).toBeUndefined()
+    expect(legacySettings.iban).toBeUndefined()
+    expect(legacySettings.recipientName).toBeUndefined()
   })
 })

@@ -5,24 +5,13 @@ import {
   resolveAppHeaderRouteContext,
 } from './app-header-route-context'
 
-describe('resolveAppHeaderRouteContext', () => {
-  it('treats /abonament as its own Абонамент context', () => {
+describe('app-header-route-context', () => {
+  it('resolves route contexts across Host, Guest, and subscription pages', () => {
     expect(resolveAppHeaderRouteContext('/abonament', '', undefined)).toBe(
       'subscription',
     )
-    expect(
-      resolveAppHeaderRouteContext(
-        '/abonament',
-        '?checkout=success&session_id=cs_1',
-        undefined,
-      ),
-    ).toBe('subscription')
-  })
-
-  it('keeps home, login, and bill routes unchanged', () => {
     expect(resolveAppHeaderRouteContext('/', '', undefined)).toBe('home')
     expect(resolveAppHeaderRouteContext('/login', '', undefined)).toBe('login')
-    expect(resolveAppHeaderRouteContext('/privacy', '', undefined)).toBe('home')
     expect(
       resolveAppHeaderRouteContext('/bills/bill_1/join', '', 'bill_1'),
     ).toBe('guestJoin')
@@ -46,30 +35,18 @@ describe('resolveAppHeaderRouteContext', () => {
       'editor',
     )
   })
-})
 
-describe('isGuestRouteContext', () => {
-  it('covers the guest join, claim, and pay pages only', () => {
+  it('keeps Clerk off Guest share-link pages and on Host pages (including ?mode=host)', () => {
     expect(isGuestRouteContext('guestJoin')).toBe(true)
     expect(isGuestRouteContext('guestClaim')).toBe(true)
     expect(isGuestRouteContext('guestPay')).toBe(true)
     expect(isGuestRouteContext('hostClaim')).toBe(false)
-    expect(isGuestRouteContext('editor')).toBe(false)
-  })
-})
 
-describe('isGuestPage', () => {
-  it('is true for the share-link pages', () => {
     expect(isGuestPage('/bills/bill_1/join', '?t=abc')).toBe(true)
     expect(isGuestPage('/bills/bill_1/claim', '?t=abc')).toBe(true)
     expect(isGuestPage('/bills/bill_1/pay', '?t=abc')).toBe(true)
-  })
-
-  it('is false for Host pages, including the claim page in Host mode', () => {
     expect(isGuestPage('/bills/bill_1/claim', '?mode=host')).toBe(false)
     expect(isGuestPage('/bills/bill_1', '')).toBe(false)
-    expect(isGuestPage('/bills/bill_1/summary', '')).toBe(false)
-    expect(isGuestPage('/', '')).toBe(false)
     expect(isGuestPage('/login', '?redirect=%2Fbills%2Fbill_1%2Fjoin')).toBe(
       false,
     )

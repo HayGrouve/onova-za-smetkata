@@ -8,41 +8,31 @@ import {
   prepareReceiptImage,
 } from './prepare-receipt-image'
 
-describe('needsHeicConversion', () => {
-  it('detects HEIC mime type', () => {
-    const file = new File(['x'], 'photo.heic', { type: 'image/heic' })
-    expect(needsHeicConversion(file)).toBe(true)
-  })
+describe('prepare-receipt-image', () => {
+  it('detects HEIC by MIME or extension, normalizes image/jpg, and rejects SVG/GIF or oversized photos', async () => {
+    expect(
+      needsHeicConversion(
+        new File(['x'], 'photo.heic', { type: 'image/heic' }),
+      ),
+    ).toBe(true)
+    expect(
+      needsHeicConversion(new File(['x'], 'IMG_1234.HEIC', { type: '' })),
+    ).toBe(true)
+    expect(
+      needsHeicConversion(new File(['x'], 'photo.jpg', { type: 'image/jpeg' })),
+    ).toBe(false)
 
-  it('detects HEIC by extension when mime is empty', () => {
-    const file = new File(['x'], 'IMG_1234.HEIC', { type: '' })
-    expect(needsHeicConversion(file)).toBe(true)
-  })
-
-  it('does not convert JPEG', () => {
-    const file = new File(['x'], 'photo.jpg', { type: 'image/jpeg' })
-    expect(needsHeicConversion(file)).toBe(false)
-  })
-})
-
-describe('prepareReceiptImage', () => {
-  it('passes a phone photo through unchanged', async () => {
-    const file = new File(['x'], 'photo.png', { type: 'image/png' })
-    await expect(prepareReceiptImage(file)).resolves.toEqual({
-      blob: file,
+    const png = new File(['x'], 'photo.png', { type: 'image/png' })
+    await expect(prepareReceiptImage(png)).resolves.toEqual({
+      blob: png,
       contentType: 'image/png',
     })
-  })
-
-  it('uploads a photo some phones label image/jpg as JPEG', async () => {
-    const file = new File(['x'], 'photo.jpg', { type: 'image/jpg' })
-    await expect(prepareReceiptImage(file)).resolves.toEqual({
-      blob: file,
+    const jpg = new File(['x'], 'photo.jpg', { type: 'image/jpg' })
+    await expect(prepareReceiptImage(jpg)).resolves.toEqual({
+      blob: jpg,
       contentType: 'image/jpeg',
     })
-  })
 
-  it('refuses an SVG or GIF before uploading it', async () => {
     for (const [name, type] of [
       ['receipt.svg', 'image/svg+xml'],
       ['receipt.gif', 'image/gif'],
@@ -51,15 +41,12 @@ describe('prepareReceiptImage', () => {
         prepareReceiptImage(new File(['<svg/>'], name, { type })),
       ).rejects.toThrow(RECEIPT_IMAGE_MESSAGES.unsupported)
     }
-  })
-
-  it('refuses a photo over the size the scanner can read', async () => {
-    const file = new File(
+    const huge = new File(
       [new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)],
       'huge.jpg',
       { type: 'image/jpeg' },
     )
-    await expect(prepareReceiptImage(file)).rejects.toThrow(
+    await expect(prepareReceiptImage(huge)).rejects.toThrow(
       RECEIPT_IMAGE_MESSAGES.tooLarge,
     )
   })

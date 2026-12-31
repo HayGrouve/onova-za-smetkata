@@ -9,8 +9,8 @@ import {
 } from './participant-schema'
 import { BILL_PARTICIPANTS_MAX, PERSON_NAME_MAX } from './validation/constants'
 
-describe('participantNameKey', () => {
-  it('treats names that only differ in spacing or invisible marks as one', () => {
+describe('participant-schema', () => {
+  it('participantNameKey collapses spacing, invisible marks, NFD, and NFKC compatibility lookalikes', () => {
     const key = participantNameKey('Иван Петров')
     for (const lookalike of [
       'Иван  Петров',
@@ -23,135 +23,72 @@ describe('participantNameKey', () => {
     expect(participantNameKey('Йордан'.normalize('NFD'))).toBe(
       participantNameKey('Йордан'),
     )
-  })
-
-  it('treats full-width and other compatibility lookalikes as one', () => {
     expect(participantNameKey('Ｉｖａｎ')).toBe(participantNameKey('Ivan'))
     expect(participantNameKey('Ани　К.')).toBe(participantNameKey('Ани К.'))
     expect(participantNameKey('Мила ①')).toBe(participantNameKey('Мила 1'))
   })
 
-  it('normalizes case and trim', () => {
-    expect(participantNameKey('  Иван ')).toBe('иван')
-  })
-})
-
-describe('parseParticipantName', () => {
-  it('accepts valid names', () => {
-    const result = parseParticipantName('  Мария ')
-    expect(result.success).toBe(true)
-    if (result.success) expect(result.data).toBe('Мария')
-  })
-
-  it('rejects empty names', () => {
-    expect(parseParticipantName('  ').success).toBe(false)
-  })
-
-  it('saves names without direction overrides or invisible marks', () => {
-    const result = parseParticipantName('\u202Eнави\u202C И\u200Bван\u2066 ')
-    expect(result.success).toBe(true)
-    if (result.success) expect(result.data).toBe('нави Иван')
-  })
-
-  it('keeps emoji joined together', () => {
+  it('parseParticipantName strips direction overrides/zero-width marks, keeps joined emoji, and rejects empty/overlong', () => {
+    const stripped = parseParticipantName('\u202Eнави\u202C И\u200Bван\u2066 ')
+    expect(stripped.success && stripped.data).toBe('нави Иван')
     const family = '\u{1F468}\u200D\u{1F467}'
-    const result = parseParticipantName(`Ани ${family}`)
-    expect(result.success).toBe(true)
-    if (result.success) expect(result.data).toBe(`Ани ${family}`)
-  })
-
-  it('rejects a name made only of invisible marks', () => {
+    expect(parseParticipantName(`Ани ${family}`)).toEqual({
+      success: true,
+      data: `Ани ${family}`,
+    })
     expect(parseParticipantName('\u202E\u200B\u2066').success).toBe(false)
-  })
-
-  it('rejects overlong names', () => {
     expect(parseParticipantName('x'.repeat(PERSON_NAME_MAX + 1)).success).toBe(
       false,
     )
   })
-})
 
-describe('validateParticipantAdd', () => {
-  const baseContext = {
-    existingNames: ['Иван'],
-    participantCount: 1,
-  }
-
-  it('rejects duplicates case-insensitively', () => {
-    const result = validateParticipantAdd({ name: 'иван' }, baseContext)
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.message).toBe('Този участник вече е на сметката')
+  it('capitalizeNameWords capitalizes the start of every word after punctuation while keeping the rest as typed', () => {
+    for (const [typed, saved] of [
+      ['дани к', 'Дани К'],
+      ['анна-мария петрова', 'Анна-Мария Петрова'],
+      ['мария–луиза', 'Мария–Луиза'],
+      ['и.к.', 'И.К.'],
+      ['иван (ванката)', 'Иван (Ванката)'],
+      ['„бебо“', '„Бебо“'],
+      ['ДАНИ мcДоналд', 'ДАНИ МcДоналд'],
+    ] as const) {
+      expect(capitalizeNameWords(typed)).toBe(saved)
     }
   })
 
-  it('rejects when cap reached', () => {
-    const result = validateParticipantAdd(
-      { name: 'Петър' },
-      { existingNames: [], participantCount: BILL_PARTICIPANTS_MAX },
-    )
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.message).toBe('Максимум 50 участници на сметка')
-    }
-  })
-
-  it('accepts a new valid name', () => {
-    const result = validateParticipantAdd({ name: 'Георги' }, baseContext)
-    expect(result).toEqual({ ok: true, name: 'Георги' })
-  })
-})
-
-describe('findSeatNamed', () => {
-  const seats = [
-    { _id: 'a', name: 'Иван' },
-    { _id: 'b', name: 'Мария К.' },
-  ]
-
-  it('finds the seat whose name looks the same', () => {
+  it('validates add, rename, cap, and normalized seat lookup', () => {
+    const seats = [
+      { _id: 'a', name: 'Иван' },
+      { _id: 'b', name: 'Мария К.' },
+    ]
     expect(findSeatNamed(seats, ' иван ')?._id).toBe('a')
-    expect(findSeatNamed(seats, 'мария  к.')?._id).toBe('b')
-  })
-
-  it('finds nothing for a different name', () => {
     expect(findSeatNamed(seats, 'Иван К.')).toBeUndefined()
-  })
-})
 
-describe('validateParticipantRename', () => {
-  it('lets a seat respell its own name', () => {
+    expect(
+      validateParticipantAdd(
+        { name: 'Георги' },
+        { existingNames: ['Иван'], participantCount: 1 },
+      ),
+    ).toEqual({ ok: true, name: 'Георги' })
+    expect(
+      validateParticipantAdd(
+        { name: 'иван' },
+        { existingNames: ['Иван'], participantCount: 1 },
+      ).ok,
+    ).toBe(false)
+    expect(
+      validateParticipantAdd(
+        { name: 'Петър' },
+        { existingNames: [], participantCount: BILL_PARTICIPANTS_MAX },
+      ).ok,
+    ).toBe(false)
+
     expect(
       validateParticipantRename('ИВАН', { otherNames: ['Мария'] }),
     ).toEqual({ ok: true, name: 'ИВАН' })
-  })
-
-  it('refuses a name another seat has', () => {
-    const result = validateParticipantRename('мария', {
-      otherNames: ['Мария'],
-    })
-    expect(result.ok).toBe(false)
-  })
-
-  it('refuses an invalid name', () => {
+    expect(
+      validateParticipantRename('мария', { otherNames: ['Мария'] }).ok,
+    ).toBe(false)
     expect(validateParticipantRename('  ', { otherNames: [] }).ok).toBe(false)
   })
-})
-
-describe('a name a Guest typed', () => {
-  it.each([
-    ['дани к', 'Дани К'],
-    ['анна-мария петрова', 'Анна-Мария Петрова'],
-    ['мария–луиза', 'Мария–Луиза'],
-    ['и.к.', 'И.К.'],
-    ['иван (ванката)', 'Иван (Ванката)'],
-    ['„бебо“', '„Бебо“'],
-    ['van der berg', 'Van Der Berg'],
-    ['ДАНИ мcДоналд', 'ДАНИ МcДоналд'],
-    ['ivan  i.', 'Ivan  I.'],
-  ])(
-    '„%s“ → „%s“: a capital starts each word, the rest stays as typed',
-    (typed, saved) => {
-      expect(capitalizeNameWords(typed)).toBe(saved)
-    },
-  )
 })

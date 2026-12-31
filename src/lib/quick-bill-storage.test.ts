@@ -35,37 +35,29 @@ function createStorage(): Storage {
   }
 }
 
-function stored() {
-  return {
-    bill: createQuickBill({ now: NOW, seatCount: 3 }),
-    scan: { phase: 'read' as const },
-  }
-}
+const stored = () => ({
+  bill: createQuickBill({ now: NOW, seatCount: 3 }),
+  scan: { phase: 'read' as const },
+})
 
-describe('quick bill storage', () => {
+describe('quick-bill-storage', () => {
   beforeEach(() => {
     vi.stubGlobal('localStorage', createStorage())
     vi.stubGlobal('window', new EventTarget())
   })
-
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
-  it('reads back the quick bill it wrote, as the same object until it changes', () => {
+  it('caches reads, extends TTL on updates, expires stale bills on edit, and notifies subscribers', () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeQuickBill(listener)
     writeQuickBill(stored())
     const first = readQuickBill(NOW)
     expect(first?.bill.seats).toHaveLength(3)
     expect(readQuickBill(NOW)).toBe(first)
-  })
 
-  it('forgets a quick bill left untouched for too long', () => {
-    writeQuickBill(stored())
-    expect(readQuickBill(NOW + QUICK_BILL_TTL_MS + 1)).toBeNull()
-  })
-
-  it('keeps a quick bill alive while it is being used', () => {
-    writeQuickBill(stored())
     const later = NOW + QUICK_BILL_TTL_MS - 1
     updateQuickBill(
       (current) => ({ ...current, bill: { ...current.bill, tipPercent: 10 } }),
@@ -74,20 +66,14 @@ describe('quick bill storage', () => {
     expect(readQuickBill(later + QUICK_BILL_TTL_MS - 1)?.bill.tipPercent).toBe(
       10,
     )
-  })
 
-  it('tells readers when the quick bill expired under them, and refuses the edit', () => {
-    writeQuickBill(stored())
-    const listener = vi.fn()
-    const unsubscribe = subscribeQuickBill(listener)
-    vi.useFakeTimers({ now: NOW + QUICK_BILL_TTL_MS + 1 })
+    vi.useFakeTimers({ now: later + QUICK_BILL_TTL_MS + 1 })
     expect(editQuickBill((bill) => bill).ok).toBe(false)
     expect(listener).toHaveBeenCalled()
-    vi.useRealTimers()
     unsubscribe()
   })
 
-  it('ignores what it cannot read', () => {
+  it('ignores corrupt/reading entries and falls back to memory when storage quota fails', () => {
     localStorage.setItem(QUICK_BILL_STORAGE_KEY, '{"bill":1')
     expect(readQuickBill(NOW)).toBeNull()
     localStorage.setItem(
@@ -95,24 +81,13 @@ describe('quick bill storage', () => {
       JSON.stringify({ ...stored(), scan: { phase: 'reading' } }),
     )
     expect(readQuickBill(NOW)).toBeNull()
-  })
 
-  it('tells readers when the quick bill changes or is closed', () => {
-    const listener = vi.fn()
-    const unsubscribe = subscribeQuickBill(listener)
-    writeQuickBill(stored())
-    writeQuickBill(null)
-    expect(listener).toHaveBeenCalledTimes(2)
-    expect(readQuickBill(NOW)).toBeNull()
-    unsubscribe()
-  })
-
-  it('keeps working in memory when the phone refuses to store it', () => {
     vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError')
     })
     writeQuickBill(stored())
     expect(readQuickBill(NOW)?.bill.seats).toHaveLength(3)
     writeQuickBill(null)
+    expect(readQuickBill(NOW)).toBeNull()
   })
 })

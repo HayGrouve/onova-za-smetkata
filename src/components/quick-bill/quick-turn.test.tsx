@@ -19,6 +19,16 @@ const line = (id: string, name: string, quantity: number) => ({
   forEveryone: false,
 })
 
+function seedQuickBill() {
+  writeQuickBill({
+    bill: {
+      ...createQuickBill({ now: Date.now(), seatCount: 2 }),
+      lines: [line('l1', 'Бира', 3), line('l2', 'Салата', 1)],
+    },
+    scan: { phase: 'read' },
+  })
+}
+
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -28,13 +38,7 @@ beforeEach(() => {
     },
   )
   Element.prototype.scrollIntoView = () => undefined
-  writeQuickBill({
-    bill: {
-      ...createQuickBill({ now: Date.now(), seatCount: 2 }),
-      lines: [line('l1', 'Бира', 3), line('l2', 'Салата', 1)],
-    },
-    scan: { phase: 'read' },
-  })
+  seedQuickBill()
 })
 afterEach(() => {
   cleanup()
@@ -42,7 +46,11 @@ afterEach(() => {
   writeQuickBill(null)
 })
 
-function Turn() {
+function Turn({
+  onDone = () => undefined,
+}: {
+  onDone?: () => void
+} = {}) {
   const stored = useSyncExternalStore(subscribeQuickBill, () => readQuickBill())
   if (!stored) return null
   const { bill } = stored
@@ -52,7 +60,7 @@ function Turn() {
         bill={bill}
         seat={bill.seats[0]}
         labels={{}}
-        onDone={() => undefined}
+        onDone={onDone}
         onNotMe={() => undefined}
       />
     </SeatsProvider>
@@ -65,8 +73,8 @@ const taken = () =>
   (readQuickBill()?.bill.claims ?? []).map((claim) => claim.itemId).sort()
 const undo = () => screen.queryByRole('button', { name: /^Отмени/ })
 
-describe('„Отмени“ on a turn', () => {
-  it('gives back the last tap', () => {
+describe('QuickTurn', () => {
+  it('claims lines and lets „Отмени“ give back the last tap', () => {
     render(<Turn />)
     press(/^Мое: Бира/)
     press(/^Мое: Салата/)
@@ -75,17 +83,21 @@ describe('„Отмени“ on a turn', () => {
     expect(taken()).toEqual(['l1'])
   })
 
-  it.each([
-    ['a Unit given back on the line', /^Върни бройка 1 от Бира/],
-    ['the panel’s „−“', /^Една Бира по-малко/],
-    ['the panel’s „+“', /^Още една Бира/],
-  ])('goes with any other change: %s', (_, other) => {
-    render(<Turn />)
-    press(/^Мое: Бира/)
-    press(/^Бройки на Бира/)
-    press(/^Мое: Бира/)
-    expect(undo()).not.toBeNull()
-    press(other)
-    expect(undo()).toBeNull()
+  it('clears „Отмени“ after any non-tap change (line unit release, panel „−“, or panel „+“)', () => {
+    for (const other of [
+      /^Върни бройка 1 от Бира/,
+      /^Една Бира по-малко/,
+      /^Още една Бира/,
+    ]) {
+      render(<Turn />)
+      press(/^Мое: Бира/)
+      press(/^Бройки на Бира/)
+      press(/^Мое: Бира/)
+      expect(undo()).not.toBeNull()
+      press(other)
+      expect(undo()).toBeNull()
+      cleanup()
+      seedQuickBill()
+    }
   })
 })

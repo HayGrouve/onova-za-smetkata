@@ -12,132 +12,74 @@ afterEach(() => {
 })
 
 async function storedUser(t: TestConvex, subject: string) {
-  return await t.run(async (ctx) => {
-    return await ctx.db
+  return await t.run(async (ctx) =>
+    ctx.db
       .query('users')
       .withIndex('by_clerkSubject', (q) => q.eq('clerkSubject', subject))
-      .unique()
-  })
+      .unique(),
+  )
 }
 
-/** A Host that already has a `users` row, created while the check is off. */
-async function existingHost(t: TestConvex, subject: string) {
-  await t.withIdentity({ subject }).mutation(api.users.ensureCurrent, {})
-}
+describe('convex/lib/auth', () => {
+  it('enforces CLERK_AUTHORIZED_PARTIES when set and allows any azp when unset', async () => {
+    const t = setupConvex()
+    await t
+      .withIdentity({ subject: 'user_a', azp: KUHNYATA })
+      .mutation(api.bills.create, {})
+    expect(
+      await t
+        .withIdentity({ subject: 'user_a' })
+        .query(api.users.viewer, { nowMs: Date.now() }),
+    ).not.toBeNull()
 
-describe('azp check (CLERK_AUTHORIZED_PARTIES)', () => {
-  describe('env unset', () => {
-    it('accepts a token without azp', async () => {
-      const t = setupConvex()
-      const host = t.withIdentity({ subject: 'user_a' })
-      await host.mutation(api.bills.create, {})
-      expect(
-        await host.query(api.users.viewer, { nowMs: Date.now() }),
-      ).not.toBeNull()
-    })
-
-    it('accepts a token with any azp', async () => {
-      const t = setupConvex()
-      const host = t.withIdentity({ subject: 'user_a', azp: KUHNYATA })
-      await host.mutation(api.bills.create, {})
-      expect(
-        await host.query(api.users.viewer, { nowMs: Date.now() }),
-      ).not.toBeNull()
-    })
-  })
-
-  describe('env set', () => {
-    it('treats a token without azp as signed out', async () => {
-      const t = setupConvex()
-      await existingHost(t, 'user_a')
-      vi.stubEnv('CLERK_AUTHORIZED_PARTIES', SMETKATA)
-      const host = t.withIdentity({ subject: 'user_a' })
-
+    // With env set: missing or foreign azp is signed out and creates no user row
+    vi.stubEnv('CLERK_AUTHORIZED_PARTIES', `${KUHNYATA}, ${SMETKATA},`)
+    vi.stubEnv('CLERK_AUTHORIZED_PARTIES', SMETKATA)
+    for (const identity of [
+      { subject: 'user_a' },
+      { subject: 'user_a', azp: KUHNYATA },
+    ]) {
+      const host = t.withIdentity(identity)
       await expect(host.mutation(api.bills.create, {})).rejects.toThrow(
         'Изисква се вход',
       )
       expect(
         await host.query(api.users.viewer, { nowMs: Date.now() }),
       ).toBeNull()
-    })
+    }
+    await expect(
+      t
+        .withIdentity({ subject: 'user_new', azp: KUHNYATA })
+        .mutation(api.users.ensureCurrent, {}),
+    ).rejects.toThrow('Изисква се вход')
+    expect(await storedUser(t, 'user_new')).toBeNull()
 
-    it('treats a token minted by another origin as signed out', async () => {
-      const t = setupConvex()
-      await existingHost(t, 'user_a')
-      vi.stubEnv('CLERK_AUTHORIZED_PARTIES', SMETKATA)
-      const host = t.withIdentity({ subject: 'user_a', azp: KUHNYATA })
-
-      await expect(host.mutation(api.bills.create, {})).rejects.toThrow(
-        'Изисква се вход',
-      )
-      expect(
-        await host.query(api.users.viewer, { nowMs: Date.now() }),
-      ).toBeNull()
-    })
-
-    it('does not create a users row for a rejected token', async () => {
-      vi.stubEnv('CLERK_AUTHORIZED_PARTIES', SMETKATA)
-      const t = setupConvex()
-      const host = t.withIdentity({ subject: 'user_new', azp: KUHNYATA })
-
-      await expect(host.mutation(api.users.ensureCurrent, {})).rejects.toThrow(
-        'Изисква се вход',
-      )
-      expect(await storedUser(t, 'user_new')).toBeNull()
-    })
-
-    it('accepts a listed azp, with spaces and several origins', async () => {
-      vi.stubEnv('CLERK_AUTHORIZED_PARTIES', `${KUHNYATA}, ${SMETKATA},`)
-      const t = setupConvex()
-      const host = t.withIdentity({ subject: 'user_a', azp: SMETKATA })
-
-      const billId = await host.mutation(api.bills.create, {})
-      expect(billId).toBeTruthy()
-      expect(
-        await host.query(api.users.viewer, { nowMs: Date.now() }),
-      ).not.toBeNull()
-    })
+    // Listed azp among multiple comma-separated origins succeeds
+    vi.stubEnv('CLERK_AUTHORIZED_PARTIES', `${KUHNYATA}, ${SMETKATA},`)
+    const allowed = t.withIdentity({ subject: 'user_a', azp: SMETKATA })
+    expect(await allowed.mutation(api.bills.create, {})).toBeTruthy()
   })
-})
 
-describe('profile photo on a new users row', () => {
-  it('stores the picture claim', async () => {
+  it('stores picture claim on new users and falls back to pictureUrl', async () => {
     const t = setupConvex()
     await t
       .withIdentity({
-        subject: 'user_a',
+        subject: 'u_both',
         picture: 'https://img.example/new.png',
-      })
-      .mutation(api.users.ensureCurrent, {})
-    expect((await storedUser(t, 'user_a'))?.image).toBe(
-      'https://img.example/new.png',
-    )
-  })
-
-  it('falls back to pictureUrl when only the old claim exists', async () => {
-    const t = setupConvex()
-    await t
-      .withIdentity({
-        subject: 'user_a',
         pictureUrl: 'https://img.example/old.png',
       })
       .mutation(api.users.ensureCurrent, {})
-    expect((await storedUser(t, 'user_a'))?.image).toBe(
+    await t
+      .withIdentity({
+        subject: 'u_old',
+        pictureUrl: 'https://img.example/old.png',
+      })
+      .mutation(api.users.ensureCurrent, {})
+    expect((await storedUser(t, 'u_both'))?.image).toBe(
+      'https://img.example/new.png',
+    )
+    expect((await storedUser(t, 'u_old'))?.image).toBe(
       'https://img.example/old.png',
-    )
-  })
-
-  it('prefers picture over pictureUrl', async () => {
-    const t = setupConvex()
-    await t
-      .withIdentity({
-        subject: 'user_a',
-        picture: 'https://img.example/new.png',
-        pictureUrl: 'https://img.example/old.png',
-      })
-      .mutation(api.users.ensureCurrent, {})
-    expect((await storedUser(t, 'user_a'))?.image).toBe(
-      'https://img.example/new.png',
     )
   })
 })

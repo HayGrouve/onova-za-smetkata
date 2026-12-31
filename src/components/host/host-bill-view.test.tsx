@@ -124,14 +124,15 @@ const aniPays = {
 const hiddenOnPhone = (element: HTMLElement) =>
   element.closest('[class~="max-md:hidden"], [class~="hidden"]') !== null
 
-it.each([
-  ['assemble', 'Сложи я на масата'],
-  ['table', 'Към разплащане'],
-  ['settle', 'Приключи'],
-] as const)(
-  'on %s a waiting payment and the next step always show, also on a phone that once folded the dock',
-  (phase, next) => {
-    waiting = [aniPays]
+it('across assemble, table, and settle a waiting payment and the next step always show, even on a phone that once folded the dock', () => {
+  waiting = [aniPays]
+  const { confirm } = COMBINED_PAYMENT_MESSAGES
+  for (const [phase, next] of [
+    ['assemble', 'Сложи я на масата'],
+    ['table', 'Към разплащане'],
+    ['settle', 'Приключи'],
+  ] as const) {
+    cleanup()
     render(
       <HostBillView
         billId={'bill' as Id<'bills'>}
@@ -140,12 +141,11 @@ it.each([
         assemble={assemble}
       />,
     )
-    const { confirm } = COMBINED_PAYMENT_MESSAGES
     // One „Потвърди“ per transfer.
     for (const name of [confirm, 'Не виждам превода', next]) {
       const buttons = screen.getAllByRole('button', { name })
       expect(buttons).toHaveLength(1)
       expect(hiddenOnPhone(buttons[0])).toBe(false)
     }
-  },
-)
+  }
+})

@@ -21,25 +21,23 @@ function relations(input: {
 }
 
 describe('buildListSummaryFields', () => {
-  it('computes draft totals from items and tip, same as items + tip', () => {
-    const summary = buildListSummaryFields(
+  it('computes totals, readiness, guest balances, and excludes Host from outstanding', () => {
+    const empty = buildListSummaryFields(
       { restaurantName: '', tipCents: 200 },
       relations({
         participants: [{ _id: 'p1', name: 'Иван', sortOrder: 0 }],
         items: [{ _id: 'i1', unitPriceCents: 1000, quantity: 2 }],
       }),
     )
+    expect(empty).toMatchObject({
+      listBillTotalCents: 2200,
+      listPrepared: false,
+      listFirstIncompleteStep: 1,
+      listFreeUnitCount: 2,
+      listHasPricedItems: true,
+    })
 
-    expect(summary.listBillTotalCents).toBe(2 * 1000 + 200)
-    expect(summary.listParticipantNames).toEqual(['Иван'])
-    expect(summary.listPrepared).toBe(false)
-    expect(summary.listFirstIncompleteStep).toBe(1)
-    expect(summary.listFreeUnitCount).toBe(2)
-    expect(summary.listHasPricedItems).toBe(true)
-  })
-
-  it('computes outstanding and collection fields for drafts too', () => {
-    const summary = buildListSummaryFields(
+    const withHost = buildListSummaryFields(
       { restaurantName: 'Механа', tipCents: 0, hostParticipantId: 'p1' },
       relations({
         participants: [
@@ -54,8 +52,7 @@ describe('buildListSummaryFields', () => {
         payments: [{ participantId: 'p2', amountCents: 300 }],
       }),
     )
-
-    expect(summary).toEqual({
+    expect(withHost).toEqual({
       listBillTotalCents: 2000,
       listOutstandingCents: 700,
       listParticipantNames: ['Домакин', 'Мария'],
@@ -74,51 +71,5 @@ describe('buildListSummaryFields', () => {
       listFreeUnitCount: 0,
       listHasPricedItems: true,
     })
-  })
-
-  it('computes outstanding from assignments and payments', () => {
-    const summary = buildListSummaryFields(
-      { restaurantName: 'Механа', tipCents: 0 },
-      relations({
-        participants: [
-          { _id: 'p1', name: 'Иван', sortOrder: 0 },
-          { _id: 'p2', name: 'Мария', sortOrder: 1 },
-        ],
-        items: [{ _id: 'i1', unitPriceCents: 1000, quantity: 1 }],
-        assignments: [
-          { itemId: 'i1', participantId: 'p1', unitIndex: 0 },
-          { itemId: 'i1', participantId: 'p2', unitIndex: 0 },
-        ],
-        payments: [{ participantId: 'p2', amountCents: 500 }],
-      }),
-    )
-
-    expect(summary.listBillTotalCents).toBe(1000)
-    expect(summary.listOutstandingCents).toBe(500)
-    expect(summary.listCollectedCents).toBe(500)
-    expect(summary.listParticipantNames).toEqual(['Иван', 'Мария'])
-  })
-
-  it('excludes Host balance from list outstanding when hostParticipantId is set', () => {
-    const summary = buildListSummaryFields(
-      { restaurantName: 'Механа', tipCents: 0, hostParticipantId: 'p1' },
-      relations({
-        participants: [
-          { _id: 'p1', name: 'Домакин', sortOrder: 0 },
-          { _id: 'p2', name: 'Мария', sortOrder: 1 },
-        ],
-        items: [{ _id: 'i1', unitPriceCents: 1000, quantity: 1 }],
-        assignments: [
-          { itemId: 'i1', participantId: 'p1', unitIndex: 0 },
-          { itemId: 'i1', participantId: 'p2', unitIndex: 0 },
-        ],
-      }),
-    )
-
-    expect(summary.listBillTotalCents).toBe(1000)
-    expect(summary.listOutstandingCents).toBe(500)
-    expect(summary.listGuestBalances.map((b) => b.participantId)).toEqual([
-      'p2',
-    ])
   })
 })

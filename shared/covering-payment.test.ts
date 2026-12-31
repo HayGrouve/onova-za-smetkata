@@ -8,22 +8,29 @@ const paid = (participantId: string, by?: string, amountCents = 300) => ({
 })
 
 describe('payerInstead', () => {
-  it.each([
-    ['another Guest paid for the seat', [paid('ani', 'bobi')], 'bobi'],
-    ['the Host marked it by hand', [paid('ani')], undefined],
-    [
-      'the phone itself paid for its Covered seat',
-      [paid('ani', 'mimi')],
-      undefined,
-    ],
-    ['it was given back', [paid('ani', 'bobi', -300)], undefined],
-    ['the payment is for another seat', [paid('viki', 'bobi')], undefined],
-    [
-      'several paid: the last one',
-      [paid('ani', 'viki', 100), paid('ani', 'bobi', 200)],
+  it('returns the external Guest who paid for the seat, taking the last payer when several paid', () => {
+    expect(payerInstead([paid('ani', 'bobi')], 'ani', ['ani', 'mimi'])).toBe(
       'bobi',
-    ],
-  ])('%s', (_, payments, payer) => {
-    expect(payerInstead(payments, 'ani', ['ani', 'mimi'])).toBe(payer)
+    )
+    expect(
+      payerInstead(
+        [paid('ani', 'viki', 100), paid('ani', 'bobi', 200)],
+        'ani',
+        ['ani', 'mimi'],
+      ),
+    ).toBe('bobi')
+  })
+
+  it('returns undefined for manual Host payments, own-phone covered seats, refunds, and other seats', () => {
+    expect(payerInstead([paid('ani')], 'ani', ['ani', 'mimi'])).toBeUndefined()
+    expect(
+      payerInstead([paid('ani', 'mimi')], 'ani', ['ani', 'mimi']),
+    ).toBeUndefined()
+    expect(
+      payerInstead([paid('ani', 'bobi', -300)], 'ani', ['ani', 'mimi']),
+    ).toBeUndefined()
+    expect(
+      payerInstead([paid('viki', 'bobi')], 'ani', ['ani', 'mimi']),
+    ).toBeUndefined()
   })
 })

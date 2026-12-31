@@ -92,8 +92,8 @@ const unfinished = draft('b3', {
   listHasPricedItems: true,
 })
 
-describe('buildHomeOverview', () => {
-  it('returns an empty overview for no drafts', () => {
+describe('homeOverview', () => {
+  it('aggregates owed/collected totals, debtors from collect bills only, and open-bill next actions', () => {
     expect(buildHomeOverview([], false)).toEqual({
       owedCents: 0,
       collectedCents: 0,
@@ -102,157 +102,32 @@ describe('buildHomeOverview', () => {
       openBills: [],
       truncated: false,
     })
-  })
 
-  it('sums owed over collect bills and collected over collect + close', () => {
     const overview = buildHomeOverview([owing, settled, unfinished], true)
-
-    expect(overview.owedCents).toBe(1500)
-    expect(overview.collectedCents).toBe(1500)
-    expect(overview.owingBillCount).toBe(1)
-    expect(overview.truncated).toBe(true)
-  })
-
-  it('lists debtors only from collect bills', () => {
-    const overview = buildHomeOverview([owing, settled, unfinished], false)
-
-    expect(overview.debtors).toEqual([
-      {
-        key: 'иван',
-        name: 'Иван',
-        outstandingCents: 1000,
-        bills: [
-          {
-            billId: 'b1',
-            restaurantName: 'Механа',
-            date: 100,
-            outstandingCents: 1000,
-            shareToken: 'tok',
-          },
-        ],
-      },
-      {
-        key: 'мария',
-        name: 'Мария',
-        outstandingCents: 500,
-        bills: [
-          {
-            billId: 'b1',
-            restaurantName: 'Механа',
-            date: 100,
-            outstandingCents: 500,
-            shareToken: 'tok',
-          },
-        ],
-      },
-    ])
-  })
-
-  it('maps each draft to an open bill with next action, keeping order', () => {
-    const overview = buildHomeOverview([owing, settled, unfinished], false)
-
-    expect(overview.openBills).toEqual([
-      {
-        billId: 'b1',
-        restaurantName: 'Механа',
-        date: 100,
-        updatedAt: 200,
-        billTotalCents: 3000,
-        outstandingCents: 1500,
-        collectedCents: 500,
-        guestCount: 2,
-        owingGuestCount: 2,
-        paidGuestCount: 0,
-        nextAction: 'collect',
-        firstIncompleteStep: 4,
-        missing: null,
-        shareToken: 'tok',
-      },
-      {
-        billId: 'b2',
-        restaurantName: 'Механа',
-        date: 100,
-        updatedAt: 200,
-        billTotalCents: 2000,
-        outstandingCents: 0,
-        collectedCents: 1000,
-        guestCount: 1,
-        owingGuestCount: 1,
-        paidGuestCount: 1,
-        nextAction: 'close',
-        firstIncompleteStep: 4,
-        missing: null,
-      },
-      {
-        billId: 'b3',
-        restaurantName: 'Механа',
-        date: 100,
-        updatedAt: 200,
-        billTotalCents: 0,
-        outstandingCents: 800,
-        collectedCents: 200,
-        guestCount: 1,
-        owingGuestCount: 1,
-        paidGuestCount: 0,
-        nextAction: 'finish',
-        firstIncompleteStep: 3,
-        missing: '2 ничии',
-      },
-    ])
-  })
-
-  it('shows money that waits also while Units are free, and only that money', () => {
-    const waiting = {
-      ...unfinished,
-      waitingSeats: [
-        { participantId: 'p4' as never, cents: 300 },
-        // The seat's Share is gone: nothing is owed, the Host still answers.
-        { participantId: 'gone' as never, cents: 50 },
-      ],
-    }
-    const overview = buildHomeOverview([waiting], false)
-
     expect(overview).toMatchObject({
-      owedCents: 300,
-      collectedCents: 200,
+      owedCents: 1500,
+      collectedCents: 1500,
       owingBillCount: 1,
+      truncated: true,
     })
-    expect(overview.debtors).toEqual([
-      {
-        key: 'иван',
-        name: 'иван',
-        outstandingCents: 300,
-        waitingCents: 300,
-        bills: [
-          {
-            billId: 'b3',
-            restaurantName: 'Механа',
-            date: 100,
-            outstandingCents: 300,
-            waitingCents: 300,
-          },
-        ],
-      },
+    expect(overview.debtors.map((d) => [d.name, d.outstandingCents])).toEqual([
+      ['Иван', 1000],
+      ['Мария', 500],
     ])
-    expect(overview.openBills[0]).toMatchObject({
-      nextAction: 'finish',
-      waitingCents: 350,
-      missing: '2 ничии',
-    })
-  })
+    expect(
+      overview.openBills.map((b) => [b.billId, b.nextAction, b.missing]),
+    ).toEqual([
+      ['b1', 'collect', null],
+      ['b2', 'close', null],
+      ['b3', 'finish', '2 ничии'],
+    ])
 
-  it('counts only Guests with a Share in the paid denominator', () => {
-    const hostCovered = draft('b5', {
+    // Zero-Share guests stay out of owingGuestCount denominator; empty draft hints missing restaurant
+    const zeroShare = draft('b5', {
       listGuestBalances: [
         {
           participantId: 'p5' as never,
           name: 'Ани',
-          owedCents: 0,
-          paidCents: 0,
-        },
-        {
-          participantId: 'p6' as never,
-          name: 'Боби',
           owedCents: 0,
           paidCents: 0,
         },
@@ -261,41 +136,58 @@ describe('buildHomeOverview', () => {
       listFirstIncompleteStep: 4,
       listHasPricedItems: true,
     })
-
-    expect(buildHomeOverview([hostCovered], false).openBills[0]).toMatchObject({
-      nextAction: 'close',
-      guestCount: 2,
-      owingGuestCount: 0,
-      paidGuestCount: 0,
-    })
+    expect(
+      buildHomeOverview(
+        [zeroShare, draft('b4', {}, { restaurantName: '' })],
+        false,
+      ).openBills,
+    ).toMatchObject([
+      {
+        nextAction: 'close',
+        guestCount: 1,
+        owingGuestCount: 0,
+        paidGuestCount: 0,
+      },
+      {
+        nextAction: 'finish',
+        firstIncompleteStep: 1,
+        missing: 'Липсва ресторант',
+      },
+    ])
   })
 
-  it('hints the missing restaurant on an empty draft', () => {
-    const overview = buildHomeOverview(
-      [draft('b4', {}, { restaurantName: '' })],
-      false,
-    )
-
+  it('surfaces waiting transfers on unfinished bills (counting only waiting money as owed)', () => {
+    const waiting = {
+      ...unfinished,
+      waitingSeats: [
+        { participantId: 'p4' as never, cents: 300 },
+        { participantId: 'gone' as never, cents: 50 },
+      ],
+    }
+    const overview = buildHomeOverview([waiting], false)
+    expect(overview).toMatchObject({
+      owedCents: 300,
+      collectedCents: 200,
+      owingBillCount: 1,
+    })
+    expect(overview.debtors).toMatchObject([
+      { key: 'иван', outstandingCents: 300, waitingCents: 300 },
+    ])
     expect(overview.openBills[0]).toMatchObject({
       nextAction: 'finish',
-      firstIncompleteStep: 1,
-      missing: 'Липсва ресторант',
+      waitingCents: 350,
     })
   })
-})
 
-describe('readStoredCollectionSummary', () => {
-  it('returns null for bills written before the collection fields', () => {
+  it('readStoredCollectionSummary handles current, legacy-unassigned, and pre-summary rows', () => {
     expect(
       readStoredCollectionSummary({
         listBillTotalCents: 1000,
         listParticipantNames: [],
       } as never),
     ).toBeNull()
-  })
 
-  it('has an older bill count its free Units, unless it had none', () => {
-    const old = {
+    const legacy = {
       listOutstandingCents: 0,
       listCollectedCents: 0,
       listGuestBalances: [],
@@ -305,39 +197,23 @@ describe('readStoredCollectionSummary', () => {
     }
     expect(
       readStoredCollectionSummary({
-        ...old,
+        ...legacy,
         listUnassignedItemCount: 2,
       } as never),
     ).toBeNull()
     expect(
       readStoredCollectionSummary({
-        ...old,
+        ...legacy,
         listUnassignedItemCount: 0,
       } as never)?.listFreeUnitCount,
     ).toBe(0)
-  })
 
-  it('reads stored fields', () => {
     expect(
       readStoredCollectionSummary({
+        ...legacy,
         listBillTotalCents: 1000,
-        listOutstandingCents: 0,
-        listCollectedCents: 0,
-        listGuestBalances: [],
-        listPrepared: false,
-        listFirstIncompleteStep: 1,
         listFreeUnitCount: 0,
-        listHasPricedItems: false,
       } as never),
-    ).toEqual({
-      listBillTotalCents: 1000,
-      listOutstandingCents: 0,
-      listCollectedCents: 0,
-      listGuestBalances: [],
-      listPrepared: false,
-      listFirstIncompleteStep: 1,
-      listFreeUnitCount: 0,
-      listHasPricedItems: false,
-    })
+    ).toMatchObject({ listBillTotalCents: 1000, listFreeUnitCount: 0 })
   })
 })

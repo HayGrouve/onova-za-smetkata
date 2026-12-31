@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
 import { useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
@@ -75,12 +75,22 @@ let bill = billFromServer([])
 /** The arguments of every `bills.getForGuest` subscription, in order. */
 let billQueries: Array<Record<string, unknown>> = []
 
-beforeEach(() => {
+function resetSessionState() {
+  cleanup()
   arrived = null
   localStorage.clear()
   sessionStorage.clear()
   billQueries = []
   bill = billFromServer([])
+  flow.rememberCoveredSeats.mockClear()
+  flow.leaveClaimPage.mockReset().mockReturnValue({ to: 'picker', message: '' })
+  flow.sessionLost.mockReset().mockReturnValue({ to: 'picker', message: '' })
+  flow.switchIdentity
+    .mockReset()
+    .mockReturnValue({ to: 'join', shareToken: 'link' })
+  confirm.mockReset()
+  navigate.mockClear()
+  vi.mocked(useGuestSessionHeartbeat).mockReturnValue('checked')
   vi.mocked(useQuery).mockImplementation(((
     query: FunctionReference<'query'>,
     args: Record<string, unknown> | 'skip',
@@ -96,29 +106,22 @@ beforeEach(() => {
     shareToken: 'link',
     coveredParticipantIds: ['bobi'],
   })
-})
+}
 
-afterEach(() => {
-  flow.rememberCoveredSeats.mockClear()
-  flow.leaveClaimPage.mockClear()
-  flow.switchIdentity.mockClear()
-  confirm.mockReset()
-  navigate.mockClear()
-})
+beforeEach(resetSessionState)
 
 function renderSession() {
   return renderHook(() => useGuestBillSession(BILL as Id<'bills'>, 'link'))
 }
 
-describe('the claim page’s bill subscription', () => {
-  it('asks what became of the phone’s own seat only, not its Covered seats', () => {
+describe('the claim page’s bill subscription and seat lifecycle', () => {
+  it('subscribes with own seat only and saves server-moved covers once', () => {
     bill = billFromServer(['bobi'])
     renderSession()
     expect(billQueries.length).toBeGreaterThan(0)
     for (const args of billQueries) expect(args.seatIds).toEqual(['ani'])
-  })
 
-  it('saves the covers the server moved once, and keeps asking the same thing', () => {
+    resetSessionState()
     bill = billFromServer(['carl'])
     const view = renderSession()
     expect(flow.rememberCoveredSeats).toHaveBeenCalledTimes(1)
@@ -133,10 +136,8 @@ describe('the claim page’s bill subscription', () => {
       new Set(['ani']),
     )
   })
-})
 
-describe('a claim page whose seat leaves the bill', () => {
-  it('stays, on the seat the phone took meanwhile, instead of clearing it', () => {
+  it('stays on the seat the phone took meanwhile instead of clearing it when the old seat leaves', () => {
     const real = createGuestFlowSession({
       billId: BILL,
       store: localSeatStore,
@@ -173,26 +174,20 @@ describe('a claim page whose seat leaves the bill', () => {
     expect(localSeatStore.read(BILL)?.participantId).toBe('bobi')
     expect(view.result.current.participantId).toBe('bobi')
   })
-})
 
-describe('a claim or pay page that hands over to join', () => {
-  // Back must not land on the page that just gave up: it would go to join
-  // again, and the Guest could never leave.
-  const toJoin = { to: '/bills/$billId/join', search: { t: 'link' } }
+  it('replaces history with join on missing session, seat removal with notice, and heartbeat session loss', () => {
+    // Back must not land on the page that just gave up: it would go to join
+    // again, and the Guest could never leave.
+    const toJoin = { to: '/bills/$billId/join', search: { t: 'link' } }
+    const expectReplacedByJoin = () => {
+      expect(navigate).toHaveBeenCalledTimes(1)
+      expect(navigate).toHaveBeenCalledWith(
+        expect.objectContaining({ ...toJoin, replace: true }),
+      )
+    }
 
-  function expectReplacedByJoin() {
-    expect(navigate).toHaveBeenCalledTimes(1)
-    expect(navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ ...toJoin, replace: true }),
-    )
-  }
-
-  it('takes its place in the history when the phone holds no seat', () => {
     localSeatStore.clear(BILL)
-    flow.leaveClaimPage.mockReturnValueOnce({
-      to: 'join',
-      shareToken: 'link',
-    })
+    flow.leaveClaimPage.mockReturnValueOnce({ to: 'join', shareToken: 'link' })
     renderSession()
     expect(flow.leaveClaimPage).toHaveBeenCalledWith(
       'missing-session',
@@ -200,9 +195,8 @@ describe('a claim or pay page that hands over to join', () => {
       expect.anything(),
     )
     expectReplacedByJoin()
-  })
 
-  it('takes its place when the seat left the bill, with the news kept', () => {
+    resetSessionState()
     flow.leaveClaimPage.mockReturnValueOnce({
       to: 'join',
       shareToken: 'link',
@@ -217,23 +211,20 @@ describe('a claim or pay page that hands over to join', () => {
     renderSession()
     expectReplacedByJoin()
     expect(joinNoticeStore.read(BILL)).toEqual({ message: 'Новина.' })
-  })
 
-  it('takes its place when a check-in finds the session lost', () => {
+    resetSessionState()
     flow.sessionLost.mockReturnValueOnce({ to: 'join', shareToken: 'link' })
     renderSession()
     const onSessionLost = vi.mocked(useGuestSessionHeartbeat).mock.lastCall?.[1]
     act(() => onSessionLost?.())
     expectReplacedByJoin()
   })
-})
 
-describe('„Не съм Ани“', () => {
-  it('asks first when the seat would leave the bill; „Остави“ keeps it', async () => {
+  it('„Не съм Ани“ confirms when the seat would leave, and releases without asking when it stays', async () => {
     bill = { ...billFromServer([]), mayRenameSelf: true }
     confirm.mockResolvedValue(false)
-    const { result } = renderSession()
-    await act(() => result.current.handleSwitchIdentity())
+    let view = renderSession()
+    await act(() => view.result.current.handleSwitchIdentity())
     expect(confirm).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Не си Ани?',
@@ -244,20 +235,18 @@ describe('„Не съм Ани“', () => {
     )
     expect(flow.switchIdentity).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
-  })
 
-  it('„Да, махни го“ lets go and goes to pick again', async () => {
+    resetSessionState()
     bill = { ...billFromServer([]), mayRenameSelf: true }
     confirm.mockResolvedValue(true)
-    const { result } = renderSession()
-    await act(() => result.current.handleSwitchIdentity())
+    view = renderSession()
+    await act(() => view.result.current.handleSwitchIdentity())
     expect(flow.switchIdentity).toHaveBeenCalledTimes(1)
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ to: '/bills/$billId/join', replace: true }),
     )
-  })
 
-  it('just lets go, without asking, when the seat stays on the bill', async () => {
+    resetSessionState()
     for (const next of [
       billFromServer([]),
       {
@@ -274,29 +263,24 @@ describe('„Не съм Ани“', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(flow.switchIdentity).toHaveBeenCalledTimes(2)
   })
-})
 
-describe('whether the session was checked', () => {
-  it('needs the server to confirm it and to still name the seat', () => {
+  it('sessionCheck requires server membership and heartbeat confirmation unless the bill is closed', () => {
     expect(renderSession().result.current.sessionCheck).toBe('checked')
+
     bill = { ...billFromServer([]), mySeatIds: [] }
     expect(renderSession().result.current.sessionCheck).toBe('checking')
     expect(vi.mocked(useGuestSessionHeartbeat).mock.lastCall?.[2]).toBe(true)
+
     bill = billFromServer([])
     vi.mocked(useGuestSessionHeartbeat).mockReturnValue('unconfirmed')
     expect(renderSession().result.current.sessionCheck).toBe('unconfirmed')
-    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('checked')
-  })
 
-  it('a closed bill needs no session', () => {
     bill = {
       ...billFromServer([]),
       mySeatIds: [],
       bill: { status: 'final', guestsMayAdd: true },
     }
-    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('unconfirmed')
     expect(renderSession().result.current.sessionCheck).toBe('checked')
-    vi.mocked(useGuestSessionHeartbeat).mockReturnValue('checked')
   })
 })
 
@@ -327,12 +311,13 @@ describe('a payment marked before the page went away', () => {
           (JSON.parse(init.body as string) as { args: unknown[] }).args[0],
       )
   }
+
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  it('goes out as soon as the claim or pay page opens', () => {
-    const sent = leftOver('ani')
+  it('sends on open, follows a Host merge, and scopes merge queries to the bill in view', () => {
+    let sent = leftOver('ani')
     renderSession()
     expect(sent()).toEqual([
       expect.objectContaining({
@@ -340,10 +325,9 @@ describe('a payment marked before the page went away', () => {
         sessionToken: 'ani-token',
       }),
     ])
-  })
 
-  it('follows a Host merge to the seat this phone holds now', () => {
-    const sent = leftOver('mimi')
+    resetSessionState()
+    sent = leftOver('mimi')
     bill = {
       ...billFromServer(['bobi']),
       seatMerges: [{ fromId: 'mimi', fromName: 'Мими', intoId: 'ani' }],
@@ -351,26 +335,41 @@ describe('a payment marked before the page went away', () => {
     renderSession()
     expect(billQueries.at(-1)?.seatIds).toEqual(['ani', 'mimi'])
     expect(sent()).toHaveLength(1)
+
+    resetSessionState()
+    leftOver('mimi')
+    const page = renderHook(
+      ({ id }) => useGuestBillSession(id as Id<'bills'>, 'link'),
+      { initialProps: { id: BILL } },
+    )
+    expect(billQueries.at(-1)?.seatIds).toEqual(['ani', 'mimi'])
+    localSeatStore.write({
+      billId: 'bill-2',
+      participantId: 'carl',
+      sessionToken: 'carl-token',
+      shareToken: 'link',
+    })
+    page.rerender({ id: 'bill-2' })
+    expect(billQueries.at(-1)?.seatIds).toEqual(['carl'])
   })
 
-  it('for a seat this phone no longer has is never sent for another, but told to the Guest', () => {
-    const sent = leftOver('bobi')
-    const { result } = renderSession()
-    expect(sent()).toEqual([])
-    expect(result.current.transfers.intent).toBeNull()
-    expect(result.current.transfers.lost).toEqual([
-      expect.objectContaining({ intentId: 'tap-bobi', amountCents: 300 }),
-    ])
-    act(() => result.current.transfers.dismiss('tap-bobi'))
-    expect(result.current.transfers.lost).toEqual([])
-    expect(renderSession().result.current.transfers.lost).toEqual([])
-  })
-
-  it('closed by the Guest, still goes out once this phone has its seat again', () => {
+  it('for another seat is never sent for the current seat, warns until dismissed, and sends once that seat is regained', () => {
     const sent = leftOver('bobi')
     const page = renderSession()
+    expect(sent()).toEqual([])
+    expect(page.result.current.transfers.intent).toBeNull()
+    expect(page.result.current.transfers.lost).toEqual([
+      expect.objectContaining({ intentId: 'tap-bobi', amountCents: 300 }),
+    ])
+
     act(() => page.result.current.transfers.dismiss('tap-bobi'))
+    expect(page.result.current.transfers.lost).toEqual([])
     page.unmount()
+
+    const reopened = renderSession()
+    expect(reopened.result.current.transfers.lost).toEqual([])
+    reopened.unmount()
+
     localSeatStore.write({
       billId: BILL,
       participantId: 'bobi',
@@ -383,43 +382,51 @@ describe('a payment marked before the page went away', () => {
     ])
   })
 
-  it.each([
-    ['not known yet', undefined, 0],
-    ['yes', {}, 0],
-    ['no', null, 1],
-    ['no answer, the functions are older', new Error('no such query'), 1],
-  ])('asks whether it arrived first: %s', (known, answer, told) => {
-    leftOver('bobi')
-    arrived = answer
-    const { result } = renderSession()
-    expect(result.current.transfers.lost).toHaveLength(told)
-    if (known === 'yes') expect(localStorage.length).toBe(1)
+  it('checks whether a lost payment arrived before warning', () => {
+    const cases: Array<[string, typeof arrived, number]> = [
+      ['not known yet', undefined, 0],
+      ['yes', {}, 0],
+      ['no', null, 1],
+      ['no answer, the functions are older', new Error('no such query'), 1],
+    ]
+    for (const [known, answer, told] of cases) {
+      resetSessionState()
+      leftOver('bobi')
+      arrived = answer
+      const { result } = renderSession()
+      expect(result.current.transfers.lost).toHaveLength(told)
+      if (known === 'yes') expect(localStorage.length).toBe(1)
+    }
   })
 
-  it.each([
-    ['less than it marked', { sentCents: 100 }, {}, 1],
-    ['all it marked', { sentCents: 300 }, {}, 0],
-    // Handed over later, for what the slip says then.
-    ['less, but cash', { sentCents: 100 }, { method: 'cash' }, 0],
-  ])(
-    'the Host was told of %s: only the first stays told until the Guest closes it',
-    (_, answer, more, told) => {
-      leftOver('ani', more)
+  it('warns until dismissed when the Host saw less than marked or someone else had already paid', () => {
+    const partialCases: Array<[string, typeof arrived, object, number]> = [
+      ['less', { sentCents: 100 }, {}, 1],
+      ['all', { sentCents: 300 }, {}, 0],
+      // Handed over later, for what the slip says then.
+      ['cash', { sentCents: 100 }, { method: 'cash' }, 0],
+    ]
+    for (const [label, answer, more, told] of partialCases) {
+      resetSessionState()
+      const intentId = `tap-partial-${label}`
+      leftOver('ani', { intentId, ...more })
       arrived = answer
       const { result, unmount } = renderSession()
       expect(result.current.transfers.intent).toBeNull()
       expect(result.current.transfers.lost).toHaveLength(told)
-      if (told === 0) return expect(localStorage.length).toBe(1)
+      if (told === 0) {
+        expect(localStorage.length).toBe(1)
+        continue
+      }
       expect(result.current.transfers.lost[0].arrivedCents).toBe(100)
       unmount()
       const later = renderSession()
-      act(() => later.result.current.transfers.dismiss('tap-ani'))
+      act(() => later.result.current.transfers.dismiss(intentId))
       expect(later.result.current.transfers.lost).toEqual([])
-    },
-  )
+    }
 
-  it('that arrived after someone else had paid stays told until the Guest closes it', () => {
-    const sent = leftOver('ani')
+    resetSessionState()
+    const sent = leftOver('ani', { intentId: 'tap-covered' })
     arrived = { coveredByName: 'Боби' }
     const page = renderSession()
     const told = [
@@ -434,17 +441,17 @@ describe('a payment marked before the page went away', () => {
     const later = renderSession()
     expect(later.result.current.transfers.lost).toEqual(told)
     expect(sent()).toHaveLength(before)
-    act(() => later.result.current.transfers.dismiss('tap-ani'))
+    act(() => later.result.current.transfers.dismiss('tap-covered'))
     expect(later.result.current.transfers.lost).toEqual([])
   })
 
-  it.each([
-    ['confirmed', { owedCents: 300, remainingCents: 0 }],
-    ['taken back or rejected', { owedCents: 300, remainingCents: 300 }],
-  ])(
-    'refused while someone else’s payment waits, goes again by itself once that one is %s',
-    async (_, balance) => {
-      const sent = leftOver('ani')
+  it('refused while another payment waits retries by itself once that payment is confirmed or cleared', async () => {
+    for (const [label, balance] of [
+      ['confirmed', { owedCents: 300, remainingCents: 0 }],
+      ['cleared', { owedCents: 300, remainingCents: 300 }],
+    ] as const) {
+      resetSessionState()
+      const sent = leftOver('ani', { intentId: `tap-refused-${label}` })
       vi.mocked(fetch).mockImplementation(() =>
         Promise.resolve(
           Response.json(
@@ -472,101 +479,90 @@ describe('a payment marked before the page went away', () => {
       bill = withWaiting([])
       page.rerender()
       expect(sent()).toHaveLength(2)
-    },
-  )
+    }
+  })
 
-  it.each([
-    ['its own seat', 'ani', []],
-    ['a friend it also pays for', 'viki', ['viki']],
-  ])(
-    'refused, is not sent again every few seconds while another payment waits for %s',
-    (_, waiting, otherIds) => {
-      vi.useFakeTimers()
-      const sent = leftOver('ani', { otherIds, refused: 'Друг плаща.' })
-      const withWaiting = (seatIds: string[]) =>
-        ({
-          ...billFromServer([]),
-          waitingTransferSeatIds: seatIds,
-        }) as unknown as typeof bill
-      bill = undefined as unknown as typeof bill
-      const page = renderSession()
-      expect(sent()).toHaveLength(0)
-      bill = withWaiting([waiting])
-      page.rerender()
-      act(() => vi.advanceTimersByTime(20_000))
-      expect(sent()).toHaveLength(0)
-      bill = withWaiting([])
-      page.rerender()
-      expect(sent()).toHaveLength(1)
-      page.unmount()
+  it('waits for bill load and does not poll-retry a refused payment while another waits for own seat or a friend', () => {
+    vi.useFakeTimers()
+    try {
+      const cases: Array<[string, string[]]> = [
+        ['ani', []],
+        ['viki', ['viki']],
+      ]
+      for (const [waiting, otherIds] of cases) {
+        resetSessionState()
+        const sent = leftOver('ani', {
+          intentId: `tap-wait-${waiting}`,
+          otherIds,
+          refused: 'Друг плаща.',
+        })
+        const withWaiting = (seatIds: string[]) =>
+          ({
+            ...billFromServer([]),
+            waitingTransferSeatIds: seatIds,
+          }) as unknown as typeof bill
+        bill = undefined as unknown as typeof bill
+        const page = renderSession()
+        expect(sent()).toHaveLength(0)
+
+        bill = withWaiting([waiting])
+        page.rerender()
+        act(() => vi.advanceTimersByTime(20_000))
+        expect(sent()).toHaveLength(0)
+
+        bill = withWaiting([])
+        page.rerender()
+        expect(sent()).toHaveLength(1)
+        page.unmount()
+      }
+    } finally {
       vi.useRealTimers()
-    },
-  )
-
-  it('asks after merges only for seats marked on the bill in view', () => {
-    leftOver('mimi')
-    const page = renderHook(
-      ({ id }) => useGuestBillSession(id as Id<'bills'>, 'link'),
-      { initialProps: { id: BILL } },
-    )
-    expect(billQueries.at(-1)?.seatIds).toEqual(['ani', 'mimi'])
-    localSeatStore.write({
-      billId: 'bill-2',
-      participantId: 'carl',
-      sessionToken: 'carl-token',
-      shareToken: 'link',
-    })
-    page.rerender({ id: 'bill-2' })
-    expect(billQueries.at(-1)?.seatIds).toEqual(['carl'])
+    }
   })
 
-  it('is not sent to a closed bill', () => {
-    const sent = leftOver('ani')
-    bill = billFromServer([])
-    bill.bill.status = 'final'
-    renderSession()
-    expect(sent()).toEqual([])
-  })
-
-  const PAID = [{ participantId: 'ani', owedCents: 300, remainingCents: 0 }]
-  it.each([
-    ['paid', PAID, [], []],
-    [
-      'paid by someone else',
-      PAID,
-      [{ participantId: 'ani', payerName: 'Боби' }],
-      [expect.objectContaining({ coveredBy: 'Боби' })],
-    ],
-    [
-      'gone from the bill',
-      [],
-      [],
-      [expect.not.objectContaining({ coveredBy: expect.anything() })],
-    ],
-    // The answer came, but the bill closed before the page heard what of it.
-    [
-      'paid by someone else, and the payment is known to have arrived',
-      PAID,
-      [{ participantId: 'ani', payerName: 'Боби' }],
-      [expect.objectContaining({ coveredBy: 'Боби' })],
-      { delivered: true },
-    ],
-    [
-      'not paid, and the payment is known to have arrived',
-      [{ participantId: 'ani', owedCents: 300, remainingCents: 300 }],
-      [],
-      [],
-      { delivered: true },
-    ],
-  ])('on a closed bill, its seat %s', (...row) => {
-    const [, participantBalances, coveredSeats, told, more] = row
-    leftOver('ani', more)
-    bill = {
-      ...billFromServer([]),
-      participantBalances,
-      coveredSeats,
-    } as unknown as typeof bill
-    bill.bill.status = 'final'
-    expect(renderSession().result.current.transfers.lost).toEqual(told)
+  it('is never sent to a closed bill and reports closed-bill seat outcomes', () => {
+    const PAID = [{ participantId: 'ani', owedCents: 300, remainingCents: 0 }]
+    const cases: Array<[unknown[], unknown[], unknown[], object | undefined]> =
+      [
+        [PAID, [], [], undefined],
+        [
+          PAID,
+          [{ participantId: 'ani', payerName: 'Боби' }],
+          [expect.objectContaining({ coveredBy: 'Боби' })],
+          undefined,
+        ],
+        [
+          [],
+          [],
+          [expect.not.objectContaining({ coveredBy: expect.anything() })],
+          undefined,
+        ],
+        // The answer came, but the bill closed before the page heard what of it.
+        [
+          PAID,
+          [{ participantId: 'ani', payerName: 'Боби' }],
+          [expect.objectContaining({ coveredBy: 'Боби' })],
+          { delivered: true },
+        ],
+        [
+          [{ participantId: 'ani', owedCents: 300, remainingCents: 300 }],
+          [],
+          [],
+          { delivered: true },
+        ],
+      ]
+    for (const [participantBalances, coveredSeats, told, more] of cases) {
+      resetSessionState()
+      const sent = leftOver('ani', more)
+      bill = {
+        ...billFromServer([]),
+        participantBalances,
+        coveredSeats,
+      } as unknown as typeof bill
+      bill.bill.status = 'final'
+      const { result } = renderSession()
+      expect(sent()).toEqual([])
+      expect(result.current.transfers.lost).toEqual(told)
+    }
   })
 })
