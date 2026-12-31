@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
 import { useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
@@ -57,7 +57,8 @@ const bill = {
   participantBalances: [],
 }
 
-beforeEach(() => {
+function resetJoinState() {
+  cleanup()
   localStorage.clear()
   sessionStorage.clear()
   activeSeats = []
@@ -70,7 +71,9 @@ beforeEach(() => {
     getFunctionName(query) === 'bills:getForGuest'
       ? bill
       : undefined) as typeof useQuery)
-})
+}
+
+beforeEach(resetJoinState)
 
 async function renderJoin() {
   const view = renderHook(() => useGuestJoinFlow(BILL as Id<'bills'>, 'link'))
@@ -79,37 +82,35 @@ async function renderJoin() {
 }
 
 describe('the news above the names', () => {
-  beforeEach(() => {
+  it('stays when addSelf is refused or prompts „Ти ли си…?“, and clears once a seat is claimed', async () => {
     joinNoticeStore.write(BILL, NEWS)
-  })
-
-  it('stays when a typed name is refused', async () => {
     flow.addSelf.mockResolvedValue({
       to: 'picker',
       message: GUEST_FLOW_MESSAGES.selfAddFull,
     })
-    const { result } = await renderJoin()
-    await act(() => result.current.addSelf('Мими'))
-    expect(result.current.notice).toBe(NEWS)
+    let view = await renderJoin()
+    await act(() => view.result.current.addSelf('Мими'))
+    expect(view.result.current.notice).toBe(NEWS)
     expect(joinNoticeStore.read(BILL)).toEqual({ message: NEWS })
-  })
 
-  it('stays when the name is already on the bill and the page asks „Ти ли си…?“', async () => {
+    resetJoinState()
+    joinNoticeStore.write(BILL, NEWS)
     flow.addSelf.mockResolvedValue({ to: 'same-name', participantId: 'ani' })
-    const { result } = await renderJoin()
-    await act(() => result.current.addSelf('Ани'))
-    expect(result.current.notice).toBe(NEWS)
-  })
+    view = await renderJoin()
+    await act(() => view.result.current.addSelf('Ани'))
+    expect(view.result.current.notice).toBe(NEWS)
 
-  it('goes once an added seat is taken', async () => {
+    resetJoinState()
+    joinNoticeStore.write(BILL, NEWS)
     flow.addSelf.mockResolvedValue({ to: 'claim' })
-    const { result } = await renderJoin()
-    await act(() => result.current.addSelf('Мими'))
-    expect(result.current.notice).toBeNull()
+    view = await renderJoin()
+    await act(() => view.result.current.addSelf('Мими'))
+    expect(view.result.current.notice).toBeNull()
     expect(joinNoticeStore.read(BILL)).toBeNull()
   })
 
   it('stays when a picked seat is refused, and goes once one is taken', async () => {
+    joinNoticeStore.write(BILL, NEWS)
     flow.pickSeat.mockResolvedValueOnce({
       to: 'picker',
       message: GUEST_FLOW_MESSAGES.nameTaken,
@@ -125,8 +126,8 @@ describe('the news above the names', () => {
   })
 })
 
-describe('a seat the Host freed for another phone', () => {
-  beforeEach(() => {
+it('tracks a Host-freed seat from free to taken and remembers which seat after a reload', async () => {
+  const seedFreedResume = () => {
     localSeatStore.write({
       billId: BILL,
       participantId: 'ani',
@@ -142,34 +143,32 @@ describe('a seat the Host freed for another phone', () => {
         notice: true,
       })
     })
-  })
+  }
 
-  it('asks to pick again while the seat is free', async () => {
-    const { result } = await renderJoin()
-    expect(result.current.notice).toBe(GUEST_FLOW_MESSAGES.seatFreedByHost)
-    expect(result.current.takenSeats.has('ani')).toBe(false)
-  })
+  seedFreedResume()
+  let view = await renderJoin()
+  expect(view.result.current.notice).toBe(GUEST_FLOW_MESSAGES.seatFreedByHost)
+  expect(view.result.current.takenSeats.has('ani')).toBe(false)
 
-  it('once the other phone holds it, shows it taken and does not ask to pick it', async () => {
-    activeSeats = [{ participantId: 'ani' }]
-    const { result } = await renderJoin()
-    await waitFor(() =>
-      expect(result.current.notice).toBe(
-        GUEST_FLOW_MESSAGES.seatFreedByHostTaken,
-      ),
-    )
-    expect(result.current.takenSeats.has('ani')).toBe(true)
-  })
+  resetJoinState()
+  seedFreedResume()
+  activeSeats = [{ participantId: 'ani' }]
+  view = await renderJoin()
+  await waitFor(() =>
+    expect(view.result.current.notice).toBe(
+      GUEST_FLOW_MESSAGES.seatFreedByHostTaken,
+    ),
+  )
+  expect(view.result.current.takenSeats.has('ani')).toBe(true)
 
-  it('still knows which seat after a reload', async () => {
-    joinNoticeStore.write(BILL, GUEST_FLOW_MESSAGES.seatFreedByHost, 'ani')
-    // Nothing stored any more: nothing to resume.
-    localSeatStore.clear(BILL)
-    flow.resume.mockResolvedValue(null)
-    activeSeats = [{ participantId: 'ani' }]
-    const { result } = await renderJoin()
-    expect(result.current.notice).toBe(GUEST_FLOW_MESSAGES.seatFreedByHostTaken)
-  })
+  resetJoinState()
+  joinNoticeStore.write(BILL, GUEST_FLOW_MESSAGES.seatFreedByHost, 'ani')
+  // Nothing stored any more: nothing to resume.
+  activeSeats = [{ participantId: 'ani' }]
+  view = await renderJoin()
+  expect(view.result.current.notice).toBe(
+    GUEST_FLOW_MESSAGES.seatFreedByHostTaken,
+  )
 })
 
 it('a payment marked for a seat this phone lost is told about, and asked after in merges', async () => {

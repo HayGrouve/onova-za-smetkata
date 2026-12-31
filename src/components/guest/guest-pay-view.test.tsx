@@ -134,6 +134,7 @@ function Page(page: Omit<Props, 'transfers'>) {
 }
 
 function payPage(sessionCheck: SessionCheck) {
+  cleanup()
   const view = render(<Page {...props(sessionCheck)} />)
   return (next: SessionCheck) => view.rerender(<Page {...props(next)} />)
 }
@@ -141,8 +142,9 @@ function payPage(sessionCheck: SessionCheck) {
 const amount = () => screen.queryByTestId('pay-total')
 const button = (name: string) => screen.queryByRole('button', { name })
 const waits = () => screen.queryByText(PAY_COPY.waitsForConnection)
+const undelivered = () => screen.queryByTestId('payment-undelivered')
 
-it('asks for no money until a check-in confirms the seat, then does', () => {
+it('gates payment controls on check-in freshness, while keeping marked transfers and paid slips visible offline', () => {
   const becomes = payPage('checking')
   expect(amount()).toBeNull()
   expect(waits()).toBeNull()
@@ -157,9 +159,8 @@ it('asks for no money until a check-in confirms the seat, then does', () => {
   becomes('checked')
   expect(amount()?.textContent).toContain('3,00')
   expect(button('Плати с Revolut')).not.toBeNull()
-})
 
-it('keeps a marked transfer and its bank details while the connection is gone', () => {
+  // Marked transfer keeps amount and bank details visible when offline.
   pending = {
     _id: 'request',
     transferInitiatedAt: 1,
@@ -167,21 +168,21 @@ it('keeps a marked transfer and its bank details while the connection is gone', 
     allocations: [{ participantId: BOBI, amountCents: 300 }],
     payerParticipantId: BOBI,
   }
-  const becomes = payPage('checked')
-  becomes('unconfirmed')
+  const marked = payPage('checked')
+  marked('unconfirmed')
   expect(waits()).toBeNull()
   expect(amount()?.textContent).toContain('3,00')
   expect(screen.queryByText('BG80 BNBG 9661 1020 3456 78')).not.toBeNull()
-})
 
-it('keeps a paid Slip in view: it asks for nothing', () => {
+  // Paid slip stays visible offline and asks for nothing.
+  pending = null
   paidCents = 300
   payPage('unconfirmed')
   expect(waits()).toBeNull()
   expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Платено')
 })
 
-it('a payment on its way when the connection goes is still on its way after', async () => {
+it('a payment on its way when the connection goes stays locked against double-pay, then shows „Чака“', async () => {
   let recorded: (value: Response) => void = () => undefined
   send.mockImplementationOnce(
     () => new Promise((resolve) => (recorded = resolve)),
@@ -205,9 +206,7 @@ it('a payment on its way when the connection goes is still on its way after', as
   )
 })
 
-const undelivered = () => screen.queryByTestId('payment-undelivered')
-
-it('says the Host does not know yet, also while the connection is gone, and can be sent or taken back', async () => {
+it('keeps undelivered and server-refused cash warnings visible (including offline) with retry, cancel, and Host guidance', async () => {
   send.mockRejectedValue(new TypeError('Failed to fetch'))
   const becomes = payPage('checked')
   fireEvent.click(button(PAY_COPY.cash)!)
@@ -223,19 +222,20 @@ it('says the Host does not know yet, also while the connection is gone, and can 
   becomes('checked')
   expect(undelivered()).toBeNull()
   expect(button('Плати с Revolut')).not.toBeNull()
-})
 
-it('keeps the server’s reason in view when it refuses the payment', async () => {
+  // Server refusal keeps the reason and tells the Guest to talk to the Host.
+  localStorage.clear()
   const why = COMBINED_PAYMENT_MESSAGES.payerCoveredByOther
-  send.mockImplementation(() =>
-    Promise.resolve(
-      answer({ status: 'error', errorMessage: 'refused', errorData: why }),
-    ),
-  )
+  send
+    .mockReset()
+    .mockImplementation(() =>
+      Promise.resolve(
+        answer({ status: 'error', errorMessage: 'refused', errorData: why }),
+      ),
+    )
   payPage('checked')
   fireEvent.click(button(PAY_COPY.cash)!)
   await vi.waitFor(() => expect(undelivered()?.textContent).toContain(why))
-  // It will be refused again: the way out is to talk to the Host.
   expect(undelivered()?.textContent).toContain(
     'Ако вече даде парите, кажи на Цвети.',
   )
@@ -243,7 +243,7 @@ it('keeps the server’s reason in view when it refuses the payment', async () =
   expect(send).toHaveBeenCalledOnce()
 })
 
-it('says what to do about it before the bank’s details', async () => {
+it('for an undelivered Revolut transfer, suppresses success toast and places actions before bank details', async () => {
   vi.stubGlobal('open', () => ({}))
   send.mockRejectedValue(new TypeError('Failed to fetch'))
   payPage('checked')

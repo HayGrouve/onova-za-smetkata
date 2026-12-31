@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  getEffectiveTier,
   FREE_BILLS_PER_MONTH,
   FREE_FRIEND_GROUPS,
   FREE_OCR_PER_MONTH,
-  getEffectiveTier,
   getFriendGroupLimit,
   getMonthlyBillLimit,
   getMonthlyOcrLimit,
@@ -11,23 +11,19 @@ import {
 import type { UserBillingFields } from './hostTier'
 
 const now = Date.UTC(2026, 6, 15, 12, 0, 0)
+const user = (
+  overrides: Partial<UserBillingFields> = {},
+): UserBillingFields => ({
+  plan: 'free',
+  subscriptionStatus: undefined,
+  currentPeriodEnd: undefined,
+  graceUntil: undefined,
+  ...overrides,
+})
 
-function user(overrides: Partial<UserBillingFields> = {}): UserBillingFields {
-  return {
-    plan: 'free',
-    subscriptionStatus: undefined,
-    currentPeriodEnd: undefined,
-    graceUntil: undefined,
-    ...overrides,
-  }
-}
-
-describe('getEffectiveTier', () => {
-  it('returns free for default free_user plan', () => {
+describe('hostTier', () => {
+  it('returns free for default users and pro for active subscriptions', () => {
     expect(getEffectiveTier(user(), now)).toBe('free')
-  })
-
-  it('returns pro for active pro subscription', () => {
     expect(
       getEffectiveTier(
         user({ plan: 'pro', subscriptionStatus: 'active' }),
@@ -36,7 +32,7 @@ describe('getEffectiveTier', () => {
     ).toBe('pro')
   })
 
-  it('returns pro for canceled pro until period end', () => {
+  it('keeps canceled Pro active until period end, then reverts to free', () => {
     expect(
       getEffectiveTier(
         user({
@@ -47,9 +43,6 @@ describe('getEffectiveTier', () => {
         now,
       ),
     ).toBe('pro')
-  })
-
-  it('returns free for canceled pro after period end', () => {
     expect(
       getEffectiveTier(
         user({
@@ -62,7 +55,7 @@ describe('getEffectiveTier', () => {
     ).toBe('free')
   })
 
-  it('returns pro during past_due grace', () => {
+  it('keeps past_due Pro active only during graceUntil and enforces Free vs Pro limits', () => {
     expect(
       getEffectiveTier(
         user({
@@ -73,9 +66,6 @@ describe('getEffectiveTier', () => {
         now,
       ),
     ).toBe('pro')
-  })
-
-  it('returns free when past_due grace expired', () => {
     expect(
       getEffectiveTier(
         user({
@@ -86,17 +76,10 @@ describe('getEffectiveTier', () => {
         now,
       ),
     ).toBe('free')
-  })
-})
 
-describe('tier limits', () => {
-  it('free tier has monthly caps', () => {
     expect(getMonthlyBillLimit('free')).toBe(FREE_BILLS_PER_MONTH)
     expect(getMonthlyOcrLimit('free')).toBe(FREE_OCR_PER_MONTH)
     expect(getFriendGroupLimit('free')).toBe(FREE_FRIEND_GROUPS)
-  })
-
-  it('pro tier has unlimited bills and OCR', () => {
     expect(getMonthlyBillLimit('pro')).toBeNull()
     expect(getMonthlyOcrLimit('pro')).toBeNull()
     expect(getFriendGroupLimit('pro')).toBe(50)

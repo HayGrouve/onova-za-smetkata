@@ -11,7 +11,6 @@ const payload = JSON.stringify({
 const signedAt = 1_790_000_000
 const nowMs = signedAt * 1000
 
-/** Signs like Svix does (Standard Webhooks), so the check is tested against the real scheme. */
 function svixHeaders(
   body: string,
   options: { secret?: string; id?: string } = {},
@@ -28,20 +27,13 @@ function svixHeaders(
   }
 }
 
-describe('verifyClerkWebhook', () => {
-  it('accepts a body signed with the endpoint secret', async () => {
-    expect(
-      await verifyClerkWebhook({
-        payload,
-        headers: svixHeaders(payload),
-        secret,
-        nowMs,
-      }),
-    ).toBe(true)
-  })
-
-  it('accepts any matching signature while the secret rotates', async () => {
+describe('clerkWebhook', () => {
+  it('verifies Standard Webhook signatures (incl. rotation) and rejects tampering, wrong secret/id, missing headers, and replays', async () => {
     const headers = svixHeaders(payload)
+    expect(await verifyClerkWebhook({ payload, headers, secret, nowMs })).toBe(
+      true,
+    )
+
     const other = svixHeaders(payload, {
       secret: 'whsec_' + btoa('the-previous-secret'),
     })
@@ -56,20 +48,19 @@ describe('verifyClerkWebhook', () => {
         nowMs,
       }),
     ).toBe(true)
-  })
 
-  it('rejects a changed body, another secret, another message id, or missing headers', async () => {
-    const headers = svixHeaders(payload)
-    const tampered = payload.replace('user_abc', 'user_xyz')
     expect(
-      await verifyClerkWebhook({ payload: tampered, headers, secret, nowMs }),
+      await verifyClerkWebhook({
+        payload: payload.replace('user_abc', 'user_xyz'),
+        headers,
+        secret,
+        nowMs,
+      }),
     ).toBe(false)
     expect(
       await verifyClerkWebhook({
         payload,
-        headers: svixHeaders(payload, {
-          secret: 'whsec_' + btoa('someone-else'),
-        }),
+        headers: svixHeaders(payload, { secret: 'whsec_' + btoa('other') }),
         secret,
         nowMs,
       }),
@@ -90,29 +81,21 @@ describe('verifyClerkWebhook', () => {
         nowMs,
       }),
     ).toBe(false)
-  })
-
-  it('rejects a replay more than five minutes old', async () => {
     expect(
       await verifyClerkWebhook({
         payload,
-        headers: svixHeaders(payload),
+        headers,
         secret,
         nowMs: nowMs + 301_000,
       }),
     ).toBe(false)
   })
-})
 
-describe('parseClerkEvent', () => {
-  it('reads the type and the user id', () => {
+  it('parses Clerk events and rejects invalid payloads', () => {
     expect(parseClerkEvent(payload)).toEqual({
       type: 'user.deleted',
       userId: 'user_abc',
     })
-  })
-
-  it('returns null for a body that is not an event', () => {
     expect(parseClerkEvent('not json')).toBeNull()
     expect(parseClerkEvent(JSON.stringify({ data: {} }))).toBeNull()
   })

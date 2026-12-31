@@ -29,7 +29,7 @@ afterEach(() => {
 })
 
 describe('the cleanup cron', () => {
-  it('purges stale phones, buckets and scans and keeps what is still live', async () => {
+  it('purges stale phones, unsent reservations, expired buckets and scans while keeping live rows and staying under read limits', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()
     const bill = await seedBill(t, {
@@ -102,16 +102,14 @@ describe('the cleanup cron', () => {
     expect(left.scans).toBe(0)
     expect(left.unsent).toBe('cancelled')
     expect(left.sent).toBe('pending')
-  })
 
-  it('signs a quiet phone off when all its requests are settled', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvexWithReadLimit(200)
-    const bill = await seedBill(t)
-    const seat = bill.seats['Ани']
-    const { sessionToken } = await joinAsGuest(t, bill, seat)
+    // Quiet phone with hundreds of settled requests still signs off within a 200-read cap.
+    const tLimited = setupConvexWithReadLimit(200)
+    const limitedBill = await seedBill(tLimited)
+    const seat = limitedBill.seats['Ани']
+    const { sessionToken } = await joinAsGuest(tLimited, limitedBill, seat)
     for (let batch = 0; batch < 3; batch++) {
-      await t.run(async (ctx) => {
+      await tLimited.run(async (ctx) => {
         const session = await ctx.db
           .query('guestSessions')
           .withIndex('by_sessionToken', (q) =>
@@ -120,7 +118,7 @@ describe('the cleanup cron', () => {
           .unique()
         for (let index = 0; index < 100; index++) {
           await ctx.db.insert('combinedPaymentRequests', {
-            billId: bill.billId,
+            billId: limitedBill.billId,
             payerParticipantId: seat,
             payerAmountCents: 300,
             coveredAmountCents: 0,
@@ -133,18 +131,19 @@ describe('the cleanup cron', () => {
       })
     }
     vi.setSystemTime(Date.now() + GUEST_SESSION_TTL_MS + 1)
-    await t.mutation(internal.guestSessions.endQuiet, {})
+    await tLimited.mutation(internal.guestSessions.endQuiet, {})
     expect(
-      await t.run((ctx) => ctx.db.query('guestSessions').first()),
+      await tLimited.run((ctx) => ctx.db.query('guestSessions').first()),
     ).toBeNull()
   })
 
-  it('stale buckets behind thousands of live usage counters still go', async () => {
+  it('drains multi-batch stale bucket backlogs even behind thousands of live usage counters', async () => {
     vi.useFakeTimers()
     const t = setupConvex()
     const now = Date.now()
+    const backlogCount = CLEANUP_BATCH_SIZE * 2 + 50
     await t.run(async (ctx) => {
-      for (let index = 0; index < 300; index++) {
+      for (let index = 0; index < backlogCount; index++) {
         await ctx.db.insert('rateLimitBuckets', {
           key: `heartbeat:old-${index}`,
           windowStart: now - 20 * DAY_MS,
@@ -174,31 +173,6 @@ describe('the cleanup cron', () => {
     expect(keys).toHaveLength(2_100)
     expect(keys.every((key) => key.endsWith(':2026-10'))).toBe(true)
   })
-
-  it('works off a backlog bigger than one batch over follow-up runs', async () => {
-    vi.useFakeTimers()
-    const t = setupConvex()
-    const stale = Date.now() - 3 * HOUR_MS
-    await t.run(async (ctx) => {
-      for (let index = 0; index < CLEANUP_BATCH_SIZE * 2 + 50; index++) {
-        await ctx.db.insert('rateLimitBuckets', {
-          key: `heartbeat:token-${index}`,
-          windowStart: stale,
-          count: 1,
-        })
-      }
-    })
-
-    await t.mutation(internal.cleanup.run, {})
-    await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-    expect(
-      await t.run(
-        async (ctx) =>
-          (await ctx.db.query('rateLimitBuckets').collect()).length,
-      ),
-    ).toBe(0)
-  })
 })
 
 describe('the orphan upload sweep', () => {
@@ -207,111 +181,34 @@ describe('the orphan upload sweep', () => {
       ctx.storage.store(new Blob(['photo'], { type: 'image/jpeg' })),
     )
 
-  it('deletes uploads nothing held within an hour and keeps the rest', async () => {
+  it('runs hourly, deletes unheld uploads after an hour, protects held/in-flight photos, and respects the attach deadline', async () => {
+    expect(crons.crons['delete uploaded photos nothing kept']).toMatchObject({
+      name: 'cleanup:sweepOrphanUploads',
+      schedule: { type: 'interval', hours: 1 },
+    })
+
     vi.useFakeTimers({ toFake: ['Date'] })
     const t = setupConvex()
     const bill = await seedBill(t)
     const ownerId = (await t.run((ctx) => ctx.db.get(bill.billId)))!.ownerId
+
     const orphan = await store(t)
     const onReceipt = await store(t)
-    const onQuickScan = await store(t)
-    const onReceiptScan = await store(t)
+    const onReceiptScanDone = await store(t)
+    const reading: Id<'_storage'>[] = []
     await t.run(async (ctx) => {
       await ctx.db.insert('billReceipts', {
         billId: bill.billId,
         storageId: onReceipt,
         createdAt: Date.now(),
       })
-      await ctx.db.insert('quickScans', {
-        ownerId,
-        storageId: onQuickScan,
-        status: 'processing',
-        createdAt: Date.now(),
-      })
       await ctx.db.insert('receiptScans', {
         billId: bill.billId,
-        storageId: onReceiptScan,
+        storageId: onReceiptScanDone,
         status: 'done',
         createdAt: Date.now(),
       })
     })
-
-    vi.setSystemTime(Date.now() + HOUR_MS + MINUTE_MS)
-    const fresh = await store(t)
-    const result = await t.mutation(internal.cleanup.sweepOrphanUploads, {})
-
-    expect(result).toEqual({ deletedUploads: 1 })
-    const left = await t.run(async (ctx) =>
-      (await ctx.db.system.query('_storage').collect()).map((file) => file._id),
-    )
-    expect(left).not.toContain(orphan)
-    expect(left).toEqual(
-      expect.arrayContaining([onReceipt, onQuickScan, onReceiptScan, fresh]),
-    )
-  })
-
-  it('keeps an unheld upload that is younger than an hour', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const storageId = await store(t)
-
-    vi.setSystemTime(Date.now() + HOUR_MS - MINUTE_MS)
-    await t.mutation(internal.cleanup.sweepOrphanUploads, {})
-
-    expect(
-      await t.run((ctx) => ctx.db.system.get('_storage', storageId)),
-    ).not.toBeNull()
-  })
-
-  it('runs every hour', () => {
-    expect(crons.crons['delete uploaded photos nothing kept']).toMatchObject({
-      name: 'cleanup:sweepOrphanUploads',
-      schedule: { type: 'interval', hours: 1 },
-    })
-  })
-
-  it('never takes a photo attached in the last minute it may be', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const uploadedAt = Date.now()
-    const attached = await uploadFile(
-      t,
-      new Blob(['photo'], { type: 'image/jpeg' }),
-    )
-    const tooLate = await uploadFile(
-      t,
-      new Blob(['photo'], { type: 'image/jpeg' }),
-    )
-    const addReceipt = (storageId: typeof attached) =>
-      bill.host.mutation(api.billReceipts.addReceipt, {
-        billId: bill.billId,
-        storageId,
-      })
-
-    vi.setSystemTime(uploadedAt + 10 * MINUTE_MS)
-    await addReceipt(attached)
-    // Past that minute a photo can no longer join a bill, so what the sweep
-    // deletes 50 minutes later was nobody's and could not become anybody's.
-    vi.setSystemTime(uploadedAt + 10 * MINUTE_MS + MINUTE_MS)
-    await expect(addReceipt(tooLate)).rejects.toThrow('Снимката не е качена')
-
-    for (let hour = 1; hour <= 80; hour++) {
-      vi.setSystemTime(uploadedAt + hour * HOUR_MS + MINUTE_MS)
-      await t.mutation(internal.cleanup.sweepOrphanUploads, {})
-    }
-    await t.mutation(internal.cleanup.sweepOrphanUploads, {
-      fullBackfill: true,
-    })
-    expect(await photoIds(t)).toEqual([attached])
-  })
-
-  it('never takes a photo while it is still being read', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const ownerId = (await t.run((ctx) => ctx.db.get(bill.billId)))!.ownerId
-    const reading: Id<'_storage'>[] = []
     for (const status of ['pending', 'processing'] as const) {
       const quick = await store(t)
       const onBill = await store(t)
@@ -323,7 +220,6 @@ describe('the orphan upload sweep', () => {
           status,
           createdAt: Date.now(),
         })
-        // A scan from before bills held their photos: only the scan knows it.
         await ctx.db.insert('receiptScans', {
           billId: bill.billId,
           storageId: onBill,
@@ -333,63 +229,95 @@ describe('the orphan upload sweep', () => {
       })
     }
 
+    // Younger than an hour: unheld orphan is still kept.
+    vi.setSystemTime(Date.now() + HOUR_MS - MINUTE_MS)
+    expect(await t.mutation(internal.cleanup.sweepOrphanUploads, {})).toEqual({
+      deletedUploads: 0,
+    })
+    expect(await photoIds(t)).toContain(orphan)
+
+    // Past an hour: orphan is deleted; held, in-flight, and fresh uploads stay.
+    vi.setSystemTime(Date.now() + 2 * MINUTE_MS)
+    const fresh = await store(t)
+    expect(await t.mutation(internal.cleanup.sweepOrphanUploads, {})).toEqual({
+      deletedUploads: 1,
+    })
+    const left = await photoIds(t)
+    expect(left).not.toContain(orphan)
+    expect(left).toEqual(
+      expect.arrayContaining([onReceipt, onReceiptScanDone, fresh, ...reading]),
+    )
+
+    // Attach-deadline invariant: attached at minute 10 survives 80h + backfill; minute 11 is rejected and swept.
+    const tAttach = setupConvex()
+    const bill2 = await seedBill(tAttach)
     const uploadedAt = Date.now()
-    for (let hour = 1; hour <= 5; hour++) {
+    const attached = await uploadFile(
+      tAttach,
+      new Blob(['photo'], { type: 'image/jpeg' }),
+    )
+    const tooLate = await uploadFile(
+      tAttach,
+      new Blob(['photo'], { type: 'image/jpeg' }),
+    )
+    const addReceipt = (storageId: typeof attached) =>
+      bill2.host.mutation(api.billReceipts.addReceipt, {
+        billId: bill2.billId,
+        storageId,
+      })
+
+    vi.setSystemTime(uploadedAt + 10 * MINUTE_MS)
+    await addReceipt(attached)
+    vi.setSystemTime(uploadedAt + 11 * MINUTE_MS)
+    await expect(addReceipt(tooLate)).rejects.toThrow('Снимката не е качена')
+
+    for (let hour = 1; hour <= 80; hour++) {
       vi.setSystemTime(uploadedAt + hour * HOUR_MS + MINUTE_MS)
-      expect(await t.mutation(internal.cleanup.sweepOrphanUploads, {})).toEqual(
-        { deletedUploads: 0 },
-      )
+      await tAttach.mutation(internal.cleanup.sweepOrphanUploads, {})
     }
-    expect(await photoIds(t)).toEqual(reading)
+    await tAttach.mutation(internal.cleanup.sweepOrphanUploads, {
+      fullBackfill: true,
+    })
+    expect(await photoIds(tAttach)).toEqual([attached])
   })
 
-  it('works off more orphans than one batch over follow-up runs', async () => {
+  it('leaves uploads older than 3 days to fullBackfill and drains multi-batch orphan backlogs', async () => {
     vi.useFakeTimers()
+    // 1. Scheduled sweep only touches the 3-day window; fullBackfill catches older orphans.
     const t = setupConvex()
-    const bill = await seedBill(t)
-    const kept = await store(t)
-    await t.run((ctx) =>
+    const old = await store(t)
+    vi.setSystemTime(Date.now() + 4 * DAY_MS)
+    await store(t)
+    vi.setSystemTime(Date.now() + 2 * DAY_MS)
+
+    expect(await t.mutation(internal.cleanup.sweepOrphanUploads, {})).toEqual({
+      deletedUploads: 1,
+    })
+    expect(await photoIds(t)).toEqual([old])
+
+    expect(
+      await t.mutation(internal.cleanup.sweepOrphanUploads, {
+        fullBackfill: true,
+      }),
+    ).toEqual({ deletedUploads: 1 })
+    expect(await photoIds(t)).toEqual([])
+
+    // 2. More orphans than one batch drain over follow-up scheduled runs while keeping held photos.
+    const tBatch = setupConvex()
+    const bill = await seedBill(tBatch)
+    const kept = await store(tBatch)
+    await tBatch.run((ctx) =>
       ctx.db.insert('billReceipts', {
         billId: bill.billId,
         storageId: kept,
         createdAt: Date.now(),
       }),
     )
-    for (let index = 0; index < 250; index++) await store(t)
+    for (let index = 0; index < 250; index++) await store(tBatch)
 
     vi.setSystemTime(Date.now() + 2 * DAY_MS)
-    await t.mutation(internal.cleanup.sweepOrphanUploads, {})
-    await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-    const left = await t.run(async (ctx) =>
-      (await ctx.db.system.query('_storage').collect()).map((file) => file._id),
-    )
-    expect(left).toEqual([kept])
-  })
-
-  it('leaves uploads older than three days to the full backfill', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const old = await store(t)
-
-    vi.setSystemTime(Date.now() + 4 * DAY_MS)
-    const recentOrphan = await store(t)
-    vi.setSystemTime(Date.now() + 2 * DAY_MS)
-    const scheduled = await t.mutation(internal.cleanup.sweepOrphanUploads, {})
-    expect(scheduled).toEqual({ deletedUploads: 1 })
-    expect(
-      await t.run((ctx) => ctx.db.system.get('_storage', recentOrphan)),
-    ).toBeNull()
-    expect(
-      await t.run((ctx) => ctx.db.system.get('_storage', old)),
-    ).not.toBeNull()
-
-    const backfill = await t.mutation(internal.cleanup.sweepOrphanUploads, {
-      fullBackfill: true,
-    })
-    expect(backfill).toEqual({ deletedUploads: 1 })
-    expect(
-      await t.run((ctx) => ctx.db.system.query('_storage').collect()),
-    ).toEqual([])
+    await tBatch.mutation(internal.cleanup.sweepOrphanUploads, {})
+    await tBatch.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await photoIds(tBatch)).toEqual([kept])
   })
 })

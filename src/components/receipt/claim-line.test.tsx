@@ -42,10 +42,12 @@ function lineSays(
       </ul>
     </SeatsProvider>,
   )
-  return screen
+  const label = screen
     .getByRole('button', { name: /Бира, .* за бройка/ })
     .getAttribute('aria-label')
     ?.replace(/\s/g, ' ')
+  cleanup()
+  return label
 }
 
 const guest = { tapLabel: 'Мое', highlightIds: ['Ани'], countIds: ['Ани'] }
@@ -53,26 +55,13 @@ const START = 'Бира, 3,00 € за бройка, свободни'
 
 afterEach(cleanup)
 
-describe('who a line’s button says has its Units', () => {
-  it('a Guest hears the others by name, each once, and their own as a count', () => {
+describe('ClaimLine aria summary', () => {
+  it('announces Guest own counts, others by name (once), covered seats, and readonly final bills', () => {
     expect(lineSays([['Ани'], ['Боби'], ['Боби', 'Ани'], []], guest)).toBe(
       `Мое: ${START} 1 от 4, твои 2, взето и от Боби`,
     )
-  })
-
-  it('a line only this phone or nobody is on names no one', () => {
     expect(lineSays([['Ани'], []], guest)).toBe(`Мое: ${START} 1 от 2, твои 1`)
-    cleanup()
     expect(lineSays([[], []], guest)).toBe(`Мое: ${START} 2 от 2`)
-  })
-
-  it('a line with many people names a few and counts the rest', () => {
-    expect(
-      lineSays([['Боби', 'Веско', 'Гери', 'Деси', 'Емо'], []], guest),
-    ).toBe(`Мое: ${START} 1 от 2, взето от Боби, Веско, Гери и още 2`)
-  })
-
-  it('marking for a Covered seat names this phone’s other seat', () => {
     expect(
       lineSays([['Ани'], ['Боби']], {
         tapLabel: 'Мое',
@@ -80,9 +69,6 @@ describe('who a line’s button says has its Units', () => {
         countIds: ['Боби'],
       }),
     ).toBe(`Мое: ${START} 0 от 2, твои 1, взето и от Ани`)
-  })
-
-  it('a final bill still says who had what', () => {
     expect(
       lineSays([['Ани'], ['Боби']], {
         ...guest,
@@ -92,12 +78,15 @@ describe('who a line’s button says has its Units', () => {
     ).toBe(`${START} 0 от 2, твои 1, взето и от Боби`)
   })
 
-  it('the Host hears everyone, and the picked seat by name, not as „твои“', () => {
+  it('truncates long holder lists and distinguishes Host inspect vs paint modes without „твои“', () => {
+    expect(
+      lineSays([['Боби', 'Веско', 'Гери', 'Деси', 'Емо'], []], guest),
+    ).toBe(`Мое: ${START} 1 от 2, взето от Боби, Веско, Гери и още 2`)
+
     const holders = [['Ани'], ['Ани'], ['Боби'], []]
     expect(lineSays(holders, { mode: 'inspect' })).toBe(
       `${START} 1 от 4, взето от Ани, Боби`,
     )
-    cleanup()
     expect(lineSays(holders, { mode: 'paint', highlightIds: ['Ани'] })).toBe(
       `${START} 1 от 4, за Ани 2, взето и от Боби`,
     )

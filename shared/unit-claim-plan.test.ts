@@ -8,27 +8,23 @@ const units = [
   { itemId: 'i2', unitIndex: 0 },
 ]
 
-describe('planTakeUnit', () => {
-  it('takes the first Unit nobody has', () => {
+describe('unit-claim-plan', () => {
+  it('planTakeUnit takes the first free Unit and never joins an occupied one', () => {
     expect(
       planTakeUnit({
         units,
         assignments: [{ itemId: 'i1', unitIndex: 0, participantId: 'b' }],
       }),
     ).toEqual({ ok: true, unit: { itemId: 'i1', unitIndex: 1 } })
+    expect(
+      planTakeUnit({
+        units,
+        assignments: units.map((unit) => ({ ...unit, participantId: 'b' })),
+      }),
+    ).toEqual({ ok: false, message: CLAIM_MESSAGES.noFreeUnits })
   })
 
-  it('never joins a Unit someone already has', () => {
-    const result = planTakeUnit({
-      units,
-      assignments: units.map((unit) => ({ ...unit, participantId: 'b' })),
-    })
-    expect(result).toEqual({ ok: false, message: CLAIM_MESSAGES.noFreeUnits })
-  })
-})
-
-describe('planReleaseUnit', () => {
-  it('releases the last Unit the seat holds alone', () => {
+  it('planReleaseUnit releases the last solo Unit and never touches Shared Units', () => {
     expect(
       planReleaseUnit({
         units,
@@ -41,9 +37,6 @@ describe('planReleaseUnit', () => {
         ],
       }),
     ).toEqual({ ok: true, unit: { itemId: 'i1', unitIndex: 1 } })
-  })
-
-  it('does not touch shared Units', () => {
     expect(
       planReleaseUnit({
         units,
@@ -55,10 +48,9 @@ describe('planReleaseUnit', () => {
       }),
     ).toEqual({ ok: false, message: CLAIM_MESSAGES.noSoloUnitToRelease })
   })
-})
 
-describe('planShareUnit', () => {
-  it('shares the seat’s first solo Unit when no Unit is given', () => {
+  it('planShareUnit shares a solo or free Unit, edits co-members of a given Unit, and enforces guardrails', () => {
+    // Shares existing solo Unit
     expect(
       planShareUnit({
         units,
@@ -75,9 +67,8 @@ describe('planShareUnit', () => {
       add: ['b'],
       remove: [],
     })
-  })
 
-  it('takes a free Unit and shares it when the seat has none', () => {
+    // Takes free Unit when actor has no solo Unit
     expect(
       planShareUnit({
         units,
@@ -91,31 +82,8 @@ describe('planShareUnit', () => {
       add: ['a', 'b', 'c'],
       remove: [],
     })
-  })
 
-  it('requires someone to share with when no Unit is given', () => {
-    expect(
-      planShareUnit({
-        units,
-        actorId: 'a',
-        withParticipantIds: ['a'],
-        assignments: [],
-      }),
-    ).toEqual({ ok: false, message: CLAIM_MESSAGES.noShareTargets })
-  })
-
-  it('fails when nothing is free and the seat holds no solo Unit', () => {
-    expect(
-      planShareUnit({
-        units: [{ itemId: 'i1', unitIndex: 0 }],
-        actorId: 'a',
-        withParticipantIds: ['b'],
-        assignments: [{ itemId: 'i1', unitIndex: 0, participantId: 'c' }],
-      }),
-    ).toEqual({ ok: false, message: CLAIM_MESSAGES.noFreeUnits })
-  })
-
-  it('rewrites the co-members of a given Unit the seat is on', () => {
+    // Rewrites co-members or stops sharing on a given Unit
     expect(
       planShareUnit({
         units,
@@ -133,9 +101,6 @@ describe('planShareUnit', () => {
       add: ['c'],
       remove: ['b'],
     })
-  })
-
-  it('stops sharing when a given Unit gets an empty list', () => {
     expect(
       planShareUnit({
         units,
@@ -153,9 +118,24 @@ describe('planShareUnit', () => {
       add: [],
       remove: ['b'],
     })
-  })
 
-  it('refuses to edit a Unit the seat is not on', () => {
+    // Guardrails: no targets, no free units, not on unit, unit outside group
+    expect(
+      planShareUnit({
+        units,
+        actorId: 'a',
+        withParticipantIds: ['a'],
+        assignments: [],
+      }),
+    ).toEqual({ ok: false, message: CLAIM_MESSAGES.noShareTargets })
+    expect(
+      planShareUnit({
+        units: [{ itemId: 'i1', unitIndex: 0 }],
+        actorId: 'a',
+        withParticipantIds: ['b'],
+        assignments: [{ itemId: 'i1', unitIndex: 0, participantId: 'c' }],
+      }),
+    ).toEqual({ ok: false, message: CLAIM_MESSAGES.noFreeUnits })
     expect(
       planShareUnit({
         units,
@@ -165,9 +145,6 @@ describe('planShareUnit', () => {
         assignments: [{ itemId: 'i1', unitIndex: 0, participantId: 'b' }],
       }),
     ).toEqual({ ok: false, message: CLAIM_MESSAGES.notOnUnit })
-  })
-
-  it('refuses a Unit outside the group', () => {
     expect(
       planShareUnit({
         units,

@@ -40,7 +40,8 @@ const openWindow = vi.fn()
 /** This phone's own pending request, as the server has it. */
 let pending: Record<string, unknown> | null = null
 
-beforeEach(() => {
+function resetPaymentState() {
+  cleanup()
   pending = null
   arrived = null
   keptAlive = []
@@ -58,7 +59,9 @@ beforeEach(() => {
     }
     return name === 'combinedPayments:getPendingForGuest' ? pending : false
   }) as typeof useQuery)
-})
+}
+
+beforeEach(resetPaymentState)
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -104,10 +107,10 @@ function payStep(
   }).result
 }
 
-describe('a transfer from another phone waits for the Host', () => {
-  it.each([['bobi'], ['ani']])(
-    'opens no Revolut and copies no IBAN while one waits for %s',
-    async (waiting) => {
+describe('double-pay locks and IBAN / Revolut / cash flows', () => {
+  it('blocks payment when another transfer waits for own or owed covered seat, but not otherwise', async () => {
+    for (const waiting of ['bobi', 'ani']) {
+      resetPaymentState()
       const payment = payStep([waiting])
       expect(payment.current.waitingIds).toEqual([waiting])
       expect(payment.current.canPay).toBe(false)
@@ -120,89 +123,79 @@ describe('a transfer from another phone waits for the Host', () => {
       expect(openWindow).not.toHaveBeenCalled()
       expect(copy).not.toHaveBeenCalled()
       expect(call).not.toHaveBeenCalled()
-    },
-  )
+    }
 
-  it('someone else at the table only leaves „Можеш да платиш и за“', async () => {
-    const payment = payStep(['viki'])
-    expect(payment.current.extraCandidates).toEqual([])
-    expect(payment.current.canPay).toBe(true)
+    // Someone else at the table only leaves „Можеш да платиш и за“.
+    resetPaymentState()
+    const vikiWaiting = payStep(['viki'])
+    expect(vikiWaiting.current.extraCandidates).toEqual([])
+    expect(vikiWaiting.current.canPay).toBe(true)
     await act(async () => {
-      payment.current.payWithRevolut()
+      vikiWaiting.current.payWithRevolut()
       await Promise.resolve()
     })
     expect(openWindow).toHaveBeenCalledOnce()
-  })
 
-  it('a seat that owes nothing more does not lock the rest', () => {
+    // Zero-balance covered seat, own pending transfer, and absent list do not lock.
+    resetPaymentState()
     expect(payStep(['ani'], 0).current.canPay).toBe(true)
-  })
 
-  it('this phone’s own transfer reads „Чака“, not locked by another', () => {
+    resetPaymentState()
     pending = { transferInitiatedAt: 1, totalCents: 600 }
-    const payment = payStep(['ani'])
-    expect(payment.current.waitingIds).toEqual([])
-    expect(payment.current.transferInitiated).toBe(true)
-  })
+    const ownPending = payStep(['ani'])
+    expect(ownPending.current.waitingIds).toEqual([])
+    expect(ownPending.current.transferInitiated).toBe(true)
 
-  it('a server that does not send the list yet locks nothing', () => {
+    resetPaymentState()
     expect(payStep(undefined).current.canPay).toBe(true)
   })
-})
 
-describe('someone else is paying for this Guest', () => {
-  it('copies no IBAN, like the other ways to pay', async () => {
-    const payment = payStep(undefined, 300, true)
-    expect(payment.current.canCopyIban).toBe(false)
-    await act(() => payment.current.copyIban())
+  it('blocks IBAN copy when locked by another payer, but still copies for own marked transfer', async () => {
+    const lockedPayment = payStep(undefined, 300, true)
+    expect(lockedPayment.current.canCopyIban).toBe(false)
+    await act(() => lockedPayment.current.copyIban())
     expect(copy).not.toHaveBeenCalled()
     expect(call).not.toHaveBeenCalled()
-  })
 
-  it('still copies it for a transfer this phone already marked', async () => {
+    resetPaymentState()
     pending = { transferInitiatedAt: 1, totalCents: 600 }
-    const payment = payStep(undefined)
-    expect(payment.current.canCopyIban).toBe(true)
-    await act(() => payment.current.copyIban())
+    const ownPayment = payStep(undefined)
+    expect(ownPayment.current.canCopyIban).toBe(true)
+    await act(() => ownPayment.current.copyIban())
     expect(copy).toHaveBeenCalledOnce()
     expect(call).not.toHaveBeenCalled()
   })
-})
 
-describe('a phone that blocks the Revolut window', () => {
-  async function blocked() {
-    openWindow.mockReturnValue(null)
-    const payment = payStep(undefined)
-    expect(payment.current.revolutBlocked).toBe(false)
-    await act(async () => {
-      payment.current.payWithRevolut()
-      await Promise.resolve()
-    })
-    expect(payment.current.revolutBlocked).toBe(true)
-    expect(call).not.toHaveBeenCalled()
-    return payment
-  }
+  it('falls back to a plain or copyable link when the Revolut popup is blocked', async () => {
+    const openBlocked = async () => {
+      openWindow.mockReturnValue(null)
+      const payment = payStep(undefined)
+      expect(payment.current.revolutBlocked).toBe(false)
+      await act(async () => {
+        payment.current.payWithRevolut()
+        await Promise.resolve()
+      })
+      expect(payment.current.revolutBlocked).toBe(true)
+      expect(call).not.toHaveBeenCalled()
+      return payment
+    }
 
-  it('gets a plain link to the same payment, marked as sent when tapped', async () => {
-    const payment = await blocked()
-    expect(payment.current.revolutUrl).toBe(openWindow.mock.lastCall?.[0])
-    act(() => payment.current.followRevolutLink())
+    const byFollow = await openBlocked()
+    expect(byFollow.current.revolutUrl).toBe(openWindow.mock.lastCall?.[0])
+    act(() => byFollow.current.followRevolutLink())
     expect(call).toHaveBeenCalledOnce()
-  })
 
-  it('can copy the link instead; a failed copy marks nothing', async () => {
-    const payment = await blocked()
+    resetPaymentState()
+    const byCopy = await openBlocked()
     copy.mockResolvedValueOnce(false)
-    await act(() => payment.current.copyRevolutLink())
+    await act(() => byCopy.current.copyRevolutLink())
     expect(call).not.toHaveBeenCalled()
-    await act(() => payment.current.copyRevolutLink())
-    expect(copy).toHaveBeenLastCalledWith(payment.current.revolutUrl)
+    await act(() => byCopy.current.copyRevolutLink())
+    expect(copy).toHaveBeenLastCalledWith(byCopy.current.revolutUrl)
     expect(call).toHaveBeenCalledOnce()
   })
-})
 
-describe('„Копирай IBAN“', () => {
-  it('writes to the clipboard within the tap, before the server is asked', async () => {
+  it('copies IBAN synchronously within the tap before recording, and lets manual copy mark the transfer', async () => {
     const payment = payStep(undefined)
     let tap: Promise<void> | undefined
     act(() => {
@@ -214,76 +207,72 @@ describe('„Копирай IBAN“', () => {
     await act(() => tap!)
     expect(call).toHaveBeenCalledOnce()
     expect(payment.current.copyFailed).toBe(false)
-  })
 
-  it('marks nothing as sent when the copy failed', async () => {
+    resetPaymentState()
     copy.mockResolvedValueOnce(false)
-    const payment = payStep(undefined)
-    await act(() => payment.current.copyIban())
+    const fallback = payStep(undefined)
+    await act(() => fallback.current.copyIban())
     expect(call).not.toHaveBeenCalled()
-    expect(payment.current.copyFailed).toBe(true)
-  })
+    expect(fallback.current.copyFailed).toBe(true)
 
-  it('a Guest who copied it by hand marks the transfer themselves', async () => {
-    copy.mockResolvedValueOnce(false)
-    const payment = payStep(undefined)
-    await act(() => payment.current.copyIban())
-    act(() => payment.current.markTransfer())
+    act(() => fallback.current.markTransfer())
     expect(call).toHaveBeenCalledOnce()
     expect(call).toHaveBeenCalledWith(
       expect.not.objectContaining({ method: 'cash' }),
     )
-    expect(payment.current.copyFailed).toBe(false)
+    expect(fallback.current.copyFailed).toBe(false)
   })
-})
 
-describe('„Ще дам в брой“', () => {
-  it('marks the payment as cash and opens nothing', async () => {
+  it('marks cash promises without opening a window and ignores duplicate taps while pending', () => {
     const payment = payStep(undefined)
     act(() => payment.current.promiseCash())
     expect(call).toHaveBeenCalledWith(
       expect.objectContaining({ method: 'cash', otherParticipantIds: [] }),
     )
     expect(openWindow).not.toHaveBeenCalled()
-  })
 
-  it('waits like a transfer but reads as cash', () => {
+    resetPaymentState()
     pending = {
       _id: 'r1',
       transferInitiatedAt: 1,
       totalCents: 600,
       method: 'cash',
     }
-    const payment = payStep(undefined)
-    expect(payment.current.transferInitiated).toBe(true)
-    expect(payment.current.cashPromised).toBe(true)
-    act(() => payment.current.promiseCash())
+    const waiting = payStep(undefined)
+    expect(waiting.current.transferInitiated).toBe(true)
+    expect(waiting.current.cashPromised).toBe(true)
+    act(() => waiting.current.promiseCash())
     expect(call).not.toHaveBeenCalled()
   })
 })
 
 describe('a payment the Host may not know of', () => {
-  it('leaves within the tap, in a request that outlives the page', () => {
-    const payment = payStep(undefined)
-    act(() => {
-      payment.current.payWithRevolut()
-      expect(call).toHaveBeenCalledOnce()
-    })
-    expect(keptAlive).toEqual([true])
-  })
-
-  it('is on the phone already when Revolut opens', () => {
+  it('persists the intent before opening Revolut and sends a keepalive request within the tap', () => {
     const payment = payStep(undefined)
     openWindow.mockImplementation(() => {
       expect(JSON.stringify({ ...localStorage })).toContain('tap')
       return {}
     })
     vi.stubGlobal('crypto', { randomUUID: () => 'tap-0000-0000' })
-    act(() => payment.current.payWithRevolut())
+    act(() => {
+      payment.current.payWithRevolut()
+      expect(call).toHaveBeenCalledOnce()
+    })
     expect(openWindow).toHaveBeenCalledOnce()
+    expect(keptAlive).toEqual([true])
   })
 
-  it('goes out when the page opens again, as the same payment', async () => {
+  it('retries an undelivered payment on reopen and stays usable if the arrival query is absent', async () => {
+    arrived = new Error('Could not find public function')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    const olderBackend = payStep(undefined)
+    await act(async () => {
+      olderBackend.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    expect(olderBackend.current.undelivered).not.toBeNull()
+
+    resetPaymentState()
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
     const before = payStep(undefined)
     await act(async () => {
@@ -304,46 +293,34 @@ describe('a payment the Host may not know of', () => {
     expect(after.current.undelivered).toBeNull()
   })
 
-  it('marked again another way after „Отмени“ takes the first back with it', async () => {
+  it('cancels an undelivered payment and attaches withdrawnIntentIds when re-paying another way', async () => {
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
-    const payment = payStep(undefined)
+    const onlineCancel = payStep(undefined)
     await act(async () => {
-      payment.current.payWithRevolut()
+      onlineCancel.current.payWithRevolut()
       await Promise.resolve()
     })
-    await act(() => payment.current.cancelPending())
     vi.stubGlobal('fetch', stubFetch)
-    act(() => payment.current.promiseCash())
+    await act(() => onlineCancel.current.cancelPending())
+    expect(call).toHaveBeenCalledOnce()
+    expect(call.mock.calls[0][0]).not.toHaveProperty('otherParticipantIds')
+    expect(onlineCancel.current.canPay).toBe(true)
+
+    resetPaymentState()
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    const repay = payStep(undefined)
+    await act(async () => {
+      repay.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    await act(() => repay.current.cancelPending())
+    vi.stubGlobal('fetch', stubFetch)
+    act(() => repay.current.promiseCash())
     expect(call).toHaveBeenLastCalledWith(
       expect.objectContaining({
         method: 'cash',
         withdrawnIntentIds: [expect.any(String)],
       }),
     )
-  })
-
-  it('stays usable against functions from before the question „did it arrive?“', async () => {
-    arrived = new Error('Could not find public function')
-    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
-    const payment = payStep(undefined)
-    await act(async () => {
-      payment.current.payWithRevolut()
-      await Promise.resolve()
-    })
-    expect(payment.current.undelivered).not.toBeNull()
-  })
-
-  it('„Отмени“ tells the server and offers the ways to pay again', async () => {
-    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
-    const payment = payStep(undefined)
-    await act(async () => {
-      payment.current.payWithRevolut()
-      await Promise.resolve()
-    })
-    vi.stubGlobal('fetch', stubFetch)
-    await act(() => payment.current.cancelPending())
-    expect(call).toHaveBeenCalledOnce()
-    expect(call.mock.calls[0][0]).not.toHaveProperty('otherParticipantIds')
-    expect(payment.current.canPay).toBe(true)
   })
 })

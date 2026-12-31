@@ -52,8 +52,8 @@ async function receiptRows(t: TestConvex, billId: Id<'bills'>) {
   )
 }
 
-describe('adding a receipt photo', () => {
-  it('attaches several photos to one bill, oldest first, each with its own link', async () => {
+describe('bill receipt photos', () => {
+  it(`attaches photos oldest-first with URLs up to ${MAX_RECEIPTS_PER_BILL} and rejects extras`, async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const first = await storePhoto(t)
@@ -77,9 +77,25 @@ describe('adding a receipt photo', () => {
       await t.run((ctx) => ctx.storage.getUrl(second)),
     ])
     expect(listed[0]).not.toHaveProperty('importedAt')
+
+    for (let index = 2; index < MAX_RECEIPTS_PER_BILL; index++) {
+      await bill.host.mutation(api.billReceipts.addReceipt, {
+        billId: bill.billId,
+        storageId: await storePhoto(t),
+      })
+    }
+    await expect(
+      bill.host.mutation(api.billReceipts.addReceipt, {
+        billId: bill.billId,
+        storageId: await storePhoto(t),
+      }),
+    ).rejects.toThrow(BILL_RECEIPT_MESSAGES.tooMany)
+    expect(await receiptRows(t, bill.billId)).toHaveLength(
+      MAX_RECEIPTS_PER_BILL,
+    )
   })
 
-  it('only the Host of a draft bill may add, list or remove its receipts', async () => {
+  it('restricts add, list, and remove to the Host of a draft bill', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const stranger = t.withIdentity(STRANGER)
@@ -115,10 +131,13 @@ describe('adding a receipt photo', () => {
     expect(await receiptRows(t, bill.billId)).toHaveLength(1)
   })
 
-  it('takes no file too big to be read as a receipt', async () => {
+  it('rejects oversized, unsupported, stale, deleted, or already-claimed uploads', async () => {
+    vi.useFakeTimers()
     const t = setupConvex()
     const bill = await seedBill(t)
-    const storageId = await uploadFile(
+
+    // Oversized file and non-image MIME types.
+    const huge = await uploadFile(
       t,
       new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
         type: 'image/jpeg',
@@ -127,73 +146,29 @@ describe('adding a receipt photo', () => {
     await expect(
       bill.host.mutation(api.billReceipts.addReceipt, {
         billId: bill.billId,
-        storageId,
+        storageId: huge,
       }),
     ).rejects.toThrow(RECEIPT_IMAGE_MESSAGES.tooLarge)
-    expect(await receiptRows(t, bill.billId)).toEqual([])
-  })
 
-  it.each(['application/pdf', ''])(
-    'takes no file that is not said to be a photo (%j)',
-    async (type) => {
-      const t = setupConvex()
-      const bill = await seedBill(t)
-      const storageId = await uploadFile(
+    for (const type of ['application/pdf', '']) {
+      const bad = await uploadFile(
         t,
         new Blob([new Uint8Array(RECEIPT_SCAN_MIN_BYTES)], { type }),
       )
       await expect(
         bill.host.mutation(api.billReceipts.addReceipt, {
           billId: bill.billId,
-          storageId,
+          storageId: bad,
         }),
       ).rejects.toThrow(RECEIPT_IMAGE_MESSAGES.unsupported)
-      expect(await receiptRows(t, bill.billId)).toEqual([])
-    },
-  )
+    }
 
-  it('takes only a fresh upload no other bill holds', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const owner = await seedBill(t)
-    const photo = await storePhoto(t)
-    await owner.host.mutation(api.billReceipts.addReceipt, {
-      billId: owner.billId,
-      storageId: photo,
-    })
-
-    const strangersBill = await seedBill(t, { hostIdentity: STRANGER })
-    await expect(
-      strangersBill.host.mutation(api.billReceipts.addReceipt, {
-        billId: strangersBill.billId,
-        storageId: photo,
-      }),
-    ).rejects.toThrow()
-
-    const old = await storePhoto(t)
-    vi.setSystemTime(Date.now() + 11 * MINUTE_MS)
-    await expect(
-      owner.host.mutation(api.billReceipts.addReceipt, {
-        billId: owner.billId,
-        storageId: old,
-      }),
-    ).rejects.toThrow()
-
-    expect(await receiptRows(t, strangersBill.billId)).toEqual([])
-    expect(
-      (await receiptRows(t, owner.billId)).map((row) => row.storageId),
-    ).toEqual([photo])
-  })
-
-  it('never takes a photo a quick scan is reading, or one already gone', async () => {
-    vi.useFakeTimers()
-    const t = setupConvex()
-    const bill = await seedBill(t)
+    // Active quickScan photo or deleted storage object.
     const reading = await storePhoto(t)
-    const started = await bill.host.mutation(api.quickScan.start, {
-      storageId: reading,
-    })
-    expect(started.ok).toBe(true)
+    expect(
+      (await bill.host.mutation(api.quickScan.start, { storageId: reading }))
+        .ok,
+    ).toBe(true)
     await expect(
       bill.host.mutation(api.billReceipts.addReceipt, {
         billId: bill.billId,
@@ -209,34 +184,39 @@ describe('adding a receipt photo', () => {
         storageId: gone,
       }),
     ).rejects.toThrow()
-
     expect(await receiptRows(t, bill.billId)).toEqual([])
-  })
 
-  it(`stops at ${MAX_RECEIPTS_PER_BILL} photos per bill`, async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    for (let index = 0; index < MAX_RECEIPTS_PER_BILL; index++) {
-      await bill.host.mutation(api.billReceipts.addReceipt, {
-        billId: bill.billId,
-        storageId: await storePhoto(t),
-      })
-    }
+    // Photo already owned by another bill, and an upload older than the freshness window.
+    const owned = await storePhoto(t)
+    await bill.host.mutation(api.billReceipts.addReceipt, {
+      billId: bill.billId,
+      storageId: owned,
+    })
+    const strangersBill = await seedBill(t, { hostIdentity: STRANGER })
+    await expect(
+      strangersBill.host.mutation(api.billReceipts.addReceipt, {
+        billId: strangersBill.billId,
+        storageId: owned,
+      }),
+    ).rejects.toThrow()
 
+    const old = await storePhoto(t)
+    vi.setSystemTime(Date.now() + 11 * MINUTE_MS)
     await expect(
       bill.host.mutation(api.billReceipts.addReceipt, {
         billId: bill.billId,
-        storageId: await storePhoto(t),
+        storageId: old,
       }),
-    ).rejects.toThrow(BILL_RECEIPT_MESSAGES.tooMany)
-    expect(await receiptRows(t, bill.billId)).toHaveLength(
-      MAX_RECEIPTS_PER_BILL,
-    )
-  })
-})
+    ).rejects.toThrow()
 
-describe('removing a receipt photo', () => {
-  it('deletes the photo and its scans but keeps its lines as typed in', async () => {
+    expect(await receiptRows(t, strangersBill.billId)).toEqual([])
+    expect(
+      (await receiptRows(t, bill.billId)).map((row) => row.storageId),
+    ).toEqual([owned])
+  })
+
+  it('removes the photo and its scans (including in-flight), detaches imported lines, and is idempotent', async () => {
+    vi.useFakeTimers()
     const t = setupConvex()
     const bill = await seedBill(t, { items: [] })
     const photo = await storePhoto(t)
@@ -267,7 +247,7 @@ describe('removing a receipt photo', () => {
       selectedIndexes: [0],
       updateRestaurantName: false,
     })
-    // A later scan of the same photo, not imported yet.
+    // A second unimported scan on the same receipt.
     await t.run((ctx) =>
       ctx.db.insert('receiptScans', {
         billId: bill.billId,
@@ -279,7 +259,6 @@ describe('removing a receipt photo', () => {
     )
 
     await bill.host.mutation(api.billReceipts.removeReceipt, { receiptId })
-
     expect(await receiptRows(t, bill.billId)).toEqual([])
     expect(await photoExists(t, photo)).toBe(false)
     expect(
@@ -292,76 +271,56 @@ describe('removing a receipt photo', () => {
     })
     expect(items.map((item) => item.name)).toEqual(['Хляб'])
     expect(items[0]).not.toHaveProperty('receiptId')
-
-    // A second tap finds nothing and is fine.
     await expect(
       bill.host.mutation(api.billReceipts.removeReceipt, { receiptId }),
     ).resolves.toBeNull()
-  })
 
-  it('leaves nothing for a scan still running on it to write to', async () => {
-    vi.useFakeTimers()
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receiptId = await bill.host.mutation(api.billReceipts.addReceipt, {
-      billId: bill.billId,
-      storageId: await storePhoto(t),
-    })
+    // Removing a receipt while a scan is in flight leaves nothing for the action to write to.
+    const inflightReceipt = await bill.host.mutation(
+      api.billReceipts.addReceipt,
+      { billId: bill.billId, storageId: await storePhoto(t) },
+    )
     await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
-      receiptId,
+      receiptId: inflightReceipt,
     })
-
-    await bill.host.mutation(api.billReceipts.removeReceipt, { receiptId })
+    await bill.host.mutation(api.billReceipts.removeReceipt, {
+      receiptId: inflightReceipt,
+    })
     await t.finishAllScheduledFunctions(vi.runAllTimers)
-
     expect(
       await t.run((ctx) => ctx.db.query('receiptScans').collect()),
     ).toEqual([])
   })
-})
 
-describe('deleting a bill with receipt photos', () => {
-  it('deletes every receipt photo', async () => {
+  it('deleting a bill removes all its receipt photos and never touches another bill’s photos', async () => {
     const t = setupConvex()
-    const bill = await seedBill(t)
+    const owner = await seedBill(t)
     const photos = [await storePhoto(t), await storePhoto(t)]
     for (const storageId of photos) {
-      await bill.host.mutation(api.billReceipts.addReceipt, {
-        billId: bill.billId,
+      await owner.host.mutation(api.billReceipts.addReceipt, {
+        billId: owner.billId,
         storageId,
       })
     }
 
-    await bill.host.mutation(api.bills.remove, { billId: bill.billId })
-
-    expect(await receiptRows(t, bill.billId)).toEqual([])
-    for (const storageId of photos) {
-      expect(await photoExists(t, storageId)).toBe(false)
-    }
-  })
-
-  it("never takes another bill's photo with it", async () => {
-    const t = setupConvex()
-    const owner = await seedBill(t)
-    const photo = await storePhoto(t)
-    await owner.host.mutation(api.billReceipts.addReceipt, {
-      billId: owner.billId,
-      storageId: photo,
-    })
     const stranger = await seedBill(t, { hostIdentity: STRANGER })
     await expect(
       stranger.host.mutation(api.billReceipts.addReceipt, {
         billId: stranger.billId,
-        storageId: photo,
+        storageId: photos[0],
       }),
     ).rejects.toThrow()
-
     await stranger.host.mutation(api.bills.remove, { billId: stranger.billId })
-
     expect(
       (await receiptRows(t, owner.billId)).map((row) => row.storageId),
-    ).toEqual([photo])
-    expect(await photoExists(t, photo)).toBe(true)
+    ).toEqual(photos)
+    expect(await photoExists(t, photos[0])).toBe(true)
+
+    await owner.host.mutation(api.bills.remove, { billId: owner.billId })
+    expect(await receiptRows(t, owner.billId)).toEqual([])
+    for (const storageId of photos) {
+      expect(await photoExists(t, storageId)).toBe(false)
+    }
   })
 })

@@ -109,8 +109,8 @@ async function customerHost(t: TestConvex, subscriptionStatus?: string) {
 const statuses = (rows: Array<{ id: string; status: string }>) =>
   Object.fromEntries(rows.map((row) => [row.id, row.status]))
 
-describe('opening a payment page for Host Pro', () => {
-  it('closes the ones the Host left open, and nobody else’s', async () => {
+describe('Stripe checkout and billing termination', () => {
+  it('expires only the Host’s prior open Checkout sessions when opening a new one', async () => {
     const t = setupConvex()
     const host = await customerHost(t)
     account.sessions = [
@@ -132,20 +132,17 @@ describe('opening a payment page for Host Pro', () => {
       cs_4: 'open',
     })
   })
-})
 
-describe('a Host whose data was erased', () => {
-  const everyStatus: FakeSubscription[] = [
-    { id: 'sub_active', customer: 'cus_1', status: 'active' },
-    { id: 'sub_unpaid', customer: 'cus_1', status: 'unpaid' },
-    { id: 'sub_paused', customer: 'cus_1', status: 'paused' },
-    { id: 'sub_ended', customer: 'cus_1', status: 'incomplete_expired' },
-    { id: 'sub_other', customer: 'cus_2', status: 'active' },
-  ]
+  it('cancels all live subscriptions and open sessions on data erase regardless of local status, and retries on Stripe outage', async () => {
+    const everyStatus: FakeSubscription[] = [
+      { id: 'sub_active', customer: 'cus_1', status: 'active' },
+      { id: 'sub_unpaid', customer: 'cus_1', status: 'unpaid' },
+      { id: 'sub_paused', customer: 'cus_1', status: 'paused' },
+      { id: 'sub_ended', customer: 'cus_1', status: 'incomplete_expired' },
+      { id: 'sub_other', customer: 'cus_2', status: 'active' },
+    ]
 
-  it.each(['active', 'unpaid', undefined])(
-    'pays for nothing more, whatever Сметката knew (%s)',
-    async (known) => {
+    for (const known of ['active', 'unpaid', undefined]) {
       const t = setupConvex()
       const host = await customerHost(t, known)
       account.subscriptions = structuredClone(everyStatus)
@@ -162,21 +159,20 @@ describe('a Host whose data was erased', () => {
         sub_other: 'active',
       })
       expect(statuses(account.sessions)).toEqual({ cs_1: 'expired' })
-    },
-  )
+    }
 
-  it('is tried again when Stripe did not answer', async () => {
-    const t = setupConvex()
+    // Transient Stripe outage schedules a retry that completes cancellation once Stripe recovers.
+    const tRetry = setupConvex()
     account.subscriptions = structuredClone(everyStatus)
     account.down = true
     await expect(
-      t.action(internal.billingStripe.endCustomerBilling, {
+      tRetry.action(internal.billingStripe.endCustomerBilling, {
         customerId: 'cus_1',
       }),
     ).rejects.toThrow('Stripe is down')
 
     account.down = false
-    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    await tRetry.finishAllScheduledFunctions(vi.runAllTimers)
     expect(statuses(account.subscriptions)).toMatchObject({
       sub_active: 'canceled',
       sub_unpaid: 'canceled',

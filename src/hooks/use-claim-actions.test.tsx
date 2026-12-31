@@ -11,7 +11,6 @@ import type { SavedTake } from './use-claim-actions.ts'
 vi.mock('convex/react', () => ({ useMutation: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
-/** Every tap the server has not answered yet, oldest first. */
 let waiting: Array<{
   call: string
   args: unknown
@@ -37,6 +36,7 @@ beforeEach(() => {
     }) as unknown as ReturnType<typeof useMutation>
   })
 })
+
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
@@ -52,17 +52,22 @@ const claim = () =>
     }),
   ).result
 
-describe('taps on a slow connection', () => {
-  it('are all sent, and the Slip says they are still on their way', async () => {
+describe('useClaimActions', () => {
+  it('sends concurrent taps in order, flags slow after 1.5s, and clears once settled', async () => {
     const actions = claim()
     act(() => {
       void actions.current.take(['beer'])
-      void actions.current.take(['beer'])
+      void actions.current.take(['soup'])
     })
-    expect(waiting).toHaveLength(2)
+    expect(waiting.map((tap) => tap.args)).toEqual([
+      expect.objectContaining({ itemIds: ['beer'] }),
+      expect.objectContaining({ itemIds: ['soup'] }),
+    ])
+    act(() => void vi.advanceTimersByTime(1_499))
     expect(actions.current.slow).toBe(false)
-    act(() => void vi.advanceTimersByTime(2_000))
+    act(() => void vi.advanceTimersByTime(1))
     expect(actions.current.slow).toBe(true)
+
     await act(async () => {
       waiting.forEach((tap) => tap.ok())
       await Promise.resolve()
@@ -70,30 +75,15 @@ describe('taps on a slow connection', () => {
     expect(actions.current.slow).toBe(false)
   })
 
-  it('a refused one says why', async () => {
+  it('undoes only saved units for single/takeAll once resolved, and releases nothing on server refusal', async () => {
+    const beer = { itemId: 'beer', unitIndex: 3 }
     const actions = claim()
-    let saved: SavedTake | undefined
-    act(() => {
-      saved = actions.current.take(['beer'])
-    })
-    await act(async () => {
-      waiting[0].refuse(new Error('Няма свободна бройка.'))
-      expect(await saved).toBeNull()
-    })
-    expect(toast.error).toHaveBeenCalledWith('Няма свободна бройка.')
-  })
-})
 
-describe('„Отмени“', () => {
-  const beer = { itemId: 'beer', unitIndex: 3 }
-
-  it('before the server answered gives back only what that tap saves', async () => {
-    const actions = claim()
+    // Single take undone before server answers: waits for the saved unit.
     act(() => {
       const tap = actions.current.take(['beer'])
       void actions.current.undoTake(tap)
     })
-    // Nothing goes out while nobody knows which Unit the tap got.
     expect(waiting.map((tap) => tap.call)).toEqual(['assignments:takeUnit'])
     await act(async () => {
       waiting[0].ok(beer)
@@ -107,38 +97,39 @@ describe('„Отмени“', () => {
       waiting[1].ok(null)
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(waiting).toHaveLength(2)
-  })
 
-  it('of a refused tap releases nothing', async () => {
-    const actions = claim()
-    act(() => {
-      const tap = actions.current.take(['beer'])
-      void actions.current.undoTake(tap)
-    })
-    await act(async () => {
-      waiting[0].refuse(new Error('Няма свободна бройка.'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(waiting).toHaveLength(1)
-    expect(toast.error).toHaveBeenCalledTimes(1)
-  })
-
-  it('„Вземи всички“ is one call, and its undo another', async () => {
-    const actions = claim()
+    // takeAll + undo releases the whole batch in one leaveUnits call.
     const units = [beer, { itemId: 'beer', unitIndex: 4 }]
     act(() => {
       const tap = actions.current.takeAll(['beer'])
       void actions.current.undoTake(tap)
     })
     await act(async () => {
-      waiting[0].ok(units)
+      waiting[2].ok(units)
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(waiting.map((tap) => tap.call)).toEqual([
-      'assignments:takeFreeUnits',
-      'assignments:leaveUnits',
-    ])
-    expect(waiting[1].args).toMatchObject({ units })
+    expect(waiting[2].call).toBe('assignments:takeFreeUnits')
+    expect(waiting[3]).toMatchObject({
+      call: 'assignments:leaveUnits',
+      args: { units },
+    })
+    await act(async () => {
+      waiting[3].ok(null)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // Server refusal toasts why, resolves null, and sends no leaveUnits.
+    let saved: SavedTake | undefined
+    act(() => {
+      saved = actions.current.take(['beer'])
+      void actions.current.undoTake(saved)
+    })
+    await act(async () => {
+      waiting[4].refuse(new Error('Няма свободна бройка.'))
+      expect(await saved).toBeNull()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(waiting).toHaveLength(5)
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Няма свободна бройка.')
   })
 })

@@ -59,29 +59,32 @@ const subscriptionUpdated = {
   data: { object: { id: 'sub_1', customer: 'cus_1' } },
 }
 
-describe('Stripe webhook', () => {
-  it('is closed until a signing secret is configured', async () => {
-    const t = setupConvex()
-    const response = await deliver(t, subscriptionUpdated)
-    expect(response.status).toBe(503)
-  })
+describe('Stripe billing and webhooks', () => {
+  it('verifies webhook secret and signature, ignores unrelated events, and deduplicates deliveries', async () => {
+    // Closed until a signing secret is configured.
+    const tClosed = setupConvex()
+    expect((await deliver(tClosed, subscriptionUpdated)).status).toBe(503)
 
-  it('rejects deliveries not signed with the endpoint secret', async () => {
-    vi.stubEnv('STRIPE_WEBHOOK_SECRET', WEBHOOK_SECRET)
-    const t = setupConvex()
-    const response = await deliver(t, subscriptionUpdated, 'whsec_forged')
-    expect(response.status).toBe(400)
-    expect(
-      await t.run((ctx) => ctx.db.query('processedWebhookEvents').collect()),
-    ).toHaveLength(0)
-  })
-
-  it('handles a repeated delivery once and schedules one subscription re-fetch', async () => {
-    // Fake timers keep the scheduled re-fetch from running (and, without a
-    // Stripe key, scheduling its retry) before the count below.
+    // With secret: rejects forged signature, ignores non-subscription events, and dedupes valid ones.
     vi.useFakeTimers()
     vi.stubEnv('STRIPE_WEBHOOK_SECRET', WEBHOOK_SECRET)
     const t = setupConvex()
+
+    expect((await deliver(t, subscriptionUpdated, 'whsec_forged')).status).toBe(
+      400,
+    )
+    expect(
+      (
+        await deliver(t, {
+          id: 'evt_2',
+          type: 'product.updated',
+          data: { object: { id: 'prod_1' } },
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      await t.run((ctx) => ctx.db.query('processedWebhookEvents').collect()),
+    ).toHaveLength(0)
 
     expect((await deliver(t, subscriptionUpdated)).status).toBe(200)
     expect((await deliver(t, subscriptionUpdated)).status).toBe(200)
@@ -95,28 +98,17 @@ describe('Stripe webhook', () => {
     expect(scheduled[0].args).toEqual([{ customerId: 'cus_1' }])
   })
 
-  it('ignores events that cannot change a subscription', async () => {
-    vi.stubEnv('STRIPE_WEBHOOK_SECRET', WEBHOOK_SECRET)
-    const t = setupConvex()
-    const response = await deliver(t, {
-      id: 'evt_2',
-      type: 'product.updated',
-      data: { object: { id: 'prod_1' } },
-    })
-    expect(response.status).toBe(200)
-    expect(
-      await t.run((ctx) => ctx.db.query('processedWebhookEvents').collect()),
-    ).toHaveLength(0)
-  })
-})
-
-describe('Host Pro from Stripe', () => {
-  it('a synced subscription makes the Host Pro once billing is on', async () => {
-    vi.stubEnv('BILLING_ENABLED', 'true')
+  it('grants Pro while billing is off, reflects synced subscriptions when on, and ignores stale syncs', async () => {
     const t = setupConvex()
     const host = await hostWithStripeCustomer(t)
     const nowMs = Date.now()
 
+    expect(await host.query(api.billing.status, { nowMs })).toMatchObject({
+      enabled: false,
+      tier: 'pro',
+    })
+
+    vi.stubEnv('BILLING_ENABLED', 'true')
     expect(await host.query(api.billing.status, { nowMs })).toMatchObject({
       enabled: true,
       tier: 'free',
@@ -133,42 +125,27 @@ describe('Host Pro from Stripe', () => {
       subscriptionStatus: 'active',
       cancelAtPeriodEnd: true,
     })
-  })
 
-  it('a sync fetched before the stored one does not overwrite it', async () => {
-    vi.stubEnv('BILLING_ENABLED', 'true')
-    const t = setupConvex()
-    const host = await hostWithStripeCustomer(t)
-    const nowMs = Date.now()
-
+    // Newer canceled state wins, and an older out-of-order active sync does not overwrite it.
     await t.mutation(internal.billing.applySubscription, {
       stripeCustomerId: 'cus_1',
       subscription: subscription('canceled', { endedAt: nowMs - 1000 }),
-      fetchedAt: nowMs,
+      fetchedAt: nowMs + 1000,
     })
     await t.mutation(internal.billing.applySubscription, {
       stripeCustomerId: 'cus_1',
       subscription: subscription('active'),
       fetchedAt: nowMs - 5000,
     })
-
     expect(await host.query(api.billing.status, { nowMs })).toMatchObject({
       tier: 'free',
       subscriptionStatus: 'canceled',
     })
   })
 
-  it('while billing is off every Host is Pro for free', async () => {
+  it('blocks duplicate checkout for active subscribers and rate-limits syncAfterCheckout to 10/hour', async () => {
     const t = setupConvex()
     const host = await hostWithStripeCustomer(t)
-    expect(
-      await host.query(api.billing.status, { nowMs: Date.now() }),
-    ).toMatchObject({ enabled: false, tier: 'pro' })
-  })
-
-  it('a Host who already pays cannot start a second checkout', async () => {
-    const t = setupConvex()
-    await hostWithStripeCustomer(t)
     await t.mutation(internal.billing.applySubscription, {
       stripeCustomerId: 'cus_1',
       subscription: subscription('active'),
@@ -176,52 +153,40 @@ describe('Host Pro from Stripe', () => {
     })
 
     await expect(
-      t
-        .withIdentity(HOST_IDENTITY)
-        .mutation(internal.billing.beginCheckout, {}),
+      host.mutation(internal.billing.beginCheckout, {}),
     ).rejects.toMatchObject({ data: { code: 'ALREADY_SUBSCRIBED' } })
-  })
 
-  it('a Host cannot sync a Checkout more than ten times an hour', async () => {
-    const t = setupConvex()
-    const host = await hostWithStripeCustomer(t)
     const sync = () =>
       host.action(api.billingStripe.syncAfterCheckout, { sessionId: 'cs_1' })
-
-    // Without a Stripe key each allowed call fails after the rate limit.
     for (let call = 0; call < 10; call++) {
       await expect(sync()).rejects.toThrow('STRIPE_SECRET_KEY')
     }
     await expect(sync()).rejects.toThrow('Твърде много заявки')
   })
-})
 
-describe('a failed webhook sync', () => {
-  async function scheduledSyncs(t: TestConvex) {
-    const scheduled = await t.run((ctx) =>
-      ctx.db.system.query('_scheduled_functions').collect(),
-    )
-    return scheduled.map((job) => job.args[0] as object)
-  }
+  it('retries a failed webhook sync up to the attempt cap and then gives up', async () => {
+    const scheduledSyncs = (t: TestConvex) =>
+      t.run(async (ctx) =>
+        (await ctx.db.system.query('_scheduled_functions').collect()).map(
+          (job) => job.args[0] as object,
+        ),
+      )
 
-  it('retries itself with the next attempt number', async () => {
-    const t = setupConvex()
+    const t1 = setupConvex()
     await expect(
-      t.action(internal.billingStripe.syncCustomer, { customerId: 'cus_1' }),
+      t1.action(internal.billingStripe.syncCustomer, { customerId: 'cus_1' }),
     ).rejects.toThrow()
-    expect(await scheduledSyncs(t)).toEqual([
+    expect(await scheduledSyncs(t1)).toEqual([
       { customerId: 'cus_1', attempt: 1 },
     ])
-  })
 
-  it('gives up after the last retry', async () => {
-    const t = setupConvex()
+    const t2 = setupConvex()
     await expect(
-      t.action(internal.billingStripe.syncCustomer, {
+      t2.action(internal.billingStripe.syncCustomer, {
         customerId: 'cus_1',
         attempt: 4,
       }),
     ).rejects.toThrow()
-    expect(await scheduledSyncs(t)).toEqual([])
+    expect(await scheduledSyncs(t2)).toEqual([])
   })
 })

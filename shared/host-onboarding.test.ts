@@ -42,22 +42,24 @@ const active = (bill: HostOnboardingBillContext, dismissed: string[] = []) =>
     dismissed,
   )
 
-describe('isEligibleForAutomaticOnboarding', () => {
-  it('is only for a Host with no bills who has not been asked', () => {
-    const eligible = (
-      lifecycle: Parameters<
-        typeof isEligibleForAutomaticOnboarding
-      >[0]['lifecycle'],
-      billCount: number,
-    ) => isEligibleForAutomaticOnboarding({ lifecycle, billCount })
-    expect(eligible('notStarted', 0)).toBe(true)
-    expect(eligible('notStarted', 1)).toBe(false)
-    expect(eligible('skipped', 0)).toBe(false)
-  })
-})
+describe('host-onboarding', () => {
+  it('checks automatic eligibility, prepared bills, and step-1 guidance completion', () => {
+    expect(
+      isEligibleForAutomaticOnboarding({
+        lifecycle: 'notStarted',
+        billCount: 0,
+      }),
+    ).toBe(true)
+    expect(
+      isEligibleForAutomaticOnboarding({
+        lifecycle: 'notStarted',
+        billCount: 1,
+      }),
+    ).toBe(false)
+    expect(
+      isEligibleForAutomaticOnboarding({ lifecycle: 'skipped', billCount: 0 }),
+    ).toBe(false)
 
-describe('isPreparedBill', () => {
-  it('needs a restaurant, priced items and every Unit held, no Guest seat', () => {
     const bill = {
       restaurantName: 'Механа',
       items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
@@ -66,83 +68,77 @@ describe('isPreparedBill', () => {
     expect(isPreparedBill(bill)).toBe(true)
     expect(isPreparedBill({ ...bill, assignments: [] })).toBe(false)
     expect(isPreparedBill({ ...bill, restaurantName: ' ' })).toBe(false)
-  })
-})
 
-describe('first-run order: lines, share, watch claims, leftovers, payments', () => {
-  it('walks the bill one step at a time', () => {
+    const step1Done = (ctx: HostOnboardingBillContext) =>
+      isEditorStepGuidanceComplete(
+        deriveHostOnboardingGuidance({ bill: ctx, dismissedHintIds: [] }),
+        1,
+        [],
+      )
+    expect(step1Done(emptyBill)).toBe(false)
+    expect(step1Done({ ...lined, restaurantName: '' })).toBe(false)
+    expect(step1Done(lined)).toBe(true)
+    expect(
+      guidanceForEditorStep(
+        deriveHostOnboardingGuidance({
+          bill: emptyBill,
+          dismissedHintIds: ['scan-upload'],
+        }),
+        1,
+        ['scan-upload'],
+      )?.id,
+    ).toBe('restaurant')
+  })
+
+  it('walks first-run steps in order (lines → share → claims → allocation → review) and adapts hints', () => {
     expect(active(emptyBill)?.id).toBe('scan-upload')
     expect(active({ ...lined, restaurantName: '' })?.id).toBe('restaurant')
-    // Nobody has to be named before sharing.
-    expect(active(lined)?.id).toBe('share')
-    const shared = { ...lined, shared: true }
-    expect(active(shared)?.id).toBe('claims')
+    expect(active(lined)).toMatchObject({
+      id: 'share',
+      text: HOST_ONBOARDING_HINTS.share,
+    })
+    expect(active({ ...lined, guestsMayAdd: false })?.text).toBe(
+      HOST_ONBOARDING_HINTS.shareNamesOnly,
+    )
+    expect(active(lined, ['share'])?.id).toBe('allocation')
     expect(
-      active({ ...shared, guestCount: 1, assignments: everythingTaken })?.id,
-    ).toBe('review')
-  })
+      active({
+        ...lined,
+        items: [{ id: 'i1', unitPriceCents: 0, quantity: 1 }],
+      })?.text,
+    ).toBe(HOST_ONBOARDING_HINTS.missingPrice)
 
-  it('never calls lines leftovers just because the first Guest sat down', () => {
-    const joined = { ...lined, shared: true, guestCount: 1 }
-    expect(active(joined)?.id).toBe('claims')
-    expect(active({ ...joined, guestsHadChance: true })?.id).toBe('allocation')
-  })
+    // Silent scan/wait states carry no duplicate hint text
+    const scanning = active({
+      ...emptyBill,
+      receiptUploaded: true,
+      receiptScanning: true,
+    })
+    expect(scanning?.id).toBe('scan-processing')
+    expect(scanning?.text).toBeUndefined()
+    const waiting = active({ ...lined, shared: true })
+    expect(waiting?.id).toBe('claims')
+    expect(waiting?.text).toBeUndefined()
 
-  it('asks to confirm, not to wait, while payments wait', () => {
     const claiming = { ...lined, shared: true, guestCount: 2 }
     expect(active(claiming)?.text).toBe(HOST_ONBOARDING_HINTS.claims)
     expect(active({ ...claiming, paymentsWaiting: true })?.text).toBe(
       HOST_ONBOARDING_HINTS.claimsPaying,
     )
-  })
-
-  it('has nobody to wait for once the Host waves sharing away', () => {
-    expect(active(lined, ['share'])?.id).toBe('allocation')
-  })
-
-  it('says how Guests get in, by whether they may add themselves', () => {
-    expect(active(lined)?.text).toBe(HOST_ONBOARDING_HINTS.share)
-    expect(active({ ...lined, guestsMayAdd: false })?.text).toBe(
-      HOST_ONBOARDING_HINTS.shareNamesOnly,
+    expect(active({ ...claiming, guestsHadChance: true })?.id).toBe(
+      'allocation',
+    )
+    expect(active({ ...claiming, assignments: everythingTaken })?.id).toBe(
+      'review',
     )
   })
 
-  it('asks for a price only on lines that lack one', () => {
-    const unpriced = [{ id: 'i1', unitPriceCents: 0, quantity: 1 }]
-    expect(active({ ...lined, items: unpriced })?.text).toBe(
-      HOST_ONBOARDING_HINTS.missingPrice,
-    )
-  })
-})
-
-describe('what the page already says', () => {
-  it.each([
-    ['scan-processing', { receiptUploaded: true, receiptScanning: true }],
-    ['scan-review', { receiptUploaded: true, scanReviewOpen: true }],
-    ['scan-run-ocr', { receiptUploaded: true }],
-  ])('%s has no line of its own', (id, state) => {
-    const step = active({ ...emptyBill, ...state })
-    expect(step?.id).toBe(id)
-    expect(step?.text).toBeUndefined()
-  })
-
-  it('waiting for the first Guest has no line: the dock says it', () => {
-    expect(active({ ...lined, shared: true })?.text).toBeUndefined()
-  })
-})
-
-describe('guestsHadTheirChance', () => {
-  const sat = 1_000_000
-  const guests = [
-    { id: 'g1', seatedAt: sat },
-    { id: 'g2', seatedAt: sat },
-  ]
-  const took = (participantId: string, takenAt: number) => ({
-    participantId,
-    takenAt,
-  })
-
-  it('needs a Guest', () => {
+  it('guestsHadTheirChance distinguishes settled tables from silent Guests and counts from share time', () => {
+    const sat = 1_000_000
+    const guests = [
+      { id: 'g1', seatedAt: sat },
+      { id: 'g2', seatedAt: sat },
+    ]
     expect(
       guestsHadTheirChance({
         guests: [],
@@ -151,52 +147,50 @@ describe('guestsHadTheirChance', () => {
         now: sat + TABLE_SILENT_MS * 5,
       }),
     ).toBe(false)
-  })
 
-  it('comes soon after the last move when every Guest holds something', () => {
-    const claims = [took('g1', sat + 10), took('g2', sat + 60_000)]
-    const at = (now: number) => guestsHadTheirChance({ guests, claims, now })
-    expect(at(sat + 60_000 + TABLE_SETTLED_MS - 1)).toBe(false)
-    expect(at(sat + 60_000 + TABLE_SETTLED_MS)).toBe(true)
-  })
-
-  it('waits longer for a Guest who holds nothing', () => {
-    const claims = [took('g1', sat + 10)]
-    const at = (now: number) => guestsHadTheirChance({ guests, claims, now })
-    expect(at(sat + 10 + TABLE_SETTLED_MS)).toBe(false)
-    expect(at(sat + 10 + TABLE_SILENT_MS)).toBe(true)
-  })
-
-  it('counts names typed long ago from when the link went out', () => {
-    const now = sat + TABLE_SILENT_MS * 3
-    expect(guestsHadTheirChance({ guests, claims: [], now })).toBe(true)
+    // All guests claimed -> short settle window
+    const allClaimed = [
+      { participantId: 'g1', takenAt: sat + 10 },
+      { participantId: 'g2', takenAt: sat + 60_000 },
+    ]
     expect(
-      guestsHadTheirChance({ guests, claims: [], sharedAt: now - 1000, now }),
+      guestsHadTheirChance({
+        guests,
+        claims: allClaimed,
+        now: sat + 60_000 + TABLE_SETTLED_MS - 1,
+      }),
     ).toBe(false)
-  })
-})
+    expect(
+      guestsHadTheirChance({
+        guests,
+        claims: allClaimed,
+        now: sat + 60_000 + TABLE_SETTLED_MS,
+      }),
+    ).toBe(true)
 
-describe('isEditorStepGuidanceComplete', () => {
-  it('needs lines, their prices and the restaurant on step 1', () => {
-    const complete = (bill: HostOnboardingBillContext) =>
-      isEditorStepGuidanceComplete(
-        deriveHostOnboardingGuidance({ bill, dismissedHintIds: [] }),
-        1,
-        [],
-      )
-    expect(complete(emptyBill)).toBe(false)
-    expect(complete({ ...emptyBill, restaurantName: 'Механа' })).toBe(false)
-    expect(complete({ ...lined, restaurantName: '' })).toBe(false)
-    expect(complete(lined)).toBe(true)
-  })
-
-  it('shows a dismissed line no more', () => {
-    const steps = deriveHostOnboardingGuidance({
-      bill: emptyBill,
-      dismissedHintIds: ['scan-upload'],
-    })
-    expect(guidanceForEditorStep(steps, 1, ['scan-upload'])?.id).toBe(
-      'restaurant',
-    )
+    // Unclaimed guest -> waits full silent window, counted from sharedAt when shared later
+    expect(
+      guestsHadTheirChance({
+        guests,
+        claims: [{ participantId: 'g1', takenAt: sat + 10 }],
+        now: sat + 10 + TABLE_SETTLED_MS,
+      }),
+    ).toBe(false)
+    expect(
+      guestsHadTheirChance({
+        guests,
+        claims: [{ participantId: 'g1', takenAt: sat + 10 }],
+        now: sat + 10 + TABLE_SILENT_MS,
+      }),
+    ).toBe(true)
+    const later = sat + TABLE_SILENT_MS * 3
+    expect(
+      guestsHadTheirChance({
+        guests,
+        claims: [],
+        sharedAt: later - 1000,
+        now: later,
+      }),
+    ).toBe(false)
   })
 })

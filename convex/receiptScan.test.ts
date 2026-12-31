@@ -31,6 +31,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -54,7 +56,7 @@ async function storeReceipt(t: TestConvex) {
   return await uploadFile(t, receiptPhoto())
 }
 
-/** A finished scan with two read lines, as the OCR action would leave it. */
+/** A finished scan with read lines, as the OCR action would leave it. */
 async function insertDoneScan(
   t: TestConvex,
   billId: Id<'bills'>,
@@ -113,7 +115,7 @@ async function importReceipt(
     names,
     receiptTotalCents,
   })
-  await bill.host.mutation(api.receiptScan.importScannedItems, {
+  return await bill.host.mutation(api.receiptScan.importScannedItems, {
     scanId,
     mode,
     selectedIndexes: names.map((_, index) => index),
@@ -131,8 +133,28 @@ async function linesOf(bill: {
   return [...items].sort((a, b) => a.sortOrder - b.sortOrder)
 }
 
+async function receiptState(
+  bill: { host: ReturnType<TestConvex['withIdentity']>; billId: Id<'bills'> },
+  receiptId: Id<'billReceipts'>,
+) {
+  const receipts = await bill.host.query(api.billReceipts.listReceipts, {
+    billId: bill.billId,
+  })
+  return receipts.find((r) => r._id === receiptId)
+}
+
+async function waitingOf(bill: {
+  host: ReturnType<TestConvex['withIdentity']>
+  billId: Id<'bills'>
+}) {
+  const receipts = await bill.host.query(api.billReceipts.listReceipts, {
+    billId: bill.billId,
+  })
+  return receipts.map((receipt) => receipt.waitingScanId ?? null)
+}
+
 describe('receipt scans', () => {
-  it('a Host cannot start unlimited scans by spreading them over new bills', async () => {
+  it('enforces the hourly per-Host scan cap across bills', async () => {
     const t = setupConvex()
     const host = t.withIdentity(HOST_IDENTITY)
 
@@ -156,23 +178,8 @@ describe('receipt scans', () => {
     expect(refused).toBe(12)
   })
 
-  it('a second tap does not start a second scan while one is running', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receiptId } = await addReceipt(t, bill)
-    const scan = () =>
-      bill.host.mutation(api.receiptScan.startScan, {
-        billId: bill.billId,
-        receiptId,
-      })
-
-    await scan()
-    await expect(scan()).rejects.toThrow('Бележката вече се разпознава.')
-  })
-
-  describe('a read whose action died', () => {
-    /** Photo 1's read started, then its action never ran (or hangs). */
-    async function stuckRead() {
+  it('blocks concurrent scans, times out dead actions, leaves completed ones alone, and ignores late results', async () => {
+    const setupStuck = async () => {
       const t = setupConvex()
       const bill = await seedBill(t)
       const first = await addReceipt(t, bill)
@@ -192,59 +199,58 @@ describe('receipt scans', () => {
           billId: bill.billId,
           receiptId,
         })
-      const pastTheWindow = async () => {
+      const pastWindow = async () => {
         vi.advanceTimersByTime(SCAN_IN_FLIGHT_MS)
         await t.finishInProgressScheduledFunctions()
       }
-      return { t, scanId, second, read, pastTheWindow }
+      return { t, scanId, first, second, read, pastWindow }
     }
 
-    it('fails after the window with the usual copy, and the hold lifts', async () => {
-      const { t, scanId, second, read, pastTheWindow } = await stuckRead()
-      await expect(read(second.receiptId)).rejects.toThrow(
-        'Бележката вече се разпознава.',
-      )
-      await pastTheWindow()
-      expect(await t.run((ctx) => ctx.db.get(scanId))).toMatchObject({
-        status: 'failed',
-        errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
-      })
-      await expect(read(second.receiptId)).resolves.toBeDefined()
+    // In-flight lock blocks same & other receipts; timeout fails dead action,
+    // lifts the hold, and rejects late markDone results.
+    const stuck = await setupStuck()
+    await expect(stuck.read(stuck.first.receiptId)).rejects.toThrow(
+      'Бележката вече се разпознава.',
+    )
+    await expect(stuck.read(stuck.second.receiptId)).rejects.toThrow(
+      'Бележката вече се разпознава.',
+    )
+    await stuck.pastWindow()
+    expect(await stuck.t.run((ctx) => ctx.db.get(stuck.scanId))).toMatchObject({
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
     })
+    await stuck.t.mutation(internal.receiptScan.markDone, {
+      scanId: stuck.scanId,
+      extractedItems: [
+        {
+          name: 'Шопска',
+          unitPriceCents: 700,
+          quantity: 1,
+          confidence: 'high',
+        },
+      ],
+      itemsTotalCents: 700,
+      totalsMismatch: false,
+    })
+    expect(await stuck.t.run((ctx) => ctx.db.get(stuck.scanId))).toMatchObject({
+      status: 'failed',
+    })
+    await expect(stuck.read(stuck.second.receiptId)).resolves.toBeDefined()
 
-    it('leaves a read that finished in time alone', async () => {
-      const { t, scanId, pastTheWindow } = await stuckRead()
-      await t.run((ctx) => ctx.db.patch(scanId, { status: 'done' }))
-      await pastTheWindow()
-      expect(await t.run((ctx) => ctx.db.get(scanId))).toMatchObject({
-        status: 'done',
-      })
-    })
-
-    it('stays failed when its result lands after the window', async () => {
-      const { t, scanId, pastTheWindow } = await stuckRead()
-      await pastTheWindow()
-      await t.mutation(internal.receiptScan.markDone, {
-        scanId,
-        extractedItems: [
-          {
-            name: 'Шопска',
-            unitPriceCents: 700,
-            quantity: 1,
-            confidence: 'high',
-          },
-        ],
-        itemsTotalCents: 700,
-        totalsMismatch: false,
-      })
-      expect(await t.run((ctx) => ctx.db.get(scanId))).toMatchObject({
-        status: 'failed',
-      })
-    })
+    // A read that finished in time is left untouched when the stale timer fires.
+    const doneInTime = await setupStuck()
+    await doneInTime.t.run((ctx) =>
+      ctx.db.patch(doneInTime.scanId, { status: 'done' }),
+    )
+    await doneInTime.pastWindow()
+    expect(
+      await doneInTime.t.run((ctx) => ctx.db.get(doneInTime.scanId)),
+    ).toMatchObject({ status: 'done' })
   })
 
-  describe('a read still unfinished past the stale window', () => {
-    async function slowRead() {
+  it('past the stale window, holds other photos, allows re-reading the same photo, and fails at 2x window', async () => {
+    const setupSlow = async () => {
       const t = setupConvex()
       const bill = await seedBill(t)
       const first = await addReceipt(t, bill)
@@ -267,118 +273,35 @@ describe('receipt scans', () => {
       return { t, first, second, slow, read }
     }
 
-    it('still holds a read of another photo (it would end as a second check)', async () => {
-      const { t, second, slow, read } = await slowRead()
-      await expect(read(second.receiptId)).rejects.toThrow(
-        'Бележката вече се разпознава.',
-      )
-      expect(await t.run((ctx) => ctx.db.get(slow))).not.toBeNull()
-    })
+    // Still holds another photo, but may be replaced by a read of its own photo.
+    const a = await setupSlow()
+    await expect(a.read(a.second.receiptId)).rejects.toThrow(
+      'Бележката вече се разпознава.',
+    )
+    expect(await a.t.run((ctx) => ctx.db.get(a.slow))).not.toBeNull()
+    await a.read(a.first.receiptId)
+    expect(await a.t.run((ctx) => ctx.db.get(a.slow))).toBeNull()
 
-    it('may be replaced by a read of its own photo', async () => {
-      const { t, first, slow, read } = await slowRead()
-      await read(first.receiptId)
-      expect(await t.run((ctx) => ctx.db.get(slow))).toBeNull()
-    })
-
-    it('is failed and passed over once it is twice that old (stuck before reads timed out)', async () => {
-      const { t, second, slow, read } = await slowRead()
-      vi.advanceTimersByTime(SCAN_IN_FLIGHT_MS)
-      await expect(read(second.receiptId)).resolves.toBeDefined()
-      expect(await t.run((ctx) => ctx.db.get(slow))).toMatchObject({
-        status: 'failed',
-        errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
-      })
+    // Once 2x old (e.g. stuck before timeout existed), fails and passes over.
+    const b = await setupSlow()
+    vi.advanceTimersByTime(SCAN_IN_FLIGHT_MS)
+    await expect(b.read(b.second.receiptId)).resolves.toBeDefined()
+    expect(await b.t.run((ctx) => ctx.db.get(b.slow))).toMatchObject({
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
     })
   })
 
-  it('imports a scan once: a second tap adds nothing', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, { items: [] })
-    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
-    const importAll = () =>
-      bill.host.mutation(api.receiptScan.importScannedItems, {
-        scanId,
-        mode: 'add',
-        selectedIndexes: [0, 1],
-        updateRestaurantName: false,
-      })
-
-    await importAll()
-    await expect(importAll()).rejects.toThrow('Сканирането не е намерено.')
-
-    const { items } = await bill.host.query(api.bills.get, {
-      billId: bill.billId,
-    })
-    expect(items.map((item) => item.name)).toEqual(['Шопска', 'Бира'])
-  })
-
-  it('refuses lines past what a bill holds, but still replaces on a longer one', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, { items: [] })
-    const fill = (count: number) =>
-      t.run(async (ctx) => {
-        for (let line = 0; line < count; line++) {
-          await ctx.db.insert('items', {
-            billId: bill.billId,
-            name: `Ред ${line}`,
-            unitPriceCents: 100,
-            quantity: 1,
-            sortOrder: line,
-          })
-        }
-      })
-    const linesOnBill = async () =>
-      (await bill.host.query(api.bills.get, { billId: bill.billId })).items
-        .length
-    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
-    const importAs = (mode: 'add' | 'replace') =>
-      bill.host.mutation(api.receiptScan.importScannedItems, {
-        scanId,
-        mode,
-        selectedIndexes: [0, 1],
-        updateRestaurantName: false,
-      })
-
-    await fill(BILL_ITEMS_MAX - 1)
-    await expect(importAs('add')).rejects.toThrow('Максимум 300 реда на сметка')
-    expect(await linesOnBill()).toBe(BILL_ITEMS_MAX - 1)
-
-    // A bill from before the limit: it only gets shorter.
-    await fill(20)
-    await importAs('replace')
-    expect(await linesOnBill()).toBe(2)
-  })
-
-  it('replacing with nothing selected leaves the lines alone', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
-
-    await expect(
-      bill.host.mutation(api.receiptScan.importScannedItems, {
-        scanId,
-        mode: 'replace',
-        selectedIndexes: [],
-        updateRestaurantName: false,
-      }),
-    ).rejects.toThrow('Избери поне един ред.')
-
-    const { items } = await bill.host.query(api.bills.get, {
-      billId: bill.billId,
-    })
-    expect(items).toHaveLength(1)
-  })
-})
-
-describe('a photo with no lines on it', () => {
-  it('gives the Gemini call a time limit below the read’s window, and fails the read when it runs out', async () => {
+  it('times out slow Gemini calls, fails on empty OCR lines, and masks raw API errors', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'test-key')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    // 1. Timeout below SCAN_IN_FLIGHT_MS aborts and records scanFailed.
     const clock = new AbortController()
     const timeout = vi
       .spyOn(AbortSignal, 'timeout')
       .mockReturnValue(clock.signal)
-    const gemini = vi.fn(
+    const hangingGemini = vi.fn(
       (_url: string, init: RequestInit) =>
         new Promise<Response>((_, reject) => {
           init.signal?.addEventListener('abort', () =>
@@ -386,37 +309,32 @@ describe('a photo with no lines on it', () => {
           )
         }),
     )
-    vi.stubGlobal('fetch', gemini)
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receiptId } = await addReceipt(t, bill)
-    await bill.host.mutation(api.receiptScan.startScan, {
-      billId: bill.billId,
-      receiptId,
+    vi.stubGlobal('fetch', hangingGemini)
+    const t1 = setupConvex()
+    const bill1 = await seedBill(t1)
+    const r1 = await addReceipt(t1, bill1)
+    await bill1.host.mutation(api.receiptScan.startScan, {
+      billId: bill1.billId,
+      receiptId: r1.receiptId,
     })
     vi.advanceTimersByTime(0)
-    await vi.waitFor(() => expect(gemini).toHaveBeenCalled())
+    await vi.waitFor(() => expect(hangingGemini).toHaveBeenCalled())
     expect(timeout).toHaveBeenCalledWith(GEMINI_TIMEOUT_MS)
     expect(GEMINI_TIMEOUT_MS).toBeLessThan(SCAN_IN_FLIGHT_MS)
-    expect(gemini.mock.calls[0][1].signal).toBe(clock.signal)
-
-    // The time limit runs out: the usual failure, before the read's window.
+    expect(hangingGemini.mock.calls[0][1].signal).toBe(clock.signal)
     clock.abort(new DOMException('Gemini took too long', 'TimeoutError'))
-    await t.finishInProgressScheduledFunctions()
+    await t1.finishInProgressScheduledFunctions()
     expect(
-      await bill.host.query(api.receiptScan.getLatestScan, {
-        billId: bill.billId,
+      await bill1.host.query(api.receiptScan.getLatestScan, {
+        billId: bill1.billId,
       }),
     ).toMatchObject({
       status: 'failed',
       errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
     })
     timeout.mockRestore()
-    vi.unstubAllGlobals()
-  })
 
-  it('fails the read instead of opening an empty review', async () => {
-    vi.stubEnv('GEMINI_API_KEY', 'test-key')
+    // 2. Empty extracted items fails with noLines instead of opening empty review.
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -435,340 +353,128 @@ describe('a photo with no lines on it', () => {
           ),
       ),
     )
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receiptId } = await addReceipt(t, bill)
-    await bill.host.mutation(api.receiptScan.startScan, {
-      billId: bill.billId,
-      receiptId,
+    const t2 = setupConvex()
+    const bill2 = await seedBill(t2)
+    const r2 = await addReceipt(t2, bill2)
+    await bill2.host.mutation(api.receiptScan.startScan, {
+      billId: bill2.billId,
+      receiptId: r2.receiptId,
     })
-    await finishReads(t)
-
+    await finishReads(t2)
     expect(
-      await bill.host.query(api.receiptScan.getLatestScan, {
-        billId: bill.billId,
+      await bill2.host.query(api.receiptScan.getLatestScan, {
+        billId: bill2.billId,
       }),
     ).toMatchObject({
       status: 'failed',
       errorMessage: RECEIPT_IMAGE_MESSAGES.noLines,
     })
-    vi.unstubAllGlobals()
-  })
-})
 
-describe('a photo too small to read', () => {
-  it('fails at once without spending an OCR call, the quota or the rate limit', async () => {
+    // 3. Raw Gemini HTTP error is replaced with Bulgarian scanFailed copy.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => new Response('{"error":{"code":400}}', { status: 400 }),
+      ),
+    )
+    const t3 = setupConvex()
+    const bill3 = await seedBill(t3)
+    const r3 = await addReceipt(t3, bill3)
+    await bill3.host.mutation(api.receiptScan.startScan, {
+      billId: bill3.billId,
+      receiptId: r3.receiptId,
+    })
+    await finishReads(t3)
+    expect(
+      await bill3.host.query(api.receiptScan.getLatestScan, {
+        billId: bill3.billId,
+      }),
+    ).toMatchObject({
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+    })
+  })
+
+  it('rejects too-small, oversized, and unsupported photos without calling Gemini or spending scan limits', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'test-key')
     const gemini = vi.fn()
     vi.stubGlobal('fetch', gemini)
     const t = setupConvex()
     const bill = await seedBill(t)
-    const storageId = await uploadFile(
+
+    // Too small: fails immediately even past hourly cap, spending no rate-limit bucket.
+    const tinyStorage = await uploadFile(
       t,
       new Blob(['tiny'], { type: 'image/png' }),
     )
-    const receiptId = await bill.host.mutation(api.billReceipts.addReceipt, {
+    const tinyReceipt = await bill.host.mutation(api.billReceipts.addReceipt, {
       billId: bill.billId,
-      storageId,
+      storageId: tinyStorage,
     })
-
-    // Far more tries than the hourly limits allow: none of them count.
     for (let i = 0; i < 25; i++) {
       await bill.host.mutation(api.receiptScan.startScan, {
         billId: bill.billId,
-        receiptId,
+        receiptId: tinyReceipt,
       })
     }
     await finishReads(t)
-
     expect(
       await bill.host.query(api.receiptScan.getLatestScan, {
         billId: bill.billId,
       }),
     ).toMatchObject({
-      receiptId,
+      receiptId: tinyReceipt,
       status: 'failed',
       errorMessage: RECEIPT_IMAGE_MESSAGES.tooSmall,
     })
-    expect(gemini).not.toHaveBeenCalled()
     const buckets = await t.run((ctx) =>
       ctx.db.query('rateLimitBuckets').collect(),
     )
     expect(buckets.filter((b) => b.key.includes('ocr'))).toEqual([])
-    vi.unstubAllGlobals()
-  })
-})
 
-describe('undoing an import', () => {
-  /** Read a fresh receipt onto the bill and add its two lines. */
-  async function importTwo(
-    t: TestConvex,
-    bill: Awaited<ReturnType<typeof seedBill>>,
-  ) {
-    const receipt = await addReceipt(t, bill)
-    const scanId = await insertDoneScan(t, bill.billId, receipt.storageId, {
-      receiptId: receipt.receiptId,
-      receiptTotalCents: 1600,
-    })
-    const { lines } = await bill.host.mutation(
-      api.receiptScan.importScannedItems,
-      {
-        scanId,
-        mode: 'add',
-        selectedIndexes: [0, 1],
-        updateRestaurantName: false,
-      },
-    )
-    return { receipt, lines }
-  }
-
-  async function receiptState(
-    bill: Awaited<ReturnType<typeof seedBill>>,
-    receiptId: Id<'billReceipts'>,
-  ) {
-    const receipts = await bill.host.query(api.billReceipts.listReceipts, {
-      billId: bill.billId,
-    })
-    return receipts.find((r) => r._id === receiptId)
-  }
-
-  it('takes the added lines off and leaves the receipt unread', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const before = await linesOf(bill)
-    const { receipt, lines } = await importTwo(t, bill)
-    expect(lines.map((l) => l.name)).toEqual(['Шопска', 'Бира'])
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 2, kept: 0 })
-    expect((await linesOf(bill)).map((l) => l._id)).toEqual(
-      before.map((l) => l._id),
-    )
-    const listed = await receiptState(bill, receipt.receiptId)
-    expect(listed?.importedAt).toBeUndefined()
-    expect(listed?.receiptTotalCents).toBeUndefined()
-  })
-
-  it('keeps a line someone has taken, and the receipt stays read', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    await hostTakesUnits(bill, lines[1].itemId, [bill.seats['Ани']])
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 1, kept: 1 })
-    const names = (await linesOf(bill)).map((l) => l.name)
-    expect(names).toContain('Бира')
-    expect(names).not.toContain('Шопска')
-    expect(await unitMembers(t, lines[1].itemId)).not.toEqual([])
-    expect(
-      (await receiptState(bill, receipt.receiptId))?.importedAt,
-    ).toBeDefined()
-  })
-
-  it('keeps a line the Host changed since', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    await bill.host.mutation(api.items.update, {
-      itemId: lines[0].itemId,
-      unitPriceCents: 450,
-    })
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 1, kept: 1 })
-  })
-
-  it('keeps a line whose note the Host added since', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    await bill.host.mutation(api.items.update, {
-      itemId: lines[0].itemId,
-      note: 'без лук',
-    })
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 1, kept: 1 })
-  })
-
-  it('never takes off a line the Host added by hand to that receipt', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    const handId = await bill.host.mutation(api.items.add, {
-      billId: bill.billId,
-      name: 'Пропуснат ред',
-      unitPriceCents: 300,
-      quantity: 1,
-      receiptId: receipt.receiptId,
-    })
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 2, kept: 0 })
-    expect((await linesOf(bill)).map((l) => l._id)).toContain(handId)
-    expect(
-      (await receiptState(bill, receipt.receiptId))?.importedAt,
-    ).toBeDefined()
-  })
-
-  it('leaves the receipt read when it removes nothing', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    for (const line of lines) {
-      await bill.host.mutation(api.items.remove, { itemId: line.itemId })
+    // Legacy stored photos bypassing addReceipt: oversized & unsupported fail pre-Gemini.
+    const scanLegacy = async (photo: Blob) => {
+      const host = t.withIdentity(HOST_IDENTITY)
+      const billId = await host.mutation(api.bills.create, {})
+      const receiptId = await t.run(async (ctx) =>
+        ctx.db.insert('billReceipts', {
+          billId,
+          storageId: await ctx.storage.store(photo),
+          createdAt: Date.now(),
+        }),
+      )
+      await host.mutation(api.receiptScan.startScan, { billId, receiptId })
+      await finishReads(t)
+      return await host.query(api.receiptScan.getLatestScan, { billId })
     }
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 0, kept: 0 })
-    const listed = await receiptState(bill, receipt.receiptId)
-    expect(listed?.importedAt).toBeDefined()
-    expect(listed?.receiptTotalCents).toBe(1600)
-  })
-
-  it('does nothing to the lines of a later read of the same receipt', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    const again = await insertDoneScan(t, bill.billId, receipt.storageId, {
-      receiptId: receipt.receiptId,
-      names: ['Таратор', 'Кебапче'],
-      receiptTotalCents: 1600,
-    })
-    await bill.host.mutation(api.receiptScan.importScannedItems, {
-      scanId: again,
-      mode: 'replaceReceipt',
-      selectedIndexes: [0, 1],
-      updateRestaurantName: false,
-    })
-
-    const result = await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      receiptId: receipt.receiptId,
-      lines,
-    })
-
-    expect(result).toEqual({ removed: 0, kept: 0 })
-    const names = (await linesOf(bill)).map((l) => l.name)
-    expect(names).toEqual(expect.arrayContaining(['Таратор', 'Кебапче']))
     expect(
-      (await receiptState(bill, receipt.receiptId))?.importedAt,
-    ).toBeDefined()
-  })
-
-  it('refuses once the bill is final', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    await setBillStatus(t, bill.billId, 'final')
-
-    await expect(
-      bill.host.mutation(api.receiptScan.undoImport, {
-        billId: bill.billId,
-        receiptId: receipt.receiptId,
-        lines,
-      }),
-    ).rejects.toThrow()
-    expect(await linesOf(bill)).toHaveLength(3)
-  })
-
-  it("refuses another Host's bill", async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const { receipt, lines } = await importTwo(t, bill)
-    const stranger = t.withIdentity({ subject: 'user_other', name: 'Друг' })
-    await stranger.mutation(api.bills.create, {})
-
-    await expect(
-      stranger.mutation(api.receiptScan.undoImport, {
-        billId: bill.billId,
-        receiptId: receipt.receiptId,
-        lines,
-      }),
-    ).rejects.toThrow()
-    expect(await linesOf(bill)).toHaveLength(3)
-  })
-
-  it("leaves another bill's lines alone", async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const other = await seedBill(t)
-    const [othersLine] = await linesOf(other)
-
-    await bill.host.mutation(api.receiptScan.undoImport, {
-      billId: bill.billId,
-      lines: [
-        {
-          itemId: othersLine._id,
-          name: othersLine.name,
-          unitPriceCents: othersLine.unitPriceCents,
-          quantity: othersLine.quantity,
-        },
-      ],
-    })
-
-    expect(await linesOf(other)).toHaveLength(1)
-  })
-})
-
-describe('scanning one of several receipt photos', () => {
-  it('reads the receipt the Host picked', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    await addReceipt(t, bill)
-    const second = await addReceipt(t, bill)
-
-    await bill.host.mutation(api.receiptScan.startScan, {
-      billId: bill.billId,
-      receiptId: second.receiptId,
-    })
-
-    expect(
-      await bill.host.query(api.receiptScan.getLatestScan, {
-        billId: bill.billId,
-      }),
+      await scanLegacy(
+        new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
+          type: 'image/jpeg',
+        }),
+      ),
     ).toMatchObject({
-      receiptId: second.receiptId,
-      storageId: second.storageId,
-      status: 'pending',
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.tooLarge,
     })
+    expect(
+      await scanLegacy(
+        new Blob(['<svg/>'.padEnd(RECEIPT_SCAN_MIN_BYTES)], {
+          type: 'image/svg+xml',
+        }),
+      ),
+    ).toMatchObject({
+      status: 'failed',
+      errorMessage: RECEIPT_IMAGE_MESSAGES.unsupported,
+    })
+    expect(gemini).not.toHaveBeenCalled()
   })
 
-  it("never reads another bill's receipt", async () => {
+  it('targets the chosen receipt, replaces only its own scan, and rejects another bill’s receipt', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
-    await addReceipt(t, bill)
+    const first = await addReceipt(t, bill)
+    const second = await addReceipt(t, bill)
     const other = await seedBill(t)
     const othersReceipt = await addReceipt(t, other)
 
@@ -778,13 +484,7 @@ describe('scanning one of several receipt photos', () => {
         receiptId: othersReceipt.receiptId,
       }),
     ).rejects.toThrow(BILL_RECEIPT_MESSAGES.notFound)
-  })
 
-  it('reading a receipt again replaces only its own scan', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const first = await addReceipt(t, bill)
-    const second = await addReceipt(t, bill)
     const firstRead = await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
       receiptId: first.receiptId,
@@ -794,8 +494,18 @@ describe('scanning one of several receipt photos', () => {
       billId: bill.billId,
       receiptId: second.receiptId,
     })
+    expect(
+      await bill.host.query(api.receiptScan.getLatestScan, {
+        billId: bill.billId,
+      }),
+    ).toMatchObject({
+      receiptId: second.receiptId,
+      storageId: second.storageId,
+      status: 'pending',
+    })
     await t.run((ctx) => ctx.db.patch(secondRead, { status: 'failed' }))
 
+    // Re-scanning receipt 2 replaces only receipt 2's scan, leaving receipt 1's alone.
     await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
       receiptId: second.receiptId,
@@ -806,40 +516,19 @@ describe('scanning one of several receipt photos', () => {
       status: 'failed',
     })
   })
-})
 
-describe('at most one read waits for its check per bill', () => {
-  it('refuses to read another photo while photo 1’s read waits, naming it', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const first = await addReceipt(t, bill)
-    const second = await addReceipt(t, bill)
-    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
-      receiptId: first.receiptId,
-    })
-    await expect(
-      bill.host.mutation(api.receiptScan.startScan, {
-        billId: bill.billId,
-        receiptId: second.receiptId,
-      }),
-    ).rejects.toThrow('Първо провери редовете на бележка 1.')
-    // Nothing spent, nothing replaced: photo 1's read still waits.
-    expect(await t.run((ctx) => ctx.db.get(waiting))).not.toBeNull()
-    const scans = await t.run((ctx) => ctx.db.query('receiptScans').collect())
-    expect(scans.map((scan) => scan._id)).toEqual([waiting])
-  })
-
-  it('makes two closed checks at once impossible, also for a photo read before', async () => {
+  it('blocks scanning other receipts while one awaits check, lets itself re-scan, and unblocks on dismiss or import', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const first = await addReceipt(t, bill)
     const second = await addReceipt(t, bill)
     const third = await addReceipt(t, bill)
     await importReceipt(t, bill, third, 'add', ['Шопска'])
-    // Photo 1's read is not trusted; its check is closed.
-    await insertDoneScan(t, bill.billId, first.storageId, {
+
+    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
       receiptId: first.receiptId,
     })
+    // Blocks both an unread receipt and an already-imported receipt, naming receipt 1.
     for (const receipt of [second, third]) {
       await expect(
         bill.host.mutation(api.receiptScan.startScan, {
@@ -848,30 +537,29 @@ describe('at most one read waits for its check per bill', () => {
         }),
       ).rejects.toThrow('Първо провери редовете на бележка 1.')
     }
-  })
+    expect(
+      (await t.run((ctx) => ctx.db.query('receiptScans').collect())).map(
+        (s) => s._id,
+      ),
+    ).toEqual([waiting])
 
-  it('reads the next photo once the waiting read is turned down', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const first = await addReceipt(t, bill)
-    const second = await addReceipt(t, bill)
-    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
+    // Re-scanning the waiting receipt itself replaces its scan.
+    const retried = await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
       receiptId: first.receiptId,
     })
-    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: waiting })
-    await expect(
-      bill.host.mutation(api.receiptScan.startScan, {
-        billId: bill.billId,
-        receiptId: second.receiptId,
-      }),
-    ).resolves.toBeDefined()
-  })
+    expect(await t.run((ctx) => ctx.db.get(waiting))).toBeNull()
+    await t.run((ctx) => ctx.db.patch(retried, { status: 'done' }))
 
-  it('reads the next photo once the waiting read’s lines go in', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const first = await addReceipt(t, bill)
-    const second = await addReceipt(t, bill)
+    // Dismissing unblocks scanning the next receipt.
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: retried })
+    const secondScan = await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
+      receiptId: second.receiptId,
+    })
+    await t.run((ctx) => ctx.db.patch(secondScan, { status: 'failed' }))
+
+    // Importing a waiting read also unblocks the next receipt.
     await importReceipt(t, bill, first, 'add', ['Шопска'])
     await expect(
       bill.host.mutation(api.receiptScan.startScan, {
@@ -881,101 +569,61 @@ describe('at most one read waits for its check per bill', () => {
     ).resolves.toBeDefined()
   })
 
-  it('lets the waiting photo itself be read again (its read is replaced)', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const first = await addReceipt(t, bill)
-    await addReceipt(t, bill)
-    const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
-      receiptId: first.receiptId,
-    })
-    await bill.host.mutation(api.receiptScan.startScan, {
-      billId: bill.billId,
-      receiptId: first.receiptId,
-    })
-    expect(await t.run((ctx) => ctx.db.get(waiting))).toBeNull()
-  })
-})
-
-describe('a read the Host turned down', () => {
-  it('leaves the photo unread but no longer waiting, until it is read again', async () => {
+  it('dismissScan marks unread receipts dismissed until re-read or imported, and preserves already-imported receipts', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const receipt = await addReceipt(t, bill)
-    const scanId = await insertDoneScan(t, bill.billId, receipt.storageId, {
+
+    const scan1 = await insertDoneScan(t, bill.billId, receipt.storageId, {
       receiptId: receipt.receiptId,
     })
-    await bill.host.mutation(api.receiptScan.dismissScan, { scanId })
-    const dismissed = await t.run((ctx) => ctx.db.get(receipt.receiptId))
-    expect(dismissed?.dismissedAt).toBeTypeOf('number')
-    expect(dismissed?.importedAt).toBeUndefined()
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: scan1 })
+    expect(await t.run((ctx) => ctx.db.get(receipt.receiptId))).toMatchObject({
+      dismissedAt: expect.any(Number),
+    })
+    expect(
+      (await t.run((ctx) => ctx.db.get(receipt.receiptId)))?.importedAt,
+    ).toBeUndefined()
 
-    await bill.host.mutation(api.receiptScan.startScan, {
+    // Re-reading clears dismissedAt.
+    const scan2 = await bill.host.mutation(api.receiptScan.startScan, {
       billId: bill.billId,
       receiptId: receipt.receiptId,
     })
-    const again = await t.run((ctx) => ctx.db.get(receipt.receiptId))
-    expect(again?.dismissedAt).toBeUndefined()
-  })
-
-  it('is no longer turned down once lines from a later read go in', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receipt = await addReceipt(t, bill)
-    const scanId = await insertDoneScan(t, bill.billId, receipt.storageId, {
-      receiptId: receipt.receiptId,
-    })
-    await bill.host.mutation(api.receiptScan.dismissScan, { scanId })
     expect(
       (await t.run((ctx) => ctx.db.get(receipt.receiptId)))?.dismissedAt,
-    ).toBeTypeOf('number')
+    ).toBeUndefined()
+    await t.run((ctx) => ctx.db.patch(scan2, { status: 'done' }))
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: scan2 })
 
+    // Importing clears dismissedAt and sets importedAt.
     await importReceipt(t, bill, receipt, 'add', ['Шопска'])
     const imported = await t.run((ctx) => ctx.db.get(receipt.receiptId))
     expect(imported?.dismissedAt).toBeUndefined()
     expect(imported?.importedAt).toBeTypeOf('number')
-  })
-})
 
-describe('„Не добавяй“ on a read again of a photo already read', () => {
-  it('drops the read and leaves the photo read, not dropped', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receipt = await addReceipt(t, bill)
-    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
-    const before = await t.run((ctx) => ctx.db.get(receipt.receiptId))
+    // Dismissing a re-read of an already-imported receipt leaves it imported, not dismissed.
     vi.advanceTimersByTime(1000)
-    const again = await insertDoneScan(t, bill.billId, receipt.storageId, {
+    const reRead = await insertDoneScan(t, bill.billId, receipt.storageId, {
       receiptId: receipt.receiptId,
     })
-    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: again })
+    await bill.host.mutation(api.receiptScan.dismissScan, { scanId: reRead })
     const after = await t.run((ctx) => ctx.db.get(receipt.receiptId))
-    expect(await t.run((ctx) => ctx.db.get(again))).toBeNull()
+    expect(await t.run((ctx) => ctx.db.get(reRead))).toBeNull()
     expect(after?.dismissedAt).toBeUndefined()
-    expect(after?.importedAt).toBe(before?.importedAt)
+    expect(after?.importedAt).toBe(imported?.importedAt)
   })
-})
 
-describe('a read waiting for its check', () => {
-  async function waitingOf(bill: {
-    host: ReturnType<TestConvex['withIdentity']>
-    billId: Id<'bills'>
-  }) {
-    const receipts = await bill.host.query(api.billReceipts.listReceipts, {
-      billId: bill.billId,
-    })
-    return receipts.map((receipt) => receipt.waitingScanId ?? null)
-  }
-
-  it('stays named on its photo after a later read of another one fails', async () => {
+  it('reports waitingScanId across failed reads, imports, pre-import scans, and re-reads', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const first = await addReceipt(t, bill)
     const second = await addReceipt(t, bill)
+
+    // Waiting scan on receipt 1 stays reported even after a later failed scan on receipt 2.
     const waiting = await insertDoneScan(t, bill.billId, first.storageId, {
       receiptId: first.receiptId,
     })
-    // A later failed read of photo 2 (from before startScan held it).
     const failed = await t.run((ctx) =>
       ctx.db.insert('receiptScans', {
         billId: bill.billId,
@@ -985,78 +633,58 @@ describe('a read waiting for its check', () => {
         createdAt: Date.now(),
       }),
     )
-
     expect(
       await bill.host.query(api.receiptScan.getLatestScan, {
         billId: bill.billId,
       }),
     ).toMatchObject({ _id: failed })
     expect(await waitingOf(bill)).toEqual([waiting, null])
-  })
 
-  it('is named on a photo already read when it was read again since', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receipt = await addReceipt(t, bill)
-    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
-    vi.advanceTimersByTime(1000)
-    const again = await insertDoneScan(t, bill.billId, receipt.storageId, {
-      receiptId: receipt.receiptId,
+    // Once imported, waitingScanId clears.
+    await bill.host.mutation(api.receiptScan.importScannedItems, {
+      scanId: waiting,
+      mode: 'add',
+      selectedIndexes: [0],
+      updateRestaurantName: false,
     })
-    expect(await waitingOf(bill)).toEqual([again])
-  })
+    expect(await waitingOf(bill)).toEqual([null, null])
 
-  it('never names an old read, from before the photo’s last import', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receipt = await addReceipt(t, bill)
-    const old = await insertDoneScan(t, bill.billId, receipt.storageId, {
-      receiptId: receipt.receiptId,
+    // A stale done scan created before the photo's last import is never reported as waiting.
+    const preImport = await insertDoneScan(t, bill.billId, second.storageId, {
+      receiptId: second.receiptId,
     })
     vi.advanceTimersByTime(1000)
     await t.run((ctx) =>
-      ctx.db.patch(receipt.receiptId, { importedAt: Date.now() }),
+      ctx.db.patch(second.receiptId, { importedAt: Date.now() }),
     )
-    expect(await t.run((ctx) => ctx.db.get(old))).not.toBeNull()
-    expect(await waitingOf(bill)).toEqual([null])
-  })
+    expect(await t.run((ctx) => ctx.db.get(preImport))).not.toBeNull()
+    expect(await waitingOf(bill)).toEqual([null, null])
 
-  it('is gone once its lines are added', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receipt = await addReceipt(t, bill)
-    await importReceipt(t, bill, receipt, 'add', ['Шопска'])
-    expect(await waitingOf(bill)).toEqual([null])
-  })
-})
-
-describe("importing one receipt's lines", () => {
-  it('adds the lines after the others and remembers the receipt and its total', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const receipt = await addReceipt(t, bill)
-
-    await importReceipt(t, bill, receipt, 'add', ['Хляб', 'Мляко'], 1600)
-
-    const lines = await linesOf(bill)
-    expect(lines.map((line) => [line.name, line.receiptId])).toEqual([
-      ['Бира', undefined],
-      ['Хляб', receipt.receiptId],
-      ['Мляко', receipt.receiptId],
-    ])
-    expect(await t.run((ctx) => ctx.db.get(receipt.receiptId))).toMatchObject({
-      importedAt: Date.now(),
-      receiptTotalCents: 1600,
+    // A re-read created after importedAt IS reported as waiting.
+    vi.advanceTimersByTime(1000)
+    const again = await insertDoneScan(t, bill.billId, first.storageId, {
+      receiptId: first.receiptId,
     })
+    expect(await waitingOf(bill)).toEqual([again, null])
   })
 
-  it("scanning a receipt again swaps only that receipt's lines and their Units", async () => {
+  it('imports with add (recording attribution & total) and replaceReceipt (swapping only that receipt’s lines and claims)', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const shopA = await addReceipt(t, bill)
     const shopB = await addReceipt(t, bill)
+
     await importReceipt(t, bill, shopA, 'add', ['Хляб', 'Мляко'], 1600)
+    expect((await linesOf(bill)).map((l) => [l.name, l.receiptId])).toEqual([
+      ['Бира', undefined],
+      ['Хляб', shopA.receiptId],
+      ['Мляко', shopA.receiptId],
+    ])
+    expect(await t.run((ctx) => ctx.db.get(shopA.receiptId))).toMatchObject({
+      importedAt: Date.now(),
+      receiptTotalCents: 1600,
+    })
+
     await importReceipt(t, bill, shopB, 'add', ['Вино'], 800)
     const before = await linesOf(bill)
     const fromA = before.find((line) => line.name === 'Хляб')!
@@ -1089,7 +717,7 @@ describe("importing one receipt's lines", () => {
     })
   })
 
-  it('replacing every line forgets that the other receipts were imported', async () => {
+  it('replace clears other receipts’ import state, and replaceReceipt rejects scans without a receiptId', async () => {
     const t = setupConvex()
     const bill = await seedBill(t)
     const shopA = await addReceipt(t, bill)
@@ -1106,17 +734,16 @@ describe("importing one receipt's lines", () => {
     expect(
       (await t.run((ctx) => ctx.db.get(shopA.receiptId)))?.importedAt,
     ).toBeDefined()
-  })
 
-  it("cannot swap a receipt's lines from a scan that names no receipt", async () => {
-    // Scans from before several receipts per bill, until the cleanup drops them.
-    const t = setupConvex()
-    const bill = await seedBill(t)
-    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
-
+    // Legacy scan with no receiptId cannot use replaceReceipt.
+    const orphanScan = await insertDoneScan(
+      t,
+      bill.billId,
+      await storeReceipt(t),
+    )
     await expect(
       bill.host.mutation(api.receiptScan.importScannedItems, {
-        scanId,
+        scanId: orphanScan,
         mode: 'replaceReceipt',
         selectedIndexes: [0],
         updateRestaurantName: false,
@@ -1124,72 +751,274 @@ describe("importing one receipt's lines", () => {
     ).rejects.toThrow(BILL_RECEIPT_MESSAGES.noReceiptToReplace)
     expect(await linesOf(bill)).toHaveLength(1)
   })
-})
 
-describe('reading a receipt photo', () => {
-  async function scanStoredPhoto(t: TestConvex, photo: Blob) {
-    const host = t.withIdentity(HOST_IDENTITY)
-    const billId = await host.mutation(api.bills.create, {})
-    // Not through `addReceipt`: a receipt from before it checked the file.
-    const receiptId = await t.run(async (ctx) =>
-      ctx.db.insert('billReceipts', {
-        billId,
-        storageId: await ctx.storage.store(photo),
-        createdAt: Date.now(),
-      }),
-    )
-    await host.mutation(api.receiptScan.startScan, { billId, receiptId })
-    await finishReads(t)
-    return await host.query(api.receiptScan.getLatestScan, { billId })
-  }
-
-  it('turns down a photo Gemini cannot take without calling it', async () => {
-    vi.stubEnv('GEMINI_API_KEY', 'test-key')
-    const gemini = vi.fn()
-    vi.stubGlobal('fetch', gemini)
+  it('enforces single-use import, non-empty selection on replace, and BILL_ITEMS_MAX (allowing replace to shrink)', async () => {
     const t = setupConvex()
+    const bill = await seedBill(t, { items: [] })
+    const scanId = await insertDoneScan(t, bill.billId, await storeReceipt(t))
+    const importScan = (
+      id: Id<'receiptScans'>,
+      mode: 'add' | 'replace',
+      selectedIndexes = [0, 1],
+    ) =>
+      bill.host.mutation(api.receiptScan.importScannedItems, {
+        scanId: id,
+        mode,
+        selectedIndexes,
+        updateRestaurantName: false,
+      })
 
-    const huge = await scanStoredPhoto(
-      t,
-      new Blob([new Uint8Array(RECEIPT_IMAGE_MAX_BYTES + 1)], {
-        type: 'image/jpeg',
-      }),
-    )
-    const drawing = await scanStoredPhoto(
-      t,
-      new Blob(['<svg/>'.padEnd(RECEIPT_SCAN_MIN_BYTES)], {
-        type: 'image/svg+xml',
-      }),
+    // Empty replace refuses and leaves lines untouched.
+    await expect(importScan(scanId, 'replace', [])).rejects.toThrow(
+      'Избери поне един ред.',
     )
 
-    expect(huge).toMatchObject({
-      status: 'failed',
-      errorMessage: RECEIPT_IMAGE_MESSAGES.tooLarge,
-    })
-    expect(drawing).toMatchObject({
-      status: 'failed',
-      errorMessage: RECEIPT_IMAGE_MESSAGES.unsupported,
-    })
-    expect(gemini).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
+    // Importing consumes the scan; a second tap adds nothing.
+    await importScan(scanId, 'add')
+    await expect(importScan(scanId, 'add')).rejects.toThrow(
+      'Сканирането не е намерено.',
+    )
+    expect((await linesOf(bill)).map((i) => i.name)).toEqual(['Шопска', 'Бира'])
+
+    // Adding past BILL_ITEMS_MAX is rejected, but replacing shrinks an oversized bill.
+    const fill = (count: number) =>
+      t.run(async (ctx) => {
+        for (let line = 0; line < count; line++) {
+          await ctx.db.insert('items', {
+            billId: bill.billId,
+            name: `Ред ${line}`,
+            unitPriceCents: 100,
+            quantity: 1,
+            sortOrder: line + 10,
+          })
+        }
+      })
+    await fill(BILL_ITEMS_MAX - 3)
+    const scan2 = await insertDoneScan(t, bill.billId, await storeReceipt(t))
+    await expect(importScan(scan2, 'add')).rejects.toThrow(
+      'Максимум 300 реда на сметка',
+    )
+    expect(await linesOf(bill)).toHaveLength(BILL_ITEMS_MAX - 1)
+
+    await fill(20)
+    await importScan(scan2, 'replace')
+    expect(await linesOf(bill)).toHaveLength(2)
   })
 
-  it('tells the Host in Bulgarian when Gemini fails, not the raw API error', async () => {
-    vi.stubEnv('GEMINI_API_KEY', 'test-key')
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () => new Response('{"error":{"code":400}}', { status: 400 }),
-      ),
-    )
+  it('undoImport removes untouched lines and resets receipt state, but leaves receipt read if already removed or replaced', async () => {
     const t = setupConvex()
+    const bill = await seedBill(t)
+    const before = await linesOf(bill)
 
-    const scan = await scanStoredPhoto(t, receiptPhoto())
+    // 1. Clean undo removes lines and clears importedAt/receiptTotalCents.
+    const r1 = await addReceipt(t, bill)
+    const { lines: lines1 } = await importReceipt(
+      t,
+      bill,
+      r1,
+      'add',
+      ['Шопска', 'Бира'],
+      1600,
+    )
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r1.receiptId,
+        lines: lines1,
+      }),
+    ).toEqual({ removed: 2, kept: 0 })
+    expect((await linesOf(bill)).map((l) => l._id)).toEqual(
+      before.map((l) => l._id),
+    )
+    const r1State = await receiptState(bill, r1.receiptId)
+    expect(r1State?.importedAt).toBeUndefined()
+    expect(r1State?.receiptTotalCents).toBeUndefined()
 
-    expect(scan).toMatchObject({
-      status: 'failed',
-      errorMessage: RECEIPT_IMAGE_MESSAGES.scanFailed,
+    // 2. When lines were already removed manually, undo removes nothing and leaves receipt read.
+    const r2 = await addReceipt(t, bill)
+    const { lines: lines2 } = await importReceipt(
+      t,
+      bill,
+      r2,
+      'add',
+      ['Шопска', 'Бира'],
+      1600,
+    )
+    for (const line of lines2) {
+      await bill.host.mutation(api.items.remove, { itemId: line.itemId })
+    }
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r2.receiptId,
+        lines: lines2,
+      }),
+    ).toEqual({ removed: 0, kept: 0 })
+    const r2State = await receiptState(bill, r2.receiptId)
+    expect(r2State?.importedAt).toBeDefined()
+    expect(r2State?.receiptTotalCents).toBe(1600)
+
+    // 3. Undoing an older import does nothing to lines from a later replaceReceipt.
+    const r3 = await addReceipt(t, bill)
+    const { lines: oldLines } = await importReceipt(
+      t,
+      bill,
+      r3,
+      'add',
+      ['Шопска', 'Бира'],
+      1600,
+    )
+    await importReceipt(
+      t,
+      bill,
+      r3,
+      'replaceReceipt',
+      ['Таратор', 'Кебапче'],
+      1600,
+    )
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r3.receiptId,
+        lines: oldLines,
+      }),
+    ).toEqual({ removed: 0, kept: 0 })
+    expect((await linesOf(bill)).map((l) => l.name)).toEqual(
+      expect.arrayContaining(['Таратор', 'Кебапче']),
+    )
+    expect((await receiptState(bill, r3.receiptId))?.importedAt).toBeDefined()
+  })
+
+  it('undoImport skips claimed, price-edited, note-edited, and hand-added lines while keeping the receipt read', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+
+    // 1. Claimed line is kept with its claim; untouched sibling is removed.
+    const r1 = await addReceipt(t, bill)
+    const { lines: l1 } = await importReceipt(
+      t,
+      bill,
+      r1,
+      'add',
+      ['Шопска', 'Бира'],
+      1600,
+    )
+    await hostTakesUnits(bill, l1[1].itemId, [bill.seats['Ани']])
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r1.receiptId,
+        lines: l1,
+      }),
+    ).toEqual({ removed: 1, kept: 1 })
+    expect((await linesOf(bill)).map((l) => l._id)).toContain(l1[1].itemId)
+    expect((await linesOf(bill)).map((l) => l._id)).not.toContain(l1[0].itemId)
+    expect(await unitMembers(t, l1[1].itemId)).not.toEqual([])
+    expect((await receiptState(bill, r1.receiptId))?.importedAt).toBeDefined()
+
+    // 2. Price-edited and note-edited lines are kept; untouched line is removed.
+    const r2 = await addReceipt(t, bill)
+    const { lines: l2 } = await importReceipt(
+      t,
+      bill,
+      r2,
+      'add',
+      ['Салата', 'Супа', 'Вода'],
+      2400,
+    )
+    await bill.host.mutation(api.items.update, {
+      itemId: l2[0].itemId,
+      unitPriceCents: 450,
     })
-    vi.unstubAllGlobals()
+    await bill.host.mutation(api.items.update, {
+      itemId: l2[1].itemId,
+      note: 'без лук',
+    })
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r2.receiptId,
+        lines: l2,
+      }),
+    ).toEqual({ removed: 1, kept: 2 })
+
+    // 3. A line added by hand to that receipt stays and keeps the receipt marked imported.
+    const r3 = await addReceipt(t, bill)
+    const { lines: l3 } = await importReceipt(
+      t,
+      bill,
+      r3,
+      'add',
+      ['Шопска', 'Бира'],
+      1600,
+    )
+    const handId = await bill.host.mutation(api.items.add, {
+      billId: bill.billId,
+      name: 'Пропуснат ред',
+      unitPriceCents: 300,
+      quantity: 1,
+      receiptId: r3.receiptId,
+    })
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r3.receiptId,
+        lines: l3,
+      }),
+    ).toEqual({ removed: 2, kept: 0 })
+    expect((await linesOf(bill)).map((l) => l._id)).toContain(handId)
+    expect((await receiptState(bill, r3.receiptId))?.importedAt).toBeDefined()
+  })
+
+  it('undoImport rejects strangers and final bills, and never touches another bill’s lines', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t)
+    const other = await seedBill(t)
+    const r = await addReceipt(t, bill)
+    const { lines } = await importReceipt(
+      t,
+      bill,
+      r,
+      'add',
+      ['Шопска', 'Бира'],
+      1600,
+    )
+
+    // Stranger Host cannot undo.
+    const stranger = t.withIdentity({ subject: 'user_other', name: 'Друг' })
+    await stranger.mutation(api.bills.create, {})
+    await expect(
+      stranger.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r.receiptId,
+        lines,
+      }),
+    ).rejects.toThrow()
+
+    // Passing another bill's itemId leaves that bill untouched.
+    const [othersLine] = await linesOf(other)
+    await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      lines: [
+        {
+          itemId: othersLine._id,
+          name: othersLine.name,
+          unitPriceCents: othersLine.unitPriceCents,
+          quantity: othersLine.quantity,
+        },
+      ],
+    })
+    expect(await linesOf(other)).toHaveLength(1)
+
+    // Final bill cannot undo.
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(
+      bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId: r.receiptId,
+        lines,
+      }),
+    ).rejects.toThrow()
+    expect(await linesOf(bill)).toHaveLength(3)
   })
 })

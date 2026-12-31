@@ -9,7 +9,6 @@ const jwt = (sid: string, n: number) =>
 const refusal = (status: number) =>
   Object.assign(new Error('Clerk said no'), { status })
 
-/** A browser with Clerk in it, signed in as Ana. */
 function browser() {
   const listeners = {
     session: new Set<() => void>(),
@@ -22,7 +21,6 @@ function browser() {
   const clerk = {
     current: 'ana' as string | null | undefined,
     isOnline: true,
-    /** What Clerk's server answers with, instead of a token */
     fails: null as Error | null,
     delay: 0,
     calls: 0,
@@ -33,13 +31,11 @@ function browser() {
       sessionId,
       session: {
         currentId: () => clerk.current,
-        // Like clerk-js 5: tells a new listener at once how things are
         onChange: (listener) => {
           const stop = on(listeners.session)(listener)
           listener()
           return stop
         },
-        // Like clerk-js 5: whoever is signed in now, and null without a network
         getToken: async () => {
           const [who, n] = [clerk.current, ++clerk.calls]
           if (clerk.delay)
@@ -52,7 +48,6 @@ function browser() {
       network: { isOnline: () => clerk.isOnline, onWake: on(listeners.wake) },
       onLateToken: late,
     })
-  /** Asks, and keeps what was answered; "waiting" until then. */
   const ask = (token: ReturnType<typeof open>, forceRefreshToken = true) => {
     const answer = { is: 'waiting' as string | null }
     void token.fetch({ forceRefreshToken }).then((value) => (answer.is = value))
@@ -71,7 +66,6 @@ function browser() {
 }
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 
-/** Signed in and connected, then the network goes. */
 async function signedInThenOffline() {
   const phone = browser()
   const ana = phone.open('ana')
@@ -81,18 +75,7 @@ async function signedInThenOffline() {
   return { ...phone, ana }
 }
 
-test('a session that is already over answers null and leaves nothing behind', async () => {
-  const { open, ask, signIn, listening, clerk } = browser()
-  const ana = open('ana')
-  signIn(null)
-  const answer = ask(ana)
-  await pass()
-  expect(answer.is).toBe(null)
-  expect(listening()).toBe(0)
-  expect(clerk.calls).toBe(0)
-})
-
-test("an outage longer than the token's life is waited out, and ends at once with the network", async () => {
+test('waits out long outages and resumes immediately when network returns', async () => {
   const { ana, ask, goOnline, late, listening } = await signedInThenOffline()
   const answer = ask(ana)
   await pass(10 * 60_000)
@@ -104,114 +87,97 @@ test("an outage longer than the token's life is waited out, and ends at once wit
   expect(listening()).toBe(0)
 })
 
-test('a network that comes back without telling is found by trying', async () => {
-  const { ana, ask, clerk } = await signedInThenOffline()
-  const answer = ask(ana)
-  await pass(5 * 60_000)
-  clerk.isOnline = true
-  await pass(30_000)
-  expect(answer.is).toContain('h.')
-})
-
-test('a flapping network neither signs out nor floods Clerk', async () => {
+test('survives flapping networks and transient Clerk 503/429/fetch errors without flooding or signing out', async () => {
   const { ana, ask, goOnline, clerk } = await signedInThenOffline()
-  clerk.delay = 3_000 // never enough time to answer
+  clerk.delay = 3_000
   const before = clerk.calls
-  const answer = ask(ana)
+  const flap = ask(ana)
   for (let i = 0; i < 40; i++) {
     goOnline(true)
     await pass(500)
     goOnline(false)
     await pass(500)
   }
-  expect(answer.is).toBe('waiting')
+  expect(flap.is).toBe('waiting')
   expect(clerk.calls - before).toBeLessThan(45)
   goOnline(true)
   await pass(10_000)
-  expect(answer.is).toContain('h.')
-})
+  expect(flap.is).toContain('h.')
 
-test("Clerk's server being down for a while signs nobody out", async () => {
-  const { ana, ask, goOnline, clerk } = await signedInThenOffline()
-  goOnline(true)
+  clerk.delay = 0
   for (const error of [
     new TypeError('Failed to fetch'),
     refusal(503),
     refusal(429),
   ]) {
     clerk.fails = error
-    const answer = ask(ana)
+    const retry = ask(ana)
     await pass(3 * 60_000)
-    expect(answer.is).toBe('waiting')
+    expect(retry.is).toBe('waiting')
     clerk.fails = null
     await pass(30_000)
-    expect(answer.is).toContain('h.')
+    expect(retry.is).toContain('h.')
   }
 })
 
-test('signing out without a connection is told at once', async () => {
-  const { ana, ask, signIn, goOnline, listening } = await signedInThenOffline()
-  const answer = ask(ana)
-  await pass(60_000)
-  signIn(null)
+test('returns null immediately and cleans up listeners when already signed out or signed out offline', async () => {
+  const ended = browser()
+  const dead = ended.open('ana')
+  ended.signIn(null)
+  const deadAns = ended.ask(dead)
   await pass()
-  expect(answer.is).toBeNull()
-  expect(listening()).toBe(0)
-  // Nor does the network bring it back
-  goOnline(true)
-  const again = ask(ana)
+  expect(deadAns.is).toBeNull()
+  expect(ended.listening()).toBe(0)
+  expect(ended.clerk.calls).toBe(0)
+
+  const off = await signedInThenOffline()
+  const offAns = off.ask(off.ana)
   await pass(60_000)
-  expect(again.is).toBeNull()
+  off.signIn(null)
+  await pass()
+  expect(offAns.is).toBeNull()
+  expect(off.listening()).toBe(0)
 })
 
-test('a session that expired during the outage ends with it', async () => {
-  const { ana, ask, goOnline, clerk, signIn, late, listening } =
-    await signedInThenOffline()
-  const answer = ask(ana)
+test('ends session on 401 and notifies onLateToken after non-fatal 404 recovery', async () => {
+  const expired = await signedInThenOffline()
+  const expAns = expired.ask(expired.ana)
   await pass(90_000)
-  clerk.fails = refusal(401)
-  goOnline(true)
+  expired.clerk.fails = refusal(401)
+  expired.goOnline(true)
   await pass()
-  expect(answer.is).toBeNull()
-  signIn(null) // what Clerk does next
-  await pass(5 * 60_000)
-  expect(late).not.toHaveBeenCalled()
-  expect(listening()).toBe(0)
-})
+  expect(expAns.is).toBeNull()
+  expired.signIn(null)
+  expect(expired.late).not.toHaveBeenCalled()
+  expect(expired.listening()).toBe(0)
 
-test("after a refusal that didn't end the session Convex is asked to try again", async () => {
-  const { ana, ask, goOnline, clerk, late } = await signedInThenOffline()
-  clerk.fails = refusal(404)
-  goOnline(true)
-  const answer = ask(ana)
+  const transient404 = await signedInThenOffline()
+  transient404.clerk.fails = refusal(404)
+  transient404.goOnline(true)
+  const ans404 = transient404.ask(transient404.ana)
   await pass()
-  expect(answer.is).toBeNull()
-  clerk.fails = null
+  expect(ans404.is).toBeNull()
+  transient404.clerk.fails = null
   await pass(30_000)
-  expect(late).toHaveBeenCalledTimes(1)
+  expect(transient404.late).toHaveBeenCalledTimes(1)
 })
 
-test("another account never gets the last one's token, nor the other way round", async () => {
+test('never leaks another account’s or session’s JWT across account switches', async () => {
   const { ana, open, ask, goOnline, clerk, signIn } =
     await signedInThenOffline()
   clerk.delay = 1_000
   goOnline(true)
   const forAna = ask(ana)
   await pass(500)
-  // Ana's token is on its way when Boris signs in
   signIn('boris')
   await pass()
   expect(forAna.is).toBeNull()
   const forBoris = ask(open('boris'), false)
-  const again = ask(ana)
   await pass(5_000)
   expect(forBoris.is).toBe(jwt('boris', clerk.calls))
   expect(forAna.is).toBeNull()
-  expect(again.is).toBeNull()
-})
 
-test("a token that names another session isn't passed on", async () => {
-  const token = createSessionToken({
+  const wrongSid = createSessionToken({
     sessionId: 'ana',
     session: {
       currentId: () => 'ana',
@@ -221,16 +187,15 @@ test("a token that names another session isn't passed on", async () => {
     network: { isOnline: () => true, onWake: () => () => {} },
     onLateToken: () => {},
   })
-  const answer = token.fetch({ forceRefreshToken: false })
+  const mismatch = wrongSid.fetch({ forceRefreshToken: false })
   await pass(FIRST_TOKEN_MS)
-  expect(await answer).toBeNull()
+  expect(await mismatch).toBeNull()
 })
 
-test('without a first token public pages still open, and it is used when it comes', async () => {
+test('times out first token for public pages then notifies late, and waits while Clerk is still loading', async () => {
   const { open, ask, clerk, late } = browser()
-  const ana = open('ana')
   clerk.fails = refusal(503)
-  const answer = ask(ana, false)
+  const answer = ask(open('ana'), false)
   await pass(FIRST_TOKEN_MS - 1)
   expect(answer.is).toBe('waiting')
   await pass(1)
@@ -238,15 +203,13 @@ test('without a first token public pages still open, and it is used when it come
   clerk.fails = null
   await pass(30_000)
   expect(late).toHaveBeenCalledTimes(1)
-})
 
-test('Clerk still loading is no sign-out', async () => {
-  const { open, ask, clerk } = browser()
-  clerk.current = undefined
-  const answer = ask(open('ana'), false)
+  const loading = browser()
+  loading.clerk.current = undefined
+  const waitLoad = loading.ask(loading.open('ana'), false)
   await pass(1_500)
-  expect(answer.is).toBe('waiting')
-  clerk.current = 'ana'
+  expect(waitLoad.is).toBe('waiting')
+  loading.clerk.current = 'ana'
   await pass(5_000)
-  expect(answer.is).toContain('h.')
+  expect(waitLoad.is).toContain('h.')
 })

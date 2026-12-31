@@ -10,27 +10,8 @@ import {
   uploadFile,
 } from './test.setup'
 
-describe('changing how many of a line there are', () => {
-  it('lowering the quantity frees the Units past the new count', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {
-      items: [{ name: 'Бира', unitPriceCents: 300, quantity: 3 }],
-    })
-    const [itemId] = bill.itemIds
-    await hostTakesUnits(bill, itemId, [
-      bill.seats['Ани'],
-      bill.seats['Боби'],
-      bill.seats['Ани'],
-    ])
-
-    await bill.host.mutation(api.items.update, { itemId, quantity: 1 })
-
-    const members = await unitMembers(t, itemId)
-    expect([...members.keys()]).toEqual([0])
-    expect(members.get(0)).toEqual([bill.seats['Ани']])
-  })
-
-  it('raising the quantity keeps every claim', async () => {
+describe('bill items', () => {
+  it('keeps claims when raising quantity and frees excess Units when lowering quantity', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {
       items: [{ name: 'Бира', unitPriceCents: 300, quantity: 2 }],
@@ -38,17 +19,22 @@ describe('changing how many of a line there are', () => {
     const [itemId] = bill.itemIds
     await hostTakesUnits(bill, itemId, [bill.seats['Ани'], bill.seats['Боби']])
 
+    // Raising keeps existing claims untouched and leaves new Units free.
     await bill.host.mutation(api.items.update, { itemId, quantity: 4 })
-
-    const members = await unitMembers(t, itemId)
+    let members = await unitMembers(t, itemId)
     expect(members.get(0)).toEqual([bill.seats['Ани']])
     expect(members.get(1)).toEqual([bill.seats['Боби']])
     expect(members.has(2)).toBe(false)
-  })
-})
 
-describe('how many lines a bill holds', () => {
-  it('stops at the limit, and a line can be swapped in there', async () => {
+    // Lowering trims claims on Units past the new quantity.
+    await hostTakesUnits(bill, itemId, [bill.seats['Ани']])
+    await bill.host.mutation(api.items.update, { itemId, quantity: 1 })
+    members = await unitMembers(t, itemId)
+    expect([...members.keys()]).toEqual([0])
+    expect(members.get(0)).toEqual([bill.seats['Ани']])
+  })
+
+  it('caps lines per bill at BILL_ITEMS_MAX and allows swapping after a removal', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {
       items: [{ name: 'Бира', unitPriceCents: 300 }],
@@ -76,66 +62,58 @@ describe('how many lines a bill holds', () => {
     await bill.host.mutation(api.items.remove, { itemId: bill.itemIds[0] })
     await add()
   })
-})
 
-describe('adding the line a receipt is missing', () => {
-  async function receiptOn(
-    t: ReturnType<typeof setupConvex>,
-    bill: Awaited<ReturnType<typeof seedBill>>,
-  ) {
-    const storageId = await uploadFile(
-      t,
-      new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
-    )
-    return await bill.host.mutation(api.billReceipts.addReceipt, {
-      billId: bill.billId,
-      storageId,
-    })
-  }
-
-  it('links the new line to that receipt', async () => {
+  it('links a manual item only to an imported receipt on the same bill', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {})
-    const receiptId = await receiptOn(t, bill)
-    await t.run((ctx) => ctx.db.patch(receiptId, { importedAt: Date.now() }))
+    const other = await seedBill(t, {})
+    const addReceipt = async (target: typeof bill) => {
+      const storageId = await uploadFile(
+        t,
+        new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
+      )
+      return await target.host.mutation(api.billReceipts.addReceipt, {
+        billId: target.billId,
+        storageId,
+      })
+    }
+
+    const ownReceiptId = await addReceipt(bill)
+    const otherReceiptId = await addReceipt(other)
+    await t.run((ctx) =>
+      ctx.db.patch(otherReceiptId, { importedAt: Date.now() }),
+    )
+
+    // Refuses an unread receipt on the same bill.
+    await expect(
+      bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Пърленка',
+        unitPriceCents: 750,
+        receiptId: ownReceiptId,
+      }),
+    ).rejects.toThrow('Бележката още не е прочетена.')
+
+    // Refuses an imported receipt from another bill.
+    await expect(
+      bill.host.mutation(api.items.add, {
+        billId: bill.billId,
+        name: 'Пърленка',
+        unitPriceCents: 750,
+        receiptId: otherReceiptId,
+      }),
+    ).rejects.toThrow('Бележката не е в тази сметка.')
+
+    // Links once the receipt on this bill has been imported.
+    await t.run((ctx) => ctx.db.patch(ownReceiptId, { importedAt: Date.now() }))
     const itemId = await bill.host.mutation(api.items.add, {
       billId: bill.billId,
       name: 'Пърленка',
       unitPriceCents: 750,
-      receiptId,
+      receiptId: ownReceiptId,
     })
-    const line = await t.run((ctx) => ctx.db.get(itemId))
-    expect(line?.receiptId).toBe(receiptId)
-  })
-
-  it('refuses a receipt that has not been read yet', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {})
-    const receiptId = await receiptOn(t, bill)
-    await expect(
-      bill.host.mutation(api.items.add, {
-        billId: bill.billId,
-        name: 'Пърленка',
-        unitPriceCents: 750,
-        receiptId,
-      }),
-    ).rejects.toThrow('Бележката още не е прочетена.')
-  })
-
-  it('refuses a receipt from another bill', async () => {
-    const t = setupConvex()
-    const bill = await seedBill(t, {})
-    const other = await seedBill(t, {})
-    const receiptId = await receiptOn(t, other)
-    // Read, so only the bill check can refuse it.
-    await t.run((ctx) => ctx.db.patch(receiptId, { importedAt: Date.now() }))
-    await expect(
-      bill.host.mutation(api.items.add, {
-        billId: bill.billId,
-        name: 'Пърленка',
-        unitPriceCents: 750,
-        receiptId,
-      }),
-    ).rejects.toThrow('Бележката не е в тази сметка.')
+    expect((await t.run((ctx) => ctx.db.get(itemId)))?.receiptId).toBe(
+      ownReceiptId,
+    )
   })
 })

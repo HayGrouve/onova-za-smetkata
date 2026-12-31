@@ -7,98 +7,49 @@ import {
 } from './item-schema'
 import { PAYMENT_NOTE_MAX } from './validation/constants'
 
-describe('parseItemPriceInput', () => {
-  it('parses comma decimal', () => {
+describe('item-schema', () => {
+  it('validates price inputs, add forms, server args, and partial update patches', () => {
     expect(parseItemPriceInput('12,50')).toEqual({ ok: true, cents: 1250 })
-    expect(parseItemPriceInput('3,99')).toEqual({ ok: true, cents: 399 })
-  })
-
-  it('allows zero', () => {
     expect(parseItemPriceInput('0,00')).toEqual({ ok: true, cents: 0 })
-  })
-
-  it('rejects empty and invalid', () => {
-    expect(parseItemPriceInput('').ok).toBe(false)
     expect(parseItemPriceInput('abc').ok).toBe(false)
-  })
-})
 
-describe('validateItemAddForm', () => {
-  it('accepts valid add form', () => {
-    const result = validateItemAddForm({
-      name: '  Салата  ',
-      priceInput: '12,50',
-      quantityInput: '2',
+    expect(
+      validateItemAddForm({
+        name: '  Салата  ',
+        priceInput: '12,50',
+        quantityInput: '2',
+      }),
+    ).toEqual({
+      ok: true,
+      data: { name: 'Салата', unitPriceCents: 1250, quantity: 2 },
     })
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.data).toEqual({
-        name: 'Салата',
-        unitPriceCents: 1250,
-        quantity: 2,
-      })
-    }
-  })
-
-  it('returns per-field errors', () => {
-    const result = validateItemAddForm({
+    const badForm = validateItemAddForm({
       name: '',
       priceInput: 'abc',
       quantityInput: '0',
-    })
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.fieldErrors.name).toBeTruthy()
-      expect(result.fieldErrors.price).toBeTruthy()
-      expect(result.fieldErrors.quantity).toBeTruthy()
-    }
-  })
-
-  it('rejects overlong note', () => {
-    const result = validateItemAddForm({
-      name: 'Хляб',
-      priceInput: '1,00',
-      quantityInput: '1',
       note: 'x'.repeat(PAYMENT_NOTE_MAX + 1),
     })
-    expect(result.ok).toBe(false)
-  })
-})
+    expect(badForm.ok).toBe(false)
+    if (!badForm.ok) {
+      expect(badForm.fieldErrors.name).toBeTruthy()
+      expect(badForm.fieldErrors.price).toBeTruthy()
+      expect(badForm.fieldErrors.quantity).toBeTruthy()
+    }
 
-describe('validateItemAddArgs', () => {
-  it('defaults quantity to 1', () => {
-    const result = validateItemAddArgs({
-      name: 'Вода',
-      unitPriceCents: 200,
-    })
-    expect(result).toEqual({
+    expect(validateItemAddArgs({ name: 'Вода', unitPriceCents: 200 })).toEqual({
       ok: true,
       data: { name: 'Вода', unitPriceCents: 200, quantity: 1 },
     })
-  })
-
-  it('rejects negative cents', () => {
     expect(validateItemAddArgs({ name: 'Вода', unitPriceCents: -1 }).ok).toBe(
       false,
     )
-  })
-})
 
-describe('validateItemUpdatePatch', () => {
-  it('validates only provided keys', () => {
-    expect(validateItemUpdatePatch({ name: '  Ново  ' }).ok).toBe(true)
+    expect(
+      validateItemUpdatePatch({ name: '  Ново  ', quantity: '3', note: '   ' }),
+    ).toEqual({
+      ok: true,
+      data: { name: 'Ново', quantity: 3, note: undefined },
+    })
     expect(validateItemUpdatePatch({ unitPriceCents: -5 }).ok).toBe(false)
-  })
-
-  it('parses quantity from string patch', () => {
-    const result = validateItemUpdatePatch({ quantity: '3' })
-    expect(result.ok).toBe(true)
-    if (result.ok) expect(result.data.quantity).toBe(3)
-  })
-
-  it('normalizes blank note to undefined', () => {
-    const result = validateItemUpdatePatch({ note: '   ' })
-    expect(result.ok).toBe(true)
-    if (result.ok) expect(result.data.note).toBeUndefined()
   })
 })

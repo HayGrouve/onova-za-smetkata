@@ -28,6 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -84,6 +85,7 @@ function claimPage(
   transfers: Partial<Props['transfers']> = {},
   bill: Props['data'] = data,
 ) {
+  cleanup()
   render(
     <GuestClaimView
       billId={'bill' as Props['billId']}
@@ -127,10 +129,10 @@ it('a payment the Host does not know of: says so in the page and asks for no oth
   )
   fireEvent.click(screen.getByRole('button', { name: PAY_COPY.retryNow }))
   expect(retry).toHaveBeenCalledOnce()
-  vi.useRealTimers()
 })
 
-it('a payment for a seat this phone lost stays in view until the Guest closes it', () => {
+it('shows dismissible lost-payment, partial-seen, and covered-by warnings (suppressing refusal once settled)', () => {
+  // Lost seat payment stays in view until dismissed.
   const dismiss = vi.fn()
   claimPage({ lost: [intent], dismiss })
   expect(screen.getByTestId('lost-payment').textContent).toBe(
@@ -138,16 +140,14 @@ it('a payment for a seat this phone lost stays in view until the Guest closes it
   )
   fireEvent.click(screen.getByRole('button', { name: 'Разбрах, скрий' }))
   expect(dismiss).toHaveBeenCalledWith('tap')
-})
 
-it('says how much the Host sees when that is less than was marked', () => {
+  // Partial-seen payment says how much the Host sees vs what was marked.
   claimPage({ lost: [{ ...intent, amountCents: 600, arrivedCents: 300 }] })
   expect(screen.getByTestId('lost-payment').textContent).toBe(
     'Отбеляза превод 6,00\u00a0€, но Цвети вижда само 3,00\u00a0€. Ако прати 6,00\u00a0€, кажи на Цвети.',
   )
-})
 
-it('says who paid first, and nothing of the refusal, once the seat is settled', () => {
+  // Once settled by someone else, names who paid and hides the refusal notice.
   vi.useFakeTimers()
   const paid = {
     ...data,
@@ -168,5 +168,4 @@ it('says who paid first, and nothing of the refusal, once the seat is settled', 
   expect(screen.getByTestId('lost-payment').textContent).toBe(
     'Боби вече плати вместо теб. Ако и ти прати 3,00\u00a0€, кажи на Цвети.',
   )
-  vi.useRealTimers()
 })

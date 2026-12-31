@@ -59,6 +59,7 @@ const tree = () => (
 )
 
 function renderWaiting(count: number, sentAt: Record<string, number> = {}) {
+  cleanup()
   const waiting = (names: string[]) =>
     names.map((name) => ({
       _id: `request-${name}`,
@@ -87,14 +88,12 @@ const confirms = () =>
   screen.getAllByRole('button', { name: COMBINED_PAYMENT_MESSAGES.confirm })
 
 describe('payments waiting in the dock', () => {
-  it('one shows alone, without a way to more', () => {
+  it('shows a single payment alone, opens all in a dialog when multiple wait, and keeps it closed after emptying', () => {
     renderWaiting(1)
     expect(confirms()).toHaveLength(1)
     expect(screen.queryByText(/^Още/)).toBeNull()
-  })
 
-  it('of four shows the first, and opens them all', () => {
-    renderWaiting(4)
+    const { now } = renderWaiting(4)
     expect(confirms()).toHaveLength(1)
     expect(screen.getByText(/^Ани/)).toBeTruthy()
     expect(screen.queryByText(/^Боби/)).toBeNull()
@@ -104,15 +103,20 @@ describe('payments waiting in the dock', () => {
     expect(
       list.getAllByRole('button', { name: COMBINED_PAYMENT_MESSAGES.confirm }),
     ).toHaveLength(4)
+
+    // Closing the last payment closes the list; new payments do not reopen it.
+    now([])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    now(['Вики', 'Гери'])
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it.each([
-    ['transfer', undefined, 'отбеляза превод 1234,50 €'],
-    ['cash', 'cash', 'ще даде 1234,50 € в брой'],
-  ])(
-    'cuts long names, never the money (%s, dock and list)',
-    (_, method, money) => {
-      renderWaiting(2)
+  it('cuts long names never the money (transfer and cash, dock and list), and summarizes >2 covered seats', () => {
+    for (const [method, money] of [
+      [undefined, 'отбеляза превод 1234,50 €'],
+      ['cash', 'ще даде 1234,50 € в брой'],
+    ] as const) {
+      cleanup()
       const request = {
         payerParticipantId: 'Ани',
         coveredParticipantIds: ['Боби', 'Вики'],
@@ -123,7 +127,6 @@ describe('payments waiting in the dock', () => {
         { ...request, _id: 'a', transferInitiatedAt: 0 },
         { ...request, _id: 'b', transferInitiatedAt: 1 },
       ]
-      cleanup()
       render(tree())
       fireEvent.click(screen.getByText(PAYMENTS_WAITING_COPY.more(1)))
       const [dock, ...list] = screen.getAllByText((_text, el) =>
@@ -139,11 +142,9 @@ describe('payments waiting in the dock', () => {
       const cut = [...dock.querySelectorAll('.truncate')]
       expect(cut.map((el) => el.textContent)).toEqual(['Ани', 'Боби', 'Вики'])
       expect(list[0].querySelector('.truncate')).toBeNull()
-    },
-  )
+    }
 
-  it('for a whole table names two in the dock and counts the rest', () => {
-    renderWaiting(1)
+    cleanup()
     pending = [
       {
         _id: 'a',
@@ -152,33 +153,16 @@ describe('payments waiting in the dock', () => {
         totalCents: 330,
       },
     ]
-    cleanup()
     render(tree())
     expect(screen.getByText(/и още 2$/).textContent).toMatch(
       /и за Боби, Вики и още 2$/,
     )
   })
 
-  it('a double tap does not confirm the payment that moves up', async () => {
-    const { now } = renderWaiting(2)
-    await act(async () => {
-      fireEvent.click(confirms()[0])
-      await Promise.resolve()
-    })
-    now(['Боби'])
-    fireEvent.click(confirms()[0])
-    expect(answer).toHaveBeenCalledTimes(1)
-    settle()
-    fireEvent.click(confirms()[0])
-    expect(answer).toHaveBeenCalledTimes(2)
-  })
-
-  it('shows the one sent first, not the one whose seats were picked first', () => {
+  it('pins the earliest-sent payment on screen even when a newer arrival claims an older timestamp', () => {
     renderWaiting(2, { Ани: 20, Боби: 10 })
     expect(screen.getByText(/^Боби/)).toBeTruthy()
-  })
 
-  it('a new payment never takes the place of the one on screen', () => {
     // Боби's list comes first from the server, and even claims an older time.
     const { now } = renderWaiting(1, { Боби: -5 })
     now(['Боби', 'Ани'])
@@ -190,9 +174,24 @@ describe('payments waiting in the dock', () => {
     })
   })
 
-  it('takes no tap right after the payment on screen was taken back', () => {
-    const { now } = renderWaiting(2)
-    now(['Боби'])
+  it('guards dock taps right after confirm shift, withdrawal, or initial pop-up', async () => {
+    // Double tap does not confirm the payment that moves up.
+    const afterConfirm = renderWaiting(2)
+    await act(async () => {
+      fireEvent.click(confirms()[0])
+      await Promise.resolve()
+    })
+    afterConfirm.now(['Боби'])
+    fireEvent.click(confirms()[0])
+    expect(answer).toHaveBeenCalledTimes(1)
+    settle()
+    fireEvent.click(confirms()[0])
+    expect(answer).toHaveBeenCalledTimes(2)
+
+    // Withdrawal of the payment on screen guards the replacement until settled.
+    answer.mockClear()
+    const afterWithdraw = renderWaiting(2)
+    afterWithdraw.now(['Боби'])
     fireEvent.click(confirms()[0])
     expect(answer).not.toHaveBeenCalled()
     settle()
@@ -201,11 +200,11 @@ describe('payments waiting in the dock', () => {
       billId: 'bill',
       requestId: 'request-Боби',
     })
-  })
 
-  it('takes no tap right after a first payment pops up', () => {
-    const { now } = renderWaiting(0)
-    now(['Ани'])
+    // First payment popping up takes no immediate tap.
+    answer.mockClear()
+    const fromEmpty = renderWaiting(0)
+    fromEmpty.now(['Ани'])
     fireEvent.click(confirms()[0])
     expect(answer).not.toHaveBeenCalled()
   })
@@ -223,14 +222,5 @@ describe('payments waiting in the dock', () => {
     settle()
     fireEvent.click(row())
     expect(answer).toHaveBeenCalledTimes(1)
-  })
-
-  it('closes the list with the last payment; the next one opens nothing', () => {
-    const { now } = renderWaiting(2)
-    fireEvent.click(screen.getByText(PAYMENTS_WAITING_COPY.more(1)))
-    now([])
-    expect(screen.queryByRole('dialog')).toBeNull()
-    now(['Вики', 'Гери'])
-    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

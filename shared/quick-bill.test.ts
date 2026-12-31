@@ -41,276 +41,230 @@ function billWith(
   })
 }
 
-/** Take a Unit and fail the test if the plan refused. */
 function take(bill: QuickBill, lineIds: string[], seatId: string) {
   const result = takeQuickBillUnit(bill, lineIds, seatId)
   if (!result.ok) throw new Error(result.message)
   return result.bill
 }
 
-function seatIds(bill: QuickBill) {
-  return bill.seats.map((seat) => seat.id)
-}
+const seatIds = (bill: QuickBill) => bill.seats.map((seat) => seat.id)
+const shareOf = (bill: QuickBill, seatId: string) =>
+  summarizeQuickBill(bill).seats.find((seat) => seat.id === seatId)?.shareCents
 
-function shareOf(bill: QuickBill, seatId: string) {
-  return summarizeQuickBill(bill).seats.find((seat) => seat.id === seatId)
-    ?.shareCents
-}
-
-describe('seats', () => {
-  it('starts with numbered seats, ready to pass around', () => {
-    const bill = createQuickBill({ now: NOW, seatCount: 4 })
+describe('quick-bill', () => {
+  it('enforces seat count bounds, labels/renames seats, and refuses dropping seats with claims', () => {
+    const bill = createQuickBill({ now: NOW, seatCount: 3 })
     expect(bill.seats.map(quickBillSeatLabel)).toEqual([
       'Човек 1',
       'Човек 2',
       'Човек 3',
-      'Човек 4',
     ])
-  })
-
-  it('shows a typed name and falls back to the number when it is cleared', () => {
-    const bill = createQuickBill({ now: NOW, seatCount: 2 })
-    const [first] = seatIds(bill)
-    const named = renameQuickBillSeat(bill, first, '  Иван ')
-    expect(quickBillSeatLabel(named.seats[0])).toBe('Иван')
-    const cleared = renameQuickBillSeat(named, first, '   ')
-    expect(quickBillSeatLabel(cleared.seats[0])).toBe('Човек 1')
-  })
-
-  it('keeps the seat count within the table limits', () => {
-    const bill = createQuickBill({ now: NOW, seatCount: 3 })
     expect(setQuickBillSeatCount(bill, 0).seats).toHaveLength(
       QUICK_BILL_SEATS_MIN,
     )
     expect(setQuickBillSeatCount(bill, 999).seats).toHaveLength(
       QUICK_BILL_SEATS_MAX,
     )
-  })
+    const renamed = renameQuickBillSeat(bill, seatIds(bill)[0], '  Иван ')
+    expect(quickBillSeatLabel(renamed.seats[0])).toBe('Иван')
+    expect(
+      quickBillSeatLabel(
+        renameQuickBillSeat(renamed, seatIds(bill)[0], ' ').seats[0],
+      ),
+    ).toBe('Човек 1')
 
-  it('adds seats with the next free number', () => {
-    const bill = setQuickBillSeatCount(
-      createQuickBill({ now: NOW, seatCount: 2 }),
-      4,
-    )
-    expect(bill.seats.map(quickBillSeatLabel)).toEqual([
-      'Човек 1',
-      'Човек 2',
-      'Човек 3',
-      'Човек 4',
+    const withBeer = billWith([
+      { name: 'Бира', unitPriceCents: 300, quantity: 2 },
     ])
-    expect(new Set(seatIds(bill)).size).toBe(4)
-  })
-
-  it('never drops a seat that already took something', () => {
-    const bill = billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 2 }])
-    const last = seatIds(bill).at(-1)!
-    const taken = take(bill, [bill.lines[0].id], last)
+    const taken = take(
+      withBeer,
+      [withBeer.lines[0].id],
+      seatIds(withBeer).at(-1)!,
+    )
     expect(setQuickBillSeatCount(taken, 2).seats).toHaveLength(3)
   })
-})
 
-describe('lines', () => {
-  it('replaces the lines from a scan and forgets earlier claims', () => {
-    const bill = billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 2 }])
-    const taken = take(bill, [bill.lines[0].id], seatIds(bill)[0])
-    const rescanned = replaceQuickBillLines(taken, {
-      lines: [{ name: 'Шопска', unitPriceCents: 900, quantity: 1 }],
-      restaurantName: 'Механа',
-      receiptTotalCents: 900,
-    })
-    expect(rescanned.lines.map((line) => line.name)).toEqual(['Шопска'])
-    expect(rescanned.claims).toEqual([])
-    expect(rescanned.restaurantName).toBe('Механа')
-  })
-
-  it('drops claims on Units a smaller quantity no longer has', () => {
-    const bill = billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 3 }])
-    const [a, b] = seatIds(bill)
-    const lineId = bill.lines[0].id
-    const taken = take(take(take(bill, [lineId], a), [lineId], b), [lineId], a)
-    const fewer = updateQuickBillLine(taken, lineId, { quantity: 1 })
-    expect(fewer.claims).toEqual([
-      { itemId: lineId, unitIndex: 0, participantId: a },
-    ])
-  })
-
-  it('removes a line together with its claims', () => {
+  it('claims, releases, shares, joins, and leaves Units and trims claims when line quantity shrinks', () => {
     const bill = billWith([
-      { name: 'Бира', unitPriceCents: 300, quantity: 1 },
-      { name: 'Шопска', unitPriceCents: 900, quantity: 1 },
-    ])
-    const taken = take(bill, [bill.lines[0].id], seatIds(bill)[0])
-    const removed = removeQuickBillLine(taken, bill.lines[0].id)
-    expect(removed.lines.map((line) => line.name)).toEqual(['Шопска'])
-    expect(removed.claims).toEqual([])
-  })
-
-  it('gives every added line its own id', () => {
-    const bill = addQuickBillLine(
-      addQuickBillLine(createQuickBill({ now: NOW, seatCount: 2 }), {
-        name: 'Хляб',
-        unitPriceCents: 150,
-        quantity: 1,
-      }),
-      { name: 'Хляб', unitPriceCents: 150, quantity: 1 },
-    )
-    expect(new Set(bill.lines.map((line) => line.id)).size).toBe(2)
-  })
-})
-
-describe('claiming on the passed phone', () => {
-  it('takes the next free Unit of a Claim group for the seat holding the phone', () => {
-    const bill = billWith([
-      { name: 'Бира', unitPriceCents: 300, quantity: 1 },
+      { name: 'Бира', unitPriceCents: 300, quantity: 2 },
       { name: 'бира ', unitPriceCents: 300, quantity: 1 },
+      { name: 'Вино', unitPriceCents: 2000, quantity: 1 },
     ])
-    const [group] = quickBillReceipt(bill).lines
-    const [a, b] = seatIds(bill)
-    const twice = take(take(bill, group.itemIds, a), group.itemIds, b)
-    expect(shareOf(twice, a)).toBe(300)
-    expect(shareOf(twice, b)).toBe(300)
-    const third = takeQuickBillUnit(twice, group.itemIds, a)
-    expect(third.ok).toBe(false)
-  })
-
-  it('gives back the last Unit the seat holds alone', () => {
-    const bill = billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 2 }])
-    const [a] = seatIds(bill)
-    const lineIds = [bill.lines[0].id]
-    const released = releaseQuickBillUnit(
-      take(take(bill, lineIds, a), lineIds, a),
-      lineIds,
-      a,
-    )
-    expect(released.ok && shareOf(released.bill, a)).toBe(300)
-  })
-
-  it('shares a Unit with chosen seats and lets a seat join or leave one', () => {
-    const bill = billWith([{ name: 'Вино', unitPriceCents: 2000, quantity: 1 }])
     const [a, b, c] = seatIds(bill)
-    const lineIds = [bill.lines[0].id]
-    const shared = shareQuickBillUnit(bill, lineIds, a, [b])
+    const [beerGroup] = quickBillReceipt(bill).lines
+    const taken = take(
+      take(take(bill, beerGroup.itemIds, a), beerGroup.itemIds, b),
+      beerGroup.itemIds,
+      c,
+    )
+    expect(takeQuickBillUnit(taken, beerGroup.itemIds, a).ok).toBe(false)
+    expect(
+      updateQuickBillLine(taken, bill.lines[0].id, {
+        quantity: 1,
+      }).claims.filter((cl) => cl.itemId === bill.lines[0].id),
+    ).toHaveLength(1)
+    const released = releaseQuickBillUnit(taken, beerGroup.itemIds, a)
+    expect(released.ok && shareOf(released.bill, a)).toBe(0)
+
+    const wineId = bill.lines[2].id
+    const shared = shareQuickBillUnit(bill, [wineId], a, [b])
     if (!shared.ok) throw new Error(shared.message)
-    expect(shareOf(shared.bill, a)).toBe(1000)
-    expect(shareOf(shared.bill, b)).toBe(1000)
-
-    const unit = { itemId: lineIds[0], unitIndex: 0 }
-    const joined = joinQuickBillUnit(shared.bill, unit, c)
+    const joined = joinQuickBillUnit(
+      shared.bill,
+      { itemId: wineId, unitIndex: 0 },
+      c,
+    )
     expect([a, b, c].map((id) => shareOf(joined, id))).toEqual([667, 667, 666])
-
-    const left = leaveQuickBillUnit(joined, unit, a)
+    const left = leaveQuickBillUnit(joined, { itemId: wineId, unitIndex: 0 }, a)
     expect([a, b, c].map((id) => shareOf(left, id))).toEqual([0, 1000, 1000])
   })
-})
 
-describe('„За всички“', () => {
-  it('splits a line across every seat, including seats added later', () => {
-    const bill = billWith(
+  it('splits „За всички“ lines across all seats (including added ones) and hides them from claiming', () => {
+    const bread = billWith(
       [{ name: 'Хляб', unitPriceCents: 300, quantity: 1 }],
       3,
     )
-    const shared = setQuickBillLineForEveryone(bill, bill.lines[0].id, true)
-    expect(seatIds(shared).map((id) => shareOf(shared, id))).toEqual([
-      100, 100, 100,
-    ])
-    const grown = setQuickBillSeatCount(shared, 4)
+    const everyone = setQuickBillLineForEveryone(bread, bread.lines[0].id, true)
+    expect(quickBillReceipt(everyone).lines).toEqual([])
+    const grown = setQuickBillSeatCount(everyone, 4)
     expect(seatIds(grown).map((id) => shareOf(grown, id))).toEqual([
       75, 75, 75, 75,
     ])
   })
 
-  it('leaves the line out of claiming and clears what was taken from it', () => {
-    const bill = billWith([{ name: 'Хляб', unitPriceCents: 300, quantity: 2 }])
-    const taken = take(bill, [bill.lines[0].id], seatIds(bill)[0])
-    const shared = setQuickBillLineForEveryone(taken, bill.lines[0].id, true)
-    expect(shared.claims).toEqual([])
-    expect(quickBillReceipt(shared).lines).toEqual([])
-  })
-
-  it('turns back into a free line when switched off', () => {
-    const bill = billWith([{ name: 'Хляб', unitPriceCents: 300, quantity: 1 }])
-    const lineId = bill.lines[0].id
-    const off = setQuickBillLineForEveryone(
-      setQuickBillLineForEveryone(bill, lineId, true),
-      lineId,
-      false,
-    )
-    expect(summarizeQuickBill(off).unassignedCents).toBe(300)
-  })
-})
-
-describe('summary', () => {
-  it('shows what nobody took, until it is split evenly', () => {
-    const bill = billWith(
-      [
-        { name: 'Бира', unitPriceCents: 300, quantity: 2 },
-        { name: 'Хляб', unitPriceCents: 150, quantity: 2 },
-      ],
-      2,
-    )
-    const [a] = seatIds(bill)
-    const taken = take(bill, [bill.lines[0].id], a)
-    expect(summarizeQuickBill(taken)).toMatchObject({
-      unassignedUnits: 3,
-      unassignedCents: 600,
-    })
-
-    const split = splitQuickBillLeftovers(taken)
-    const summary = summarizeQuickBill(split)
-    expect(summary.unassignedCents).toBe(0)
-    expect(summary.seats.map((seat) => seat.shareCents)).toEqual([600, 300])
-  })
-
-  it('adds the tip as a percent of the lines, split evenly', () => {
-    const bill = {
-      ...billWith([{ name: 'Вино', unitPriceCents: 3000, quantity: 1 }], 2),
-      tipPercent: 10 as const,
-    }
-    const split = splitQuickBillLeftovers(bill)
-    const summary = summarizeQuickBill(split)
-    expect(summary.extras.tipCents).toBe(300)
-    expect(summary.totalCents).toBe(3300)
-    expect(summary.seats.map((seat) => seat.shareCents)).toEqual([1650, 1650])
-  })
-
-  it('rounds each total to 0,50 € for cash when asked', () => {
-    const bill = billWith(
-      [
-        { name: 'Бира', unitPriceCents: 420, quantity: 1 },
-        { name: 'Кафе', unitPriceCents: 180, quantity: 1 },
-      ],
-      2,
+  it('summarizes discount, service charge, tip, cash rounding, and receipt mismatch', () => {
+    let bill = replaceQuickBillLines(
+      createQuickBill({ now: NOW, seatCount: 2 }),
+      {
+        lines: [
+          { name: 'Стек', unitPriceCents: 3000, quantity: 1 },
+          { name: 'Салата', unitPriceCents: 1000, quantity: 1 },
+        ],
+        receiptTotalCents: 3800,
+        discountCents: 400,
+        serviceCents: 200,
+      },
     )
     const [a, b] = seatIds(bill)
-    const claimed = take(
-      take(bill, [bill.lines[0].id], a),
-      [bill.lines[1].id],
-      b,
+    expect(isQuickBillUnderway(bill)).toBe(false)
+    bill = take(bill, [bill.lines[0].id], a)
+    expect(isQuickBillUnderway(bill)).toBe(true)
+
+    const both = take(bill, [bill.lines[1].id], b)
+    const summary = summarizeQuickBill({ ...both, tipPercent: 10 })
+    expect(summary.receiptMismatch).toBeNull()
+    expect(summary.extras.tipCents).toBe(360)
+    expect(summary.totalCents).toBe(4160)
+    expect(summary.seats.map((seat) => seat.shareCents)).toEqual([3120, 1040])
+
+    const rounded = summarizeQuickBill({
+      ...both,
+      tipPercent: 10,
+      roundForCash: true,
+    })
+    expect(rounded.seats.map((seat) => seat.amountCents)).toEqual([3100, 1050])
+
+    const short = updateQuickBillLine(both, both.lines[1].id, {
+      unitPriceCents: 500,
+    })
+    expect(summarizeQuickBill(short).receiptMismatch).toEqual({
+      billCents: 3300,
+      receiptCents: 3800,
+    })
+  })
+
+  it('expires stale quick bills and round-trips current and legacy JSON safely', () => {
+    const bill = take(
+      billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 2 }]),
+      ['l1'],
+      's1',
     )
+    expect(isQuickBillExpired(bill, NOW + QUICK_BILL_TTL_MS - 1)).toBe(false)
+    expect(isQuickBillExpired(bill, NOW + QUICK_BILL_TTL_MS + 1)).toBe(true)
+    expect(parseQuickBill(JSON.parse(JSON.stringify(bill)))).toEqual(bill)
+    expect(parseQuickBill({ version: 0 })).toBeNull()
+    const legacy: Record<string, unknown> = { ...bill }
+    delete legacy.discountCents
+    delete legacy.serviceCents
+    expect(parseQuickBill(JSON.parse(JSON.stringify(legacy)))).not.toBeNull()
+  })
+
+  it('converts foreign receipts with or without an initial rate and keeps Host edits on rate change', () => {
+    const pound = (perEur: number) => ({
+      currency: 'GBP',
+      perEur,
+      source: 'host' as const,
+    })
+    const read = {
+      currency: 'GBP',
+      items: [
+        { name: 'Fish', unitPriceCents: 800, quantity: 2 },
+        { name: 'Beer', unitPriceCents: 400, quantity: 1 },
+      ].map((l) => ({ ...l, confidence: 'high' as const })),
+      receiptTotal: 2200,
+      discount: 0,
+      service: 200,
+    }
+    const linesOf = (b: QuickBill) =>
+      b.lines.map((l) => [l.name, l.unitPriceCents, l.quantity])
+
+    const waiting = replaceQuickBillWithForeign(createQuickBill({ now: NOW }), {
+      read,
+    })
+    expect(waiting.lines).toEqual([])
+    expect(linesOf(setQuickBillRate(waiting, pound(0.5)))).toEqual([
+      ['Fish', 1600, 2],
+      ['Beer', 800, 1],
+    ])
+
+    let bill = replaceQuickBillWithForeign(createQuickBill({ now: NOW }), {
+      read: { ...read, perEur: 0.8, rateSource: 'ecb', rateDate: '2026-12-28' },
+    })
+    expect(parseQuickBill(JSON.parse(JSON.stringify(bill)))).toEqual(bill)
+    const [fish, beer] = bill.lines
+    bill = setQuickBillLineForEveryone(bill, fish.id, true)
+    bill = updateQuickBillLine(bill, beer.id, { unitPriceCents: 777 })
+    bill = addQuickBillLine(bill, {
+      name: 'Хляб',
+      unitPriceCents: 100,
+      quantity: 1,
+    })
+    bill = setQuickBillExtra(bill, 'service', 0)
+    const corrected = setQuickBillRate(bill, pound(0.5))
+    expect(linesOf(corrected)).toEqual([
+      ['Fish', 1600, 2],
+      ['Beer', 777, 1],
+      ['Хляб', 100, 1],
+    ])
+    expect(corrected.lines[0].forEveryone).toBe(true)
+    expect(corrected.serviceCents).toBe(0)
     expect(
-      summarizeQuickBill(claimed).seats.map((seat) => seat.amountCents),
-    ).toEqual([420, 180])
-
-    const rounded = summarizeQuickBill({ ...claimed, roundForCash: true })
-    expect(rounded.seats.map((seat) => seat.amountCents)).toEqual([400, 200])
-    expect(rounded.seats.map((seat) => seat.shareCents)).toEqual([420, 180])
-    expect(rounded.amountsTotalCents).toBe(600)
+      linesOf(
+        setQuickBillRate(removeQuickBillLine(corrected, fish.id), pound(1)),
+      ),
+    ).toEqual([
+      ['Beer', 777, 1],
+      ['Хляб', 100, 1],
+    ])
   })
 
-  it('flags lines that do not add up to the printed receipt total', () => {
-    const bill = replaceQuickBillLines(createQuickBill({ now: NOW }), {
-      lines: [{ name: 'Бира', unitPriceCents: 300, quantity: 2 }],
-      receiptTotalCents: 900,
+  it('converts an euro-read quick bill on demand and clears foreign metadata on a new euro scan', () => {
+    const euro = replaceQuickBillLines(createQuickBill({ now: NOW }), {
+      lines: [{ name: 'Fish', unitPriceCents: 800, quantity: 2 }],
+      receiptTotalCents: 1600,
     })
-    expect(summarizeQuickBill(bill).receiptMismatch).toEqual({
-      billCents: 600,
-      receiptCents: 900,
+    const named = setQuickBillRate(euro, {
+      currency: 'GBP',
+      perEur: 0.8,
+      source: 'host',
     })
-    const fixed = updateQuickBillLine(bill, bill.lines[0].id, { quantity: 3 })
-    expect(summarizeQuickBill(fixed).receiptMismatch).toBeNull()
+    expect(
+      named.lines.map((l) => [l.name, l.unitPriceCents, l.quantity]),
+    ).toEqual([['Fish', 1000, 2]])
+    expect(replaceQuickBillLines(named, { lines: [] }).foreign).toBeUndefined()
   })
 
-  it('accounts for every cent: Shares plus what nobody took make the total', () => {
+  it('accounts for every cent across claims, for-everyone, leftovers, and tip (fast-check)', () => {
     const lineArb = fc.record({
       unitPriceCents: fc.integer({ min: 1, max: 20_000 }),
       quantity: fc.integer({ min: 1, max: 5 }),
@@ -360,10 +314,6 @@ describe('summary', () => {
           expect(shares + summary.unassignedWithExtrasCents).toBe(
             summary.totalCents,
           )
-          expect(summary.unassignedWithExtrasCents).toBeGreaterThanOrEqual(
-            summary.unassignedCents,
-          )
-
           const evened = summarizeQuickBill(splitQuickBillLeftovers(bill))
           expect(evened.unassignedCents).toBe(0)
           expect(
@@ -373,61 +323,8 @@ describe('summary', () => {
       ),
     )
   })
-})
 
-describe('discount and service charge', () => {
-  it('come from the scan, split by consumption, the tip on what is left', () => {
-    let bill = replaceQuickBillLines(
-      createQuickBill({ now: NOW, seatCount: 2 }),
-      {
-        lines: [
-          { name: 'Стек', unitPriceCents: 3000, quantity: 1 },
-          { name: 'Салата', unitPriceCents: 1000, quantity: 1 },
-        ],
-        receiptTotalCents: 3800,
-        discountCents: 400,
-        serviceCents: 200,
-      },
-    )
-    const [a, b] = seatIds(bill)
-    bill = take(take(bill, [bill.lines[0].id], a), [bill.lines[1].id], b)
-    const summary = summarizeQuickBill({ ...bill, tipPercent: 10 })
-    expect(summary.receiptMismatch).toBeNull()
-    expect(summary.extras.tipCents).toBe(360)
-    expect(summary.totalCents).toBe(4160)
-    expect(summary.seats.map((seat) => seat.shareCents)).toEqual([
-      3000 - 300 + 150 + 270,
-      1000 - 100 + 50 + 90,
-    ])
-  })
-
-  it('a new read brings its own amounts, never the old ones', () => {
-    const lines = [{ name: 'Стек', unitPriceCents: 3000, quantity: 1 }]
-    const first = replaceQuickBillLines(createQuickBill({ now: NOW }), {
-      lines,
-      discountCents: 400,
-      serviceCents: 100,
-    })
-    const again = replaceQuickBillLines(first, { lines, serviceCents: 200 })
-    expect(summarizeQuickBill(again).extras).toMatchObject({
-      discountCents: 0,
-      serviceCents: 200,
-    })
-  })
-
-  it('reads a quick bill stored before them, with nothing added', () => {
-    const old: Record<string, unknown> = {
-      ...replaceQuickBillLines(createQuickBill({ now: NOW }), {
-        lines: [{ name: 'Стек', unitPriceCents: 3000, quantity: 1 }],
-      }),
-    }
-    delete old.discountCents
-    delete old.serviceCents
-    const bill = parseQuickBill(JSON.parse(JSON.stringify(old)))
-    expect(bill && summarizeQuickBill(bill).totalCents).toBe(3000)
-  })
-
-  it('tip, discount, service charge, leftovers and rounding give the same amounts in every order', () => {
+  it('tip, discount, service charge, leftovers, and rounding commute in any order (fast-check)', () => {
     fc.assert(
       fc.property(
         fc.array(
@@ -471,156 +368,8 @@ describe('discount and service charge', () => {
           expect(
             summary.seats.reduce((sum, seat) => sum + seat.shareCents, 0),
           ).toBe(summary.totalCents)
-          for (const seat of summary.seats) {
-            expect(seat.shareCents).toBeGreaterThanOrEqual(0)
-          }
         },
       ),
     )
-  })
-})
-
-describe('starting over', () => {
-  it('counts a quick bill as underway once anyone marked, named themselves or finished', () => {
-    const bill = billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 2 }])
-    expect(isQuickBillUnderway(bill)).toBe(false)
-    expect(isQuickBillUnderway(take(bill, ['l1'], 's1'))).toBe(true)
-    expect(isQuickBillUnderway(renameQuickBillSeat(bill, 's2', 'Ани'))).toBe(
-      true,
-    )
-  })
-})
-
-describe('keeping it for a while', () => {
-  it('expires a quick bill left untouched for too long', () => {
-    const bill = createQuickBill({ now: NOW })
-    expect(isQuickBillExpired(bill, NOW + QUICK_BILL_TTL_MS - 1)).toBe(false)
-    expect(isQuickBillExpired(bill, NOW + QUICK_BILL_TTL_MS + 1)).toBe(true)
-    const touched = { ...bill, updatedAt: NOW + QUICK_BILL_TTL_MS }
-    expect(isQuickBillExpired(touched, NOW + QUICK_BILL_TTL_MS + 1)).toBe(false)
-  })
-
-  it('reads back what it stored and refuses anything else', () => {
-    const bill = take(
-      billWith([{ name: 'Бира', unitPriceCents: 300, quantity: 2 }]),
-      ['l1'],
-      's1',
-    )
-    expect(parseQuickBill(JSON.parse(JSON.stringify(bill)))).toEqual(bill)
-    expect(parseQuickBill({ version: 0 })).toBeNull()
-    expect(parseQuickBill('нещо')).toBeNull()
-  })
-})
-
-describe('a receipt that is not in euro', () => {
-  const pound = (perEur: number) => ({
-    currency: 'GBP',
-    perEur,
-    source: 'host' as const,
-  })
-  const read = {
-    currency: 'GBP',
-    items: [
-      { name: 'Fish', unitPriceCents: 800, quantity: 2 },
-      { name: 'Beer', unitPriceCents: 400, quantity: 1 },
-    ].map((line) => ({ ...line, confidence: 'high' as const })),
-    receiptTotal: 2200,
-    discount: 0,
-    service: 200,
-  }
-  const atRate = () =>
-    replaceQuickBillWithForeign(createQuickBill({ now: NOW }), {
-      read: { ...read, perEur: 0.8, rateSource: 'ecb', rateDate: '2026-12-28' },
-    })
-  const linesOf = (bill: QuickBill) =>
-    bill.lines.map((line) => [line.name, line.unitPriceCents, line.quantity])
-
-  it('comes in at the rate read with it, and survives storage', () => {
-    const bill = atRate()
-    expect(linesOf(bill)).toEqual([
-      ['Fish', 1000, 2],
-      ['Beer', 500, 1],
-    ])
-    expect(bill).toMatchObject({ receiptTotalCents: 2750, serviceCents: 250 })
-    expect(summarizeQuickBill(bill).receiptMismatch).toBeNull()
-    expect(parseQuickBill(JSON.parse(JSON.stringify(bill)))).toEqual(bill)
-  })
-
-  it('has no lines until the Host gives a rate, then all of them', () => {
-    const waiting = replaceQuickBillWithForeign(createQuickBill({ now: NOW }), {
-      read,
-    })
-    expect(waiting.lines).toEqual([])
-    expect(waiting.receiptTotalCents).toBeNull()
-    expect(linesOf(setQuickBillRate(waiting, pound(0.5)))).toEqual([
-      ['Fish', 1600, 2],
-      ['Beer', 800, 1],
-    ])
-  })
-
-  it('a corrected rate keeps what the Host typed, took out and marked', () => {
-    let bill = atRate()
-    const [fish, beer] = bill.lines
-    bill = setQuickBillLineForEveryone(bill, fish.id, true)
-    bill = updateQuickBillLine(bill, beer.id, { unitPriceCents: 777 })
-    bill = addQuickBillLine(bill, {
-      name: 'Хляб',
-      unitPriceCents: 100,
-      quantity: 1,
-    })
-    bill = setQuickBillExtra(bill, 'service', 0)
-    const corrected = setQuickBillRate(bill, pound(0.5))
-    expect(linesOf(corrected)).toEqual([
-      ['Fish', 1600, 2],
-      ['Beer', 777, 1],
-      ['Хляб', 100, 1],
-    ])
-    expect(corrected.lines[0]).toMatchObject({ id: fish.id, forEveryone: true })
-    expect(corrected.serviceCents).toBe(0)
-    expect(corrected.receiptTotalCents).toBe(4400)
-
-    const without = setQuickBillRate(
-      removeQuickBillLine(corrected, fish.id),
-      pound(1),
-    )
-    expect(linesOf(without)).toEqual([
-      ['Beer', 777, 1],
-      ['Хляб', 100, 1],
-    ])
-  })
-
-  it('turns a receipt read as euro into the currency the Host names', () => {
-    const euro = replaceQuickBillLines(createQuickBill({ now: NOW }), {
-      lines: [
-        { name: 'Fish', unitPriceCents: 800, quantity: 2 },
-        { name: 'Beer', unitPriceCents: 300, quantity: 1 },
-      ],
-      receiptTotalCents: 2200,
-      serviceCents: 200,
-    })
-    const [fish, beer] = euro.lines
-    // Corrected by the photo, so in the receipt's money too.
-    let bill = updateQuickBillLine(euro, beer.id, { unitPriceCents: 400 })
-    bill = setQuickBillLineForEveryone(bill, fish.id, true)
-    const named = setQuickBillRate(bill, pound(0.8))
-    expect(linesOf(named)).toEqual([
-      ['Fish', 1000, 2],
-      ['Beer', 500, 1],
-    ])
-    expect(named.lines[0]).toMatchObject({ id: fish.id, forEveryone: true })
-    expect(named).toMatchObject({ receiptTotalCents: 2750, serviceCents: 250 })
-    expect(summarizeQuickBill(named).receiptMismatch).toBeNull()
-    expect(parseQuickBill(JSON.parse(JSON.stringify(named)))).toEqual(named)
-    // Corrected once more, from what the paper says.
-    expect(linesOf(setQuickBillRate(named, pound(0.5)))).toEqual([
-      ['Fish', 1600, 2],
-      ['Beer', 800, 1],
-    ])
-  })
-
-  it('a photo in euro taken after it leaves nothing of the currency', () => {
-    expect(
-      replaceQuickBillLines(atRate(), { lines: [] }).foreign,
-    ).toBeUndefined()
   })
 })

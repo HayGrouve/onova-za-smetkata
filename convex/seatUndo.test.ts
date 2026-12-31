@@ -79,74 +79,9 @@ async function sharedTable(t: TestConvex) {
 }
 
 describe('undoing the removal of a person', () => {
-  it('brings the seat back with its Units, its place and the totals as before', async () => {
+  it('restores Units, list order, totals, payments and refunds, handles concurrent taps, and can repeat', async () => {
     const t = setupConvex()
     const { bill, pizza, beer, ani, bobi } = await sharedTable(t)
-    const before = await t.run((ctx) => ctx.db.get(bill.billId))
-    const beerBefore = await unitMembers(t, beer)
-    const names = await seatNames(t, bill.billId)
-
-    const undoId = await removeSeat(bill, ani)
-    expect(await seatNames(t, bill.billId)).not.toContain('Ани')
-    const back = (await undo(bill, undoId)).participantId
-
-    expect(await seatNames(t, bill.billId)).toEqual(names)
-    expect(new Set((await unitMembers(t, pizza)).get(0))).toEqual(
-      new Set([bobi, back]),
-    )
-    expect(await unitMembers(t, beer)).toEqual(
-      new Map(
-        [...beerBefore].map(([unit, ids]) => [
-          unit,
-          ids.map((id) => (id === ani ? back : id)),
-        ]),
-      ),
-    )
-    const after = await t.run((ctx) => ctx.db.get(bill.billId))
-    expect(after?.listOutstandingCents).toBe(before?.listOutstandingCents)
-    expect(after?.listFreeUnitCount).toBe(before?.listFreeUnitCount)
-    expect(
-      after?.listGuestBalances?.map(({ name, owedCents }) => [name, owedCents]),
-    ).toEqual(
-      before?.listGuestBalances?.map(({ name, owedCents }) => [
-        name,
-        owedCents,
-      ]),
-    )
-  })
-
-  it('the person stands where they stood in the list, for everyone', async () => {
-    const t = setupConvex()
-    const { bill, ani } = await sharedTable(t)
-    const listed = async () => {
-      const data = await bill.host.query(api.bills.get, { billId: bill.billId })
-      return data.participants.map((seat) => seat.name)
-    }
-    const before = await listed()
-    await undo(bill, await removeSeat(bill, ani))
-    expect(await listed()).toEqual(before)
-  })
-
-  it('a repeated tap gives the same seat, once', async () => {
-    const t = setupConvex()
-    const { bill, pizza, ani } = await sharedTable(t)
-    const undoId = await removeSeat(bill, ani)
-
-    const [first, second] = await Promise.all([
-      undo(bill, undoId),
-      undo(bill, undoId),
-    ])
-
-    expect(second).toEqual(first)
-    expect(
-      (await seatNames(t, bill.billId)).filter((name) => name === 'Ани'),
-    ).toHaveLength(1)
-    expect((await unitMembers(t, pizza)).get(0)).toHaveLength(2)
-  })
-
-  it('a payment and its undoing refund come back with the seat', async () => {
-    const t = setupConvex()
-    const { bill, ani } = await sharedTable(t)
     await t.run(async (ctx) => {
       for (const amountCents of [500, -500]) {
         await ctx.db.insert('payments', {
@@ -158,20 +93,68 @@ describe('undoing the removal of a person', () => {
         })
       }
     })
+    const listed = async () =>
+      (
+        await bill.host.query(api.bills.get, { billId: bill.billId })
+      ).participants.map((seat) => seat.name)
+
+    const before = await t.run((ctx) => ctx.db.get(bill.billId))
+    const beerBefore = await unitMembers(t, beer)
+    const names = await seatNames(t, bill.billId)
+    const listedBefore = await listed()
 
     const undoId = await removeSeat(bill, ani)
-    const { participantId } = await undo(bill, undoId)
+    expect(await seatNames(t, bill.billId)).not.toContain('Ани')
 
+    // A repeated tap gives the same seat, once.
+    const [first, second] = await Promise.all([
+      undo(bill, undoId),
+      undo(bill, undoId),
+    ])
+    expect(second).toEqual(first)
+    const back = first.participantId
+
+    expect(await seatNames(t, bill.billId)).toEqual(names)
+    expect(await listed()).toEqual(listedBefore)
+    expect((await unitMembers(t, pizza)).get(0)).toHaveLength(2)
+    expect(new Set((await unitMembers(t, pizza)).get(0))).toEqual(
+      new Set([bobi, back]),
+    )
+    expect(await unitMembers(t, beer)).toEqual(
+      new Map(
+        [...beerBefore].map(([unit, ids]) => [
+          unit,
+          ids.map((id) => (id === ani ? back : id)),
+        ]),
+      ),
+    )
     expect(
-      (await paymentsFor(t, participantId)).map((row) => ({
+      (await paymentsFor(t, back)).map((row) => ({
         cents: row.amountCents,
         paidAt: row.paidAt,
         to: row.refundToParticipantId,
       })),
     ).toEqual([
       { cents: 500, paidAt: 1_500, to: undefined },
-      { cents: -500, paidAt: 500, to: participantId },
+      { cents: -500, paidAt: 500, to: back },
     ])
+    const after = await t.run((ctx) => ctx.db.get(bill.billId))
+    expect(after?.listOutstandingCents).toBe(before?.listOutstandingCents)
+    expect(after?.listFreeUnitCount).toBe(before?.listFreeUnitCount)
+    expect(
+      after?.listGuestBalances?.map(({ name, owedCents }) => [name, owedCents]),
+    ).toEqual(
+      before?.listGuestBalances?.map(({ name, owedCents }) => [
+        name,
+        owedCents,
+      ]),
+    )
+
+    // Can be removed and undone again.
+    const again = (await undo(bill, await removeSeat(bill, back))).participantId
+    expect(new Set((await unitMembers(t, pizza)).get(0))).toEqual(
+      new Set([bobi, again]),
+    )
   })
 
   it('two people sharing a Unit come back, whichever is undone first', async () => {
@@ -219,24 +202,25 @@ describe('undoing the removal of a person', () => {
       )
     }
   })
-
-  it('can be removed and undone again', async () => {
-    const t = setupConvex()
-    const { bill, pizza, ani, bobi } = await sharedTable(t)
-    const first = (await undo(bill, await removeSeat(bill, ani))).participantId
-    const second = (await undo(bill, await removeSeat(bill, first)))
-      .participantId
-    expect(new Set((await unitMembers(t, pizza)).get(0))).toEqual(
-      new Set([bobi, second]),
-    )
-  })
 })
 
-describe('phones after the undo', () => {
-  it('the phone that sat there finds its seat under the new id and takes it again', async () => {
+describe('phones and reservations after the undo', () => {
+  it('reconnects the phone via seatMerges and reopens its rejected transfer on the restored seat', async () => {
     const t = setupConvex()
     const { bill, ani } = await sharedTable(t)
     const phone = await joinAsGuest(t, bill, ani)
+    const { requestId } = await t.mutation(
+      api.combinedPayments.recordTransfer,
+      {
+        billId: bill.billId,
+        sessionToken: phone.sessionToken,
+        otherParticipantIds: [],
+      },
+    )
+    await bill.host.mutation(api.combinedPayments.reject, {
+      billId: bill.billId,
+      requestId,
+    })
 
     const undoId = await removeSeat(bill, ani)
     const { participantId } = await undo(bill, undoId)
@@ -259,68 +243,56 @@ describe('phones after the undo', () => {
     expect((await sessionOf(t, phone.sessionToken))?.participantId).toBe(
       participantId,
     )
-  })
-
-  it('a phone that covered the seat covers it again', async () => {
-    const t = setupConvex()
-    const { bill, ani, bobi } = await sharedTable(t)
-    const phone = await joinAsGuest(t, bill, bobi, [ani])
-
-    const undoId = await removeSeat(bill, ani)
-    expect(
-      (await sessionOf(t, phone.sessionToken))?.coveredParticipantIds,
-    ).toEqual([])
-    const { participantId } = await undo(bill, undoId)
-
-    expect(
-      (await sessionOf(t, phone.sessionToken))?.coveredParticipantIds,
-    ).toEqual([participantId])
-  })
-
-  it('a Self-added seat stays its phone’s own to rename', async () => {
-    const t = setupConvex()
-    const { bill } = await sharedTable(t)
-    const { participantId } = await t.mutation(api.guestSessions.joinAsNew, {
-      billId: bill.billId,
-      shareToken: bill.shareToken,
-      name: 'Вики',
-      sessionToken: `session-${crypto.randomUUID()}`,
-    })
-    const made = await seatRow(t, participantId)
-
-    const back = await undo(bill, await removeSeat(bill, participantId))
-
-    expect(await seatRow(t, back.participantId)).toMatchObject({
-      name: 'Вики',
-      addedByGuest: true,
-      creatorTokenHash: made?.creatorTokenHash,
-      sortOrder: made?.sortOrder,
-    })
-  })
-
-  it('„не вижда превода ти“ is open again, about the seat that is back', async () => {
-    const t = setupConvex()
-    const { bill, ani } = await sharedTable(t)
-    const phone = await joinAsGuest(t, bill, ani)
-    const { requestId } = await t.mutation(
-      api.combinedPayments.recordTransfer,
-      {
-        billId: bill.billId,
-        sessionToken: phone.sessionToken,
-        otherParticipantIds: [],
-      },
-    )
-    await bill.host.mutation(api.combinedPayments.reject, {
-      billId: bill.billId,
-      requestId,
-    })
-
-    const undoId = await removeSeat(bill, ani)
-    const { participantId } = await undo(bill, undoId)
 
     const request = await t.run((ctx) => ctx.db.get(requestId))
     expect(request?.payerParticipantId).toBe(participantId)
     expect(request?.rejectionSeenAt).toBeUndefined()
+  })
+
+  it('restores Covered seats, preserves Self-added creator rights, and cancels stale unsent Reservations', async () => {
+    const t = setupConvex()
+    const { bill, water, ani, bobi } = await sharedTable(t)
+    const coveringPhone = await joinAsGuest(t, bill, bobi, [ani])
+
+    const aniUndoId = await removeSeat(bill, ani)
+    expect(
+      (await sessionOf(t, coveringPhone.sessionToken))?.coveredParticipantIds,
+    ).toEqual([])
+
+    // Self-added seat: preserves addedByGuest, creatorTokenHash, sortOrder across undo.
+    const { participantId: viki } = await t.mutation(
+      api.guestSessions.joinAsNew,
+      {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        name: 'Вики',
+        sessionToken: `session-${crypto.randomUUID()}`,
+      },
+    )
+    const vikiMade = await seatRow(t, viki)
+    const vikiRestored = await undo(bill, await removeSeat(bill, viki))
+    expect(await seatRow(t, vikiRestored.participantId)).toMatchObject({
+      name: 'Вики',
+      addedByGuest: true,
+      creatorTokenHash: vikiMade?.creatorTokenHash,
+      sortOrder: vikiMade?.sortOrder,
+    })
+
+    // Unsent Reservation for the smaller table is cancelled when Ани returns.
+    await hostTakesUnits(bill, water, [vikiRestored.participantId])
+    const request = await reserve(t, {
+      billId: bill.billId,
+      sessionToken: coveringPhone.sessionToken,
+      otherParticipantIds: [vikiRestored.participantId],
+    })
+
+    const { participantId: aniBack } = await undo(bill, aniUndoId)
+    expect(
+      (await sessionOf(t, coveringPhone.sessionToken))?.coveredParticipantIds,
+    ).toEqual([aniBack])
+    expect((await t.run((ctx) => ctx.db.get(request.requestId)))?.status).toBe(
+      'cancelled',
+    )
   })
 })
 
@@ -343,37 +315,29 @@ describe('the undo is refused, and changes nothing', () => {
     expect(await unitMembers(t, table.pizza)).toEqual(units)
   }
 
-  it('when someone took one of the Units', () =>
-    refused(
+  it('refuses undo without mutating when Units, items, or money changed', async () => {
+    await refused(
       ({ bill, beer, bobi }) => hostTakesUnits(bill, beer, [bobi]),
       PARTICIPANT_MESSAGES.undoUnitChanged('Ани', 'Бира'),
-    ))
-
-  it('when the person who shared a Unit let go of it', () =>
-    refused(
+    )
+    await refused(
       ({ bill, pizza, bobi }) =>
         bill.host.mutation(api.assignments.releaseUnit, {
           itemIds: [pizza],
           participantId: bobi,
         }),
       PARTICIPANT_MESSAGES.undoUnitChanged('Ани', 'Пица'),
-    ))
-
-  it('when a line was deleted', () =>
-    refused(
+    )
+    await refused(
       ({ bill, pizza }) =>
         bill.host.mutation(api.items.remove, { itemId: pizza }),
       PARTICIPANT_MESSAGES.undoItemChanged('Ани', 'Пица'),
-    ))
-
-  it('when the line’s count changed', () =>
-    refused(
+    )
+    await refused(
       ({ beer }, t) => t.run((ctx) => ctx.db.patch(beer, { quantity: 1 })),
       PARTICIPANT_MESSAGES.undoItemChanged('Ани', 'Бира'),
-    ))
-
-  it('when a payment was made', () =>
-    refused(
+    )
+    await refused(
       ({ bill, bobi }) =>
         bill.host.mutation(api.payments.add, {
           billId: bill.billId,
@@ -381,40 +345,35 @@ describe('the undo is refused, and changes nothing', () => {
           amountCents: 100,
         }),
       PARTICIPANT_MESSAGES.undoMoneyChanged('Ани'),
-    ))
-
-  it('when a transfer was marked as sent', () =>
-    refused(async ({ bill, bobi }, t) => {
+    )
+    await refused(async ({ bill, bobi }, t) => {
       const phone = await joinAsGuest(t, bill, bobi)
       await t.mutation(api.combinedPayments.recordTransfer, {
         billId: bill.billId,
         sessionToken: phone.sessionToken,
         otherParticipantIds: [],
       })
-    }, PARTICIPANT_MESSAGES.undoMoneyChanged('Ани')))
+    }, PARTICIPANT_MESSAGES.undoMoneyChanged('Ани'))
+  })
 
-  it('when the name is on the bill again', () =>
-    refused(
+  it('refuses undo on name clash, closed bill, 5-minute expiry, or non-Host caller', async () => {
+    await refused(
       ({ bill }) =>
         bill.host.mutation(api.participants.add, {
           billId: bill.billId,
           name: 'ани',
         }),
       PARTICIPANT_MESSAGES.undoNameTaken('Ани'),
-    ))
-
-  it('when the bill is closed', () =>
-    refused(
+    )
+    await refused(
       ({ bill }, t) => setBillStatus(t, bill.billId, 'final'),
       GUEST_FLOW_MESSAGES.billFinalNoEdit,
-    ))
-
-  it('after five minutes', () =>
-    refused(async () => {
+    )
+    await refused(async () => {
       vi.setSystemTime(Date.now() + SEAT_UNDO_MS + 1)
-    }, PARTICIPANT_MESSAGES.undoExpired))
+    }, PARTICIPANT_MESSAGES.undoExpired)
 
-  it('to anyone but the Host of the bill', async () => {
+    // Non-Host cannot restore.
     const t = setupConvex()
     const { bill, ani } = await sharedTable(t)
     const undoId = await removeSeat(bill, ani)
@@ -427,50 +386,25 @@ describe('the undo is refused, and changes nothing', () => {
   })
 })
 
-describe('an unsent Reservation', () => {
-  it('for the smaller table goes, so the Pay step prices the seat back in', async () => {
-    const t = setupConvex()
-    const { bill, water, ani, bobi } = await sharedTable(t)
-    const phone = await joinAsGuest(t, bill, bobi, [ani])
-    const undoId = await removeSeat(bill, ani)
-    const vikiSeat = await bill.host.mutation(api.participants.add, {
-      billId: bill.billId,
-      name: 'Вики',
-    })
-    await hostTakesUnits(bill, water, [vikiSeat])
-    const request = await reserve(t, {
-      billId: bill.billId,
-      sessionToken: phone.sessionToken,
-      otherParticipantIds: [vikiSeat],
-    })
-    await undo(bill, undoId)
-    expect((await t.run((ctx) => ctx.db.get(request.requestId)))?.status).toBe(
-      'cancelled',
-    )
-  })
-})
-
 describe('what is kept for the undo', () => {
   const kept = (t: TestConvex) =>
     t.run((ctx) => ctx.db.query('removedSeats').collect())
 
-  it('goes with the bill', async () => {
+  it('is deleted with the bill and swept once the undo window expires', async () => {
     const t = setupConvex()
     const { bill, ani } = await sharedTable(t)
     await removeSeat(bill, ani)
     await bill.host.mutation(api.bills.remove, { billId: bill.billId })
     expect(await kept(t)).toEqual([])
-  })
 
-  it('is swept once the time is up', async () => {
-    const t = setupConvex()
-    const { bill, ani, bobi } = await sharedTable(t)
-    await removeSeat(bill, ani)
+    const t2 = setupConvex()
+    const { bill: bill2, ani: ani2, bobi: bobi2 } = await sharedTable(t2)
+    await removeSeat(bill2, ani2)
     vi.setSystemTime(Date.now() + SEAT_UNDO_MS + 1)
-    await removeSeat(bill, bobi)
-    expect((await kept(t)).map((row) => row.name)).toEqual(['Боби'])
+    await removeSeat(bill2, bobi2)
+    expect((await kept(t2)).map((row) => row.name)).toEqual(['Боби'])
     vi.setSystemTime(Date.now() + SEAT_UNDO_MS + 1)
-    await t.mutation(internal.cleanup.run, {})
-    expect(await kept(t)).toEqual([])
+    await t2.mutation(internal.cleanup.run, {})
+    expect(await kept(t2)).toEqual([])
   })
 })
