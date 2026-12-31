@@ -693,8 +693,8 @@ function MySlip({
               <Button
                 type="button"
                 size="lg"
-                // Red asks for money: not while a payment is marked.
-                variant={pending || marked ? 'outline' : 'default'}
+                // Red asks for money: not when it is paid or marked.
+                variant={settled || pending || marked ? 'outline' : 'default'}
                 className="min-w-0 flex-1"
                 onClick={tear}
               >

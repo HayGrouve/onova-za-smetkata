@@ -231,7 +231,8 @@ export const getForGuest = query({
       /**
        * On a closed bill, which takes no more taps: the remembered seats
        * someone else paid for. A phone that marked a payment it never heard of
-       * tells the Guest (`getTransferArrival` does that while it is open).
+       * tells the Guest (`getTransferArrival` does that while it is open). Who
+       * paid is named only to the phone that holds the seat.
        */
       coveredSeats:
         bill.status === 'final'
@@ -242,7 +243,10 @@ export const getForGuest = query({
                 ? [
                     {
                       participantId: p._id,
-                      payerName: nameOf(payerId) ?? 'Друг гост',
+                      payerName:
+                        (mySeatIds.includes(p._id)
+                          ? nameOf(payerId)
+                          : undefined) ?? 'Друг гост',
                     },
                   ]
                 : []

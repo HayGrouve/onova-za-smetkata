@@ -413,32 +413,42 @@ describe('a payment marked before the page went away', () => {
     expect(later.result.current.transfers.lost).toEqual([])
   })
 
-  it('refused while someone else’s payment waits, asks again by itself once the seat is settled', async () => {
-    const sent = leftOver('ani')
-    vi.mocked(fetch).mockImplementation(() =>
-      Promise.resolve(
-        Response.json(
-          { status: 'error', errorMessage: 'no', errorData: 'Друг плаща.' },
-          { status: 560 },
+  it.each([
+    ['confirmed', { owedCents: 300, remainingCents: 0 }],
+    ['taken back or rejected', { owedCents: 300, remainingCents: 300 }],
+  ])(
+    'refused while someone else’s payment waits, goes again by itself once that one is %s',
+    async (_, balance) => {
+      const sent = leftOver('ani')
+      vi.mocked(fetch).mockImplementation(() =>
+        Promise.resolve(
+          Response.json(
+            { status: 'error', errorMessage: 'no', errorData: 'Друг плаща.' },
+            { status: 560 },
+          ),
         ),
-      ),
-    )
-    const page = renderSession()
-    await vi.waitFor(() =>
-      expect(page.result.current.transfers.intent?.refused).toBe('Друг плаща.'),
-    )
-    page.rerender()
-    expect(sent()).toHaveLength(1)
+      )
+      const withWaiting = (seatIds: string[]) =>
+        ({
+          ...billFromServer([]),
+          participantBalances: [{ participantId: 'ani', ...balance }],
+          waitingTransferSeatIds: seatIds,
+        }) as unknown as typeof bill
+      bill = withWaiting(['ani'])
+      const page = renderSession()
+      await vi.waitFor(() =>
+        expect(page.result.current.transfers.intent?.refused).toBe(
+          'Друг плаща.',
+        ),
+      )
+      page.rerender()
+      expect(sent()).toHaveLength(1)
 
-    bill = {
-      ...billFromServer([]),
-      participantBalances: [
-        { participantId: 'ani', owedCents: 300, remainingCents: 0 },
-      ],
-    } as unknown as typeof bill
-    page.rerender()
-    expect(sent()).toHaveLength(2)
-  })
+      bill = withWaiting([])
+      page.rerender()
+      expect(sent()).toHaveLength(2)
+    },
+  )
 
   it('asks after merges only for seats marked on the bill in view', () => {
     leftOver('mimi')

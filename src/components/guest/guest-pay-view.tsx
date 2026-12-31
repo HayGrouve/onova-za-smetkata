@@ -454,8 +454,11 @@ export function GuestPayView({
                   </>
                 ) : (
                   <p className="leading-relaxed">
-                    {hostName} потвърди плащането. Сметката ти е чиста, можеш да
-                    затвориш страницата.
+                    {hostName} потвърди плащането.
+                    {/* Not while a notice above says to talk to the Host. */}
+                    {transfers.lost.length > 0
+                      ? null
+                      : ' Сметката ти е чиста, можеш да затвориш страницата.'}
                   </p>
                 )}
                 <Button

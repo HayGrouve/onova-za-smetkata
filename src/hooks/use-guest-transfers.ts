@@ -106,6 +106,8 @@ type BillForPayments = BillNow & {
   }>
   /** On a closed bill: who paid for a seat instead of its own Guest. */
   coveredSeats?: Array<{ participantId: string; payerName: string }>
+  /** Seats another phone's transfer pays for, until the Host settles it. */
+  waitingTransferSeatIds?: string[]
 }
 
 /** What the server says of a payment it has. */
@@ -210,7 +212,7 @@ function useBillPayments(
     return coveredBy ? { ...one, coveredBy } : null
   }
   const lost = !bill ? [] : intents.map(told).filter((one) => one !== null)
-  return { mine, lost, settled }
+  return { mine, lost }
 }
 
 /** What the join page shows, where this phone holds no seat. */
@@ -249,7 +251,7 @@ export function useGuestTransfers({
   const box = useOutbox()
   const seatId = session?.participantId
   const sessionToken = closed ? undefined : session?.sessionToken
-  const { mine, lost, settled } = useBillPayments(box, billId, bill, {
+  const { mine, lost } = useBillPayments(box, billId, bill, {
     seatId,
     closed,
   })
@@ -261,15 +263,20 @@ export function useGuestTransfers({
   )
   const unheard = [...withdrawn, ...mine]
 
+  // Someone else's payment refuses it for as long as that one waits. Then it
+  // goes by itself again, whatever became of the other: confirmed, rejected or
+  // taken back.
+  const mayGo = (one: TransferIntent) =>
+    ![seatNow(one, bill), ...one.otherIds].some((id) =>
+      bill?.waitingTransferSeatIds?.includes(id),
+    )
   const resend = useEffectEvent(() => {
     if (!sessionToken || document.visibilityState !== 'visible') return
-    // What refused it is over once the seat is settled (someone else's payment
-    // was confirmed): the server can say now what became of it.
     for (const one of unheard) {
-      box.resend([one], sessionToken, { asked: settled(one) })
+      box.resend([one], sessionToken, { asked: mayGo(one) })
     }
   })
-  const settledAfterRefusal = unheard.some((one) => one.refused && settled(one))
+  const freeAfterRefusal = unheard.some((one) => one.refused && mayGo(one))
   const undelivered = unheard.some((one) => !one.delivered)
   useEffect(() => {
     if (!sessionToken || !undelivered) return
@@ -285,7 +292,7 @@ export function useGuestTransfers({
       window.removeEventListener('pageshow', again)
       window.removeEventListener('online', again)
     }
-  }, [sessionToken, seatId, undelivered, settledAfterRefusal])
+  }, [sessionToken, seatId, undelivered, freeAfterRefusal])
 
   useEffect(() => {
     const onStorage = () => box.changed()

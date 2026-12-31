@@ -392,12 +392,15 @@ describe('a tap that arrives after someone else paid for the seat', () => {
     await (
       await bobiSendsFor(table)
     )()
-    const paid = (seatIds: string[]) =>
+    const paid = (
+      seatIds: string[],
+      token: string | undefined = sessionToken,
+    ) =>
       t
         .query(api.bills.getForGuest, {
           billId: bill.billId,
           shareToken: bill.shareToken,
-          sessionToken,
+          sessionToken: token || undefined,
           seatIds,
         })
         .then((data) => data.coveredSeats)
@@ -407,6 +410,10 @@ describe('a tap that arrives after someone else paid for the seat', () => {
       { participantId: ani, payerName: 'Боби' },
     ])
     expect(await paid([bill.seats['Вики']])).toEqual([])
+    // With the link alone nobody learns who paid for whom.
+    expect(await paid([ani], '')).toEqual([
+      { participantId: ani, payerName: 'Друг гост' },
+    ])
   })
 })
 
