@@ -25,6 +25,16 @@ export const PAY_COPY = {
   refused: (host: string, why: string) =>
     `Съобщението не стигна до ${host}. ${why}`,
   retryNow: 'Опитай сега',
+  /** The phone cannot send it any more, its seat is gone: the Guest has to. */
+  lost: (host: string, amount: string, cash: boolean) =>
+    cash
+      ? `Отбеляза, че ще дадеш ${amount} в брой, но ${host} не знае. Кажи на ${host}.`
+      : `Отбеляза превод ${amount}, но ${host} не знае. Кажи на ${host} и не плащай втори път.`,
+  /** The bill closed meanwhile, so nobody can say whether it got there. */
+  lostOnClosed: (host: string, amount: string, cash: boolean) =>
+    cash
+      ? `Отбеляза, че ще дадеш ${amount} в брой. Сметката вече е приключена. Попитай ${host} дали знае.`
+      : `Отбеляза превод ${amount}. Сметката вече е приключена. Попитай ${host} дали знае за него.`,
   noDetails: (host: string) =>
     `Още няма Revolut или IBAN за плащане. Дай парите в брой или питай ${host}.`,
   /** „Копирай IBAN“ copied nothing: nothing is marked until the Guest says so. */

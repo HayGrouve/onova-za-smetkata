@@ -5,6 +5,7 @@ import {
 } from '#/lib/convex-error.ts'
 import { GUEST_FLOW_MESSAGES } from '../../../shared/guest-flow-messages.ts'
 import { participantNameKey } from '../../../shared/participant-schema.ts'
+import { mergeChain } from '../../../shared/seat-merges.ts'
 
 /** What a phone remembers about its Guest session between visits. */
 export type StoredGuestSession = {
@@ -241,21 +242,14 @@ export function seatMergedInto(
   participantId: string,
   participants: Array<{ _id: string }>,
 ): { fromName: string; intoId: string; restored?: true } | null {
-  const latestFrom = (id: string) =>
-    [...merges].reverse().find((merge) => merge.fromId === id)
-  const first = latestFrom(participantId)
-  if (!first) return null
-  let { intoId, restored } = first
-  // At most one hop per merge: a chain never loops forever.
-  for (const _hop of merges) {
-    const next = latestFrom(intoId)
-    if (!next) break
-    intoId = next.intoId
-    restored = restored && next.restored
-  }
+  const chain = mergeChain(merges, participantId)
+  const last = chain.at(-1)
+  if (!last) return null
+  const { intoId } = last
+  const restored = chain.every((merge) => merge.restored)
   if (!participants.some((p) => p._id === intoId)) return null
   return {
-    fromName: first.fromName,
+    fromName: chain[0].fromName,
     intoId,
     ...(restored ? { restored } : {}),
   }

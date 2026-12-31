@@ -40,6 +40,8 @@ import {
   isRejectionSettled,
   openRejections,
 } from './rejectionNotice'
+import { mergeChain } from '../../shared/seat-merges'
+import { BILL_PARTICIPANTS_MAX } from '../../shared/validation/constants'
 import { isValidSessionToken } from '../../shared/guest-claim-schema'
 import { hashSessionToken } from './sessionTokenHash'
 import type { GuestActor } from './guestSession'
@@ -256,7 +258,10 @@ export async function hasSentPayRequest(
 // ── Guest intents ────────────────────────────────────────────────────────
 
 /** Pay requests are rows: one phone must not grow them without bound. */
-async function startGuestIntent(ctx: MutationCtx, guest: GuestActor) {
+async function assertGuestIntentAllowed(
+  ctx: MutationCtx,
+  guest: GuestActor,
+): Promise<void> {
   await assertRateLimit(
     ctx,
     `payRequest:${guest.session.sessionToken}`,
@@ -264,7 +269,6 @@ async function startGuestIntent(ctx: MutationCtx, guest: GuestActor) {
     60_000,
   )
   assertBillDraft(guest.bill)
-  return await pendingPayRequestOf(ctx, guest.session)
 }
 
 /**
@@ -441,7 +445,8 @@ export async function reservePayRequest(
   guest: GuestActor,
   otherSeatIds: Id<'participants'>[],
 ): Promise<PayRequest | null> {
-  const existing = await startGuestIntent(ctx, guest)
+  await assertGuestIntentAllowed(ctx, guest)
+  const existing = await pendingPayRequestOf(ctx, guest.session)
   if (existing && isAwaitingHostConfirmation(existing)) {
     throw new ConvexError(
       COMBINED_PAYMENT_MESSAGES.selectionLockedAfterTransfer,
@@ -473,6 +478,7 @@ export async function sendPayRequest(
   otherSeatIds: Id<'participants'>[],
   method?: PayMethod,
 ): Promise<PayRequest> {
+  await assertGuestIntentAllowed(ctx, guest)
   const sent = await trySend(ctx, guest, otherSeatIds, method)
   if (!sent) throw new ConvexError(COMBINED_PAYMENT_MESSAGES.payerNothingOwed)
   return sent
@@ -485,7 +491,7 @@ async function trySend(
   otherSeatIds: Id<'participants'>[],
   method: PayMethod,
 ): Promise<PayRequest | null> {
-  const existing = await startGuestIntent(ctx, guest)
+  const existing = await pendingPayRequestOf(ctx, guest.session)
   if (existing && isAwaitingHostConfirmation(existing)) return existing
   const priced = await priceForPhone(ctx, guest, existing, otherSeatIds, 'skip')
   if (!priced.ok) return null
@@ -509,28 +515,18 @@ export async function findPayIntent(
     .first()
 }
 
-async function rememberPayIntent(
-  ctx: MutationCtx,
-  billId: Id<'bills'>,
-  intentId: string,
-  requestId?: Id<'combinedPaymentRequests'>,
-): Promise<void> {
-  // Made like a session token: a UUID from the phone.
-  if (!isValidSessionToken(intentId)) {
-    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotFound)
-  }
-  await ctx.db.insert('payIntents', {
-    billId,
-    intentId,
-    ...(requestId ? { requestId } : {}),
-  })
-}
+/** Taps one delivery may take back; a phone rarely has more than one unheard. */
+const WITHDRAWN_PER_DELIVERY = 20
 
 /**
  * `sendPayRequest` for a phone that repeats itself until it hears an answer:
  * one tap (`intentId`) sends at most once. Repeated after the Host confirmed
  * or rejected it, or after the Guest took it back, it does nothing. Neither
  * does a tap that got here after the Host had the money by hand.
+ *
+ * `withdrawnIds` are the taps the Guest took back before this one, as far as
+ * the phone knows unheard. They go first, so this tap never finds the request
+ * of one of them still waiting and passes for it.
  */
 export async function deliverPayIntent(
   ctx: MutationCtx,
@@ -539,12 +535,45 @@ export async function deliverPayIntent(
     intentId: string
     otherSeatIds: Id<'participants'>[]
     method?: PayMethod
+    withdrawnIds?: string[]
   },
 ): Promise<void> {
-  const { intentId, otherSeatIds, method } = intent
+  const { intentId, method } = intent
+  await assertGuestIntentAllowed(ctx, guest)
+  assertIntentId(intentId)
+  for (const id of new Set(
+    intent.withdrawnIds?.slice(-WITHDRAWN_PER_DELIVERY),
+  )) {
+    // A bad id takes nothing back; it must not stop the payment.
+    if (id !== intentId && isValidSessionToken(id))
+      await takeBack(ctx, guest, id)
+  }
   if (await findPayIntent(ctx, guest.bill._id, intentId)) return
+  const otherSeatIds = seatsNow(guest, intent.otherSeatIds)
   const sent = await trySend(ctx, guest, otherSeatIds, method)
-  await rememberPayIntent(ctx, guest.bill._id, intentId, sent?._id)
+  await ctx.db.insert('payIntents', {
+    billId: guest.bill._id,
+    intentId,
+    ...(sent ? { requestId: sent._id } : {}),
+    ...(method ? { method } : {}),
+  })
+}
+
+/**
+ * The other seats a tap pays for, as the bill has them on arrival: one the
+ * Host merged since is the seat it went into, unless that is the Guest's own
+ * (its Share is in already) or the Host's (nothing to pay).
+ */
+function seatsNow(
+  { bill, session }: GuestActor,
+  seatIds: Id<'participants'>[],
+): Id<'participants'>[] {
+  const now = seatIds
+    .slice(0, BILL_PARTICIPANTS_MAX)
+    .map((id) => mergeChain(bill.seatMerges ?? [], id).at(-1)?.intoId ?? id)
+  return [...new Set(now)].filter(
+    (id) => id !== session.participantId && id !== bill.hostParticipantId,
+  )
 }
 
 /**
@@ -556,13 +585,52 @@ export async function withdrawPayIntent(
   guest: GuestActor,
   intentId: string,
 ): Promise<void> {
-  const pending = await startGuestIntent(ctx, guest)
-  const known = await findPayIntent(ctx, guest.bill._id, intentId)
-  if (!known) {
-    await rememberPayIntent(ctx, guest.bill._id, intentId)
-  } else if (pending && pending._id === known.requestId) {
-    await cancelPayRequest(ctx, guest, pending._id)
+  await assertGuestIntentAllowed(ctx, guest)
+  assertIntentId(intentId)
+  await takeBack(ctx, guest, intentId)
+}
+
+/** Made like a session token: a UUID from the phone. */
+function assertIntentId(intentId: string): void {
+  if (!isValidSessionToken(intentId)) {
+    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotFound)
   }
+}
+
+async function takeBack(
+  ctx: MutationCtx,
+  guest: GuestActor,
+  intentId: string,
+): Promise<void> {
+  const billId = guest.bill._id
+  const known = await findPayIntent(ctx, billId, intentId)
+  if (!known) {
+    await ctx.db.insert('payIntents', { billId, intentId, withdrawn: true })
+    return
+  }
+  if (known.withdrawn) return
+  await ctx.db.patch(known._id, { withdrawn: true })
+  const pending = await pendingPayRequestOf(ctx, guest.session)
+  if (!pending || pending._id !== known.requestId) return
+
+  // Another tap found this request waiting and stands for it too: it stays,
+  // paid the way that tap said.
+  const standing = await ctx.db
+    .query('payIntents')
+    .withIndex('by_requestId', (q) => q.eq('requestId', pending._id))
+    .order('desc')
+    .collect()
+  const other = standing.find((intent) => !intent.withdrawn)
+  if (other) await ctx.db.patch(pending._id, { method: other.method })
+  else await cancelPending(ctx, pending)
+}
+
+async function cancelPending(
+  ctx: MutationCtx,
+  request: PayRequest,
+): Promise<void> {
+  await resolve(ctx, request, 'cancelled')
+  if (isAwaitingHostConfirmation(request)) await touchBill(ctx, request.billId)
 }
 
 /** The phone withdraws its pending request, Sent or not („Отмени“). */
@@ -571,7 +639,7 @@ export async function cancelPayRequest(
   guest: GuestActor,
   requestId: Id<'combinedPaymentRequests'>,
 ): Promise<void> {
-  await startGuestIntent(ctx, guest)
+  await assertGuestIntentAllowed(ctx, guest)
   const request = await ctx.db.get(requestId)
   if (
     !request ||
@@ -583,8 +651,7 @@ export async function cancelPayRequest(
   if (request.status !== 'pending') {
     throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotPending)
   }
-  await resolve(ctx, request, 'cancelled')
-  if (isAwaitingHostConfirmation(request)) await touchBill(ctx, guest.bill._id)
+  await cancelPending(ctx, request)
 }
 
 // ── Host intents ─────────────────────────────────────────────────────────
@@ -857,6 +924,19 @@ export async function onBillFinalizing(
   for (const request of pending) {
     await resolve(ctx, request, 'cancelled')
   }
+  // Nothing is taken on a closed bill, so a repeat needs no remembering.
+  await forgetPayIntents(ctx, billId)
+}
+
+async function forgetPayIntents(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+): Promise<void> {
+  const intents = await ctx.db
+    .query('payIntents')
+    .withIndex('by_billId_intentId', (q) => q.eq('billId', billId))
+    .collect()
+  for (const intent of intents) await ctx.db.delete(intent._id)
 }
 
 /** The bill is being deleted: its requests go with it. */
@@ -871,9 +951,5 @@ export async function onBillDeleted(
   for (const request of requests) {
     await ctx.db.delete(request._id)
   }
-  const intents = await ctx.db
-    .query('payIntents')
-    .withIndex('by_billId_intentId', (q) => q.eq('billId', billId))
-    .collect()
-  for (const intent of intents) await ctx.db.delete(intent._id)
+  await forgetPayIntents(ctx, billId)
 }

@@ -29,6 +29,8 @@ export type TransferIntent = {
   delivered?: true
   /** The Guest took it back; now that is what the server has to hear. */
   withdrawn?: true
+  /** The Guest closed the notice about it (`dismiss`). */
+  dismissed?: true
 }
 
 export interface TransferServer {
@@ -39,6 +41,7 @@ export interface TransferServer {
       intentId: string
       otherParticipantIds: string[]
       method?: 'cash'
+      withdrawnIntentIds?: string[]
     },
     signal: AbortSignal,
   ) => Promise<unknown>
@@ -122,12 +125,16 @@ export function createTransferOutbox(deps: {
   /** The same array while nothing changed, as `useSyncExternalStore` needs. */
   function list(): TransferIntent[] {
     const raw = kept.read()
-    if (raw !== cache.raw) cache = { raw, intents: parse(raw) }
+    if (raw !== cache.raw) cache = { raw, intents: parse(raw).filter(isFresh) }
     return cache.intents
   }
 
+  function isFresh(intent: TransferIntent): boolean {
+    return now() - intent.at < INTENT_LIFETIME_MS
+  }
+
   function save(intents: TransferIntent[]) {
-    const fresh = intents.filter((i) => now() - i.at < INTENT_LIFETIME_MS)
+    const fresh = intents.filter(isFresh)
     kept.write(fresh.length > 0 ? JSON.stringify(fresh) : null)
     changed()
   }
@@ -150,7 +157,7 @@ export function createTransferOutbox(deps: {
   function send(intentId: string, sessionToken: string) {
     const intent = list().find((one) => one.intentId === intentId)
     if (!intent || intent.delivered) return
-    if (now() - intent.at >= INTENT_LIFETIME_MS) return drop(intentId)
+    if (!isFresh(intent)) return drop(intentId)
     const running = attempts.get(intentId)
     if (running && now() - running.startedAt < ATTEMPT_MS) return
     running?.controller.abort()
@@ -165,6 +172,11 @@ export function createTransferOutbox(deps: {
     }, SLOW_ANSWER_MS)
     const giveUp = setTimeout(() => attempt.controller.abort(), ATTEMPT_MS)
 
+    // Whatever the Guest took back before this goes with it: the server must
+    // not find it still waiting and take this tap for the same payment.
+    const takenBack = list()
+      .filter((one) => one.withdrawn && one.billId === billId)
+      .map((one) => one.intentId)
     const answer = withdrawn
       ? server.withdraw({ billId, sessionToken, intentId }, signal)
       : server.deliver(
@@ -174,6 +186,7 @@ export function createTransferOutbox(deps: {
             intentId,
             otherParticipantIds: intent.otherIds,
             ...(intent.method ? { method: intent.method } : {}),
+            ...(takenBack.length > 0 ? { withdrawnIntentIds: takenBack } : {}),
           },
           signal,
         )
@@ -226,6 +239,8 @@ export function createTransferOutbox(deps: {
       return intentId
     },
     drop,
+    /** The Guest read that the Host does not know of it. Still sent if it can be. */
+    dismiss: (intentId: string) => patch(intentId, { dismissed: true }),
     send,
     /** Sends what the server has not answered; a refused one only when `asked`. */
     resend(

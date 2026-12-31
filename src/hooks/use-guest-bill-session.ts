@@ -123,8 +123,9 @@ export function useGuestBillSession(
 
   const transfers = useGuestTransfers({
     billId,
-    session: final ? null : storedSession,
+    session: storedSession,
     bill: data,
+    closed: final,
   })
 
   const gate = claimPageGate({

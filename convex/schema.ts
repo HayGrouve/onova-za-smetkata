@@ -424,7 +424,13 @@ export default defineSchema({
     intentId: v.string(),
     /** Missing when the tap made none: nothing was owed, or it was taken back first. */
     requestId: v.optional(v.id('combinedPaymentRequests')),
-  }).index('by_billId_intentId', ['billId', 'intentId']),
+    /** How this tap pays; missing for a transfer, as on the request. */
+    method: v.optional(v.literal('cash')),
+    /** The Guest took it back. */
+    withdrawn: v.optional(v.literal(true)),
+  })
+    .index('by_billId_intentId', ['billId', 'intentId'])
+    .index('by_requestId', ['requestId']),
 
   paymentSettings: defineTable({
     userId: v.id('users'),
