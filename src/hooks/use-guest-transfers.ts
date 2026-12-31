@@ -275,10 +275,12 @@ export function useGuestTransfers({
 
   // Someone else's payment refuses it for as long as that one waits. Then it
   // goes by itself again, whatever became of the other: confirmed, rejected or
-  // taken back.
+  // taken back. Kept on the 5 second beat: a Reservation refuses it too, and
+  // nothing tells this phone when one lapses.
   const mayGo = (one: TransferIntent) =>
+    bill !== undefined &&
     ![seatNow(one, bill), ...one.otherIds].some((id) =>
-      bill?.waitingTransferSeatIds?.includes(id),
+      bill.waitingTransferSeatIds?.includes(id),
     )
   const resend = useEffectEvent(() => {
     if (!sessionToken || document.visibilityState !== 'visible') return

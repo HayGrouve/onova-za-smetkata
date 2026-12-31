@@ -488,8 +488,11 @@ describe('a payment marked before the page went away', () => {
           ...billFromServer([]),
           waitingTransferSeatIds: seatIds,
         }) as unknown as typeof bill
-      bill = withWaiting([waiting])
+      bill = undefined as unknown as typeof bill
       const page = renderSession()
+      expect(sent()).toHaveLength(0)
+      bill = withWaiting([waiting])
+      page.rerender()
       act(() => vi.advanceTimersByTime(20_000))
       expect(sent()).toHaveLength(0)
       bill = withWaiting([])
