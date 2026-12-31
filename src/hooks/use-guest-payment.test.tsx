@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
-import { useMutation, useQuery } from 'convex/react'
+import { useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Id } from '../../convex/_generated/dataModel'
 import { useGuestPayment } from './use-guest-payment.ts'
+import { useGuestTransfers } from './use-guest-transfers.ts'
 
-vi.mock('convex/react', () => ({ useQuery: vi.fn(), useMutation: vi.fn() }))
+vi.mock('convex/react', () => ({
+  useQuery: vi.fn(),
+  useMutation: vi.fn(),
+  useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
+}))
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
 }))
@@ -15,30 +20,51 @@ const copy = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
 vi.mock('#/lib/copy-to-clipboard.ts', () => ({ copyToClipboard: copy }))
 
 const seat = (id: string) => id as Id<'participants'>
-const call = vi.fn(() => Promise.resolve({}))
+/** The payments that left the phone, as the server gets them. */
+const call = vi.fn<(args: Record<string, unknown>) => void>()
+/** Whether each request asked the browser to outlive the page. */
+let keptAlive: Array<boolean | undefined> = []
+const stubFetch = (_url: string, init: RequestInit) => {
+  keptAlive.push(init.keepalive)
+  call(
+    (JSON.parse(init.body as string) as { args: [Record<string, unknown>] })
+      .args[0],
+  )
+  return Promise.resolve(Response.json({ status: 'success', value: null }))
+}
 const openWindow = vi.fn()
 /** This phone's own pending request, as the server has it. */
 let pending: Record<string, unknown> | null = null
 
 beforeEach(() => {
   pending = null
+  keptAlive = []
+  localStorage.clear()
   vi.clearAllMocks()
   openWindow.mockReturnValue({})
   vi.stubGlobal('open', openWindow)
-  vi.mocked(useMutation).mockReturnValue(
-    call as unknown as ReturnType<typeof useMutation>,
-  )
+  vi.stubGlobal('fetch', stubFetch)
   vi.mocked(useQuery).mockImplementation(((
     query: FunctionReference<'query'>,
-  ) =>
-    getFunctionName(query) === 'paymentSettings:getForGuest'
-      ? { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
-      : pending) as typeof useQuery)
+  ) => {
+    const name = getFunctionName(query)
+    if (name === 'paymentSettings:getForGuest') {
+      return { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
+    }
+    return name === 'combinedPayments:getPendingForGuest' ? pending : false
+  }) as typeof useQuery)
 })
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
+
+const PHONE = {
+  billId: 'bill',
+  participantId: 'bobi',
+  sessionToken: 'token',
+  shareToken: 'link',
+}
 
 /** Боби's phone, covering Ани; Вики is at the table too. Each owes 3,00 €. */
 function payStep(
@@ -46,8 +72,13 @@ function payStep(
   aniOwes = 300,
   locked = false,
 ) {
-  return renderHook(() =>
-    useGuestPayment({
+  return renderHook(() => {
+    const transfers = useGuestTransfers({
+      billId: 'bill' as Id<'bills'>,
+      session: PHONE,
+      bill: undefined,
+    })
+    return useGuestPayment({
       billId: 'bill' as Id<'bills'>,
       shareToken: 'link',
       sessionToken: 'token',
@@ -62,8 +93,9 @@ function payStep(
       restaurantName: 'Механа',
       locked,
       waitingSeatIds,
-    }),
-  ).result
+      transfers,
+    })
+  }).result
 }
 
 describe('a transfer from another phone waits for the Host', () => {
@@ -148,7 +180,7 @@ describe('a phone that blocks the Revolut window', () => {
   it('gets a plain link to the same payment, marked as sent when tapped', async () => {
     const payment = await blocked()
     expect(payment.current.revolutUrl).toBe(openWindow.mock.lastCall?.[0])
-    await act(() => payment.current.followRevolutLink())
+    act(() => payment.current.followRevolutLink())
     expect(call).toHaveBeenCalledOnce()
   })
 
@@ -190,7 +222,7 @@ describe('„Копирай IBAN“', () => {
     copy.mockResolvedValueOnce(false)
     const payment = payStep(undefined)
     await act(() => payment.current.copyIban())
-    await act(() => payment.current.markTransfer())
+    act(() => payment.current.markTransfer())
     expect(call).toHaveBeenCalledOnce()
     expect(call).toHaveBeenCalledWith(
       expect.not.objectContaining({ method: 'cash' }),
@@ -202,14 +234,14 @@ describe('„Копирай IBAN“', () => {
 describe('„Ще дам в брой“', () => {
   it('marks the payment as cash and opens nothing', async () => {
     const payment = payStep(undefined)
-    await act(() => payment.current.promiseCash())
+    act(() => payment.current.promiseCash())
     expect(call).toHaveBeenCalledWith(
       expect.objectContaining({ method: 'cash', otherParticipantIds: [] }),
     )
     expect(openWindow).not.toHaveBeenCalled()
   })
 
-  it('waits like a transfer but reads as cash', async () => {
+  it('waits like a transfer but reads as cash', () => {
     pending = {
       _id: 'r1',
       transferInitiatedAt: 1,
@@ -219,7 +251,64 @@ describe('„Ще дам в брой“', () => {
     const payment = payStep(undefined)
     expect(payment.current.transferInitiated).toBe(true)
     expect(payment.current.cashPromised).toBe(true)
-    await act(() => payment.current.promiseCash())
+    act(() => payment.current.promiseCash())
     expect(call).not.toHaveBeenCalled()
+  })
+})
+
+describe('a payment the Host may not know of', () => {
+  it('leaves within the tap, in a request that outlives the page', () => {
+    const payment = payStep(undefined)
+    act(() => {
+      payment.current.payWithRevolut()
+      expect(call).toHaveBeenCalledOnce()
+    })
+    expect(keptAlive).toEqual([true])
+  })
+
+  it('is on the phone already when Revolut opens', () => {
+    const payment = payStep(undefined)
+    openWindow.mockImplementation(() => {
+      expect(JSON.stringify({ ...localStorage })).toContain('tap')
+      return {}
+    })
+    vi.stubGlobal('crypto', { randomUUID: () => 'tap-0000-0000' })
+    act(() => payment.current.payWithRevolut())
+    expect(openWindow).toHaveBeenCalledOnce()
+  })
+
+  it('goes out when the page opens again, as the same payment', async () => {
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    const before = payStep(undefined)
+    await act(async () => {
+      before.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    expect(before.current.undelivered).not.toBeNull()
+    expect(before.current.canPay).toBe(false)
+    cleanup()
+
+    vi.stubGlobal('fetch', stubFetch)
+    const after = payStep(undefined)
+    expect(call).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionToken: 'token' }),
+    )
+    // The server answered; the page need not wait for its live queries.
+    await vi.waitFor(() => expect(after.current.transferInitiated).toBe(true))
+    expect(after.current.undelivered).toBeNull()
+  })
+
+  it('„Отмени“ tells the server and offers the ways to pay again', async () => {
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    const payment = payStep(undefined)
+    await act(async () => {
+      payment.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    vi.stubGlobal('fetch', stubFetch)
+    await act(() => payment.current.cancelPending())
+    expect(call).toHaveBeenCalledOnce()
+    expect(call.mock.calls[0][0]).not.toHaveProperty('otherParticipantIds')
+    expect(payment.current.canPay).toBe(true)
   })
 })

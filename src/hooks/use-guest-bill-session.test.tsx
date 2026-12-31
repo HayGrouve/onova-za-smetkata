@@ -17,7 +17,10 @@ import {
 import { useGuestSessionHeartbeat } from './use-guest-session-heartbeat.ts'
 import { useGuestBillSession } from './use-guest-bill-session.ts'
 
-vi.mock('convex/react', () => ({ useQuery: vi.fn() }))
+vi.mock('convex/react', () => ({
+  useQuery: vi.fn(),
+  useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
+}))
 const navigate = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
@@ -286,5 +289,72 @@ describe('whether the session was checked', () => {
     vi.mocked(useGuestSessionHeartbeat).mockReturnValue('unconfirmed')
     expect(renderSession().result.current.sessionCheck).toBe('checked')
     vi.mocked(useGuestSessionHeartbeat).mockReturnValue('checked')
+  })
+})
+
+describe('a payment marked before the page went away', () => {
+  /** Marked on `seatId` with no answer, as an earlier page left it. */
+  function leftOver(seatId: string) {
+    localStorage.setItem(
+      'onova-guest-marked-payments',
+      JSON.stringify([
+        {
+          intentId: `tap-${seatId}`,
+          billId: BILL,
+          seatId,
+          otherIds: [],
+          amountCents: 300,
+          at: Date.now(),
+        },
+      ]),
+    )
+    const request = vi.fn((_url: string, _init: RequestInit) =>
+      Promise.resolve(Response.json({ status: 'success', value: null })),
+    )
+    vi.stubGlobal('fetch', request)
+    return () =>
+      request.mock.calls.map(
+        ([, init]) =>
+          (JSON.parse(init.body as string) as { args: unknown[] }).args[0],
+      )
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('goes out as soon as the claim or pay page opens', () => {
+    const sent = leftOver('ani')
+    renderSession()
+    expect(sent()).toEqual([
+      expect.objectContaining({
+        intentId: 'tap-ani',
+        sessionToken: 'ani-token',
+      }),
+    ])
+  })
+
+  it('follows a Host merge to the seat this phone holds now', () => {
+    const sent = leftOver('mimi')
+    bill = {
+      ...billFromServer(['bobi']),
+      seatMerges: [{ fromId: 'mimi', fromName: 'Мими', intoId: 'ani' }],
+    } as unknown as typeof bill
+    renderSession()
+    expect(billQueries.at(-1)?.seatIds).toEqual(['ani', 'mimi'])
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('waits while this phone holds someone else’s seat', () => {
+    const sent = leftOver('bobi')
+    renderSession()
+    expect(sent()).toEqual([])
+  })
+
+  it('is not sent to a closed bill', () => {
+    const sent = leftOver('ani')
+    bill = billFromServer([])
+    bill.bill.status = 'final'
+    renderSession()
+    expect(sent()).toEqual([])
   })
 })

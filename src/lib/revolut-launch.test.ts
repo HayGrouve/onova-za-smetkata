@@ -1,50 +1,35 @@
-import { describe, expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { launchRevolut } from './revolut-launch.ts'
 
-describe('launchRevolut', () => {
-  it('opens Revolut before waiting for transfer recording', async () => {
-    const events: string[] = []
-    let finishRecording: ((recorded: boolean) => void) | undefined
-    const recording = new Promise<boolean>((resolve) => {
-      finishRecording = resolve
-    })
-
-    const result = launchRevolut({
-      url: 'https://revolut.me/example?amount=500&currency=EUR',
-      openWindow: (url) => {
-        events.push(`open:${url}`)
-        return {} as Window
-      },
-      copyAmount: () => events.push('copy'),
-      recordTransfer: () => {
-        events.push('record')
-        return recording
-      },
-    })
-
-    expect(events).toEqual([
-      'open:https://revolut.me/example?amount=500&currency=EUR',
-      'copy',
-      'record',
-    ])
-
-    finishRecording?.(true)
-    await expect(result).resolves.toBe('opened')
+function launch(opened: Window | null) {
+  const events: string[] = []
+  const note = (event: string) => () => {
+    events.push(event)
+  }
+  const result = launchRevolut({
+    url: 'https://revolut.me/example?amount=500&currency=EUR',
+    openWindow: () => {
+      events.push('open')
+      return opened
+    },
+    keep: note('keep'),
+    drop: note('drop'),
+    send: note('send'),
+    copyAmount: note('copy'),
   })
+  return { result, events }
+}
 
-  it('does not copy or record when the browser blocks the open', async () => {
-    const copyAmount = vi.fn()
-    const recordTransfer = vi.fn()
+it('saves the payment before Revolut opens and sends it in the same tap', () => {
+  expect(launch({} as Window)).toEqual({
+    result: 'opened',
+    events: ['keep', 'open', 'send', 'copy'],
+  })
+})
 
-    await expect(
-      launchRevolut({
-        url: 'https://revolut.me/example?amount=500&currency=EUR',
-        openWindow: () => null,
-        copyAmount,
-        recordTransfer,
-      }),
-    ).resolves.toBe('blocked')
-    expect(copyAmount).not.toHaveBeenCalled()
-    expect(recordTransfer).not.toHaveBeenCalled()
+it('sends nothing and forgets the payment when the browser blocks the window', () => {
+  expect(launch(null)).toEqual({
+    result: 'blocked',
+    events: ['keep', 'open', 'drop'],
   })
 })

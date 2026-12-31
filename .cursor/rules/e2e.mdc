@@ -17,6 +17,7 @@ Playwright covers critical-path guest/host browser flows. Full setup and failure
 | `session-conflict.spec.ts` | Two browsers claim the same guest seat |
 | `cash-promise.spec.ts` | „Ще дам в брой“, taken back, sent again; Home shows „Чака потвърждение“ instead of „Напомни“ |
 | `host-waiting-payments.spec.ts` | A payment that lands while the Host is in Сглобяване, on Home or on another bill is seen live and answered in one tap |
+| `guest-transfer-not-lost.spec.ts` | A transfer marked with no connection reaches the Host after a reload and after the seat lapsed; one taken back never does |
 | `discount-and-service.spec.ts` | Discount in percent and service charge on the receipt, the Slip and the Pay step |
 | `combined-guest-payment.spec.ts` | Host payment banner appears only after Revolut opens |
 | `host-account-route.spec.ts` | Avatar menu (only „Акаунт“ to the hub and „Изход“), Изход, `/abonament` and the `/user-profile` 308, no avatar on Guest pages |
