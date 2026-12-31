@@ -21,17 +21,12 @@ export const COMBINED_PAYMENT_MESSAGES = {
   payForLabel: 'Плати и за',
   combinedTotalLabel: 'Общо за плащане',
   cancelPending: 'Отмени',
-  /** A marked transfer is not money yet: „отбеляза превод“, never „плати“. */
-  hostBanner: '{payer} отбеляза превод {total} за {payer} и {covered}',
-  /** Cash the Guest will hand over: {for} is „“ or „ за Боби и Мария“. */
-  hostCashBanner: '{payer} ще даде {total} в брой{for}',
   coveredGuestBanner: '{payer} ще плати и за теб ({amount})',
   coveredGuestHint: 'Не е нужно да плащаш отделно засега.',
   confirm: 'Потвърди',
   reject: 'Отхвърли',
   combinedPaymentNote: 'Комбинирано плащане',
   cashPaymentNote: 'В брой',
-  soloHostBanner: '{payer} отбеляза превод {total}',
   transferNotInitiated: 'Първо отвори Revolut или копирай IBAN.',
   selectionLockedAfterTransfer:
     'Не можеш да промениш избора след изпращане на плащането.',
