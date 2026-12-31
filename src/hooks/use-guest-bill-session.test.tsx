@@ -18,7 +18,7 @@ import { useGuestSessionHeartbeat } from './use-guest-session-heartbeat.ts'
 import { useGuestBillSession } from './use-guest-bill-session.ts'
 
 /** Whether the server has a payment this phone marked, when asked. */
-let arrived: boolean | Error | undefined = false
+let arrived: { coveredByName?: string } | null | Error | undefined = null
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
@@ -74,7 +74,7 @@ let bill = billFromServer([])
 let billQueries: Array<Record<string, unknown>> = []
 
 beforeEach(() => {
-  arrived = false
+  arrived = null
   localStorage.clear()
   sessionStorage.clear()
   billQueries = []
@@ -382,15 +382,79 @@ describe('a payment marked before the page went away', () => {
 
   it.each([
     ['not known yet', undefined, 0],
-    ['yes', true, 0],
-    ['no', false, 1],
+    ['yes', {}, 0],
+    ['no', null, 1],
     ['no answer, the functions are older', new Error('no such query'), 1],
-  ])('asks whether it arrived first: %s', (_, answer, told) => {
+  ])('asks whether it arrived first: %s', (known, answer, told) => {
     leftOver('bobi')
     arrived = answer
     const { result } = renderSession()
     expect(result.current.transfers.lost).toHaveLength(told)
-    if (answer === true) expect(localStorage.length).toBe(1)
+    if (known === 'yes') expect(localStorage.length).toBe(1)
+  })
+
+  it('that arrived after someone else had paid stays told until the Guest closes it', () => {
+    const sent = leftOver('ani')
+    arrived = { coveredByName: 'Боби' }
+    const page = renderSession()
+    const told = [
+      expect.objectContaining({ coveredBy: 'Боби', amountCents: 300 }),
+    ]
+    expect(page.result.current.transfers.intent).toBeNull()
+    expect(page.result.current.transfers.lost).toEqual(told)
+    page.unmount()
+
+    // Also on a page opened later, which does not send it again.
+    const before = sent().length
+    const later = renderSession()
+    expect(later.result.current.transfers.lost).toEqual(told)
+    expect(sent()).toHaveLength(before)
+    act(() => later.result.current.transfers.dismiss('tap-ani'))
+    expect(later.result.current.transfers.lost).toEqual([])
+  })
+
+  it('refused while someone else’s payment waits, asks again by itself once the seat is settled', async () => {
+    const sent = leftOver('ani')
+    vi.mocked(fetch).mockImplementation(() =>
+      Promise.resolve(
+        Response.json(
+          { status: 'error', errorMessage: 'no', errorData: 'Друг плаща.' },
+          { status: 560 },
+        ),
+      ),
+    )
+    const page = renderSession()
+    await vi.waitFor(() =>
+      expect(page.result.current.transfers.intent?.refused).toBe('Друг плаща.'),
+    )
+    page.rerender()
+    expect(sent()).toHaveLength(1)
+
+    bill = {
+      ...billFromServer([]),
+      participantBalances: [
+        { participantId: 'ani', owedCents: 300, remainingCents: 0 },
+      ],
+    } as unknown as typeof bill
+    page.rerender()
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('asks after merges only for seats marked on the bill in view', () => {
+    leftOver('mimi')
+    const page = renderHook(
+      ({ id }) => useGuestBillSession(id as Id<'bills'>, 'link'),
+      { initialProps: { id: BILL } },
+    )
+    expect(billQueries.at(-1)?.seatIds).toEqual(['ani', 'mimi'])
+    localSeatStore.write({
+      billId: 'bill-2',
+      participantId: 'carl',
+      sessionToken: 'carl-token',
+      shareToken: 'link',
+    })
+    page.rerender({ id: 'bill-2' })
+    expect(billQueries.at(-1)?.seatIds).toEqual(['carl'])
   })
 
   it('is not sent to a closed bill', () => {
@@ -401,14 +465,30 @@ describe('a payment marked before the page went away', () => {
     expect(sent()).toEqual([])
   })
 
+  const PAID = [{ participantId: 'ani', owedCents: 300, remainingCents: 0 }]
   it.each([
-    ['paid', [{ participantId: 'ani', owedCents: 300, remainingCents: 0 }], 0],
-    ['gone from the bill', [], 1],
-  ])('on a closed bill is where its seat is %s', (...row) => {
-    const [, participantBalances, told] = row
+    ['paid', PAID, [], []],
+    [
+      'paid by someone else',
+      PAID,
+      [{ participantId: 'ani', payerName: 'Боби' }],
+      [expect.objectContaining({ coveredBy: 'Боби' })],
+    ],
+    [
+      'gone from the bill',
+      [],
+      [],
+      [expect.not.objectContaining({ coveredBy: expect.anything() })],
+    ],
+  ])('on a closed bill, its seat %s', (...row) => {
+    const [, participantBalances, coveredSeats, told] = row
     leftOver('ani')
-    bill = { ...billFromServer([]), participantBalances } as typeof bill
+    bill = {
+      ...billFromServer([]),
+      participantBalances,
+      coveredSeats,
+    } as unknown as typeof bill
     bill.bill.status = 'final'
-    expect(renderSession().result.current.transfers.lost).toHaveLength(told)
+    expect(renderSession().result.current.transfers.lost).toEqual(told)
   })
 })

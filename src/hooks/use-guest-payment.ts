@@ -225,7 +225,6 @@ export function useGuestPayment({
       },
     })
     if (result === 'blocked') setRevolutBlocked(true)
-    else toast.success('Отворен Revolut')
   }
 
   /** The plain link was tapped: the browser follows it, so it is on its way. */

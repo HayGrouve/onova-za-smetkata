@@ -29,6 +29,11 @@ export type TransferIntent = {
   delivered?: true
   /** The Guest took it back; now that is what the server has to hear. */
   withdrawn?: true
+  /**
+   * It arrived after this Guest had paid for the seat, so the Host was told of
+   * nothing. Kept only for the notice.
+   */
+  coveredBy?: string
   /** The Guest closed the notice about it (`dismiss`). */
   dismissed?: true
 }
@@ -239,6 +244,14 @@ export function createTransferOutbox(deps: {
       return intentId
     },
     drop,
+    /** The server has it, but someone else had paid: the Guest is told. */
+    covered: (intentId: string, coveredBy: string) =>
+      patch(intentId, {
+        coveredBy,
+        delivered: true,
+        refused: undefined,
+        dismissed: undefined,
+      }),
     /** The Guest read that the Host does not know of it. Still sent if it can be. */
     dismiss: (intentId: string) => patch(intentId, { dismissed: true }),
     send,

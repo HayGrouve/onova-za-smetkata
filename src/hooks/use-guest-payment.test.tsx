@@ -9,7 +9,7 @@ import { useGuestPayment } from './use-guest-payment.ts'
 import { useGuestTransfers } from './use-guest-transfers.ts'
 
 /** Whether the server has a payment this phone marked, when asked. */
-let arrived: boolean | Error | undefined = false
+let arrived: { coveredByName?: string } | null | Error | undefined = null
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useMutation: vi.fn(),
@@ -42,7 +42,7 @@ let pending: Record<string, unknown> | null = null
 
 beforeEach(() => {
   pending = null
-  arrived = false
+  arrived = null
   keptAlive = []
   localStorage.clear()
   vi.clearAllMocks()

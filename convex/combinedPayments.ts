@@ -214,14 +214,23 @@ export const withdrawTransfer = mutation({
 })
 
 /**
- * Whether a tap arrived, for a phone still waiting to hear. The id is a random
- * UUID only that phone has, and the answer is yes or no.
+ * Whether a tap arrived, for a phone still waiting to hear; null when not.
+ * `coveredByName` when it made no request because that Guest had already paid
+ * for the seat. The id is a random UUID only that phone has.
  */
-export const isTransferDelivered = query({
+export const getTransferArrival = query({
   args: { billId: v.id('bills'), intentId: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, args) =>
-    (await findPayIntent(ctx, args.billId, args.intentId)) !== null,
+  returns: v.union(
+    v.null(),
+    v.object({ coveredByName: v.optional(v.string()) }),
+  ),
+  handler: async (ctx, args) => {
+    const intent = await findPayIntent(ctx, args.billId, args.intentId)
+    if (!intent) return null
+    if (!intent.coveredById) return {}
+    const payer = await ctx.db.get(intent.coveredById)
+    return { coveredByName: payer?.name ?? 'Друг гост' }
+  },
 })
 
 /**

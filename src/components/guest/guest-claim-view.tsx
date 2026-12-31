@@ -160,6 +160,10 @@ function GuestClaimTable({
   const transferSent =
     mySeatIds.some((id) => receipt.seat(id)?.sent) ||
     transfers.intent?.delivered === true
+  // Then what stopped a payment is over, and the slip says „Платено“.
+  const nothingLeft =
+    mySeatIds.some((id) => (receipt.seat(id)?.owedCents ?? 0) > 0) &&
+    mySeatIds.every((id) => (receipt.seat(id)?.remainingCents ?? 0) <= 0)
   // The server shows this phone only the overpay that goes back to it.
   const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
     receipt.seats,
@@ -324,7 +328,7 @@ function GuestClaimTable({
             />
           </div>
           <div className="mb-3 space-y-2 empty:hidden">
-            {transferSent ? null : (
+            {transferSent || nothingLeft ? null : (
               <UndeliveredNotice transfers={transfers} hostName={hostName} />
             )}
             <LostPaymentNotices

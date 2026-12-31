@@ -80,13 +80,16 @@ const intent = {
   at: 0,
 }
 
-function claimPage(transfers: Partial<Props['transfers']> = {}) {
+function claimPage(
+  transfers: Partial<Props['transfers']> = {},
+  bill: Props['data'] = data,
+) {
   render(
     <GuestClaimView
       billId={'bill' as Props['billId']}
       shareToken="link"
       sessionToken="session"
-      data={data}
+      data={bill}
       participantId={'Ани' as Props['participantId']}
       mySeatIds={['Ани'] as Props['mySeatIds']}
       labels={{ host: 'Цвети', Ани: 'Ани' }}
@@ -135,4 +138,28 @@ it('a payment for a seat this phone lost stays in view until the Guest closes it
   )
   fireEvent.click(screen.getByRole('button', { name: 'Разбрах, скрий' }))
   expect(dismiss).toHaveBeenCalledWith('tap')
+})
+
+it('says who paid first, and nothing of the refusal, once the seat is settled', () => {
+  vi.useFakeTimers()
+  const paid = {
+    ...data,
+    participantBalances: data.participantBalances.map((seat) => ({
+      ...seat,
+      remainingCents: 0,
+    })),
+  }
+  claimPage(
+    {
+      intent: { ...intent, refused: 'Друг гост вече плаща за теб.' },
+      lost: [{ ...intent, coveredBy: 'Боби' }],
+    },
+    paid,
+  )
+  act(() => vi.advanceTimersByTime(2_000))
+  expect(screen.queryByTestId('undelivered-notice')).toBeNull()
+  expect(screen.getByTestId('lost-payment').textContent).toBe(
+    'Боби вече плати вместо теб. Ако и ти прати 3,00\u00a0€, кажи на Цвети.',
+  )
+  vi.useRealTimers()
 })

@@ -237,3 +237,68 @@ test('a transfer for a seat another phone has taken: the Guest reads on every pa
   await phone.context.close()
   await hostContext.close()
 })
+
+test('someone else pays for a Guest whose own transfer is stuck on the phone: the Guest is told to talk to the Host', async ({
+  browser,
+}) => {
+  const stamp = Date.now()
+  const [stuck, pays] = [`Ани ${stamp}`, `Боби ${stamp}`]
+  const { hostContext, hostPage, joinUrl } = await hostBill(browser, [
+    stuck,
+    pays,
+  ])
+  const phone = await phoneAtPayStep(browser, joinUrl, stuck)
+  const { page } = phone
+  await phone.cut()
+  await page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await expect(page.getByTestId('payment-undelivered')).toBeVisible({
+    timeout: 15_000,
+  })
+
+  const other = await joinAsGuest(browser, joinUrl, pays)
+  await takeUnit(other.page, 'Бира')
+  await goToPayStep(other.page)
+  const extra = other.page.getByRole('button', { name: new RegExp(stuck) })
+  await extra.click()
+  await expect(extra).toHaveAttribute('aria-pressed', 'true')
+  await expect(other.page.getByTestId('pay-total')).toHaveText(/6,00/)
+  await other.page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await expect(other.page.getByTestId('pay-stamp')).toBeVisible()
+
+  // Refused while that one waits.
+  phone.restore()
+  const refusal = page.getByTestId('payment-undelivered')
+  await expect(refusal).toContainText(
+    COMBINED_PAYMENT_MESSAGES.payerCoveredByOther,
+    { timeout: 30_000 },
+  )
+  await expect(refusal).toContainText('Ако вече прати парите, кажи на')
+
+  await hostPage
+    .getByRole('button', { name: 'Потвърди', exact: true })
+    .first()
+    .click()
+  const notice = page.getByTestId('lost-payment')
+  await expect(notice).toContainText(
+    `${pays} вече плати вместо теб. Ако и ти прати 3,00`,
+    { timeout: 30_000 },
+  )
+  await expect(refusal).toHaveCount(0)
+  await expect(page.getByTestId('pay-stamp')).toHaveText('Платено')
+
+  await page.reload()
+  await expect(notice).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Обратно към бележката' })
+    .first()
+    .click()
+  await expectOnClaimPage(page)
+  await expect(notice).toBeVisible()
+  await expect(page.getByTestId('undelivered-notice')).toHaveCount(0)
+  await notice.getByRole('button', { name: 'Разбрах, скрий' }).click()
+  await expect(notice).toHaveCount(0)
+
+  await other.context.close()
+  await phone.context.close()
+  await hostContext.close()
+})

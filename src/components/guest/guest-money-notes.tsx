@@ -251,15 +251,16 @@ export function UndeliveredNotice({
       }
     >
       {intent.refused
-        ? PAY_COPY.refused(hostName, intent.refused)
+        ? PAY_COPY.refused(hostName, intent.refused, intent.method === 'cash')
         : PAY_COPY.undelivered(hostName, intent.method === 'cash')}
     </MoneyNotice>
   )
 }
 
 /**
- * Payments this phone marked for a seat it no longer has: the app cannot tell
- * the Host, so the Guest has to. On every Guest page until the Guest closes it.
+ * Payments this phone marked that the Host will not hear of from the app: for
+ * a seat it no longer has, or one someone else paid for first. The Guest has to
+ * say it. On every Guest page until the Guest closes it.
  */
 export function LostPaymentNotices({
   payments: { lost, dismiss },
@@ -278,7 +279,14 @@ export function LostPaymentNotices({
       testId="lost-payment"
       onClose={() => dismiss(one.intentId)}
     >
-      {text(hostName, formatEur(one.amountCents), one.method === 'cash')}
+      {one.coveredBy
+        ? PAY_COPY.coveredByOther(
+            one.coveredBy,
+            hostName,
+            formatEur(one.amountCents),
+            one.method === 'cash',
+          )
+        : text(hostName, formatEur(one.amountCents), one.method === 'cash')}
     </MoneyNotice>
   ))
 }
