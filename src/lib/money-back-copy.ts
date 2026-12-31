@@ -53,8 +53,11 @@ export const HOST_SLIP_COPY = {
   /** Takes back the newest „Върнах ги“ only, so it names its amount. */
   undoRefund: (amount: string) => `Отмени връщането на ${amount}`,
   refundUndone: 'Връщането е отменено',
-  cash: 'В брой',
-  cashAria: (name: string) => `${name}: платено в брой`,
+  /** Money that came outside the app: in hand or by bank, we do not ask. */
+  received: 'Получих',
+  receivedAria: (name: string) => `Получих парите от ${name}`,
+  /** Kept with the payment; says nothing about how the money came. */
+  receivedNote: 'Получено',
   remind: 'Напомни',
   remindTitle: 'Напомняне',
   remindText: (name: string, where: string, amount: string, link: string) =>

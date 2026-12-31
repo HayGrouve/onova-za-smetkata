@@ -7,11 +7,11 @@ import type { HostSlipModel } from './host-slips.tsx'
 import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY as C } from '#/lib/money-back-copy.ts'
+import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
-vi.mock('convex/react', () => ({
-  useMutation: () => vi.fn(),
-}))
+const mutate = vi.hoisted(() => vi.fn(() => Promise.resolve(null)))
+vi.mock('convex/react', () => ({ useMutation: () => mutate }))
 
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
   useConfirmAction: () => ({ confirm: vi.fn().mockResolvedValue(false) }),
@@ -377,5 +377,36 @@ describe('HostSlip „Напомни“', () => {
     await tapRemind()
     expect(shareOrCopyText).toHaveBeenCalledTimes(1)
     expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('„Получих“', () => {
+  it('records the whole rest in one tap, without claiming how it came', async () => {
+    renderSlip(
+      slip({
+        status: 'owes',
+        totals: {
+          owedCents: 330,
+          paidCents: 100,
+          balanceCents: 230,
+          status: 'partial',
+        },
+        paidCents: 100,
+        sentCents: 100,
+      }),
+    )
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: C.receivedAria('Боби') }),
+      )
+      await Promise.resolve()
+    })
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      billId: 'bill1',
+      participantId: 'bobi',
+      amountCents: 230,
+      note: C.receivedNote,
+    })
+    expect(C.receivedNote).not.toBe(COMBINED_PAYMENT_MESSAGES.cashPaymentNote)
   })
 })

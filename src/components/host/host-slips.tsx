@@ -1,7 +1,7 @@
 import { AnimatePresence } from 'motion/react'
 import { useMutation } from 'convex/react'
 import { useState } from 'react'
-import { BanknoteIcon, BellIcon, CheckIcon, Undo2Icon } from 'lucide-react'
+import { BellIcon, CheckIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Perforation } from '#/components/receipt/paper.tsx'
 import { SeatAvatar } from '#/components/receipt/seats.tsx'
@@ -226,15 +226,15 @@ export function HostSlip({
     }
   }
 
-  // A Sent transfer is confirmed from the banner in the dock, which is always
-  // on screen and also holds „Не виждам превода“: one „Потвърди“ per transfer.
+  // A Sent transfer is confirmed from the banner in the dock, which shows it in
+  // every phase and also holds „Не виждам превода“: one „Потвърди“ per transfer.
   const actions = readOnly ? null : status === 'owes' && big ? (
     <>
       <Button
         type="button"
         variant="outline"
         disabled={busy}
-        aria-label={C.cashAria(seat.label)}
+        aria-label={C.receivedAria(seat.label)}
         onClick={() =>
           void run(
             () =>
@@ -242,14 +242,14 @@ export function HostSlip({
                 billId,
                 participantId,
                 amountCents: remaining,
-                note: C.cash,
+                note: C.receivedNote,
               }),
             C.paidToast(seat.label),
           )
         }
       >
-        <BanknoteIcon className="size-4" strokeWidth={1.75} aria-hidden />
-        {C.cash}
+        <CheckIcon className="size-4" strokeWidth={1.75} aria-hidden />
+        {C.received}
       </Button>
       <Button type="button" variant="secondary" onClick={() => void remind()}>
         <BellIcon className="size-4" strokeWidth={1.75} aria-hidden />

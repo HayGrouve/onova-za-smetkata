@@ -14,7 +14,7 @@ import { expect, openHostContext, test } from './helpers/host-auth'
 import { HOST_SLIP_COPY } from '../src/lib/money-back-copy'
 import { configureRevolut } from './helpers/payment-settings'
 
-test('a bill from the first line to finalized: guest pays by Revolut, host paints and takes cash', async ({
+test('a bill from the first line to finalized: guest pays by Revolut, host paints and marks the rest received', async ({
   browser,
 }) => {
   const stamp = Date.now()
@@ -60,14 +60,14 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     timeout: 15_000,
   })
 
-  // Разплащане: confirm Ани's transfer, take Боби's cash, finalize.
+  // Разплащане: confirm Ани's transfer, mark Боби's money as received, finalize.
   await hostPage.getByRole('button', { name: 'Към разплащане' }).click()
   const banner = hostPage.getByText(new RegExp(`${ani} отбеляза превод 4,00`))
   await expect(banner).toBeVisible({ timeout: 15_000 })
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()
   await expect(banner).toBeHidden({ timeout: 15_000 })
   await hostPage
-    .getByRole('button', { name: HOST_SLIP_COPY.cashAria(bobi) })
+    .getByRole('button', { name: HOST_SLIP_COPY.receivedAria(bobi) })
     .first()
     .click()
 
