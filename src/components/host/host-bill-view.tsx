@@ -663,7 +663,7 @@ function HostBillTable({
           >
             <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
               {railInDock ? (
-                <div className="min-h-0 overflow-y-auto overscroll-contain md:hidden">
+                <div className="-mt-1.5 min-h-0 overflow-y-auto overscroll-contain pt-1.5 md:hidden">
                   <SeatsRail
                     seats={railSeats}
                     meId={bill.hostParticipantId}
