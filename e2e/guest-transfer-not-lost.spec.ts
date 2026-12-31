@@ -107,9 +107,12 @@ test('a transfer marked without a connection reaches the Host: after a reload, a
     .getByRole('button', { name: /^Още 1 чака/ })
     .first()
     .click({ timeout: 30_000 })
+  const waiting = hostPage.getByRole('dialog', {
+    name: 'Чакат потвърждение',
+  })
   for (const name of [reloads, lapses]) {
     await expect(
-      hostPage.getByText(new RegExp(`${name} отбеляза превод 3,00`)).first(),
+      waiting.getByText(new RegExp(`${name} отбеляза превод 3,00`)),
     ).toBeVisible()
   }
   await expect(
