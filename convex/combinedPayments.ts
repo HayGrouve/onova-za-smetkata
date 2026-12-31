@@ -182,6 +182,8 @@ export const deliverTransfer = mutation({
     intentId: v.string(),
     otherParticipantIds: v.array(v.id('participants')),
     method: v.optional(v.literal('cash')),
+    /** Earlier taps the Guest took back, not known to have been heard. */
+    withdrawnIntentIds: v.optional(v.array(v.string())),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -190,6 +192,7 @@ export const deliverTransfer = mutation({
       intentId: args.intentId,
       otherSeatIds: args.otherParticipantIds,
       method: args.method,
+      withdrawnIds: args.withdrawnIntentIds,
     })
     return null
   },

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
+  LostPaymentNotices,
   OverpaidNote,
   ReturnedNote,
   TransferRejectedNotice,
@@ -127,6 +128,8 @@ export function GuestPayView({
   const pending = payment.transferInitiated
   const cash = payment.cashPromised
   const undelivered = readOnly || settled ? null : payment.undelivered
+  /** Marked as a transfer: the bank app may still need its details again. */
+  const bankAppMayAsk = !cash && payment.hasIban
   const stamped = settled || pending
   const waiting = !readOnly && !settled && payment.waitingIds.length > 0
   const seatNames = mySeatIds.map((id) =>
@@ -216,6 +219,13 @@ export function GuestPayView({
           Обратно към бележката
         </Button>
 
+        <div className="mb-4 space-y-2 empty:hidden">
+          <LostPaymentNotices
+            payments={transfers}
+            closed={readOnly}
+            hostName={hostName}
+          />
+        </div>
         {!readOnly ? (
           <div className="mb-4 empty:hidden">
             <TransferRejectedNotice
@@ -321,6 +331,17 @@ export function GuestPayView({
               ) : null}
             </div>
 
+            {/* Before everything else on the slip: with more people to pay for,
+                or bank details, it would end up below the screen. */}
+            {undelivered ? (
+              <Undelivered
+                payment={payment}
+                hostName={hostName}
+                refused={undelivered.refused}
+                onRetry={undelivered.retry}
+              />
+            ) : null}
+
             {nothingClaimed ? (
               <div className="mt-4 space-y-3 text-[12px]">
                 <p>Още нищо не е отбелязано.</p>
@@ -408,7 +429,9 @@ export function GuestPayView({
               </>
             ) : null}
 
-            <Perforation className="-mx-5 my-3" />
+            {undelivered && !bankAppMayAsk ? null : (
+              <Perforation className="-mx-5 my-3" />
+            )}
 
             {settled ? (
               <div className="space-y-3 text-[12px]">
@@ -450,10 +473,7 @@ export function GuestPayView({
               </p>
             ) : pending ? (
               <div className="space-y-4 text-[12px]">
-                {/* The bank app may still need them after the first copy. */}
-                {!cash && payment.hasIban ? (
-                  <BankDetails payment={payment} />
-                ) : null}
+                {bankAppMayAsk ? <BankDetails payment={payment} /> : null}
                 <p className="leading-relaxed">
                   {payment.pendingStatusLabel}.{' '}
                   {cash ? PAY_COPY.cashNext(hostName) : PAY_COPY.next(hostName)}
@@ -468,12 +488,9 @@ export function GuestPayView({
                 </Button>
               </div>
             ) : undelivered ? (
-              <Undelivered
-                payment={payment}
-                hostName={hostName}
-                refused={undelivered.refused}
-                onRetry={undelivered.retry}
-              />
+              bankAppMayAsk ? (
+                <BankDetails payment={payment} />
+              ) : null
             ) : waiting ? (
               <TransferWaitingNote
                 own={payment.waitingIds.includes(payerId)}
@@ -617,7 +634,10 @@ function Undelivered({
 }) {
   const cash = payment.cashPromised
   return (
-    <div className="space-y-4 text-[12px]" data-testid="payment-undelivered">
+    <div
+      className="mt-3 space-y-2.5 text-[12px]"
+      data-testid="payment-undelivered"
+    >
       <p
         role="status"
         className="border-l-[3px] border-stamp bg-paper-2 p-3 leading-relaxed"
@@ -626,8 +646,6 @@ function Undelivered({
           ? PAY_COPY.refused(hostName, refused)
           : PAY_COPY.undelivered(hostName, cash)}
       </p>
-      {/* The bank app may still need them. */}
-      {!cash && payment.hasIban ? <BankDetails payment={payment} /> : null}
       <Button type="button" className="w-full" onClick={onRetry}>
         {PAY_COPY.retryNow}
       </Button>

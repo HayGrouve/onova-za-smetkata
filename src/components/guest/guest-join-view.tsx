@@ -1,6 +1,7 @@
 import { PlusIcon, XIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { LostPaymentNotices } from '#/components/guest/guest-money-notes.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
 import {
@@ -63,6 +64,7 @@ export function GuestJoinView({
     data,
     takenSeats,
     notice,
+    lostPayments,
     joining,
     join,
     addSelf,
@@ -153,6 +155,13 @@ export function GuestJoinView({
                 ? 'Как се казваш?'
                 : 'Кой си ти?'}
             </h2>
+            <div className="mt-3 space-y-2 empty:hidden">
+              <LostPaymentNotices
+                payments={lostPayments}
+                closed={isFinal}
+                hostName={hostName}
+              />
+            </div>
             {notice ? (
               <p
                 role="status"

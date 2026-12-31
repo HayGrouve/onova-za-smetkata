@@ -34,11 +34,16 @@ async function setup() {
     ani,
     sessionToken,
     phone,
-    deliver: (intentId = TAP, others: Id<'participants'>[] = []) =>
+    deliver: (
+      intentId = TAP,
+      others: Id<'participants'>[] = [],
+      rest: { method?: 'cash'; withdrawnIntentIds?: string[] } = {},
+    ) =>
       t.mutation(api.combinedPayments.deliverTransfer, {
         ...phone,
         intentId,
         otherParticipantIds: others,
+        ...rest,
       }),
     withdraw: (intentId = TAP) =>
       t.mutation(api.combinedPayments.withdrawTransfer, { ...phone, intentId }),
@@ -195,6 +200,167 @@ describe('taking back a tap whose answer never came', () => {
     await withdraw()
     expect(await paymentsFor(t, ani)).toHaveLength(1)
   })
+})
+
+/** Every order the network can bring `messages` in, equal ones counted once. */
+function orders<T>(messages: T[]): T[][] {
+  if (messages.length === 0) return [[]]
+  return [...new Set(messages)].flatMap((first) => {
+    const rest = [...messages]
+    rest.splice(rest.indexOf(first), 1)
+    return orders(rest).map((order) => [first, ...order])
+  })
+}
+
+/**
+ * The answers are lost, so the phone repeats everything: it marks a transfer,
+ * takes it back, marks cash. „1“ and „2“ are the taps, „-1“ takes the first
+ * back; the second tap says so too, since the phone does not know it arrived.
+ */
+describe('a transfer taken back and marked again as cash', () => {
+  type Table = Awaited<ReturnType<typeof setup>>
+  type Message = '1' | '-1' | '2'
+  const arrive = ({ deliver, withdraw }: Table, message: Message) =>
+    message === '1'
+      ? deliver(TAP)
+      : message === '-1'
+        ? withdraw(TAP)
+        : deliver(LATER_TAP, [], {
+            method: 'cash',
+            withdrawnIntentIds: [TAP],
+          })
+  const cash = [expect.objectContaining({ method: 'cash', totalCents: 300 })]
+
+  it('waits as cash, once, whatever the order the messages arrive in', async () => {
+    for (const order of orders<Message>(['1', '1', '-1', '2', '2'])) {
+      const table = await setup()
+      for (const message of order) await arrive(table, message)
+      expect(await table.waiting(), order.join(' ')).toEqual(cash)
+    }
+  })
+
+  it.each(['confirm', 'reject', 'received'] as const)(
+    'nor does it matter when the Host taps „%s“ in between',
+    async (host) => {
+      for (const order of orders<Message>(['1', '-1', '2', '2'])) {
+        for (const after of [1, 2, 3]) {
+          const table = await setup()
+          const { t, bill, ani } = table
+          for (const message of order.slice(0, after)) {
+            await arrive(table, message)
+          }
+          const seen = (await table.waiting()).at(0)
+          if (host === 'received') {
+            await bill.host.mutation(api.payments.add, {
+              billId: bill.billId,
+              participantId: ani,
+              amountCents: 300,
+            })
+          } else if (seen) {
+            await bill.host.mutation(api.combinedPayments[host], {
+              billId: bill.billId,
+              requestId: seen._id,
+            })
+          }
+          for (const message of order.slice(after)) {
+            await arrive(table, message)
+          }
+
+          const at = `${order.join(' ')}, the Host after ${after}`
+          const paid = host === 'received' || (host === 'confirm' && !!seen)
+          expect(await paymentsFor(t, ani), at).toHaveLength(paid ? 1 : 0)
+          // The cash waits unless the Host settled it, or had the money first.
+          const cashSeen = seen?.method === 'cash'
+          const cashWaits = host === 'received' ? cashSeen : !paid && !cashSeen
+          expect(await table.waiting(), at).toEqual(cashWaits ? cash : [])
+        }
+      }
+    },
+  )
+
+  it('two taps that stand for one request: taking the first back leaves the second, as cash', async () => {
+    const { deliver, withdraw, waiting } = await setup()
+    await deliver(TAP)
+    await deliver(LATER_TAP, [], { method: 'cash' })
+    await withdraw(TAP)
+    expect(await waiting()).toEqual(cash)
+    await withdraw(LATER_TAP)
+    expect(await waiting()).toEqual([])
+  })
+
+  it('an id that is none in the list does not hold the payment back', async () => {
+    const { deliver, waiting } = await setup()
+    await deliver(TAP, [], { withdrawnIntentIds: ['', 'x'.repeat(500)] })
+    expect(await waiting()).toHaveLength(1)
+  })
+})
+
+describe('the other people a tap pays for', () => {
+  it('counts one the Host merged meanwhile as the seat they went into', async () => {
+    const { bill, deliver, waiting } = await setup()
+    const { Боби: bobi, Вики: viki } = bill.seats
+    await bill.host.mutation(api.participants.merge, {
+      fromId: bobi,
+      intoId: viki,
+    })
+    // Picked both: the kept seat counts once.
+    await deliver(TAP, [bobi, viki, viki])
+    expect(await waiting()).toEqual([
+      expect.objectContaining({
+        coveredParticipantIds: [viki],
+        totalCents: 900,
+      }),
+    ])
+  })
+
+  it.each(['own', 'host'] as const)(
+    'leaves out one merged into the %s seat',
+    async (into) => {
+      const { bill, ani, deliver, waiting } = await setup()
+      await bill.host.mutation(api.participants.merge, {
+        fromId: bill.seats['Боби'],
+        intoId: into === 'own' ? ani : bill.hostSeat,
+      })
+      await deliver(TAP, [bill.seats['Боби']])
+      const [request] = await waiting()
+      expect(request.coveredParticipantIds).toEqual([])
+      expect(request.totalCents).toBe(into === 'own' ? 600 : 300)
+    },
+  )
+})
+
+it('repeats count against the limit, also of a tap that arrived', async () => {
+  const { deliver } = await setup()
+  await expect(
+    (async () => {
+      for (let i = 0; i < 40; i++) await deliver()
+    })(),
+  ).rejects.toThrow(GUEST_FLOW_MESSAGES.tooManyRequests)
+})
+
+it('closing the bill forgets the taps, and one that comes later is refused', async () => {
+  const { t, bill, ani, deliver, waiting } = await setup()
+  await deliver()
+  const [{ _id: requestId }] = await waiting()
+  await bill.host.mutation(api.combinedPayments.confirm, {
+    billId: bill.billId,
+    requestId,
+  })
+  await hostTakesUnits(bill, bill.itemIds[0], [bill.hostSeat])
+  for (const name of ['Боби', 'Вики']) {
+    await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId: bill.seats[name],
+      amountCents: 300,
+    })
+  }
+  await bill.host.mutation(api.bills.finalize, { billId: bill.billId })
+  expect(await t.run((ctx) => ctx.db.query('payIntents').collect())).toEqual([])
+
+  await expect(deliver()).rejects.toThrow()
+  await expect(deliver(LATER_TAP)).rejects.toThrow()
+  expect(await paymentsFor(t, ani)).toHaveLength(1)
+  expect(await waiting()).toEqual([])
 })
 
 it('deleting the bill deletes what it remembers about taps', async () => {

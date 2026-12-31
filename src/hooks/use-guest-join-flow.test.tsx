@@ -16,7 +16,12 @@ import {
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
 import { useGuestJoinFlow } from './use-guest-join-flow.ts'
 
-vi.mock('convex/react', () => ({ useQuery: vi.fn() }))
+vi.mock('convex/react', () => ({
+  useQuery: vi.fn(),
+  useQueries: (queries: object) =>
+    Object.fromEntries(Object.keys(queries).map((id) => [id, false])),
+  useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
+}))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }),
@@ -49,6 +54,7 @@ const bill = {
   hostParticipantId: undefined,
   mySeatIds: [],
   seatMerges: [],
+  participantBalances: [],
 }
 
 beforeEach(() => {
@@ -164,4 +170,28 @@ describe('a seat the Host freed for another phone', () => {
     const { result } = await renderJoin()
     expect(result.current.notice).toBe(GUEST_FLOW_MESSAGES.seatFreedByHostTaken)
   })
+})
+
+it('a payment marked for a seat this phone lost is told about, and asked after in merges', async () => {
+  localStorage.setItem(
+    'onova-guest-marked-payments',
+    JSON.stringify([
+      {
+        intentId: 'tap',
+        billId: BILL,
+        seatId: 'gone',
+        otherIds: [],
+        amountCents: 300,
+        at: Date.now(),
+      },
+    ]),
+  )
+  const { result } = await renderJoin()
+  expect(result.current.lostPayments.lost).toEqual([
+    expect.objectContaining({ intentId: 'tap' }),
+  ])
+  expect(useQuery).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ seatIds: ['gone'] }),
+  )
 })

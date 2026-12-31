@@ -8,10 +8,14 @@ import type { Id } from '../../convex/_generated/dataModel'
 import { useGuestPayment } from './use-guest-payment.ts'
 import { useGuestTransfers } from './use-guest-transfers.ts'
 
+/** Whether the server has a payment this phone marked, when asked. */
+let arrived: boolean | Error | undefined = false
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useMutation: vi.fn(),
   useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
+  useQueries: (queries: object) =>
+    Object.fromEntries(Object.keys(queries).map((id) => [id, arrived])),
 }))
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
@@ -38,6 +42,7 @@ let pending: Record<string, unknown> | null = null
 
 beforeEach(() => {
   pending = null
+  arrived = false
   keptAlive = []
   localStorage.clear()
   vi.clearAllMocks()
@@ -77,6 +82,7 @@ function payStep(
       billId: 'bill' as Id<'bills'>,
       session: PHONE,
       bill: undefined,
+      closed: false,
     })
     return useGuestPayment({
       billId: 'bill' as Id<'bills'>,
@@ -296,6 +302,35 @@ describe('a payment the Host may not know of', () => {
     // The server answered; the page need not wait for its live queries.
     await vi.waitFor(() => expect(after.current.transferInitiated).toBe(true))
     expect(after.current.undelivered).toBeNull()
+  })
+
+  it('marked again another way after „Отмени“ takes the first back with it', async () => {
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    const payment = payStep(undefined)
+    await act(async () => {
+      payment.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    await act(() => payment.current.cancelPending())
+    vi.stubGlobal('fetch', stubFetch)
+    act(() => payment.current.promiseCash())
+    expect(call).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'cash',
+        withdrawnIntentIds: [expect.any(String)],
+      }),
+    )
+  })
+
+  it('stays usable against functions from before the question „did it arrive?“', async () => {
+    arrived = new Error('Could not find public function')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
+    const payment = payStep(undefined)
+    await act(async () => {
+      payment.current.payWithRevolut()
+      await Promise.resolve()
+    })
+    expect(payment.current.undelivered).not.toBeNull()
   })
 
   it('„Отмени“ tells the server and offers the ways to pay again', async () => {

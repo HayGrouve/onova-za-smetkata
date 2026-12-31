@@ -160,9 +160,39 @@ describe('a marked payment', () => {
     expect(deliver).not.toHaveBeenCalled()
     expect(page.list()).toEqual([])
   })
+
+  it('is not even listed on a page opened after a day', () => {
+    const { open } = phone()
+    open().keep(TAP)
+    vi.advanceTimersByTime(INTENT_LIFETIME_MS)
+    expect(open().list()).toEqual([])
+  })
 })
 
 describe('taking it back', () => {
+  it('the next payment says so too, until the server has heard it', async () => {
+    const { open, deliver, withdraw } = phone()
+    deliver.mockRejectedValueOnce(new TypeError('the answer was lost'))
+    withdraw.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const page = open()
+    const first = page.keep(TAP)
+    page.send(first, 'token')
+    page.withdraw(first, 'token')
+    await settle()
+    page.keep({ ...TAP, billId: 'another bill' })
+    page.withdraw(page.list()[1].intentId, 'token')
+    page.send(page.keep({ ...TAP, method: 'cash' }), 'token')
+    expect(deliver).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: 'cash', withdrawnIntentIds: [first] }),
+      expect.anything(),
+    )
+
+    page.resend(page.list(), 'token')
+    await settle()
+    page.send(page.keep(TAP), 'token')
+    expect(deliver.mock.lastCall?.[0]).not.toHaveProperty('withdrawnIntentIds')
+  })
+
   it('stops the attempt on its way and tells the server instead', async () => {
     const { open, deliver, withdraw } = phone()
     deliver.mockImplementationOnce(swallowed)

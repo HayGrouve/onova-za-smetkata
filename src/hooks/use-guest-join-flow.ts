@@ -10,6 +10,10 @@ import {
   takenSeats,
 } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { FlowOutcome } from '#/lib/guest-flow-session/guest-flow-session.ts'
+import {
+  useLostPayments,
+  useMarkedSeatIds,
+} from '#/hooks/use-guest-transfers.ts'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
 import {
   joinNoticeStore,
@@ -23,19 +27,29 @@ import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
 export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
   const navigate = useNavigate()
   const flow = useGuestFlowSession(billId)
-  // The seats this phone remembers: the server tells what became of them
-  // (Host merges), and nothing about the rest of the table.
+  const markedSeatIds = useMarkedSeatIds(billId)
+  // The seats this phone remembers, or marked a payment for: the server tells
+  // what became of them (Host merges), and nothing about the rest of the table.
   const rememberedSeatIds = useMemo(() => {
     const stored = localSeatStore.read(billId)
-    return stored && canResume(stored, shareToken)
-      ? [stored.participantId, ...(stored.coveredParticipantIds ?? [])]
-      : undefined
-  }, [billId, shareToken])
+    const seatIds = [
+      ...(stored && canResume(stored, shareToken)
+        ? [stored.participantId, ...(stored.coveredParticipantIds ?? [])]
+        : []),
+      ...markedSeatIds,
+    ]
+    return seatIds.length > 0 ? [...new Set(seatIds)] : undefined
+  }, [billId, shareToken, markedSeatIds])
   const data = useQuery(api.bills.getForGuest, {
     billId,
     shareToken,
     seatIds: rememberedSeatIds,
   })
+  const lostPayments = useLostPayments(
+    billId,
+    data,
+    data?.bill.status === 'final',
+  )
   const activeSeats = useActiveSeats(billId, shareToken)
   const [joining, setJoining] = useState(false)
   /**
@@ -201,6 +215,7 @@ export function useGuestJoinFlow(billId: Id<'bills'>, shareToken: string) {
     data,
     takenSeats: taken,
     notice: shownNotice,
+    lostPayments,
     joining,
     join,
     addSelf,

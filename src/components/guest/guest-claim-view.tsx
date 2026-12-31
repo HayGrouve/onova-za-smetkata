@@ -8,7 +8,9 @@ import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.ts
 import {
   OverpaidNote,
   ReturnedNote,
+  LostPaymentNotices,
   TransferRejectedNotice,
+  UndeliveredNotice,
 } from '#/components/guest/guest-money-notes.tsx'
 import { moneyBackForPhone } from '#/lib/guest-money-back.ts'
 import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
@@ -48,6 +50,7 @@ import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useClaimActions } from '#/hooks/use-claim-actions.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
 import { useFlashError } from '#/hooks/use-flash-error.ts'
+import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import { useHostRenameToast } from '#/hooks/use-host-rename-toast.ts'
 import { useGuestLiveReceipt } from '#/hooks/use-guest-live-receipt.ts'
 import { buildCoveredSeatCandidates } from '#/lib/covered-seat-candidates.ts'
@@ -84,6 +87,7 @@ export interface GuestClaimViewProps {
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   activeSeats: ActiveSeats | undefined
   onSwitchIdentity: () => void
+  transfers: GuestTransfers
 }
 
 /**
@@ -115,6 +119,7 @@ function GuestClaimTable({
   pendingCover,
   activeSeats,
   onSwitchIdentity,
+  transfers,
 }: GuestClaimViewProps) {
   const navigate = useNavigate()
   const fly = useFly()
@@ -152,7 +157,9 @@ function GuestClaimTable({
   const { lines: groups, membersOf, freeUnits, freeCents } = receipt
   const viewFor = receipt.lineFor
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
-  const transferSent = mySeatIds.some((id) => receipt.seat(id)?.sent)
+  const transferSent =
+    mySeatIds.some((id) => receipt.seat(id)?.sent) ||
+    transfers.intent?.delivered === true
   // The server shows this phone only the overpay that goes back to it.
   const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
     receipt.seats,
@@ -249,6 +256,7 @@ function GuestClaimTable({
       setActiveId={setActiveId}
       seatOf={receipt.seat}
       pending={transferSent}
+      marked={transfers.intent !== null}
       overpaidCents={overpaidCents}
       overpaid={overpaid}
       returnedCents={returnedCents}
@@ -313,6 +321,16 @@ function GuestClaimTable({
               label="Хората на масата"
               meId={participantId}
               liveIds={liveIds}
+            />
+          </div>
+          <div className="mb-3 space-y-2 empty:hidden">
+            {transferSent ? null : (
+              <UndeliveredNotice transfers={transfers} hostName={hostName} />
+            )}
+            <LostPaymentNotices
+              payments={transfers}
+              closed={readOnly}
+              hostName={hostName}
             />
           </div>
           {!readOnly ? (
@@ -463,6 +481,7 @@ function MySlip({
   setActiveId,
   seatOf: moneyOf,
   pending,
+  marked,
   overpaidCents,
   overpaid,
   returnedCents,
@@ -482,7 +501,10 @@ function MySlip({
   setActiveId: (id: string) => void
   /** Each of this phone's seats on the receipt: Share, what is left, Units. */
   seatOf: (id: string) => LiveReceiptSeat | undefined
+  /** The payment waits for the Host. */
   pending: boolean
+  /** The Guest marked a payment; the Host may not know of it yet. */
+  marked: boolean
   /** Paid above the Share; the Host owes it back to this phone. */
   overpaidCents: number
   /** The same, per seat it was paid on. */
@@ -667,6 +689,8 @@ function MySlip({
               <Button
                 type="button"
                 size="lg"
+                // Red asks for money: not while a payment is marked.
+                variant={pending || marked ? 'outline' : 'default'}
                 className="min-w-0 flex-1"
                 onClick={tear}
               >
@@ -677,7 +701,7 @@ function MySlip({
                 />
                 {readOnly
                   ? 'Разбивка'
-                  : settled || pending
+                  : settled || pending || marked
                     ? 'Виж плащането'
                     : 'Откъсни и плати'}
               </Button>

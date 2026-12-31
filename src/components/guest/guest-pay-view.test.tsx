@@ -12,10 +12,14 @@ import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import { GuestPayView } from './guest-pay-view.tsx'
 
+/** Whether the server has a payment this phone marked, when asked. */
+const arrived = false
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useMutation: () => vi.fn(),
   useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
+  useQueries: (queries: object) =>
+    Object.fromEntries(Object.keys(queries).map((id) => [id, arrived])),
 }))
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
@@ -123,6 +127,7 @@ function Page(page: Omit<Props, 'transfers'>) {
     billId: page.billId,
     session: PHONE,
     bill: undefined,
+    closed: false,
   })
   return <GuestPayView {...page} transfers={transfers} />
 }
@@ -230,4 +235,19 @@ it('keeps the server’s reason in view when it refuses the payment', async () =
   fireEvent.click(button(PAY_COPY.cash)!)
   await vi.waitFor(() => expect(undelivered()?.textContent).toContain(why))
   expect(send).toHaveBeenCalledOnce()
+})
+
+it('says what to do about it before the bank’s details', async () => {
+  vi.stubGlobal('open', () => ({}))
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  payPage('checked')
+  fireEvent.click(button('Плати с Revolut')!)
+  await vi.waitFor(() => expect(undelivered()).not.toBeNull())
+  for (const name of [PAY_COPY.retryNow, PAY_COPY.cancelTransfer]) {
+    expect(
+      button(name)!.compareDocumentPosition(
+        screen.getByTestId('bank-details'),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  }
 })

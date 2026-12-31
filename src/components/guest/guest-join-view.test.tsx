@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Id } from '../../../convex/_generated/dataModel'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { GuestJoinView } from './guest-join-view.tsx'
 
 type Seat = { _id: string; name: string; sortOrder: number }
@@ -37,6 +38,10 @@ function joinFlow(participants: Seat[], taken: string[] = []) {
     },
     takenSeats: new Map<string, string | null>(taken.map((id) => [id, null])),
     notice: null as string | null,
+    lostPayments: {
+      lost: [] as { intentId: string; amountCents: number; method?: 'cash' }[],
+      dismiss: vi.fn(),
+    },
     joining: false,
     join: vi.fn(),
     addSelf: vi.fn(() => Promise.resolve(null)),
@@ -250,6 +255,26 @@ describe('news about this phone’s seat', () => {
     ).toBeTruthy()
   })
 })
+
+it.each([
+  ['draft', PAY_COPY.lost],
+  ['final', PAY_COPY.lostOnClosed],
+] as const)(
+  'a payment the Host does not know of, on a %s bill',
+  (status, text) => {
+    flow = joinFlow([host, ani])
+    Object.assign(flow.data.bill, { status })
+    flow.lostPayments.lost = [
+      { intentId: 'tap', amountCents: 300, method: 'cash' },
+    ]
+    render(<GuestJoinView billId={'bill' as Id<'bills'>} shareToken="link" />)
+    expect(screen.getByTestId('lost-payment').textContent).toBe(
+      text('Цвети', '3,00\u00a0€', true),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Разбрах, скрий' }))
+    expect(flow.lostPayments.dismiss).toHaveBeenCalledWith('tap')
+  },
+)
 
 describe('a typed name whose seat is free now', () => {
   it('after the Host frees it: „Влез“ asks „Ти ли си Ани?“, and „Да“ takes the seat', () => {

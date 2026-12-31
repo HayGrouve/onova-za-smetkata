@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { GuestClaimView } from './guest-claim-view.tsx'
 
 vi.mock('convex/react', () => ({
@@ -69,7 +70,17 @@ const data = {
   ],
 } as unknown as Props['data']
 
-it('the total and „Откъсни и плати“ show also on a phone that once folded the dock', () => {
+/** A payment this phone marked for Ани, with no answer yet. */
+const intent = {
+  intentId: 'tap',
+  billId: 'bill',
+  seatId: 'Ани',
+  otherIds: [],
+  amountCents: 300,
+  at: 0,
+}
+
+function claimPage(transfers: Partial<Props['transfers']> = {}) {
   render(
     <GuestClaimView
       billId={'bill' as Props['billId']}
@@ -83,12 +94,45 @@ it('the total and „Откъсни и плати“ show also on a phone that o
       pendingCover={null}
       activeSeats={[]}
       onSwitchIdentity={vi.fn()}
+      transfers={{ intent: null, lost: [], ...transfers } as Props['transfers']}
     />,
   )
+}
+
+it('the total and „Откъсни и плати“ show also on a phone that once folded the dock', () => {
+  claimPage()
   for (const element of [
     screen.getByTestId('claim-pay-bar-amount'),
     screen.getByRole('button', { name: 'Откъсни и плати' }),
   ]) {
     expect(element.closest('[class~="max-md:hidden"]')).toBeNull()
   }
+})
+
+it('a payment the Host does not know of: says so in the page and asks for no other', () => {
+  vi.useFakeTimers()
+  const retry = vi.fn()
+  claimPage({ intent: { ...intent, late: true }, retry })
+  expect(screen.queryByRole('button', { name: 'Откъсни и плати' })).toBeNull()
+  screen.getByRole('button', { name: 'Виж плащането' })
+  expect(screen.queryByText('Чака')).toBeNull()
+  // The page has just opened and is sending it: usually nothing to say.
+  expect(screen.queryByTestId('undelivered-notice')).toBeNull()
+  act(() => vi.advanceTimersByTime(2_000))
+  expect(screen.getByTestId('undelivered-notice').textContent).toContain(
+    PAY_COPY.undelivered('Цвети', false),
+  )
+  fireEvent.click(screen.getByRole('button', { name: PAY_COPY.retryNow }))
+  expect(retry).toHaveBeenCalledOnce()
+  vi.useRealTimers()
+})
+
+it('a payment for a seat this phone lost stays in view until the Guest closes it', () => {
+  const dismiss = vi.fn()
+  claimPage({ lost: [intent], dismiss })
+  expect(screen.getByTestId('lost-payment').textContent).toBe(
+    PAY_COPY.lost('Цвети', '3,00\u00a0€', false),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Разбрах, скрий' }))
+  expect(dismiss).toHaveBeenCalledWith('tap')
 })
