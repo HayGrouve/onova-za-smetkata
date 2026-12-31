@@ -300,7 +300,7 @@ describe('whether the session was checked', () => {
 
 describe('a payment marked before the page went away', () => {
   /** Marked on `seatId` with no answer, as an earlier page left it. */
-  function leftOver(seatId: string) {
+  function leftOver(seatId: string, more: object = {}) {
     localStorage.setItem(
       'onova-guest-marked-payments',
       JSON.stringify([
@@ -311,6 +311,7 @@ describe('a payment marked before the page went away', () => {
           otherIds: [],
           amountCents: 300,
           at: Date.now(),
+          ...more,
         },
       ]),
     )
@@ -447,6 +448,31 @@ describe('a payment marked before the page went away', () => {
       bill = withWaiting([])
       page.rerender()
       expect(sent()).toHaveLength(2)
+    },
+  )
+
+  it.each([
+    ['its own seat', 'ani', []],
+    ['a friend it also pays for', 'viki', ['viki']],
+  ])(
+    'refused, is not sent again every few seconds while another payment waits for %s',
+    (_, waiting, otherIds) => {
+      vi.useFakeTimers()
+      const sent = leftOver('ani', { otherIds, refused: 'Друг плаща.' })
+      const withWaiting = (seatIds: string[]) =>
+        ({
+          ...billFromServer([]),
+          waitingTransferSeatIds: seatIds,
+        }) as unknown as typeof bill
+      bill = withWaiting([waiting])
+      const page = renderSession()
+      act(() => vi.advanceTimersByTime(20_000))
+      expect(sent()).toHaveLength(0)
+      bill = withWaiting([])
+      page.rerender()
+      expect(sent()).toHaveLength(1)
+      page.unmount()
+      vi.useRealTimers()
     },
   )
 
