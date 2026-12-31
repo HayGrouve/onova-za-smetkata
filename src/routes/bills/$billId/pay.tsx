@@ -51,6 +51,7 @@ function GuestPayContent({
     readOnly,
     sessionCheck,
     labels,
+    transfers,
   } = useGuestBillSession(billId, shareTokenFromUrl)
   const activeSeats = useActiveSeats(billId, shareToken)
 
@@ -80,6 +81,7 @@ function GuestPayContent({
       sessionCheck={sessionCheck}
       pendingCover={pendingCover ?? null}
       heldElsewhereIds={heldElsewhereIds}
+      transfers={transfers}
     />
   )
 }

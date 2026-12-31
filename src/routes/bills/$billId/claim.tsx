@@ -65,6 +65,7 @@ function GuestClaimContent({
     mySeatIds,
     readOnly,
     labels,
+    transfers,
     handleSwitchIdentity,
   } = useGuestBillSession(billId, shareTokenFromUrl)
   const activeSeats = useActiveSeats(billId, shareToken)
@@ -86,6 +87,7 @@ function GuestClaimContent({
       pendingCover={pendingCover ?? null}
       activeSeats={activeSeats}
       onSwitchIdentity={handleSwitchIdentity}
+      transfers={transfers}
     />
   )
 }

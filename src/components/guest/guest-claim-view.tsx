@@ -8,16 +8,14 @@ import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.ts
 import {
   OverpaidNote,
   ReturnedNote,
+  LostPaymentNotices,
   TransferRejectedNotice,
+  UndeliveredNotice,
 } from '#/components/guest/guest-money-notes.tsx'
 import { moneyBackForPhone } from '#/lib/guest-money-back.ts'
 import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
-import {
-  DockHandle,
-  useDockCollapsed,
-} from '#/components/layout/dock-handle.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
 import { FlightLayer, useFly } from '#/components/receipt/flight.tsx'
 import { ClaimLineDrawer } from '#/components/receipt/line-drawer.tsx'
@@ -52,6 +50,7 @@ import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useClaimActions } from '#/hooks/use-claim-actions.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
 import { useFlashError } from '#/hooks/use-flash-error.ts'
+import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import { useHostRenameToast } from '#/hooks/use-host-rename-toast.ts'
 import { useGuestLiveReceipt } from '#/hooks/use-guest-live-receipt.ts'
 import { buildCoveredSeatCandidates } from '#/lib/covered-seat-candidates.ts'
@@ -88,6 +87,7 @@ export interface GuestClaimViewProps {
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   activeSeats: ActiveSeats | undefined
   onSwitchIdentity: () => void
+  transfers: GuestTransfers
 }
 
 /**
@@ -119,6 +119,7 @@ function GuestClaimTable({
   pendingCover,
   activeSeats,
   onSwitchIdentity,
+  transfers,
 }: GuestClaimViewProps) {
   const navigate = useNavigate()
   const fly = useFly()
@@ -144,7 +145,6 @@ function GuestClaimTable({
     if (!canRename) setRenaming(false)
   }, [canRename])
   const ownRename = useHostRenameToast(meName)
-  const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
   const actions = useClaimActions({ billId, seatId: actorId, sessionToken })
   /** The line last taken from: a fast double tap on it is no complaint. */
@@ -157,7 +157,13 @@ function GuestClaimTable({
   const { lines: groups, membersOf, freeUnits, freeCents } = receipt
   const viewFor = receipt.lineFor
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
-  const transferSent = mySeatIds.some((id) => receipt.seat(id)?.sent)
+  const transferSent =
+    mySeatIds.some((id) => receipt.seat(id)?.sent) ||
+    transfers.intent?.delivered === true
+  // Then what stopped a payment is over, and the slip says „Платено“.
+  const nothingLeft =
+    mySeatIds.some((id) => (receipt.seat(id)?.owedCents ?? 0) > 0) &&
+    mySeatIds.every((id) => (receipt.seat(id)?.remainingCents ?? 0) <= 0)
   // The server shows this phone only the overpay that goes back to it.
   const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
     receipt.seats,
@@ -254,6 +260,7 @@ function GuestClaimTable({
       setActiveId={setActiveId}
       seatOf={receipt.seat}
       pending={transferSent}
+      marked={transfers.intent !== null}
       overpaidCents={overpaidCents}
       overpaid={overpaid}
       returnedCents={returnedCents}
@@ -318,6 +325,16 @@ function GuestClaimTable({
               label="Хората на масата"
               meId={participantId}
               liveIds={liveIds}
+            />
+          </div>
+          <div className="mb-3 space-y-2 empty:hidden">
+            {transferSent || nothingLeft ? null : (
+              <UndeliveredNotice transfers={transfers} hostName={hostName} />
+            )}
+            <LostPaymentNotices
+              payments={transfers}
+              closed={readOnly}
+              hostName={hostName}
             />
           </div>
           {!readOnly ? (
@@ -440,15 +457,7 @@ function GuestClaimTable({
             ref={dockRef}
             className="fixed inset-x-0 bottom-0 z-40 bg-gradient-to-t from-background from-60% to-transparent pt-2 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-background md:static md:z-auto md:bg-none md:pt-0 md:after:hidden"
           >
-            <DockHandle
-              collapsed={dockCollapsed}
-              onToggle={toggleDock}
-              label="Моята сметка"
-              className={cn(
-                dockCollapsed && 'pb-[max(10px,env(safe-area-inset-bottom))]',
-              )}
-            />
-            <div className={cn(dockCollapsed && 'max-md:hidden')}>{slip}</div>
+            {slip}
           </div>
           <div className="hidden md:block lg:hidden">
             <ActivityFeed events={events} limit={5} />
@@ -476,6 +485,7 @@ function MySlip({
   setActiveId,
   seatOf: moneyOf,
   pending,
+  marked,
   overpaidCents,
   overpaid,
   returnedCents,
@@ -495,7 +505,10 @@ function MySlip({
   setActiveId: (id: string) => void
   /** Each of this phone's seats on the receipt: Share, what is left, Units. */
   seatOf: (id: string) => LiveReceiptSeat | undefined
+  /** The payment waits for the Host. */
   pending: boolean
+  /** The Guest marked a payment; the Host may not know of it yet. */
+  marked: boolean
   /** Paid above the Share; the Host owes it back to this phone. */
   overpaidCents: number
   /** The same, per seat it was paid on. */
@@ -680,6 +693,8 @@ function MySlip({
               <Button
                 type="button"
                 size="lg"
+                // Red asks for money: not when it is paid or marked.
+                variant={settled || pending || marked ? 'outline' : 'default'}
                 className="min-w-0 flex-1"
                 onClick={tear}
               >
@@ -690,7 +705,7 @@ function MySlip({
                 />
                 {readOnly
                   ? 'Разбивка'
-                  : settled || pending
+                  : settled || pending || marked
                     ? 'Виж плащането'
                     : 'Откъсни и плати'}
               </Button>

@@ -1,10 +1,17 @@
 import { useMutation, useQuery } from 'convex/react'
 import { AlertTriangleIcon, CheckIcon, Undo2Icon, XIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Button } from '#/components/ui/button.tsx'
+import type {
+  GuestTransfers,
+  LostPayments,
+} from '#/hooks/use-guest-transfers.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
 import { GUEST_MONEY_COPY as C } from '#/lib/money-back-copy.ts'
+import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -151,34 +158,141 @@ export function TransferRejectedNotice({
   }
 
   return (
+    <MoneyNotice role="alert" testId="transfer-rejected" onClose={close}>
+      {(rejected.method === 'cash'
+        ? COMBINED_PAYMENT_MESSAGES.cashRejected
+        : COMBINED_PAYMENT_MESSAGES.transferRejected
+      )
+        .replaceAll('{host}', hostName)
+        .replace('{amount}', formatEur(rejected.totalCents))}
+    </MoneyNotice>
+  )
+}
+
+/** Something is wrong with this phone's payment, above what the page is for. */
+function MoneyNotice({
+  role,
+  testId,
+  onClose,
+  action,
+  children,
+}: {
+  role: 'alert' | 'status'
+  testId: string
+  /** Without it the notice goes only when what it says is over. */
+  onClose?: () => void
+  action?: ReactNode
+  children: ReactNode
+}) {
+  return (
     <div
-      role="alert"
+      role={role}
       className="flow-root rounded-[18px] border-2 border-stamp bg-paper px-3 py-2.5 text-ink"
-      data-testid="transfer-rejected"
+      data-testid={testId}
     >
       {/* Floats let the text run under the icon and the close button, so
           the notice stays at three lines for a usual Host name. */}
-      <button
-        type="button"
-        onClick={close}
-        className="float-right -my-3.5 -mr-3 ml-1 grid size-11 place-items-center rounded-full"
-        aria-label="Разбрах, скрий"
-      >
-        <XIcon className="size-4" strokeWidth={2} aria-hidden />
-      </button>
+      {onClose ? (
+        <button
+          type="button"
+          onClick={onClose}
+          className="float-right -my-3.5 -mr-3 ml-1 grid size-11 place-items-center rounded-full"
+          aria-label="Разбрах, скрий"
+        >
+          <XIcon className="size-4" strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
       <AlertTriangleIcon
         className="float-left mt-px mr-1.5 size-4 text-stamp"
         strokeWidth={2}
         aria-hidden
       />
-      <p className="text-xs leading-snug">
-        {(rejected.method === 'cash'
-          ? COMBINED_PAYMENT_MESSAGES.cashRejected
-          : COMBINED_PAYMENT_MESSAGES.transferRejected
-        )
-          .replaceAll('{host}', hostName)
-          .replace('{amount}', formatEur(rejected.totalCents))}
-      </p>
+      <p className="text-xs leading-snug">{children}</p>
+      {action}
     </div>
   )
+}
+
+/** The page has just opened and sends it: usually it is there before this. */
+const SETTLE_MS = 2_000
+
+/**
+ * On the claim page, where a phone lands after its seat lapsed in the bank
+ * app: the Host does not know of the payment yet. The Pay step says the same
+ * on the slip itself, with „Отмени“.
+ */
+export function UndeliveredNotice({
+  transfers: { intent, retry },
+  hostName,
+}: {
+  transfers: Pick<GuestTransfers, 'intent' | 'retry'>
+  hostName: string
+}) {
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!settled || !intent || intent.delivered) return null
+  if (!intent.late && !intent.refused) return null
+  return (
+    <MoneyNotice
+      role="status"
+      testId="undelivered-notice"
+      action={
+        <Button
+          type="button"
+          variant="outline"
+          className="mt-2 w-full"
+          onClick={retry}
+        >
+          {PAY_COPY.retryNow}
+        </Button>
+      }
+    >
+      {intent.refused
+        ? PAY_COPY.refused(hostName, intent.refused, intent.method === 'cash')
+        : PAY_COPY.undelivered(hostName, intent.method === 'cash')}
+    </MoneyNotice>
+  )
+}
+
+/**
+ * Payments this phone marked that the Host will not hear of from the app: for
+ * a seat it no longer has, or one someone else paid for first. The Guest has to
+ * say it. On every Guest page until the Guest closes it.
+ */
+export function LostPaymentNotices({
+  payments: { lost, dismiss },
+  closed,
+  hostName,
+}: {
+  payments: LostPayments
+  closed: boolean
+  hostName: string
+}) {
+  const text = closed ? PAY_COPY.lostOnClosed : PAY_COPY.lost
+  return lost.map((one) => (
+    <MoneyNotice
+      key={one.intentId}
+      role="status"
+      testId="lost-payment"
+      onClose={() => dismiss(one.intentId)}
+    >
+      {one.coveredBy
+        ? PAY_COPY.coveredByOther(
+            one.coveredBy,
+            hostName,
+            formatEur(one.amountCents),
+            one.method === 'cash',
+          )
+        : one.arrivedCents !== undefined
+          ? PAY_COPY.arrivedForLess(
+              hostName,
+              formatEur(one.amountCents),
+              formatEur(one.arrivedCents),
+            )
+          : text(hostName, formatEur(one.amountCents), one.method === 'cash')}
+    </MoneyNotice>
+  ))
 }

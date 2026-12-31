@@ -17,10 +17,6 @@ import { usePaymentSettingsSheet } from '#/components/bills/payment-settings-pro
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import {
-  DockHandle,
-  useDockCollapsed,
-} from '#/components/layout/dock-handle.tsx'
-import {
   HostSlip,
   SlipStack,
   sortSlips,
@@ -187,7 +183,6 @@ function HostBillTable({
   const { lineError, flashError } = useFlashError()
   const [undo, pushUndo, clearUndo] = useUndo()
   const [detailId, setDetailId] = useState<string | null>(null)
-  const [dockCollapsed, toggleDock] = useDockCollapsed()
   const shortPhone = useShortPhone()
   const noRoomForSeats = useShortPhone(SEATS_AND_PAYMENT_MIN_PX)
   const dockRef = useDockInset<HTMLDivElement>()
@@ -425,10 +420,11 @@ function HostBillTable({
     )
   // On a short phone the lines come first once someone used the link.
   const linkBelow = shortPhone && !waitingForGuests
-  // A waiting payment takes the seats' place there, or no line fits above the
-  // dock. A picked person stays in sight, since taps give lines to them.
+  // A waiting payment takes the seats' place: in Сглобяване always (the people
+  // are on the page too), on На масата when a short phone has no room for both.
+  // A picked person stays in sight, since taps give lines to them.
   const railInDock =
-    activePhase === 'assemble' ||
+    (activePhase === 'assemble' && !paymentsWait) ||
     (activePhase === 'table' && !(noRoomForSeats && paymentsWait && !brushId))
 
   const paper = (
@@ -596,7 +592,7 @@ function HostBillTable({
       {guidance}
       {activePhase === 'table' ? (
         // Under the guidance line, then under the header once it scrolls away.
-        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 h-0 lg:hidden">
+        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+var(--notice-height,0px))] z-30 h-0 lg:hidden">
           <TransientTicker latest={events[0]} />
         </div>
       ) : null}
@@ -612,7 +608,7 @@ function HostBillTable({
       >
         <aside
           aria-label="Хората на масата"
-          className="sticky top-20 hidden space-y-6 lg:block"
+          className="sticky top-[calc(5rem+var(--notice-height,0px))] hidden space-y-6 lg:block"
         >
           <TableColumn
             seats={railSeats}
@@ -637,14 +633,14 @@ function HostBillTable({
         {/*
           One copy of the actions: a dock pinned to the bottom on phones (with
           the seats as the brush picker), a column beside the receipt wider up.
-          The dock never takes more than about half a phone: its handle and
-          the main action stay put, what is between them scrolls.
+          The dock never takes more than about half a phone: the seats give
+          way first, a waiting payment and the main action always show.
           The dock's colour bleeds below its edge: edge-to-edge Android can
           scroll the page behind the gesture bar, under a bottom-0 element.
         */}
         <aside
           aria-label="Действия и дялове"
-          className="space-y-5 md:sticky md:top-20"
+          className="space-y-5 md:sticky md:top-[calc(5rem+var(--notice-height,0px))]"
         >
           <div className="hidden md:block lg:hidden">
             <TableColumn
@@ -665,56 +661,39 @@ function HostBillTable({
             ref={dockRef}
             className="fixed inset-x-0 bottom-0 z-40 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-table-2 md:static md:z-auto md:after:hidden"
           >
-            <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
-              <DockHandle
-                collapsed={dockCollapsed}
-                onToggle={toggleDock}
-                label="Действия"
-                className="shrink-0"
-              />
-              <div
-                className={cn(
-                  '-mt-1.5 min-h-0 space-y-2 overflow-y-auto overscroll-contain pt-1.5 empty:hidden md:mt-0 md:overflow-visible md:pt-0',
-                  dockCollapsed && 'max-md:hidden',
-                )}
-              >
-                {railInDock ? (
-                  <div className="md:hidden">
-                    <SeatsRail
-                      seats={railSeats}
-                      meId={bill.hostParticipantId}
-                      liveIds={liveIds}
-                      brushId={brushable ? brushId : null}
-                      onSeat={seatTap}
-                      seatAction={brushable ? 'brush' : 'open'}
-                      onSeatHold={seatHold}
-                      markSelfAdded={markSelfAdded}
-                      onAdd={
-                        activePhase === 'assemble'
-                          ? () =>
-                              document
-                                .getElementById('bill-people')
-                                ?.scrollIntoView({
-                                  behavior: 'smooth',
-                                  block: 'start',
-                                })
-                          : undefined
-                      }
-                      addNote="(по желание)"
-                      label={brushable ? 'Избери човек' : 'Хората на масата'}
-                    />
-                    {holdHint && !paymentsWait ? (
-                      <SeatHoldHint frees={activeIds.length > 0} />
-                    ) : null}
-                  </div>
-                ) : null}
-                {activePhase === 'table' || activePhase === 'settle' ? (
-                  <CombinedPaymentBanner billId={billId} />
-                ) : null}
-              </div>
-              <div className={cn('shrink-0', dockCollapsed && 'max-md:hidden')}>
-                {actions}
-              </div>
+            <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
+              {railInDock ? (
+                <div className="-mt-1.5 min-h-0 overflow-y-auto overscroll-contain pt-1.5 md:hidden">
+                  <SeatsRail
+                    seats={railSeats}
+                    meId={bill.hostParticipantId}
+                    liveIds={liveIds}
+                    brushId={brushable ? brushId : null}
+                    onSeat={seatTap}
+                    seatAction={brushable ? 'brush' : 'open'}
+                    onSeatHold={seatHold}
+                    markSelfAdded={markSelfAdded}
+                    onAdd={
+                      activePhase === 'assemble'
+                        ? () =>
+                            document
+                              .getElementById('bill-people')
+                              ?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'start',
+                              })
+                        : undefined
+                    }
+                    addNote="(по желание)"
+                    label={brushable ? 'Избери човек' : 'Хората на масата'}
+                  />
+                  {holdHint && !paymentsWait ? (
+                    <SeatHoldHint frees={activeIds.length > 0} />
+                  ) : null}
+                </div>
+              ) : null}
+              {final ? null : <CombinedPaymentBanner billId={billId} />}
+              <div className="shrink-0">{actions}</div>
             </div>
           </div>
           {!assembling ? (

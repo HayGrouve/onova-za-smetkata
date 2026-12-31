@@ -74,6 +74,7 @@ import type * as quickScanAction from "../quickScanAction.js";
 import type * as receiptScan from "../receiptScan.js";
 import type * as receiptScanAction from "../receiptScanAction.js";
 import type * as users from "../users.js";
+import type * as waitingPayments from "../waitingPayments.js";
 
 import type {
   ApiFromModules,
@@ -148,6 +149,7 @@ declare const fullApi: ApiFromModules<{
   receiptScan: typeof receiptScan;
   receiptScanAction: typeof receiptScanAction;
   users: typeof users;
+  waitingPayments: typeof waitingPayments;
 }>;
 
 /**

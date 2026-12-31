@@ -7,7 +7,9 @@ import { findGuest, requireGuest } from './lib/guestSession'
 import {
   cancelPayRequest,
   confirmPayRequest,
+  deliverPayIntent,
   dismissPayRequestRejection,
+  findPayIntent,
   payRequestCovering,
   pendingPayRequestOf,
   rejectPayRequest,
@@ -15,6 +17,7 @@ import {
   sendPayRequest,
   sentPayRequestsForBill,
   rejectionForPhone,
+  withdrawPayIntent,
 } from './lib/payRequest'
 import {
   getCoveredAmountsFromRequest,
@@ -169,7 +172,78 @@ export const reserve = mutation({
 
 /**
  * Revolut opened, the IBAN was copied, or the Guest will hand over cash
- * (`method`): price the request and mark it Sent.
+ * (`method`): price the request and mark it Sent. The phone repeats this with
+ * the same `intentId` until it hears an answer; one tap sends at most once.
+ */
+export const deliverTransfer = mutation({
+  args: {
+    billId: v.id('bills'),
+    sessionToken: v.string(),
+    intentId: v.string(),
+    otherParticipantIds: v.array(v.id('participants')),
+    method: v.optional(v.literal('cash')),
+    /** Earlier taps the Guest took back, not known to have been heard. */
+    withdrawnIntentIds: v.optional(v.array(v.string())),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const guest = await requireGuest(ctx, args)
+    await deliverPayIntent(ctx, guest, {
+      intentId: args.intentId,
+      otherSeatIds: args.otherParticipantIds,
+      method: args.method,
+      withdrawnIds: args.withdrawnIntentIds,
+    })
+    return null
+  },
+})
+
+/** „Отмени“ on a tap whose answer never came back; see `deliverTransfer`. */
+export const withdrawTransfer = mutation({
+  args: {
+    billId: v.id('bills'),
+    sessionToken: v.string(),
+    intentId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const guest = await requireGuest(ctx, args)
+    await withdrawPayIntent(ctx, guest, args.intentId)
+    return null
+  },
+})
+
+/**
+ * Whether a tap arrived, for a phone still waiting to hear; null when not.
+ * `coveredByName` when it made no request because that Guest had already paid
+ * for the seat; `sentCents` is what the Host was told, less than the phone
+ * marked when one of its people was paid for meanwhile. The id is a random UUID
+ * only that phone has.
+ */
+export const getTransferArrival = query({
+  args: { billId: v.id('bills'), intentId: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      coveredByName: v.optional(v.string()),
+      sentCents: v.optional(v.number()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const intent = await findPayIntent(ctx, args.billId, args.intentId)
+    if (!intent) return null
+    if (!intent.coveredById) {
+      return intent.sentCents === undefined
+        ? {}
+        : { sentCents: intent.sentCents }
+    }
+    const payer = await ctx.db.get(intent.coveredById)
+    return { coveredByName: payer?.name ?? 'Друг гост' }
+  },
+})
+
+/**
+ * `deliverTransfer` without a tap id, as pages opened before it still call it.
  */
 export const recordTransfer = mutation({
   args: {

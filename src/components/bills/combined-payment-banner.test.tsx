@@ -52,6 +52,12 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+const tree = () => (
+  <SeatsProvider participants={participants} hostParticipantId={undefined}>
+    <CombinedPaymentBanner billId={'bill' as Id<'bills'>} />
+  </SeatsProvider>
+)
+
 function renderWaiting(count: number, sentAt: Record<string, number> = {}) {
   const waiting = (names: string[]) =>
     names.map((name) => ({
@@ -62,19 +68,14 @@ function renderWaiting(count: number, sentAt: Record<string, number> = {}) {
       method: 'cash',
       transferInitiatedAt: sentAt[name] ?? NAMES.indexOf(name),
     }))
-  const ui = () => (
-    <SeatsProvider participants={participants} hostParticipantId={undefined}>
-      <CombinedPaymentBanner billId={'bill' as Id<'bills'>} />
-    </SeatsProvider>
-  )
   pending = waiting(NAMES.slice(0, count))
-  const view = render(ui())
+  const view = render(tree())
   settle()
   return {
     /** The server's list now, in its own order (seats picked first, first). */
     now: (names: string[]) => {
       pending = waiting(names)
-      view.rerender(ui())
+      view.rerender(tree())
     },
   }
 }
@@ -103,6 +104,59 @@ describe('payments waiting in the dock', () => {
     expect(
       list.getAllByRole('button', { name: COMBINED_PAYMENT_MESSAGES.confirm }),
     ).toHaveLength(4)
+  })
+
+  it.each([
+    ['transfer', undefined, 'отбеляза превод 1234,50 €'],
+    ['cash', 'cash', 'ще даде 1234,50 € в брой'],
+  ])(
+    'cuts long names, never the money (%s, dock and list)',
+    (_, method, money) => {
+      renderWaiting(2)
+      const request = {
+        payerParticipantId: 'Ани',
+        coveredParticipantIds: ['Боби', 'Вики'],
+        totalCents: 123_450,
+        method,
+      }
+      pending = [
+        { ...request, _id: 'a', transferInitiatedAt: 0 },
+        { ...request, _id: 'b', transferInitiatedAt: 1 },
+      ]
+      cleanup()
+      render(tree())
+      fireEvent.click(screen.getByText(PAYMENTS_WAITING_COPY.more(1)))
+      const [dock, ...list] = screen.getAllByText((_text, el) =>
+        /^Ани .* и за Боби и Вики$/.test(el?.textContent ?? ''),
+      )
+      expect(list).toHaveLength(2)
+      for (const line of [dock, ...list]) {
+        expect(line.textContent.replace(/\s/g, ' ')).toContain(money)
+      }
+      for (let el: Element | null = dock; el; el = el.parentElement) {
+        expect(el.className).not.toMatch(/truncate|line-clamp|overflow-hidden/)
+      }
+      const cut = [...dock.querySelectorAll('.truncate')]
+      expect(cut.map((el) => el.textContent)).toEqual(['Ани', 'Боби', 'Вики'])
+      expect(list[0].querySelector('.truncate')).toBeNull()
+    },
+  )
+
+  it('for a whole table names two in the dock and counts the rest', () => {
+    renderWaiting(1)
+    pending = [
+      {
+        _id: 'a',
+        payerParticipantId: 'Ани',
+        coveredParticipantIds: ['Боби', 'Вики', 'Гери', 'Гост'],
+        totalCents: 330,
+      },
+    ]
+    cleanup()
+    render(tree())
+    expect(screen.getByText(/и още 2$/).textContent).toMatch(
+      /и за Боби, Вики и още 2$/,
+    )
   })
 
   it('a double tap does not confirm the payment that moves up', async () => {

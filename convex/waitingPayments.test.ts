@@ -7,8 +7,11 @@ import {
   joinAsGuest,
   paymentsFor,
   seedBill,
+  setBillStatus,
   setupConvex,
+  startBill,
 } from './test.setup'
+import { WAITING_NOTICE_BILL_LIMIT } from './waitingPayments'
 
 /** Ани and Боби each have one €3 Бира; Ани's phone is at the table. */
 async function table(coveredSeats: string[] = []) {
@@ -153,5 +156,66 @@ describe('„Ще дам в брой“', () => {
     expect(
       await t.query(api.combinedPayments.getRejectedForGuest, phone),
     ).toEqual({ requestId, totalCents: 600, method: 'cash' })
+  })
+})
+
+describe('the notice on the other Host screens', () => {
+  const notice = (host: Awaited<ReturnType<typeof table>>['bill']['host']) =>
+    host.query(api.waitingPayments.listForHost, {})
+
+  it('names the bill and whose Shares wait, until the Host answers', async () => {
+    const { bill, send } = await table(['Боби'])
+    expect(await notice(bill.host)).toEqual([])
+    const { requestId } = await send()
+    expect(await notice(bill.host)).toEqual([
+      {
+        billId: bill.billId,
+        restaurantName: 'Механа',
+        names: ['Ани', 'Боби'],
+      },
+    ])
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    expect(await notice(bill.host)).toEqual([])
+  })
+
+  it('says nothing while seats are only picked', async () => {
+    const { t, bill, phone } = await table()
+    await t.mutation(api.combinedPayments.reserve, {
+      ...phone,
+      otherParticipantIds: [bill.seats['Боби']],
+    })
+    expect(await notice(bill.host)).toEqual([])
+  })
+
+  it('shows nothing to another Host or signed out, and does not throw', async () => {
+    const { t, send } = await table()
+    await send()
+    expect(await t.query(api.waitingPayments.listForHost, {})).toEqual([])
+    const stranger = t.withIdentity({ subject: 'user_other' })
+    // Signed in, with no account row yet.
+    expect(await notice(stranger)).toEqual([])
+    await startBill(stranger)
+    expect(await notice(stranger)).toEqual([])
+  })
+
+  it('leaves out a closed bill', async () => {
+    const { t, bill, send } = await table()
+    await send()
+    await setBillStatus(t, bill.billId, 'final')
+    expect(await notice(bill.host)).toEqual([])
+  })
+
+  it('finds a payment on an old bill behind many newer ones', async () => {
+    const { bill, send } = await table()
+    for (let i = 0; i < WAITING_NOTICE_BILL_LIMIT; i++) {
+      await startBill(bill.host, `Бар ${i}`)
+    }
+    await send()
+    expect((await notice(bill.host)).map(({ billId }) => billId)).toEqual([
+      bill.billId,
+    ])
   })
 })

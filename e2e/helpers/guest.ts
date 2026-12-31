@@ -1,6 +1,15 @@
 import { expect } from '@playwright/test'
 import type { Browser, Page } from '@playwright/test'
 
+/** A Guest phone. Revolut opens as an empty page, never the real one. */
+async function newGuestContext(browser: Browser) {
+  const context = await browser.newContext()
+  await context.route('https://revolut.me/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: 'Revolut' }),
+  )
+  return context
+}
+
 /** Open the join link in a fresh guest browser, pick a name, then add any Covered seats from the claim page. */
 export async function joinAsGuest(
   browser: Browser,
@@ -8,7 +17,7 @@ export async function joinAsGuest(
   name: string,
   coveredNames: string[] = [],
 ) {
-  const context = await browser.newContext()
+  const context = await newGuestContext(browser)
   const page = await context.newPage()
   await page.goto(joinUrl)
   await expect(page.getByRole('heading', { name: 'Кой си ти?' })).toBeVisible({
@@ -70,7 +79,7 @@ export async function initiateRevolutPayment(page: Page) {
 
 /** Open the join link in a fresh guest browser, before picking or typing a name. */
 export async function openJoinPage(browser: Browser, joinUrl: string) {
-  const context = await browser.newContext()
+  const context = await newGuestContext(browser)
   const page = await context.newPage()
   await page.goto(joinUrl)
   await expect(

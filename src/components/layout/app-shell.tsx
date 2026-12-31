@@ -1,11 +1,28 @@
 import { AppHeader } from '#/components/layout/app-header.tsx'
 import { AppFooter } from '#/components/layout/app-footer.tsx'
 import { OfflineBanner } from '#/components/layout/offline-banner.tsx'
+import { WaitingPaymentsNotice } from '#/components/layout/waiting-payments-notice.tsx'
 import { BillHeaderTitleProvider } from '#/components/layout/bill-header-title.tsx'
 import { PaymentSettingsProvider } from '#/components/bills/payment-settings-provider.tsx'
 import { HostOnboardingProvider } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { FriendGroupsProvider } from '#/components/bills/friend-groups-provider.tsx'
 import { PwaInstallProvider } from '#/components/pwa-install-provider.tsx'
+
+/**
+ * Keeps `--notice-height` on the root: what sticks below the header (toasts
+ * too) leaves room for the strips that show under it, one or both.
+ */
+function keepNoticeHeight(strips: HTMLDivElement) {
+  const { style } = document.documentElement
+  const observer = new ResizeObserver(() =>
+    style.setProperty('--notice-height', `${strips.offsetHeight}px`),
+  )
+  observer.observe(strips)
+  return () => {
+    observer.disconnect()
+    style.removeProperty('--notice-height')
+  }
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
@@ -23,7 +40,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   Към съдържанието
                 </a>
                 <AppHeader />
-                <OfflineBanner />
+                <div
+                  ref={keepNoticeHeight}
+                  className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-40"
+                >
+                  <OfflineBanner />
+                  <WaitingPaymentsNotice />
+                </div>
                 <main
                   id="main"
                   tabIndex={-1}

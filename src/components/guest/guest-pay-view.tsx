@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { CombinedCoverNotice } from '#/components/bills/combined-cover-notice.tsx'
 import {
+  LostPaymentNotices,
   OverpaidNote,
   ReturnedNote,
   TransferRejectedNotice,
@@ -30,6 +31,7 @@ import { Stamp } from '#/components/receipt/stamp.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { useGuestPayment } from '#/hooks/use-guest-payment.ts'
+import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
@@ -63,6 +65,7 @@ export interface GuestPayViewProps {
   sessionCheck: SessionCheck
   pendingCover: { payerName: string; coveredAmountCents: number } | null
   heldElsewhereIds: string[]
+  transfers: GuestTransfers
 }
 
 /**
@@ -83,6 +86,7 @@ export function GuestPayView({
   sessionCheck,
   pendingCover,
   heldElsewhereIds,
+  transfers,
 }: GuestPayViewProps) {
   const navigate = useNavigate()
   const router = useRouter()
@@ -100,6 +104,7 @@ export function GuestPayView({
     locked: readOnly || pendingCover !== null,
     heldElsewhereIds,
     waitingSeatIds: data.waitingTransferSeatIds,
+    transfers,
   })
 
   const receipt = useGuestLiveReceipt(data, activeSeats)
@@ -122,6 +127,9 @@ export function GuestPayView({
   const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
   const cash = payment.cashPromised
+  const undelivered = readOnly || settled ? null : payment.undelivered
+  /** Marked as a transfer: the bank app may still need its details again. */
+  const bankAppMayAsk = !cash && payment.hasIban
   const stamped = settled || pending
   const waiting = !readOnly && !settled && payment.waitingIds.length > 0
   const seatNames = mySeatIds.map((id) =>
@@ -153,7 +161,7 @@ export function GuestPayView({
     : null
   const bigLabel = settledNumber
     ? settledNumber.label
-    : pending
+    : pending || undelivered
       ? cash
         ? PAY_COPY.cashLabel
         : PAY_COPY.transferLabel
@@ -180,9 +188,9 @@ export function GuestPayView({
 
   // No amount to pay before the seat is known to be still this phone's, nor
   // before it is known whether a transfer is already on its way. A sent one
-  // stays in view (the bank app may need its details again), and so does a
-  // paid Slip: neither asks for money.
-  if (!readOnly && !pending && !settled) {
+  // stays in view (the bank app may need its details again), and so do one the
+  // Host has not heard of and a paid Slip: none of them asks for money.
+  if (!readOnly && !pending && !undelivered && !settled) {
     if (sessionCheck === 'unconfirmed') {
       return <PayWaitsForConnection onBack={backToReceipt} />
     }
@@ -211,6 +219,13 @@ export function GuestPayView({
           Обратно към бележката
         </Button>
 
+        <div className="mb-4 space-y-2 empty:hidden">
+          <LostPaymentNotices
+            payments={transfers}
+            closed={readOnly}
+            hostName={hostName}
+          />
+        </div>
         {!readOnly ? (
           <div className="mb-4 empty:hidden">
             <TransferRejectedNotice
@@ -316,6 +331,17 @@ export function GuestPayView({
               ) : null}
             </div>
 
+            {/* Before everything else on the slip: with more people to pay for,
+                or bank details, it would end up below the screen. */}
+            {undelivered ? (
+              <Undelivered
+                payment={payment}
+                hostName={hostName}
+                refused={undelivered.refused}
+                onRetry={undelivered.retry}
+              />
+            ) : null}
+
             {nothingClaimed ? (
               <div className="mt-4 space-y-3 text-[12px]">
                 <p>Още нищо не е отбелязано.</p>
@@ -369,7 +395,11 @@ export function GuestPayView({
               </>
             )}
 
-            {!readOnly && freeUnits > 0 && !settled && !pending ? (
+            {!readOnly &&
+            freeUnits > 0 &&
+            !settled &&
+            !pending &&
+            !undelivered ? (
               <p
                 className="mt-2 flex items-start gap-2 text-[11px] leading-snug"
                 data-testid="pay-free-units-warning"
@@ -399,7 +429,9 @@ export function GuestPayView({
               </>
             ) : null}
 
-            <Perforation className="-mx-5 my-3" />
+            {undelivered && !bankAppMayAsk ? null : (
+              <Perforation className="-mx-5 my-3" />
+            )}
 
             {settled ? (
               <div className="space-y-3 text-[12px]">
@@ -422,8 +454,11 @@ export function GuestPayView({
                   </>
                 ) : (
                   <p className="leading-relaxed">
-                    {hostName} потвърди плащането. Сметката ти е чиста, можеш да
-                    затвориш страницата.
+                    {hostName} потвърди плащането.
+                    {/* Not while a notice above says to talk to the Host. */}
+                    {transfers.lost.length > 0
+                      ? null
+                      : ' Сметката ти е чиста, можеш да затвориш страницата.'}
                   </p>
                 )}
                 <Button
@@ -441,10 +476,7 @@ export function GuestPayView({
               </p>
             ) : pending ? (
               <div className="space-y-4 text-[12px]">
-                {/* The bank app may still need them after the first copy. */}
-                {!cash && payment.hasIban ? (
-                  <BankDetails payment={payment} />
-                ) : null}
+                {bankAppMayAsk ? <BankDetails payment={payment} /> : null}
                 <p className="leading-relaxed">
                   {payment.pendingStatusLabel}.{' '}
                   {cash ? PAY_COPY.cashNext(hostName) : PAY_COPY.next(hostName)}
@@ -458,6 +490,10 @@ export function GuestPayView({
                   {cash ? PAY_COPY.cancelCash : PAY_COPY.cancelTransfer}
                 </Button>
               </div>
+            ) : undelivered ? (
+              bankAppMayAsk ? (
+                <BankDetails payment={payment} />
+              ) : null
             ) : waiting ? (
               <TransferWaitingNote
                 own={payment.waitingIds.includes(payerId)}
@@ -511,7 +547,7 @@ export function GuestPayView({
                     variant="outline"
                     className="w-full"
                     disabled={payment.busy}
-                    onClick={() => void payment.promiseCash()}
+                    onClick={payment.promiseCash}
                   >
                     <BanknoteIcon
                       className="size-4"
@@ -562,7 +598,7 @@ function RevolutLink({
           rel="noreferrer"
           onClick={(event) => {
             if (disabled) event.preventDefault()
-            else void payment.followRevolutLink()
+            else payment.followRevolutLink()
           }}
         >
           <SendIcon className="size-4" strokeWidth={1.75} aria-hidden />
@@ -578,6 +614,57 @@ function RevolutLink({
       >
         <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
         {PAY_COPY.revolutCopyLink}
+      </Button>
+    </div>
+  )
+}
+
+/**
+ * The payment is marked on this phone, but the Host's shows nothing yet: say
+ * so plainly, since the Guest may already have paid.
+ */
+function Undelivered({
+  payment,
+  hostName,
+  refused,
+  onRetry,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+  hostName: string
+  /** The server's reason; without one it is only the connection. */
+  refused: string | undefined
+  onRetry: () => void
+}) {
+  const cash = payment.cashPromised
+  return (
+    <div
+      className="mt-3 space-y-2.5 text-[12px]"
+      data-testid="payment-undelivered"
+    >
+      <p
+        role="status"
+        className="border-l-[3px] border-stamp bg-paper-2 p-3 leading-relaxed"
+      >
+        {refused
+          ? PAY_COPY.refused(hostName, refused, cash)
+          : PAY_COPY.undelivered(hostName, cash)}
+      </p>
+      <Button
+        type="button"
+        // Refused again as long as the reason holds: nothing to push for.
+        variant={refused ? 'outline' : 'default'}
+        className="w-full"
+        onClick={onRetry}
+      >
+        {PAY_COPY.retryNow}
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full text-[12px]"
+        onClick={() => void payment.cancelPending()}
+      >
+        {cash ? PAY_COPY.cancelCash : PAY_COPY.cancelTransfer}
       </Button>
     </div>
   )
@@ -619,7 +706,7 @@ function BankDetails({
               variant="outline"
               className="w-full"
               disabled={payment.busy}
-              onClick={() => void payment.markTransfer()}
+              onClick={payment.markTransfer}
             >
               {PAY_COPY.markTransfer}
             </Button>
@@ -690,7 +777,10 @@ function PayFor({
   labels: Record<string, string>
 }) {
   // Once sent, only who this payment is for: nobody can be added to it.
-  const waiting = payment.transferInitiated || payment.waitingIds.length > 0
+  const waiting =
+    payment.transferInitiated ||
+    payment.undelivered !== null ||
+    payment.waitingIds.length > 0
   const extras = waiting
     ? payment.extraCandidates.filter((candidate) =>
         payment.coveredIds.includes(candidate.participantId),

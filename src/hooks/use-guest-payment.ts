@@ -9,6 +9,7 @@ import {
   buildRevolutUrl,
 } from '#/lib/payment-settings.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
+import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import { launchRevolut } from '#/lib/revolut-launch.ts'
 import { getCoveredParticipantIds } from '../../shared/combined-payment'
 import { formatEurInput } from '../../shared/validation/eur'
@@ -41,6 +42,7 @@ export interface UseGuestPaymentOptions {
    * it. Undefined from a server that does not send them yet.
    */
   waitingSeatIds?: string[]
+  transfers: GuestTransfers
 }
 
 /**
@@ -59,6 +61,7 @@ export function useGuestPayment({
   locked,
   heldElsewhereIds = [],
   waitingSeatIds = [],
+  transfers,
 }: UseGuestPaymentOptions) {
   const settings = useQuery(api.paymentSettings.getForGuest, {
     billId,
@@ -69,11 +72,10 @@ export function useGuestPayment({
     sessionToken,
   })
   const reserve = useMutation(api.combinedPayments.reserve)
-  const sendTransfer = useMutation(api.combinedPayments.recordTransfer)
   const cancelRequest = useMutation(api.combinedPayments.cancel)
   /** Other Guests picked while the server is still saving the pick. */
   const [optimisticIds, setOptimisticIds] = useState<string[] | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
   const [revolutBlocked, setRevolutBlocked] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
 
@@ -81,12 +83,23 @@ export function useGuestPayment({
     balances.find((balance) => balance.participantId === id)?.remainingCents ??
     0
 
-  const transferInitiated = pending?.transferInitiatedAt != null
-  const cashPromised = transferInitiated && pending.method === 'cash'
+  /** The Host has it; the server's own word, once this page hears it. */
+  const sent = pending?.transferInitiatedAt != null ? pending : null
+  /** Marked on this phone, and not known to have arrived. */
+  const intent = sent ? null : transfers.intent
+  const transferInitiated = sent !== null || intent?.delivered === true
+  const undelivered = intent?.delivered ? null : intent
+  /** On its way, and no reason yet to think it will not arrive. */
+  const justSent =
+    undelivered !== null && !undelivered.late && !undelivered.refused
+  /** One tap at a time: the buttons stay in place and take no other. */
+  const busy = working || justSent
+  const cashPromised = (sent ?? intent)?.method === 'cash'
   // The server always adds this phone's Covered seats that still owe; the
   // phone only picks the other Guests.
   const otherIds: string[] =
     optimisticIds ??
+    intent?.otherIds ??
     (pending ? getCoveredParticipantIds(pending) : []).filter(
       (id) => !coveredSeatIds.includes(id as Id<'participants'>),
     )
@@ -100,17 +113,18 @@ export function useGuestPayment({
   const payerRemainingCents = remainingOf(payerId)
   // Revolut opens before the server is asked, so a Share whose transfer is
   // already on its way locks paying here, not only there.
-  const waitingIds = transferInitiated
-    ? []
-    : [payerId, ...coveredIds].filter(
-        (id) => waitingSeatIds.includes(id) && remainingOf(id) > 0,
-      )
+  const waitingIds =
+    transferInitiated || undelivered
+      ? []
+      : [payerId, ...coveredIds].filter(
+          (id) => waitingSeatIds.includes(id) && remainingOf(id) > 0,
+        )
   const transferWaiting = waitingIds.length > 0
   const amountCents =
-    pending && transferInitiated
-      ? pending.totalCents
-      : payerRemainingCents +
-        coveredIds.reduce((sum, id) => sum + remainingOf(id), 0)
+    sent?.totalCents ??
+    intent?.amountCents ??
+    payerRemainingCents +
+      coveredIds.reduce((sum, id) => sum + remainingOf(id), 0)
 
   const revolutUsername = settings?.revolutUsername?.trim() ?? ''
   const iban = settings?.iban?.trim() ?? ''
@@ -126,7 +140,12 @@ export function useGuestPayment({
       balance.remainingCents > 0,
   )
 
-  const selectionLocked = locked || busy || transferInitiated || transferWaiting
+  const selectionLocked =
+    locked ||
+    busy ||
+    transferInitiated ||
+    transferWaiting ||
+    undelivered !== null
 
   async function toggleExtra(id: Id<'participants'>) {
     if (selectionLocked) return
@@ -150,32 +169,36 @@ export function useGuestPayment({
     }
   }
 
-  /** The server prices the request afresh and marks it Sent in one step. */
-  async function recordTransfer(method?: 'cash'): Promise<boolean> {
-    if (transferInitiated) return true
-    try {
-      await sendTransfer({
-        billId,
-        sessionToken,
-        otherParticipantIds: otherIds as Id<'participants'>[],
-        ...(method ? { method } : {}),
-      })
-      return true
-    } catch (error) {
-      toast.error(getConvexErrorMessage(error))
-      return false
-    }
+  /**
+   * The Guest marked a payment. It is saved on the phone first and sent from
+   * there (`use-guest-transfers`): the server prices it on arrival.
+   */
+  function keepTransfer(method?: 'cash'): string {
+    return transfers.keep({
+      seatId: payerId,
+      otherIds,
+      amountCents,
+      ...(method ? { method } : {}),
+    })
+  }
+
+  function markSent(method?: 'cash') {
+    if (canPay) transfers.send(keepTransfer(method))
   }
 
   const canPay =
-    !locked && !transferInitiated && !transferWaiting && amountCents > 0
+    !locked &&
+    !transferInitiated &&
+    (!undelivered || justSent) &&
+    !transferWaiting &&
+    amountCents > 0
   // Still useful after „Копирай IBAN“ records the transfer: the bank app
   // needs the amount too, and copying it records nothing.
   const canCopyAmount = !locked && !transferWaiting && amountCents > 0
 
   // The IBAN follows the other ways to pay: only while this phone may pay, or
   // for the transfer it already marked (the bank app may need it again).
-  const canCopyIban = canPay || transferInitiated
+  const canCopyIban = canPay || transferInitiated || undelivered !== null
 
   const paymentNote = buildRevolutPaymentNote(
     restaurantName,
@@ -187,33 +210,28 @@ export function useGuestPayment({
     : null
 
   function payWithRevolut() {
-    if (!revolutUrl || !canPay) return
-    setBusy(true)
-    void launchRevolut({
+    if (!revolutUrl || !canPay || busy) return
+    let intentId = ''
+    const result = launchRevolut({
       url: revolutUrl,
       openWindow: (targetUrl) => window.open(targetUrl),
+      keep: () => {
+        intentId = keepTransfer()
+      },
+      drop: () => transfers.drop(intentId),
+      send: () => transfers.send(intentId),
       copyAmount: () => {
         void copyToClipboard(formatEurInput(amountCents))
       },
-      recordTransfer: () => recordTransfer(),
     })
-      .then((result) => {
-        if (result === 'blocked') {
-          setRevolutBlocked(true)
-        } else if (result === 'opened') {
-          toast.success('Отворен Revolut')
-        }
-      })
-      .finally(() => setBusy(false))
+    if (result === 'blocked') setRevolutBlocked(true)
   }
 
   /** The plain link was tapped: the browser follows it, so it is on its way. */
-  async function followRevolutLink() {
+  function followRevolutLink() {
     if (!canPay || busy) return
-    setBusy(true)
+    markSent()
     void copyToClipboard(formatEurInput(amountCents))
-    await recordTransfer()
-    setBusy(false)
   }
 
   /** For a chat app's browser that follows no link: paste it in a real one. */
@@ -221,23 +239,25 @@ export function useGuestPayment({
     if (!revolutUrl || !canPay || busy) return
     const copying = copyToClipboard(revolutUrl)
     setBusy(true)
-    if (!(await copying)) toast.error('Неуспешно копиране')
-    else if (await recordTransfer()) toast.success(PAY_COPY.revolutLinkCopied)
+    if (await copying) {
+      markSent()
+      toast.success(PAY_COPY.revolutLinkCopied)
+    } else {
+      toast.error('Неуспешно копиране')
+    }
     setBusy(false)
   }
 
   /** „Ще дам в брой“: the Host confirms once the money is in hand. */
-  async function promiseCash() {
+  function promiseCash() {
     if (!canPay || busy) return
-    setBusy(true)
-    await recordTransfer('cash')
-    setBusy(false)
+    markSent('cash')
   }
 
   /**
    * Copies the IBAN, then marks the transfer as sent. In that order: Safari
-   * lets a page write to the clipboard only within the tap itself, not after
-   * waiting for the server, and a transfer whose IBAN never got copied is not
+   * lets a page write to the clipboard only within the tap itself, and a
+   * transfer whose IBAN never got copied is not
    * on its way.
    */
   async function copyIban() {
@@ -247,16 +267,18 @@ export function useGuestPayment({
     setBusy(true)
     const copied = await copying
     setCopyFailed(!copied)
-    if (copied && (await recordTransfer())) toast.success('IBAN е копиран')
+    if (copied) {
+      markSent()
+      toast.success('IBAN е копиран')
+    }
     setBusy(false)
   }
 
   /** The IBAN did not copy and the Guest took it by hand: they say it is sent. */
-  async function markTransfer() {
+  function markTransfer() {
     if (!canPay || busy) return
-    setBusy(true)
-    if (await recordTransfer()) setCopyFailed(false)
-    setBusy(false)
+    markSent()
+    setCopyFailed(false)
   }
 
   /** Copies just the amount for the bank's amount field; records nothing. */
@@ -277,6 +299,10 @@ export function useGuestPayment({
   }
 
   async function cancelPending() {
+    if (intent) {
+      transfers.withdraw(intent.intentId)
+      return
+    }
     if (!pending) return
     try {
       await cancelRequest({ billId, sessionToken, requestId: pending._id })
@@ -295,6 +321,14 @@ export function useGuestPayment({
     pending,
     pendingLoaded: pending !== undefined,
     transferInitiated,
+    /**
+     * The Host does not know of the payment yet: it is slow to arrive, or the
+     * server refused it (`refused` says why). Null while it is just being sent.
+     */
+    undelivered:
+      undelivered && !justSent
+        ? { refused: undelivered.refused, retry: transfers.retry }
+        : null,
     /** What waits for the Host is cash this phone promised. */
     cashPromised,
     waitingIds,

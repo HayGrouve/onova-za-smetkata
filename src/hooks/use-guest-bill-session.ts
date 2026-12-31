@@ -5,6 +5,10 @@ import { toast } from 'sonner'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
+import {
+  useGuestTransfers,
+  useMarkedSeatIds,
+} from '#/hooks/use-guest-transfers.ts'
 import { useGuestSessionHeartbeat } from '#/hooks/use-guest-session-heartbeat.ts'
 import { getNotMeCopy } from '#/lib/destructive-action-copy.ts'
 import {
@@ -44,6 +48,8 @@ export function useGuestBillSession(
   )
   const shareToken = storedSession?.shareToken ?? shareTokenFromUrl
 
+  const markedSeatIds = useMarkedSeatIds(billId)
+
   const data = useQuery(
     api.bills.getForGuest,
     shareToken
@@ -54,7 +60,10 @@ export function useGuestBillSession(
           // What became of this phone's own seat (a Host merge). Covered seats
           // are not asked for: the server moves those in the session itself,
           // and asking would reload the bill each time they change.
-          seatIds: storedSession ? [storedSession.participantId] : undefined,
+          // A seat it marked a payment for is, until the payment arrives.
+          seatIds: storedSession
+            ? [...new Set([storedSession.participantId, ...markedSeatIds])]
+            : undefined,
         }
       : 'skip',
   )
@@ -111,6 +120,13 @@ export function useGuestBillSession(
     handleSessionLost,
     seatMissing,
   )
+
+  const transfers = useGuestTransfers({
+    billId,
+    session: storedSession,
+    bill: data,
+    closed: final,
+  })
 
   const gate = claimPageGate({
     session: storedSession,
@@ -217,6 +233,8 @@ export function useGuestBillSession(
         ? ('checking' as const)
         : sessionCheck,
     labels,
+    /** Payments this phone marked that may not have reached the server. */
+    transfers,
     handleSwitchIdentity,
   }
 }

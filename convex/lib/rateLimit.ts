@@ -1,12 +1,13 @@
 import { ConvexError } from 'convex/values'
 import type { MutationCtx } from '../_generated/server'
+import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages'
 
 export async function assertRateLimit(
   ctx: MutationCtx,
   key: string,
   max: number,
   windowMs: number,
-  message = 'Твърде много заявки. Опитай отново след малко.',
+  message: string = GUEST_FLOW_MESSAGES.tooManyRequests,
 ): Promise<void> {
   const now = Date.now()
   const existing = await ctx.db
