@@ -303,14 +303,20 @@ describe('the other people a tap pays for', () => {
       fromId: bobi,
       intoId: viki,
     })
-    // Picked both: the kept seat counts once.
-    await deliver(TAP, [bobi, viki, viki])
-    expect(await waiting()).toEqual([
+    await deliver(TAP, [bobi])
+    const vikiForBoth = [
       expect.objectContaining({
         coveredParticipantIds: [viki],
         totalCents: 900,
       }),
-    ])
+    ]
+    expect(await waiting()).toEqual(vikiForBoth)
+
+    // Picked both: the kept seat counts once.
+    await deliver(LATER_TAP, [bobi, viki, viki], {
+      withdrawnIntentIds: [TAP],
+    })
+    expect(await waiting()).toEqual(vikiForBoth)
   })
 
   it.each(['own', 'host'] as const)(
