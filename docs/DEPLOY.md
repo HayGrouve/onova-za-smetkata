@@ -275,6 +275,10 @@ Tables missing from the schema do not fail a deploy, but keep `removedSeats` and
 
 The rest needs nothing: the index `by_guestSessionId` on `combinedPaymentRequests` comes back with the revert, bills hold plain euro lines whatever the receipt was in, and the older functions pass over the extra fields. One thing to know: a read still waiting for a rate has lines priced 0, which the older check asks the Host to fill in. The frontend alone may go back too (step 2): the older pages work with the new functions.
 
+### Release „Undelivered payment“ (`payIntents`)
+
+The schema needs nothing back: the only change is a new table, `payIntents`, which the older code neither reads nor clears (ids only, no names). Convex must go out before the frontend, as it does: a phone with the new page calls `combinedPayments.deliverTransfer`, which older functions do not have. After a revert such an open page says the Host does not know of the payment yet, until it is reloaded.
+
 ## Domains
 
 `https://smetkata.onovaza.com` is the production domain (canonical, share links, `sitemap.xml`, `robots.txt`); `onovaza.com/smetkata` 308s there from the hub. The old addresses redirect to it with path and query: `onova-za-smetkata.com` and `www.onova-za-smetkata.com` as Vercel domain redirects (308), `onova-za-smetkata.vercel.app` by a project routing rule (HayGrouve/onova-za-smetkata#212, step 2.8). onova-za-smetkata.com is not renewed and lapses on 2027-07-08.

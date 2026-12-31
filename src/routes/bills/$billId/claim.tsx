@@ -7,6 +7,7 @@ import { InvalidLinkMessage } from '#/components/guest/invalid-link-message.tsx'
 import { QueryErrorBoundary } from '#/components/ui/query-error-boundary.tsx'
 import { looksLikeConvexId } from '#/lib/convex-id.ts'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
+import { useUndeliveredToast } from '#/hooks/use-undelivered-toast.ts'
 import { useGuestBillSession } from '#/hooks/use-guest-bill-session.ts'
 import { buildNoIndexHead } from '#/lib/site-meta.ts'
 import type { Id } from '../../../../convex/_generated/dataModel'
@@ -65,9 +66,14 @@ function GuestClaimContent({
     mySeatIds,
     readOnly,
     labels,
+    transfers,
     handleSwitchIdentity,
   } = useGuestBillSession(billId, shareTokenFromUrl)
   const activeSeats = useActiveSeats(billId, shareToken)
+  useUndeliveredToast(
+    transfers,
+    (data?.hostParticipantId && labels[data.hostParticipantId]) || 'Домакинът',
+  )
 
   if (gate.status !== 'ready' || !data || !storedSession || !participantId) {
     return <ReceiptLoading />

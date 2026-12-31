@@ -14,6 +14,17 @@ export const PAY_COPY = {
     `Дай парите на ${host}. После тук ще се появи печат „Платено“.`,
   cancelCash: 'Отмени, ще платя по друг начин',
   cancelTransfer: 'Отмени, няма превод',
+  /**
+   * The payment is marked only on this phone so far. „Съобщението“, never
+   * „преводът“: what goes by itself is the news, not the money.
+   */
+  undelivered: (host: string, cash: boolean) =>
+    cash
+      ? `${host} още не знае, че ще дадеш в брой. Съобщението ще тръгне само, щом има връзка.`
+      : `${host} още не знае за превода ти. Съобщението ще тръгне само, щом има връзка. Не плащай втори път.`,
+  refused: (host: string, why: string) =>
+    `Съобщението не стигна до ${host}. ${why}`,
+  retryNow: 'Опитай сега',
   noDetails: (host: string) =>
     `Още няма Revolut или IBAN за плащане. Дай парите в брой или питай ${host}.`,
   /** „Копирай IBAN“ copied nothing: nothing is marked until the Guest says so. */

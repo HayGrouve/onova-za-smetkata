@@ -413,6 +413,19 @@ export default defineSchema({
     .index('by_guestSessionId_status', ['guestSessionId', 'status'])
     .index('by_billId_senderTokenHash', ['billId', 'senderTokenHash']),
 
+  /**
+   * Taps a Guest phone already told us about („Плати с Revolut“, „Копирай
+   * IBAN“, „Ще дам в брой“), by the id the phone gave each. A phone that heard
+   * no answer sends the same tap again, for up to a day: whatever became of
+   * the request since, a tap with a row here is never sent twice.
+   */
+  payIntents: defineTable({
+    billId: v.id('bills'),
+    intentId: v.string(),
+    /** Missing when the tap made none: nothing was owed, or it was taken back first. */
+    requestId: v.optional(v.id('combinedPaymentRequests')),
+  }).index('by_billId_intentId', ['billId', 'intentId']),
+
   paymentSettings: defineTable({
     userId: v.id('users'),
     revolutUsername: v.optional(v.string()),

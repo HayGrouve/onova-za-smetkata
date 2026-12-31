@@ -4,8 +4,9 @@ import type {
   SeatStore,
   StoredGuestSession,
 } from './guest-flow-session.ts'
+import { createKeptValue } from '../kept-value.ts'
 
-const STORAGE_KEY = 'onova-guest-participant'
+const keptSession = createKeptValue('onova-guest-participant')
 const DEVICE_KEY = 'onova-guest-device'
 const PENDING_ADD_KEY = 'onova-guest-pending-add'
 
@@ -20,41 +21,8 @@ function canUseSessionStorage(): boolean {
   }
 }
 
-function savedInStorage(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-/**
- * What storage would not take (blocked or full), for as long as the page is
- * open: `raw` stands in for the `over` that storage still holds. Once storage
- * holds anything else, a later write landed there, here or in another tab,
- * and that one counts.
- */
-let unsaved: { raw: string | null; over: string | null } | null = null
-
-function readRaw(): string | null {
-  const saved = savedInStorage()
-  if (unsaved && unsaved.over !== saved) unsaved = null
-  return unsaved ? unsaved.raw : saved
-}
-
-/** Save the session (null removes it), in memory when storage refuses. */
-function writeRaw(raw: string | null): void {
-  try {
-    if (raw === null) localStorage.removeItem(STORAGE_KEY)
-    else localStorage.setItem(STORAGE_KEY, raw)
-    unsaved = null
-  } catch {
-    unsaved = { raw, over: savedInStorage() }
-  }
-}
-
 function readSession(): StoredGuestSession | null {
-  const raw = readRaw()
+  const raw = keptSession.read()
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as Partial<StoredGuestSession>
@@ -118,11 +86,11 @@ function getStoredGuestSession(billId: string): StoredGuestSession | null {
 }
 
 function setStoredGuestSession(session: StoredGuestSession): void {
-  writeRaw(JSON.stringify(session))
+  keptSession.write(JSON.stringify(session))
 }
 
 function clearStoredGuestParticipant(billId: string): void {
-  if (readSession()?.billId === billId) writeRaw(null)
+  if (readSession()?.billId === billId) keptSession.write(null)
 }
 
 /**

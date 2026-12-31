@@ -40,6 +40,7 @@ import {
   isRejectionSettled,
   openRejections,
 } from './rejectionNotice'
+import { isValidSessionToken } from '../../shared/guest-claim-schema'
 import { hashSessionToken } from './sessionTokenHash'
 import type { GuestActor } from './guestSession'
 import { assertRateLimit } from './rateLimit'
@@ -270,6 +271,7 @@ async function startGuestIntent(ctx: MutationCtx, guest: GuestActor) {
  * Who this phone pays for, priced now: its own seat, its Covered seats that
  * still owe something, and the other Guests it picked. `paidOthers` decides
  * whether a picked Guest with nothing left is refused or quietly left out.
+ * `ok: false` when there is nothing to pay for.
  */
 async function priceForPhone(
   ctx: MutationCtx,
@@ -281,6 +283,8 @@ async function priceForPhone(
   const { bill, session } = guest
   for (const seatId of otherSeatIds) {
     const seat = await ctx.db.get(seatId)
+    // Gone from the bill before the transfer got here: owes nothing any more.
+    if (!seat && paidOthers === 'skip') continue
     if (!seat || seat.billId !== bill._id) {
       throw new ConvexError(GUEST_FLOW_MESSAGES.participantNotOnBill)
     }
@@ -333,7 +337,12 @@ async function priceForPhone(
     coveredPendingIds: paidElsewhere,
     totals,
   })
-  if (!priced.ok) throw new ConvexError(priced.message)
+  if (!priced.ok) {
+    if (priced.message === COMBINED_PAYMENT_MESSAGES.payerNothingOwed) {
+      return priced
+    }
+    throw new ConvexError(priced.message)
+  }
   return { ...priced, coveredParticipantIds }
 }
 
@@ -383,7 +392,7 @@ async function writePending(
   ctx: MutationCtx,
   guest: GuestActor,
   existing: PayRequest | null,
-  priced: Awaited<ReturnType<typeof priceForPhone>>,
+  priced: Extract<Awaited<ReturnType<typeof priceForPhone>>, { ok: true }>,
   sent: { method: PayMethod } | null,
 ): Promise<PayRequest> {
   const solo = priced.coveredParticipantIds.length === 0
@@ -449,6 +458,7 @@ export async function reservePayRequest(
     otherSeatIds,
     'refuse',
   )
+  if (!priced.ok) throw new ConvexError(priced.message)
   return await writePending(ctx, guest, existing, priced, null)
 }
 
@@ -463,13 +473,96 @@ export async function sendPayRequest(
   otherSeatIds: Id<'participants'>[],
   method?: PayMethod,
 ): Promise<PayRequest> {
+  const sent = await trySend(ctx, guest, otherSeatIds, method)
+  if (!sent) throw new ConvexError(COMBINED_PAYMENT_MESSAGES.payerNothingOwed)
+  return sent
+}
+
+/** Null when nothing is owed, so there is nothing to send. */
+async function trySend(
+  ctx: MutationCtx,
+  guest: GuestActor,
+  otherSeatIds: Id<'participants'>[],
+  method: PayMethod,
+): Promise<PayRequest | null> {
   const existing = await startGuestIntent(ctx, guest)
   if (existing && isAwaitingHostConfirmation(existing)) return existing
   const priced = await priceForPhone(ctx, guest, existing, otherSeatIds, 'skip')
+  if (!priced.ok) return null
   const request = await writePending(ctx, guest, existing, priced, { method })
   // Home stops nagging these seats at once.
   await touchBill(ctx, guest.bill._id)
   return request
+}
+
+/** What became of one tap on a phone (`payIntents`), or null if we never heard of it. */
+export async function findPayIntent(
+  ctx: QueryCtx | MutationCtx,
+  billId: Id<'bills'>,
+  intentId: string,
+): Promise<Doc<'payIntents'> | null> {
+  return await ctx.db
+    .query('payIntents')
+    .withIndex('by_billId_intentId', (q) =>
+      q.eq('billId', billId).eq('intentId', intentId),
+    )
+    .first()
+}
+
+async function rememberPayIntent(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+  intentId: string,
+  requestId?: Id<'combinedPaymentRequests'>,
+): Promise<void> {
+  // Made like a session token: a UUID from the phone.
+  if (!isValidSessionToken(intentId)) {
+    throw new ConvexError(COMBINED_PAYMENT_MESSAGES.requestNotFound)
+  }
+  await ctx.db.insert('payIntents', {
+    billId,
+    intentId,
+    ...(requestId ? { requestId } : {}),
+  })
+}
+
+/**
+ * `sendPayRequest` for a phone that repeats itself until it hears an answer:
+ * one tap (`intentId`) sends at most once. Repeated after the Host confirmed
+ * or rejected it, or after the Guest took it back, it does nothing. Neither
+ * does a tap that got here after the Host had the money by hand.
+ */
+export async function deliverPayIntent(
+  ctx: MutationCtx,
+  guest: GuestActor,
+  intent: {
+    intentId: string
+    otherSeatIds: Id<'participants'>[]
+    method?: PayMethod
+  },
+): Promise<void> {
+  const { intentId, otherSeatIds, method } = intent
+  if (await findPayIntent(ctx, guest.bill._id, intentId)) return
+  const sent = await trySend(ctx, guest, otherSeatIds, method)
+  await rememberPayIntent(ctx, guest.bill._id, intentId, sent?._id)
+}
+
+/**
+ * „Отмени“ on a tap the phone does not know arrived: takes the request back if
+ * it did, and if it did not, makes sure it never counts when it gets here late.
+ */
+export async function withdrawPayIntent(
+  ctx: MutationCtx,
+  guest: GuestActor,
+  intentId: string,
+): Promise<void> {
+  const pending = await startGuestIntent(ctx, guest)
+  const known = await findPayIntent(ctx, guest.bill._id, intentId)
+  if (!known) {
+    await rememberPayIntent(ctx, guest.bill._id, intentId)
+  } else if (pending && pending._id === known.requestId) {
+    await cancelPayRequest(ctx, guest, pending._id)
+  }
 }
 
 /** The phone withdraws its pending request, Sent or not („Отмени“). */
@@ -778,4 +871,9 @@ export async function onBillDeleted(
   for (const request of requests) {
     await ctx.db.delete(request._id)
   }
+  const intents = await ctx.db
+    .query('payIntents')
+    .withIndex('by_billId_intentId', (q) => q.eq('billId', billId))
+    .collect()
+  for (const intent of intents) await ctx.db.delete(intent._id)
 }
