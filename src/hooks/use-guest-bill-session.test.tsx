@@ -18,7 +18,9 @@ import { useGuestSessionHeartbeat } from './use-guest-session-heartbeat.ts'
 import { useGuestBillSession } from './use-guest-bill-session.ts'
 
 /** Whether the server has a payment this phone marked, when asked. */
-let arrived: { coveredByName?: string } | null | Error | undefined = null
+let arrived:
+  { coveredByName?: string; sentCents?: number } | null | Error | undefined =
+  null
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useConvex: () => ({ url: 'https://happy-animal-123.convex.cloud' }),
@@ -394,6 +396,28 @@ describe('a payment marked before the page went away', () => {
     if (known === 'yes') expect(localStorage.length).toBe(1)
   })
 
+  it.each([
+    ['less than it marked', { sentCents: 100 }, {}, 1],
+    ['all it marked', { sentCents: 300 }, {}, 0],
+    // Handed over later, for what the slip says then.
+    ['less, but cash', { sentCents: 100 }, { method: 'cash' }, 0],
+  ])(
+    'the Host was told of %s: only the first stays told until the Guest closes it',
+    (_, answer, more, told) => {
+      leftOver('ani', more)
+      arrived = answer
+      const { result, unmount } = renderSession()
+      expect(result.current.transfers.intent).toBeNull()
+      expect(result.current.transfers.lost).toHaveLength(told)
+      if (told === 0) return expect(localStorage.length).toBe(1)
+      expect(result.current.transfers.lost[0].arrivedCents).toBe(100)
+      unmount()
+      const later = renderSession()
+      act(() => later.result.current.transfers.dismiss('tap-ani'))
+      expect(later.result.current.transfers.lost).toEqual([])
+    },
+  )
+
   it('that arrived after someone else had paid stays told until the Guest closes it', () => {
     const sent = leftOver('ani')
     arrived = { coveredByName: 'Боби' }
@@ -516,9 +540,24 @@ describe('a payment marked before the page went away', () => {
       [],
       [expect.not.objectContaining({ coveredBy: expect.anything() })],
     ],
+    // The answer came, but the bill closed before the page heard what of it.
+    [
+      'paid by someone else, and the payment is known to have arrived',
+      PAID,
+      [{ participantId: 'ani', payerName: 'Боби' }],
+      [expect.objectContaining({ coveredBy: 'Боби' })],
+      { delivered: true },
+    ],
+    [
+      'not paid, and the payment is known to have arrived',
+      [{ participantId: 'ani', owedCents: 300, remainingCents: 300 }],
+      [],
+      [],
+      { delivered: true },
+    ],
   ])('on a closed bill, its seat %s', (...row) => {
-    const [, participantBalances, coveredSeats, told] = row
-    leftOver('ani')
+    const [, participantBalances, coveredSeats, told, more] = row
+    leftOver('ani', more)
     bill = {
       ...billFromServer([]),
       participantBalances,

@@ -580,7 +580,7 @@ export async function deliverPayIntent(
   await rememberPayIntent(ctx, {
     billId: guest.bill._id,
     intentId,
-    ...(sent ? { requestId: sent._id } : {}),
+    ...(sent ? { requestId: sent._id, sentCents: sent.totalCents } : {}),
     ...(method ? { method } : {}),
     ...(coveredById ? { coveredById } : {}),
   })

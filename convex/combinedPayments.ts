@@ -216,18 +216,27 @@ export const withdrawTransfer = mutation({
 /**
  * Whether a tap arrived, for a phone still waiting to hear; null when not.
  * `coveredByName` when it made no request because that Guest had already paid
- * for the seat. The id is a random UUID only that phone has.
+ * for the seat; `sentCents` is what the Host was told, less than the phone
+ * marked when one of its people was paid for meanwhile. The id is a random UUID
+ * only that phone has.
  */
 export const getTransferArrival = query({
   args: { billId: v.id('bills'), intentId: v.string() },
   returns: v.union(
     v.null(),
-    v.object({ coveredByName: v.optional(v.string()) }),
+    v.object({
+      coveredByName: v.optional(v.string()),
+      sentCents: v.optional(v.number()),
+    }),
   ),
   handler: async (ctx, args) => {
     const intent = await findPayIntent(ctx, args.billId, args.intentId)
     if (!intent) return null
-    if (!intent.coveredById) return {}
+    if (!intent.coveredById) {
+      return intent.sentCents === undefined
+        ? {}
+        : { sentCents: intent.sentCents }
+    }
     const payer = await ctx.db.get(intent.coveredById)
     return { coveredByName: payer?.name ?? 'Друг гост' }
   },

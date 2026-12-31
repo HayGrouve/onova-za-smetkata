@@ -34,6 +34,11 @@ export type TransferIntent = {
    * nothing. Kept only for the notice.
    */
   coveredBy?: string
+  /**
+   * What the Host was told, when that is less than was marked: someone else had
+   * paid for one of its people. Kept only for the notice.
+   */
+  arrivedCents?: number
   /** The Guest closed the notice about it (`dismiss`). */
   dismissed?: true
 }
@@ -244,10 +249,16 @@ export function createTransferOutbox(deps: {
       return intentId
     },
     drop,
-    /** The server has it, but someone else had paid: the Guest is told. */
-    covered: (intentId: string, coveredBy: string) =>
+    /**
+     * The server has it, but the Host was told of nothing (someone else had
+     * paid) or of less than was marked: the Guest is told.
+     */
+    mismatched: (
+      intentId: string,
+      what: Pick<TransferIntent, 'coveredBy' | 'arrivedCents'>,
+    ) =>
       patch(intentId, {
-        coveredBy,
+        ...what,
         delivered: true,
         refused: undefined,
         dismissed: undefined,

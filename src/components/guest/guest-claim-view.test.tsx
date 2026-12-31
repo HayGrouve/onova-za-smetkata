@@ -140,6 +140,13 @@ it('a payment for a seat this phone lost stays in view until the Guest closes it
   expect(dismiss).toHaveBeenCalledWith('tap')
 })
 
+it('says how much the Host sees when that is less than was marked', () => {
+  claimPage({ lost: [{ ...intent, amountCents: 600, arrivedCents: 300 }] })
+  expect(screen.getByTestId('lost-payment').textContent).toBe(
+    'Отбеляза превод 6,00\u00a0€, но Цвети вижда само 3,00\u00a0€. Ако прати 6,00\u00a0€, кажи на Цвети.',
+  )
+})
+
 it('says who paid first, and nothing of the refusal, once the seat is settled', () => {
   vi.useFakeTimers()
   const paid = {

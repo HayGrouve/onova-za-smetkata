@@ -78,7 +78,7 @@ describe('a tap the phone repeats until it hears an answer', () => {
     expect(await waiting()).toEqual([
       expect.objectContaining({ totalCents: 300 }),
     ])
-    expect(await arrival()).toEqual({})
+    expect(await arrival()).toEqual({ sentCents: 300 })
   })
 
   it.each(['confirm', 'reject'] as const)(
@@ -369,6 +369,26 @@ describe('a tap that arrives after someone else paid for the seat', () => {
     expect(await arrival()).toEqual({ coveredByName: 'Боби' })
     expect(await waiting()).toEqual([])
     expect(await paymentsFor(t, ani)).toHaveLength(1)
+  })
+
+  it('for two people, one of them paid for meanwhile: sends the rest and says how much', async () => {
+    const table = await setup()
+    const { bill, deliver, arrival, waiting } = table
+    const viki = bill.seats['Вики']
+    const { sessionToken } = await joinAsGuest(table.t, bill, viki)
+    const { requestId } = await table.t.mutation(
+      api.combinedPayments.recordTransfer,
+      { billId: bill.billId, sessionToken, otherParticipantIds: [] },
+    )
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId,
+    })
+    await deliver(TAP, [viki])
+    expect(await waiting()).toEqual([
+      expect.objectContaining({ totalCents: 300 }),
+    ])
+    expect(await arrival()).toEqual({ sentCents: 300 })
   })
 
   it('says so also when the Host took a part of it by hand', async () => {

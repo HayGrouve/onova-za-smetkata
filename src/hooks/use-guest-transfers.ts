@@ -116,6 +116,11 @@ type Arrival = FunctionReturnType<
 > &
   object
 
+/** Arrived, but not as marked: it stays only to tell the Guest. */
+function isMismatched(intent: TransferIntent): boolean {
+  return intent.coveredBy !== undefined || intent.arrivedCents !== undefined
+}
+
 /** The seat a payment was marked for, wherever the Host merged it since. */
 function seatNow(intent: TransferIntent, bill: BillNow | undefined): string {
   return (
@@ -130,8 +135,8 @@ function seatNow(intent: TransferIntent, bill: BillNow | undefined): string {
  * This bill's marked payments, in two: `mine`, for the seat this phone holds,
  * which it sends by itself; and `lost`, which it cannot send any more (the
  * seat was removed, or another phone has it, or the bill is closed) or that
- * came after someone else had paid (`coveredBy`), so the Host does not know of
- * it. Nobody but the Guest can tell the Host about those.
+ * came after someone else had paid (`isMismatched`), so the Host does not know
+ * of it, or not of all of it. Nobody but the Guest can tell the Host about those.
  */
 function useBillPayments(
   box: TransferOutbox,
@@ -147,7 +152,7 @@ function useBillPayments(
 
   /** Those the server is not known to have. */
   const unknown = useMemo(
-    () => intents.filter((one) => !one.coveredBy),
+    () => intents.filter((one) => !isMismatched(one)),
     [intents],
   )
 
@@ -172,10 +177,14 @@ function useBillPayments(
     ),
   ) as Record<string, Arrival | null | Error | undefined>
   useEffect(() => {
-    for (const { intentId } of unknown) {
+    for (const { intentId, amountCents, method } of unknown) {
       const arrival = arrived[intentId]
       if (!arrival || arrival instanceof Error) continue
-      if (arrival.coveredByName) box.covered(intentId, arrival.coveredByName)
+      const { coveredByName, sentCents } = arrival
+      if (coveredByName) box.mismatched(intentId, { coveredBy: coveredByName })
+      // Promised cash is handed over later, for what the slip says then.
+      else if (method !== 'cash' && (sentCents ?? amountCents) < amountCents)
+        box.mismatched(intentId, { arrivedCents: sentCents })
       else box.drop(intentId)
     }
   }, [box, unknown, arrived])
@@ -201,13 +210,14 @@ function useBillPayments(
   /** Null when there is nothing to tell. */
   function told(one: TransferIntent): TransferIntent | null {
     if (one.dismissed) return null
-    if (one.coveredBy) return one
-    if (one.delivered || mine.includes(one)) return null
+    if (isMismatched(one)) return one
+    if (mine.includes(one)) return null
     if (!closed) {
+      if (one.delivered) return null
       const arrival = arrived[one.intentId]
       return arrival === null || arrival instanceof Error ? one : null
     }
-    if (!settled(one)) return one
+    if (!settled(one)) return one.delivered ? null : one
     const coveredBy = payerOnClosed(one)
     return coveredBy ? { ...one, coveredBy } : null
   }

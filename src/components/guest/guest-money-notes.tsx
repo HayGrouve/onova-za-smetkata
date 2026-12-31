@@ -286,7 +286,13 @@ export function LostPaymentNotices({
             formatEur(one.amountCents),
             one.method === 'cash',
           )
-        : text(hostName, formatEur(one.amountCents), one.method === 'cash')}
+        : one.arrivedCents !== undefined
+          ? PAY_COPY.arrivedForLess(
+              hostName,
+              formatEur(one.amountCents),
+              formatEur(one.arrivedCents),
+            )
+          : text(hostName, formatEur(one.amountCents), one.method === 'cash')}
     </MoneyNotice>
   ))
 }
