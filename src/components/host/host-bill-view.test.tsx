@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { getFunctionName } from 'convex/server'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HostBillView } from './host-bill-view.tsx'
+import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
+/** What `combinedPayments.listPendingForBill` answers. */
+let waiting: unknown[] = []
 vi.mock('convex/react', () => ({
   useMutation: () => vi.fn(),
-  useQuery: () => [],
+  useQuery: (query: Parameters<typeof getFunctionName>[0]) =>
+    getFunctionName(query) === 'bills:get' ? data : waiting,
 }))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('#/hooks/use-active-seats.ts', () => ({ useActiveSeats: () => [] }))
@@ -23,6 +28,11 @@ vi.mock('#/components/confirm-action-provider.tsx', () => ({
 }))
 
 beforeEach(() => {
+  // A phone that once folded the dock keeps the key; folding is gone.
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => (key === 'onova-dock-collapsed' ? '1' : null),
+    setItem() {},
+  })
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -38,6 +48,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  waiting = []
   vi.unstubAllGlobals()
 })
 
@@ -79,17 +90,62 @@ const view = (phase: Props['phase']) => (
   <HostBillView billId={'bill' as Id<'bills'>} data={data} phase={phase} />
 )
 const lineName = () =>
+  // By label: a role query names every button on the page, slowly.
   screen
-    .getByRole('button', { name: /^Бира, / })
+    .getByLabelText(/^Бира, /)
     .getAttribute('aria-label')
     ?.replace(/^.*свободни/, 'свободни')
 
 it('the seat picked on На масата is one of the holders on Разплащане, never „твои“', () => {
   const page = render(view('table'))
-  fireEvent.click(screen.getAllByRole('button', { name: /^Избери Ани/ })[0])
+  fireEvent.click(screen.getAllByLabelText(/^Избери Ани/)[0])
   expect(lineName()).toBe('свободни 0 от 3, за Ани 2, взето и от Боби')
 
   page.rerender(view('settle'))
-  fireEvent.click(screen.getByRole('button', { name: /бройки.*Покажи/ }))
+  fireEvent.click(screen.getByText('Покажи'))
   expect(lineName()).toBe('свободни 0 от 3, взето от Ани, Боби')
 })
+
+const assemble: Props['assemble'] = {
+  title: 'Механа',
+  body: 'редове',
+  primary: { label: 'Сложи я на масата', onClick: vi.fn(), ready: true },
+  blockers: [],
+}
+const aniPays = {
+  _id: 'request-Ани',
+  payerParticipantId: 'Ани',
+  coveredParticipantIds: [],
+  totalCents: 600,
+  transferInitiatedAt: 1,
+}
+
+/** Hidden on a phone, by itself or by what it sits in. */
+const hiddenOnPhone = (element: HTMLElement) =>
+  element.closest('[class~="max-md:hidden"], [class~="hidden"]') !== null
+
+it.each([
+  ['assemble', 'Сложи я на масата'],
+  ['table', 'Към разплащане'],
+  ['settle', 'Приключи'],
+] as const)(
+  'on %s a waiting payment and the next step always show, also on a phone that once folded the dock',
+  (phase, next) => {
+    waiting = [aniPays]
+    render(
+      <HostBillView
+        billId={'bill' as Id<'bills'>}
+        data={data}
+        phase={phase}
+        assemble={assemble}
+      />,
+    )
+    const { confirm } = COMBINED_PAYMENT_MESSAGES
+    // One „Потвърди“ per transfer.
+    for (const name of [confirm, 'Не виждам превода', next]) {
+      const buttons = screen.getAllByRole('button', { name })
+      expect(buttons).toHaveLength(1)
+      expect(hiddenOnPhone(buttons[0])).toBe(false)
+    }
+  },
+)

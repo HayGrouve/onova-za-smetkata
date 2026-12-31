@@ -119,7 +119,8 @@ export const PAYMENTS_WAITING_COPY = {
 
 /**
  * „Деси отбеляза превод“ / „Деси ще даде 3,00 € в брой“: guests who opened
- * Revolut, copied the IBAN or will pay in cash wait here for the Host. The
+ * Revolut, copied the IBAN or will pay in cash wait here for the Host, in
+ * every phase of an open bill (other screens: `WaitingPaymentsNotice`). The
  * dock shows the first one and „Още 3 чакат“, which opens them all, so it
  * stays the same height however many wait. One tap confirms the whole request
  * (payer and Covered seats); a mistake is undone from that person's slip.
@@ -230,7 +231,11 @@ function WaitingPayments({
         key={request._id}
         className={
           inDock
-            ? 'rounded-[22px] bg-table px-3 pt-2 text-on-table md:bg-table-2'
+            ? cn(
+                'shrink-0 rounded-[22px] bg-table px-3 pt-2 text-on-table md:bg-table-2',
+                // The open list has this payment too: one „Потвърди“ for it.
+                listOpen && 'invisible',
+              )
             : 'rule pt-3'
         }
       >

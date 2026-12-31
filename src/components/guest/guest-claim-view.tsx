@@ -14,10 +14,6 @@ import { moneyBackForPhone } from '#/lib/guest-money-back.ts'
 import type { PhoneOverpay } from '#/lib/guest-money-back.ts'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
-import {
-  DockHandle,
-  useDockCollapsed,
-} from '#/components/layout/dock-handle.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
 import { FlightLayer, useFly } from '#/components/receipt/flight.tsx'
 import { ClaimLineDrawer } from '#/components/receipt/line-drawer.tsx'
@@ -144,7 +140,6 @@ function GuestClaimTable({
     if (!canRename) setRenaming(false)
   }, [canRename])
   const ownRename = useHostRenameToast(meName)
-  const [dockCollapsed, toggleDock] = useDockCollapsed()
   const dockRef = useDockInset<HTMLDivElement>()
   const actions = useClaimActions({ billId, seatId: actorId, sessionToken })
   /** The line last taken from: a fast double tap on it is no complaint. */
@@ -440,15 +435,7 @@ function GuestClaimTable({
             ref={dockRef}
             className="fixed inset-x-0 bottom-0 z-40 bg-gradient-to-t from-background from-60% to-transparent pt-2 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-background md:static md:z-auto md:bg-none md:pt-0 md:after:hidden"
           >
-            <DockHandle
-              collapsed={dockCollapsed}
-              onToggle={toggleDock}
-              label="Моята сметка"
-              className={cn(
-                dockCollapsed && 'pb-[max(10px,env(safe-area-inset-bottom))]',
-              )}
-            />
-            <div className={cn(dockCollapsed && 'max-md:hidden')}>{slip}</div>
+            {slip}
           </div>
           <div className="hidden md:block lg:hidden">
             <ActivityFeed events={events} limit={5} />
