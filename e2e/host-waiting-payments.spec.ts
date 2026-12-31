@@ -93,6 +93,10 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
   await expect(notice).toHaveCount(0)
   await promiseCash(phones[1].page)
   await expect(notice).toBeInViewport({ ratio: 1, timeout: 15_000 })
+  // It takes no tap meant for the page below it.
+  const strip = (await notice.boundingBox())!
+  const page = (await hostPage.getByRole('main').boundingBox())!
+  expect(strip.y + strip.height).toBeLessThanOrEqual(page.y)
 
   // On another bill as well.
   await hostPage.goto(`/bills/${otherBill}?step=3`)

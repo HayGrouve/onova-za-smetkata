@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from 'convex/react'
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -26,49 +26,54 @@ type PendingRequest = FunctionReturnType<
   typeof api.combinedPayments.listPendingForBill
 >[number]
 
-function formatCombinedCopy(
-  payerName: string,
-  coveredNames: string[],
-  totalCents: number,
-  cash: boolean,
-): { banner: string; toast: string } {
-  const joined = joinLabels([payerName, ...coveredNames])
-  const toastText = HOST_SLIP_COPY.paidToast(joined)
+/** Covered seats named in the dock; of more it says how many. */
+const DOCK_NAMES = 3
 
-  if (cash) {
-    return {
-      banner: COMBINED_PAYMENT_MESSAGES.hostCashBanner
-        .replace('{payer}', payerName)
-        .replace('{total}', formatEur(totalCents))
-        .replace('{for}', coveredNames.length > 0 ? ` за ${joined}` : ''),
-      toast: toastText,
-    }
-  }
-
-  if (coveredNames.length === 0) {
-    return {
-      banner: COMBINED_PAYMENT_MESSAGES.soloHostBanner
-        .replace('{payer}', payerName)
-        .replace('{total}', formatEur(totalCents)),
-      toast: toastText,
-    }
-  }
-
-  if (coveredNames.length === 1) {
-    const coveredName = coveredNames[0]
-    return {
-      banner: COMBINED_PAYMENT_MESSAGES.hostBanner
-        .replaceAll('{payer}', payerName)
-        .replace('{total}', formatEur(totalCents))
-        .replace('{covered}', coveredName),
-      toast: toastText,
-    }
-  }
-
-  return {
-    banner: `${payerName} отбеляза превод ${formatEur(totalCents)} за ${joined}`,
-    toast: toastText,
-  }
+/**
+ * „Ани отбеляза превод 5,50 € и за Боби“. In the dock a long name is cut, each
+ * on its own, so the money and the way it comes always show; the list has
+ * every name whole.
+ */
+function PaymentLine({
+  payerName,
+  coveredNames,
+  money,
+  short,
+}: {
+  payerName: string
+  coveredNames: string[]
+  money: string
+  short: boolean
+}) {
+  const named =
+    short && coveredNames.length > DOCK_NAMES
+      ? coveredNames.slice(0, DOCK_NAMES - 1)
+      : coveredNames
+  const unnamed = coveredNames.length - named.length
+  const cut = 'inline-block truncate align-bottom'
+  return (
+    <span
+      className={cn(
+        'min-w-0 flex-1',
+        // Three lines are no taller than the button.
+        short ? 'leading-[1.2]' : 'leading-snug wrap-anywhere',
+      )}
+    >
+      <span className={cn(short && [cut, 'max-w-full'])}>{payerName}</span>{' '}
+      {money}
+      {named.map((name, index) => (
+        <Fragment key={index}>
+          {index === 0
+            ? ' и за '
+            : index === coveredNames.length - 1
+              ? ' и '
+              : ', '}
+          <span className={cn(short && [cut, 'max-w-[12ch]'])}>{name}</span>
+        </Fragment>
+      ))}
+      {unnamed > 0 ? ` и още ${unnamed}` : null}
+    </span>
+  )
 }
 
 /**
@@ -163,12 +168,12 @@ function WaitingPayments({
 
   async function handleConfirm(
     requestId: Id<'combinedPaymentRequests'>,
-    copy: ReturnType<typeof formatCombinedCopy>,
+    names: string[],
   ) {
     setActiveRequestId(requestId)
     try {
       await confirmMutation({ billId, requestId })
-      toast.success(copy.toast)
+      toast.success(HOST_SLIP_COPY.paidToast(joinLabels(names)))
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {
@@ -218,12 +223,7 @@ function WaitingPayments({
     const coveredIds = getCoveredParticipantIds(request)
     const coveredNames = coveredIds.map((id) => labels[id] ?? 'Участник')
     const cash = request.method === 'cash'
-    const copy = formatCombinedCopy(
-      payerName,
-      coveredNames,
-      request.totalCents,
-      cash,
-    )
+    const total = formatEur(request.totalCents)
     const seat = seatOf(request.payerParticipantId)
 
     return (
@@ -239,22 +239,25 @@ function WaitingPayments({
             : 'rule pt-3'
         }
       >
-        <div className="flex items-center gap-2.5 text-[12px]">
+        <div className="flex items-center gap-2 text-[12px]">
           {seat ? <SeatAvatar seat={seat} size="sm" /> : null}
-          {/* Many long names stop here; the list has them all. */}
-          <span
-            className={cn(
-              'min-w-0 flex-1 leading-snug',
-              inDock && 'line-clamp-3',
-            )}
-          >
-            {copy.banner}
-          </span>
+          <PaymentLine
+            payerName={payerName}
+            coveredNames={coveredNames}
+            money={
+              cash
+                ? HOST_SLIP_COPY.cashPromised(total)
+                : HOST_SLIP_COPY.transferMarked(total)
+            }
+            short={inDock}
+          />
           <Button
             type="button"
-            className="shrink-0 px-3.5 text-[12px]"
+            className="shrink-0 px-3 text-[12px]"
             disabled={busy}
-            onClick={() => void handleConfirm(request._id, copy)}
+            onClick={() =>
+              void handleConfirm(request._id, [payerName, ...coveredNames])
+            }
           >
             {COMBINED_PAYMENT_MESSAGES.confirm}
           </Button>

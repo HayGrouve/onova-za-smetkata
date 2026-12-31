@@ -1,4 +1,4 @@
-import { Link, useRouterState } from '@tanstack/react-router'
+import { CatchBoundary, Link, useRouterState } from '@tanstack/react-router'
 import { useConvexAuth, useQuery } from 'convex/react'
 import { ChevronRightIcon, Clock3Icon } from 'lucide-react'
 import { useHostAuth } from '#/hooks/use-host-auth.ts'
@@ -8,14 +8,13 @@ import {
   resolveAppHeaderRouteContext,
 } from '../../../shared/app-header-route-context.ts'
 
-export const WAITING_NOTICE_COPY = {
-  /** What is read out goes on where the short line on screen stops. */
-  who: (names: readonly string[]) =>
-    names.length === 1 ? `${names[0]} чака` : `${names.length} души чакат`,
-  whoRest: ' потвърждение.',
-  moreBills: (count: number) => `и още ${count}`,
-  moreBillsRest: (count: number) => (count === 1 ? ' сметка' : ' сметки'),
-  open: '. Отвори сметката',
+const COPY = {
+  people: (count: number) => `${count} души`,
+  waits: (count: number) =>
+    count === 1 ? 'чака потвърждение' : 'чакат потвърждение',
+  moreBills: (count: number) =>
+    count === 1 ? 'и още 1 сметка' : `и още ${count} сметки`,
+  open: 'Отвори сметката',
   unnamed: 'Без име',
 } as const
 
@@ -28,9 +27,20 @@ function billIdOf(pathname: string): string | undefined {
  * On every Host screen but the bill's own (its dock has the payment): money on
  * another bill waits for „Потвърди“. A strip under the header, one tap from
  * the bill. Never on a Guest page, and not while a quick bill goes around the
- * table: that phone is in someone else's hands.
+ * table: that phone is in someone else's hands. It sits in the app shell, above
+ * every route's error screen, so when its query fails (a server without it) it
+ * shows nothing and tries again on the next screen.
  */
 export function WaitingPaymentsNotice() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  return (
+    <CatchBoundary getResetKey={() => pathname} errorComponent={() => null}>
+      <LiveNotice />
+    </CatchBoundary>
+  )
+}
+
+function LiveNotice() {
   const { isSignedIn } = useHostAuth()
   const { isAuthenticated } = useConvexAuth()
   const { pathname, searchStr } = useRouterState({ select: (s) => s.location })
@@ -63,39 +73,39 @@ function Notice({
   bills: Array<{ billId: string; restaurantName: string; names: string[] }>
 }) {
   const [first, ...rest] = bills
-  const C = WAITING_NOTICE_COPY
+  const count = first.names.length
+  const who = count === 1 ? first.names[0] : COPY.people(count)
+  const waits = COPY.waits(count)
+  const where = first.restaurantName.trim() || COPY.unnamed
+  const more = rest.length > 0 ? COPY.moreBills(rest.length) : null
   return (
-    // 32 px on screen, 44 to the thumb: the rest falls in the page's margin.
     <Link
       to="/bills/$billId"
       params={{ billId: first.billId }}
       search={{ step: 4 }}
-      data-waiting-notice
-      className="group -mb-3 block h-11 text-[12px] outline-none"
+      className="group block outline-none"
     >
-      <span className="block h-8 bg-on-table text-table group-focus-visible:underline">
-        <span className="mx-auto flex h-full max-w-[1180px] items-center gap-2 px-3 sm:px-6">
-          <Clock3Icon className="size-4 shrink-0" strokeWidth={2} aria-hidden />
-          <span className="max-w-[55%] shrink-0 truncate font-semibold">
-            {C.who(first.names)}
-            <span className="sr-only">{C.whoRest}</span>
-          </span>{' '}
-          <span aria-hidden>·</span>
-          <span className="min-w-0 flex-1 truncate">
-            {first.restaurantName.trim() || C.unnamed}
-          </span>{' '}
-          {rest.length > 0 ? (
-            <span className="shrink-0">
-              {C.moreBills(rest.length)}
-              <span className="sr-only">{C.moreBillsRest(rest.length)}</span>
+      {/* Read out as sentences; on screen the names give way, nothing else. */}
+      <span className="sr-only">
+        {`${who} ${waits}. ${more ? `${where} ${more}` : where}. ${COPY.open}`}
+      </span>
+      <span
+        aria-hidden
+        className="block bg-on-table text-[12px] leading-snug text-table group-focus-visible:underline"
+      >
+        <span className="mx-auto flex h-11 max-w-[1180px] items-center gap-2 px-3 sm:px-6">
+          <Clock3Icon className="size-4 shrink-0" strokeWidth={2} />
+          <span className="min-w-0 flex-1">
+            <span className="flex gap-[1ch] font-semibold">
+              <span className="truncate">{who}</span>
+              <span className="shrink-0">{waits}</span>
             </span>
-          ) : null}
-          <span className="sr-only">{C.open}</span>
-          <ChevronRightIcon
-            className="size-4 shrink-0"
-            strokeWidth={2}
-            aria-hidden
-          />
+            <span className="flex gap-[1ch]">
+              <span className="truncate">{where}</span>
+              {more ? <span className="shrink-0">{more}</span> : null}
+            </span>
+          </span>
+          <ChevronRightIcon className="size-4 shrink-0" strokeWidth={2} />
         </span>
       </span>
     </Link>

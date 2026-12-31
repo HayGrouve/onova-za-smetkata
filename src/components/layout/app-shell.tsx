@@ -8,6 +8,22 @@ import { HostOnboardingProvider } from '#/components/host-onboarding/host-onboar
 import { FriendGroupsProvider } from '#/components/bills/friend-groups-provider.tsx'
 import { PwaInstallProvider } from '#/components/pwa-install-provider.tsx'
 
+/**
+ * Keeps `--notice-height` on the root: what sticks below the header (toasts
+ * too) leaves room for the strips that show under it, one or both.
+ */
+function keepNoticeHeight(strips: HTMLDivElement) {
+  const { style } = document.documentElement
+  const observer = new ResizeObserver(() =>
+    style.setProperty('--notice-height', `${strips.offsetHeight}px`),
+  )
+  observer.observe(strips)
+  return () => {
+    observer.disconnect()
+    style.removeProperty('--notice-height')
+  }
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <PwaInstallProvider>
@@ -15,8 +31,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <HostOnboardingProvider>
           <FriendGroupsProvider>
             <BillHeaderTitleProvider>
-              {/* What sticks below the header leaves room for the notice. */}
-              <div className="flex min-h-dvh flex-col has-[[data-waiting-notice]]:[--notice-height:2rem]">
+              <div className="flex min-h-dvh flex-col">
                 <a
                   href="#main"
                   data-slot="skip-link"
@@ -25,7 +40,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   Към съдържанието
                 </a>
                 <AppHeader />
-                <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-40">
+                <div
+                  ref={keepNoticeHeight}
+                  className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-40"
+                >
                   <OfflineBanner />
                   <WaitingPaymentsNotice />
                 </div>
