@@ -1,6 +1,7 @@
 import { AppHeader } from '#/components/layout/app-header.tsx'
 import { AppFooter } from '#/components/layout/app-footer.tsx'
 import { OfflineBanner } from '#/components/layout/offline-banner.tsx'
+import { WaitingPaymentsNotice } from '#/components/layout/waiting-payments-notice.tsx'
 import { BillHeaderTitleProvider } from '#/components/layout/bill-header-title.tsx'
 import { PaymentSettingsProvider } from '#/components/bills/payment-settings-provider.tsx'
 import { HostOnboardingProvider } from '#/components/host-onboarding/host-onboarding-provider.tsx'
@@ -14,7 +15,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <HostOnboardingProvider>
           <FriendGroupsProvider>
             <BillHeaderTitleProvider>
-              <div className="flex min-h-dvh flex-col">
+              {/* What sticks below the header leaves room for the notice. */}
+              <div className="flex min-h-dvh flex-col has-[[data-waiting-notice]]:[--notice-height:2rem]">
                 <a
                   href="#main"
                   data-slot="skip-link"
@@ -23,7 +25,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   Към съдържанието
                 </a>
                 <AppHeader />
-                <OfflineBanner />
+                <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-40">
+                  <OfflineBanner />
+                  <WaitingPaymentsNotice />
+                </div>
                 <main
                   id="main"
                   tabIndex={-1}
