@@ -25,12 +25,9 @@ export const HOST_ONBOARDING_HOME = {
 /** One short line per step: it has to fit beside × on a phone. */
 export const HOST_ONBOARDING_HINTS = {
   content: 'Снимай бележката с всички редове в кадър.',
-  restaurant: 'Напиши заведението, гостите го виждат.',
   items: 'Добави редовете: име и цена.',
   missingPrice: 'Сложи цена на всеки ред.',
-  share: 'Прати линка. Всеки се добавя сам.',
-  /** Guests may not add themselves: they pick from the names on the bill. */
-  shareNamesOnly: 'Прати линка. Всеки избира името си.',
+  share: 'Покажи QR кода или прати линка.',
   claims: 'Всеки отбелязва своето. Изчакай ги.',
   /** Someone already paid while the rest still claim. */
   claimsPaying: 'Първо потвърди плащанията.',

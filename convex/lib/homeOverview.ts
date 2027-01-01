@@ -87,7 +87,10 @@ type StoredCollectionSummary = Pick<
   | 'listHasPricedItems'
 >
 
-/** Stored collection fields, or null when the bill predates them (needs backfill). */
+/**
+ * Stored collection fields, or null when they need counting again: the bill
+ * predates them, or an older rule wrote them.
+ */
 export function readStoredCollectionSummary(
   bill: Doc<'bills'>,
 ): StoredCollectionSummary | null {
@@ -106,6 +109,12 @@ export function readStoredCollectionSummary(
   ) {
     return null
   }
+  // A bill without a name once counted as unfinished, whatever was on it.
+  const fromOlderRule =
+    bill.listHasPricedItems &&
+    (bill.listFirstIncompleteStep === 1 ||
+      (freeUnitCount === 0 && !bill.listPrepared))
+  if (fromOlderRule) return null
   return {
     listBillTotalCents: bill.listBillTotalCents ?? 0,
     listOutstandingCents: bill.listOutstandingCents,
@@ -190,7 +199,6 @@ export function buildHomeOverview(
       missing:
         nextAction === 'finish'
           ? describeMissingForBill({
-              restaurantName: bill.restaurantName,
               hasPricedItems: summary.listHasPricedItems,
               freeUnitCount: summary.listFreeUnitCount,
             })

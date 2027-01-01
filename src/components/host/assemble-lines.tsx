@@ -24,7 +24,7 @@ import { MISSING_LINE_NAME } from '#/components/bills/receipt-scan-review-sheet.
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 /**
- * Сглобяване: the receipt is built on the paper itself. Scan the paper
+ * „Бележка“: the receipt is built on the paper itself. Scan the paper
  * receipt (lines print in), or add and edit lines by hand.
  */
 export function AssembleLines({

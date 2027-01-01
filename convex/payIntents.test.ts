@@ -40,7 +40,11 @@ async function setup() {
     deliver: (
       intentId = TAP,
       others: Id<'participants'>[] = [],
-      rest: { method?: 'cash'; withdrawnIntentIds?: string[] } = {},
+      rest: {
+        method?: 'cash'
+        withdrawnIntentIds?: string[]
+        markedCents?: number | Record<Id<'participants'>, number>
+      } = {},
     ) =>
       t.mutation(api.combinedPayments.deliverTransfer, {
         ...phone,
@@ -139,7 +143,8 @@ describe('a tap the phone repeats until it hears an answer', () => {
       })
       await deliver()
       expect(await waiting()).toEqual([])
-      expect(await arrival()).toEqual({})
+      // All the phone marked is known, so it stays silent.
+      expect(await arrival()).toEqual({ sentCents: 300 })
 
       await oweAgain()
       await deliver()
@@ -306,8 +311,9 @@ describe('taking back a tap whose answer never came', () => {
     }
   })
 
-  it('converges regardless of when the Host taps confirm, reject, or received in between', async () => {
-    for (const host of ['confirm', 'reject', 'received'] as const) {
+  it.each(['confirm', 'reject', 'received'] as const)(
+    'converges regardless of when the Host taps %s in between',
+    async (host) => {
       for (const order of orders<Message>(['1', '-1', '2', '2'])) {
         for (const after of [1, 2, 3]) {
           const table = await setup()
@@ -341,8 +347,8 @@ describe('taking back a tap whose answer never came', () => {
           expect(await table.waiting(), at).toEqual(cashWaits ? cash : [])
         }
       }
-    }
-  })
+    },
+  )
 })
 
 describe('a tap that arrives after someone else paid for the seat', () => {
@@ -444,6 +450,264 @@ describe('a tap that arrives after someone else paid for the seat', () => {
     expect(await paid([ani], '')).toEqual([
       { participantId: ani, payerName: 'Друг гост' },
     ])
+  })
+})
+
+describe('a tap for less than the seats owe when it arrives', () => {
+  const balanceOf = ({ bill }: Table, seatId: Id<'participants'>) =>
+    bill.host
+      .query(api.bills.getForGuest, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+      })
+      .then(
+        (data) =>
+          data.participantBalances.find((seat) => seat.participantId === seatId)
+            ?.remainingCents,
+      )
+
+  it('tells the Host what was marked, on every screen, and leaves the rest owed', async () => {
+    const table = await setup()
+    const { t, bill, ani, phone, deliver, waiting, arrival, oweAgain } = table
+    await oweAgain()
+    await deliver(TAP, [], { markedCents: { [ani]: 300 } })
+
+    const [request] = await waiting()
+    expect(request.totalCents).toBe(300)
+    expect(
+      await t.query(api.combinedPayments.getPendingForGuest, phone),
+    ).toMatchObject({ totalCents: 300 })
+    // What home reads.
+    const stored = await t.run((ctx) => ctx.db.get(bill.billId))
+    expect(stored?.listWaitingSeats).toEqual([
+      { participantId: ani, cents: 300 },
+    ])
+    // All of what the Guest marked is there: nothing to warn about.
+    expect(await arrival()).toEqual({ sentCents: 300 })
+
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId: request._id,
+    })
+    expect(await paymentsFor(t, ani)).toEqual([
+      expect.objectContaining({ amountCents: 300 }),
+    ])
+    expect(await balanceOf(table, ani)).toBe(300)
+    await deliver(LATER_TAP, [], { markedCents: { [ani]: 300 } })
+    expect(await waiting()).toEqual([
+      expect.objectContaining({ totalCents: 300 }),
+    ])
+  })
+
+  it('is never more than was marked nor than is owed, when a price or the tip changed', async () => {
+    const setPrice = ({ bill }: Table, unitPriceCents: number) =>
+      bill.host.mutation(api.items.update, {
+        itemId: bill.itemIds[0],
+        unitPriceCents,
+      })
+    const setTip = ({ bill }: Table, tipCents: number) =>
+      bill.host.mutation(api.bills.update, { billId: bill.billId, tipCents })
+
+    for (const [what, change, expected] of [
+      ['price up', (table: Table) => setPrice(table, 400), 300],
+      ['tip up', (table: Table) => setTip(table, 120), 300],
+      ['price down', (table: Table) => setPrice(table, 200), 200],
+    ] as const) {
+      const table = await setup()
+      const { ani, deliver, waiting, arrival } = table
+      await change(table)
+      await deliver(TAP, [], { markedCents: { [ani]: 300 } })
+      expect(await waiting(), what).toEqual([
+        expect.objectContaining({ totalCents: expected }),
+      ])
+      // Less than was marked: the phone tells its Guest.
+      expect(await arrival(), what).toEqual({ sentCents: expected })
+    }
+  })
+
+  it('keeps each seat to its own sum, and leaves out a Covered seat it was not marked for', async () => {
+    const { t, bill, ani, phone, deliver, waiting } = await setup()
+    const { Боби: bobi, Вики: viki } = bill.seats
+    await t.mutation(api.guestSessions.updateCoveredSeats, {
+      ...phone,
+      coveredParticipantIds: [viki],
+    })
+    await hostTakesUnits(bill, bill.itemIds[0], [bobi])
+    await deliver(TAP, [bobi], { markedCents: { [ani]: 300, [bobi]: 300 } })
+    const [request] = await waiting()
+    expect(request).toMatchObject({
+      coveredParticipantIds: [bobi],
+      totalCents: 600,
+    })
+    await bill.host.mutation(api.combinedPayments.confirm, {
+      billId: bill.billId,
+      requestId: request._id,
+    })
+    expect(await paymentsFor(t, bobi)).toEqual([
+      expect.objectContaining({ amountCents: 300 }),
+    ])
+    expect(await paymentsFor(t, viki)).toEqual([])
+  })
+
+  /** The Бира one person had is another's now. */
+  const beerMoves = (
+    { t }: Table,
+    from: Id<'participants'>,
+    to: Id<'participants'> | null,
+  ) =>
+    t.run(async (ctx) => {
+      for (const row of await ctx.db.query('itemAssignments').collect()) {
+        if (row.participantId !== from) continue
+        if (to) await ctx.db.patch(row._id, { participantId: to })
+        else await ctx.db.delete(row._id)
+      }
+    })
+  const confirmed = async (table: Table) => {
+    const [{ _id: requestId }] = await table.waiting()
+    await table.bill.host.mutation(api.combinedPayments.confirm, {
+      billId: table.bill.billId,
+      requestId,
+    })
+  }
+
+  it('a line that moved between the people of one tap is paid by it', async () => {
+    // Ани pays 3,00 for herself and 3,00 for Боби, or only for Боби.
+    for (const own of [300, 0]) {
+      const table = await setup()
+      const { bill, ani, deliver, waiting, arrival } = table
+      const bobi = bill.seats['Боби']
+      if (own === 0) await beerMoves(table, ani, null)
+      await beerMoves(table, bobi, ani)
+      await deliver(TAP, [bobi], {
+        markedCents: { [ani]: own, [bobi]: 300 },
+      })
+      expect(await waiting()).toEqual([
+        expect.objectContaining({
+          coveredParticipantIds: [],
+          totalCents: own + 300,
+        }),
+      ])
+      expect(await arrival()).toEqual({ sentCents: own + 300 })
+    }
+
+    // Боби paid for himself meanwhile: what Ани sent is for what she took since.
+    {
+      const table = await setup()
+      const { t, bill, ani, deliver, waiting, oweAgain } = table
+      const bobi = bill.seats['Боби']
+      const { sessionToken } = await joinAsGuest(t, bill, bobi)
+      await t.mutation(api.combinedPayments.recordTransfer, {
+        billId: bill.billId,
+        sessionToken,
+        otherParticipantIds: [],
+      })
+      await confirmed(table)
+      await oweAgain()
+      await deliver(TAP, [bobi], { markedCents: { [ani]: 300, [bobi]: 300 } })
+      expect(await waiting()).toEqual([
+        expect.objectContaining({
+          coveredParticipantIds: [],
+          totalCents: 600,
+        }),
+      ])
+    }
+
+    // The Host has Боби's part by hand: the same money is not told twice.
+    {
+      const { bill, ani, deliver, waiting, oweAgain } = await setup()
+      const bobi = bill.seats['Боби']
+      await bill.host.mutation(api.payments.add, {
+        billId: bill.billId,
+        participantId: bobi,
+        amountCents: 300,
+      })
+      await oweAgain()
+      await deliver(TAP, [bobi], { markedCents: { [ani]: 300, [bobi]: 300 } })
+      expect(await waiting()).toEqual([
+        expect.objectContaining({ totalCents: 300 }),
+      ])
+    }
+  })
+
+  it('says that the Host knows of nothing when nothing is owed any more', async () => {
+    const table = await setup()
+    const { ani, deliver, waiting, arrival, oweAgain } = table
+    // Confirmed earlier, so it is not this tap's money by hand.
+    await deliver(TAP, [], { markedCents: { [ani]: 300 } })
+    await confirmed(table)
+    await oweAgain()
+    await beerMoves(table, ani, null)
+    await deliver(LATER_TAP, [], { markedCents: { [ani]: 300 } })
+    expect(await waiting()).toEqual([])
+    expect(await arrival(LATER_TAP)).toEqual({ sentCents: 0 })
+  })
+
+  it('a sum for a seat the tap does not pay for counts for nobody', async () => {
+    const { bill, ani, deliver, waiting, oweAgain } = await setup()
+    await oweAgain()
+    await deliver(TAP, [], {
+      markedCents: { [ani]: 300, [bill.seats['Вики']]: 300 },
+    })
+    expect(await waiting()).toEqual([
+      expect.objectContaining({ coveredParticipantIds: [], totalCents: 300 }),
+    ])
+  })
+
+  it('takes the sum marked for a merged seat along to the kept one', async () => {
+    for (const into of ['other', 'own'] as const) {
+      const { bill, ani, deliver, waiting, oweAgain } = await setup()
+      const { Боби: bobi, Вики: viki } = bill.seats
+      const kept = into === 'own' ? ani : viki
+      await bill.host.mutation(api.participants.merge, {
+        fromId: bobi,
+        intoId: kept,
+      })
+      if (into === 'own') await oweAgain()
+      else await hostTakesUnits(bill, bill.itemIds[0], [viki])
+      await deliver(TAP, [bobi, viki], {
+        markedCents: { [ani]: 300, [bobi]: 300, [viki]: 300 },
+      })
+      expect(await waiting(), into).toEqual([
+        expect.objectContaining({
+          coveredParticipantIds: [viki],
+          totalCents: 900,
+        }),
+      ])
+    }
+  })
+
+  it('from a page of before: a total stands for one seat only, and without any sum the bill decides', async () => {
+    const sent = async (
+      others: (table: Table) => Id<'participants'>[],
+      markedCents?: number,
+    ) => {
+      const table = await setup()
+      await table.oweAgain()
+      await table.deliver(TAP, others(table), { markedCents })
+      return (await table.waiting())[0].totalCents
+    }
+    expect(await sent(() => [], 300)).toBe(300)
+    expect(await sent(({ bill }) => [bill.seats['Боби']], 600)).toBe(900)
+    expect(await sent(() => [])).toBe(600)
+  })
+
+  it('cash is handed over later, for what the slip says then', async () => {
+    const { ani, deliver, waiting, oweAgain } = await setup()
+    await oweAgain()
+    await deliver(TAP, [], { method: 'cash', markedCents: { [ani]: 300 } })
+    expect(await waiting()).toEqual([
+      expect.objectContaining({ method: 'cash', totalCents: 600 }),
+    ])
+  })
+
+  it('refuses sums no phone can show', async () => {
+    const { ani, deliver, waiting } = await setup()
+    for (const cents of [-1, 1.5, NaN, Infinity]) {
+      await expect(
+        deliver(TAP, [], { markedCents: { [ani]: cents } }),
+      ).rejects.toThrow(COMBINED_PAYMENT_MESSAGES.invalidMarked)
+    }
+    expect(await waiting()).toEqual([])
   })
 })
 

@@ -4,13 +4,17 @@ import * as React from 'react'
 import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
 
 import { buttonVariants } from '#/components/ui/button.tsx'
+import { useBackCloses } from '#/hooks/use-back-closes.ts'
 import { useReturnFocus } from '#/hooks/use-return-focus.ts'
 import { cn } from '#/lib/utils.ts'
 
 function AlertDialog({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
-  return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
+  const layer = useBackCloses(props)
+  return (
+    <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} {...layer} />
+  )
 }
 
 function AlertDialogTrigger({

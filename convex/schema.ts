@@ -88,6 +88,11 @@ export default defineSchema({
   bills: defineTable({
     ownerId: v.id('users'),
     restaurantName: v.string(),
+    /**
+     * The name is „Сметка 31.12“, filled in because nobody typed one: a name
+     * the Host types or a receipt prints takes its place, a new date moves it.
+     */
+    restaurantNameIsDefault: v.optional(v.boolean()),
     date: v.number(),
     note: v.optional(v.string()),
     status: v.union(v.literal('draft'), v.literal('final')),
@@ -424,7 +429,10 @@ export default defineSchema({
     intentId: v.string(),
     /** Missing when the tap made none: nothing was owed, or it was taken back first. */
     requestId: v.optional(v.id('combinedPaymentRequests')),
-    /** What that request came to: the phone tells its Guest if it marked more. */
+    /**
+     * What the Host knows of it: that request, or with none what they marked by
+     * hand for these seats. The phone tells its Guest if it marked more.
+     */
     sentCents: v.optional(v.number()),
     /** How this tap pays; missing for a transfer, as on the request. */
     method: v.optional(v.literal('cash')),

@@ -2,7 +2,6 @@ import { countFreeUnits } from './unit-coverage'
 import {
   hasAtLeastOneParticipant,
   hasItemsWithPositiveLineTotal,
-  isRestaurantReady,
 } from './bill-readiness'
 import { splitUnitShareAmongAssignees } from './unit-share-allocation'
 import { settleBySender } from './overpay'
@@ -522,18 +521,12 @@ export function calculateParticipantBreakdown(
 }
 
 export interface ValidationError {
-  code:
-    | 'no_participants'
-    | 'no_items'
-    | 'empty_units'
-    | 'missing_restaurant'
-    | 'unpaid_participants'
+  code: 'no_participants' | 'no_items' | 'empty_units' | 'unpaid_participants'
   message: string
 }
 
 export function validateBillForFinalize(
   input: BillExtras & {
-    restaurantName: string
     participants: ParticipantInput[]
     items: ItemInput[]
     assignments: AssignmentInput[]
@@ -542,13 +535,6 @@ export function validateBillForFinalize(
   },
 ): ValidationError[] {
   const errors: ValidationError[] = []
-
-  if (!isRestaurantReady(input.restaurantName)) {
-    errors.push({
-      code: 'missing_restaurant',
-      message: 'Въведи име на ресторант.',
-    })
-  }
 
   if (!hasAtLeastOneParticipant(input.participants)) {
     errors.push({

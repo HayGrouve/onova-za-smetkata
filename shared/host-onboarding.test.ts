@@ -14,7 +14,6 @@ import type { HostOnboardingBillContext } from './host-onboarding'
 import { HOST_ONBOARDING_HINTS } from './host-onboarding-messages'
 
 const emptyBill: HostOnboardingBillContext = {
-  restaurantName: '',
   guestCount: 0,
   items: [],
   assignments: [],
@@ -27,7 +26,6 @@ const emptyBill: HostOnboardingBillContext = {
 }
 const lined: HostOnboardingBillContext = {
   ...emptyBill,
-  restaurantName: 'Механа',
   receiptUploaded: true,
   items: [{ id: 'i1', unitPriceCents: 500, quantity: 2 }],
 }
@@ -61,13 +59,11 @@ describe('host-onboarding', () => {
     ).toBe(false)
 
     const bill = {
-      restaurantName: 'Механа',
       items: [{ id: 'i1', unitPriceCents: 500, quantity: 1 }],
       assignments: [{ itemId: 'i1', participantId: 'host', unitIndex: 0 }],
     }
     expect(isPreparedBill(bill)).toBe(true)
     expect(isPreparedBill({ ...bill, assignments: [] })).toBe(false)
-    expect(isPreparedBill({ ...bill, restaurantName: ' ' })).toBe(false)
 
     const step1Done = (ctx: HostOnboardingBillContext) =>
       isEditorStepGuidanceComplete(
@@ -76,7 +72,6 @@ describe('host-onboarding', () => {
         [],
       )
     expect(step1Done(emptyBill)).toBe(false)
-    expect(step1Done({ ...lined, restaurantName: '' })).toBe(false)
     expect(step1Done(lined)).toBe(true)
     expect(
       guidanceForEditorStep(
@@ -87,19 +82,15 @@ describe('host-onboarding', () => {
         1,
         ['scan-upload'],
       )?.id,
-    ).toBe('restaurant')
+    ).toBe('items')
   })
 
   it('walks first-run steps in order (lines → share → claims → allocation → review) and adapts hints', () => {
     expect(active(emptyBill)?.id).toBe('scan-upload')
-    expect(active({ ...lined, restaurantName: '' })?.id).toBe('restaurant')
     expect(active(lined)).toMatchObject({
       id: 'share',
       text: HOST_ONBOARDING_HINTS.share,
     })
-    expect(active({ ...lined, guestsMayAdd: false })?.text).toBe(
-      HOST_ONBOARDING_HINTS.shareNamesOnly,
-    )
     expect(active(lined, ['share'])?.id).toBe('allocation')
     expect(
       active({

@@ -16,7 +16,6 @@ const GUIDANCE_SCROLL_BLOCKS: Record<string, GuidanceScrollBlock> = {
   'scan-upload': 'center',
   'scan-run-ocr': 'center',
   'scan-review': 'center',
-  restaurant: 'start',
   items: 'center',
   claims: 'center',
   allocation: 'center',

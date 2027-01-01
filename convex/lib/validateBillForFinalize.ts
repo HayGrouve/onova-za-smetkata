@@ -18,7 +18,6 @@ export { validateBillForFinalize }
 
 export function assertBillCanFinalize(
   input: BillExtras & {
-    restaurantName: string
     participants: FinalizeParticipantInput[]
     items: FinalizeItemInput[]
     assignments: FinalizeAssignmentInput[]

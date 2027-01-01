@@ -7,7 +7,6 @@ import { lineTotalCents } from './bill-calculations'
 import { itemHasFullUnitCoverage } from './unit-coverage'
 
 export interface BillReadinessInput {
-  restaurantName: string
   participants: ParticipantInput[]
   items: ItemInput[]
   assignments: AssignmentInput[]
@@ -15,13 +14,8 @@ export interface BillReadinessInput {
 }
 
 export interface PreparedBillInput {
-  restaurantName: string
   items: ItemInput[]
   assignments: AssignmentInput[]
-}
-
-export function isRestaurantReady(restaurantName: string): boolean {
-  return restaurantName.trim().length > 0
 }
 
 export function hasAtLeastOneParticipant(
@@ -51,23 +45,19 @@ function hasFullUnitCoverageOnAllItems(
 }
 
 /**
- * Prepared bill milestone (GLOSSARY.md): restaurant, priced items, every Unit
- * assigned. No Guest seat is needed up front: Guests may add themselves from
- * the link, and a Unit counts once anyone — the Host included — holds it.
+ * Prepared bill milestone (GLOSSARY.md): priced items, every Unit assigned.
+ * No Guest seat is needed up front: Guests may add themselves from the link,
+ * and a Unit counts once anyone — the Host included — holds it. No name
+ * either: a bill without one gets „Сметка 31.12“ (`default-bill-name.ts`).
  */
 export function isPreparedBill(input: PreparedBillInput): boolean {
-  return (
-    isRestaurantReady(input.restaurantName) &&
-    hasPricedItems(input.items) &&
-    hasFullUnitCoverageOnAllItems(input.items, input.assignments)
-  )
+  return isAllocationReady(input)
 }
 
 export function isPreparedBillFromParticipants(
   input: BillReadinessInput,
 ): boolean {
   return isPreparedBill({
-    restaurantName: input.restaurantName,
     items: input.items,
     assignments: input.assignments,
   })
@@ -82,12 +72,4 @@ export function isAllocationReady(input: {
     hasPricedItems(input.items) &&
     hasFullUnitCoverageOnAllItems(input.items, input.assignments)
   )
-}
-
-/** Step 1 — restaurant name present and every item priced. */
-export function isBillDetailsStepReady(input: {
-  restaurantName: string
-  items: ItemInput[]
-}): boolean {
-  return isRestaurantReady(input.restaurantName) && hasPricedItems(input.items)
 }

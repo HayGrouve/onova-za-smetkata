@@ -129,11 +129,14 @@ export function useGuestPayment({
           (id) => waitingSeatIds.includes(id) && remainingOf(id) > 0,
         )
   const transferWaiting = waitingIds.length > 0
+  /** What a tap now would pay for each seat; together, the amount. */
+  const seatCents = Object.fromEntries(
+    [payerId, ...coveredIds].map((id) => [id, remainingOf(id)]),
+  )
   const amountCents =
     sent?.totalCents ??
     intent?.amountCents ??
-    payerRemainingCents +
-      coveredIds.reduce((sum, id) => sum + remainingOf(id), 0)
+    Object.values(seatCents).reduce((sum, cents) => sum + cents, 0)
 
   const revolutUsername = settings?.revolutUsername?.trim() ?? ''
   const iban = settings?.iban?.trim() ?? ''
@@ -180,7 +183,8 @@ export function useGuestPayment({
 
   /**
    * The Guest marked a payment. It is saved on the phone first and sent from
-   * there (`use-guest-transfers`): the server prices it on arrival.
+   * there (`use-guest-transfers`), with what it marked for each seat: the bill
+   * may move before it arrives.
    */
   function keepTransfer(by: PayWay | 'cash'): string {
     if (by !== 'cash') {
@@ -191,6 +195,7 @@ export function useGuestPayment({
       seatId: payerId,
       otherIds,
       amountCents,
+      seatCents,
       ...(by === 'cash' ? { method: by } : {}),
     })
   }

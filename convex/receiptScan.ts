@@ -447,7 +447,10 @@ export const importScannedItems = mutation({
             parsed.error.issues[0]?.message ?? 'Невалидно име на ресторант',
           )
         }
-        await ctx.db.patch(scan.billId, { restaurantName: parsed.data })
+        await ctx.db.patch(scan.billId, {
+          restaurantName: parsed.data,
+          restaurantNameIsDefault: undefined,
+        })
       }
     }
 

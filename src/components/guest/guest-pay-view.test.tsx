@@ -18,7 +18,7 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 import { GuestPayView } from './guest-pay-view.tsx'
 
 /** Whether the server has a payment this phone marked, when asked. */
-const arrived = null
+let arrived: { sentCents: number } | null = null
 vi.mock('convex/react', () => ({
   useQuery: vi.fn(),
   useMutation: () => vi.fn(),
@@ -54,6 +54,7 @@ const answer = (body: object) => Response.json(body)
 beforeEach(() => {
   pending = null
   paidCents = 0
+  arrived = null
   owedCents = 300
   settings = { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
   rejection = null
@@ -184,7 +185,7 @@ function Page(page: Omit<Props, 'transfers'>) {
   const transfers = useGuestTransfers({
     billId: page.billId,
     session: PHONE,
-    bill: undefined,
+    bill: { ...page.data, seatMerges: [] },
     closed: false,
   })
   return (
@@ -332,6 +333,28 @@ it('an undelivered transfer: no success toast, actions before bank details, and 
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   }
+})
+
+it('a marked payment goes out with the sum on the slip, seat by seat', () => {
+  vi.stubGlobal('open', () => ({}))
+  payPage('checked')
+  fireEvent.click(button(PAY_COPY.payRevolut('3,00\u00a0€'))!)
+  const [, init] = send.mock.calls[0] as unknown as [string, { body: string }]
+  expect(JSON.parse(init.body)).toMatchObject({
+    args: [{ markedCents: { [BOBI]: 300 } }],
+  })
+})
+
+it('a marked payment the Host sees nothing of is never dropped in silence', async () => {
+  vi.stubGlobal('open', () => ({}))
+  arrived = { sentCents: 0 }
+  payPage('checked')
+  fireEvent.click(button(PAY_COPY.payRevolut('3,00\u00a0€'))!)
+  const notice = await screen.findByTestId('lost-payment')
+  expect(notice.textContent).toMatch(
+    /^Отбеляза превод 3,00\s€, но Цвети не го вижда/,
+  )
+  expect(notice.textContent).not.toContain(' 0,00')
 })
 
 it('the first way the Host gave is the red one with the sum; a notice about sent money makes it quiet', () => {

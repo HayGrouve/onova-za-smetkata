@@ -75,7 +75,7 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
     name: new RegExp(`чака.*${bistro}`),
   })
 
-  // Back in Сглобяване: the payment comes to the dock there too.
+  // Back on „Бележка“: the payment comes to the dock there too.
   await goToBillStep(hostPage, 1)
   await promiseCash(phones[0].page)
   await expect(promised(ani)).toBeInViewport({ timeout: 15_000 })

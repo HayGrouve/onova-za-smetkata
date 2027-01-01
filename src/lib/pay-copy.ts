@@ -67,9 +67,9 @@ export const PAY_COPY = {
     cash: boolean,
   ) =>
     `${payer} вече плати вместо теб. Ако и ти ${cash ? `даде ${amount} в брой` : `прати ${amount}`}, кажи на ${host}.`,
-  /** Someone else had paid for one of its people: the Host sees the rest. */
-  arrivedForLess: (host: string, amount: string, arrived: string) =>
-    `Отбеляза превод ${amount}, но ${host} вижда само ${arrived}. Ако прати ${amount}, кажи на ${host}.`,
+  /** The bill changed first: the Host sees a part (`arrived`), or nothing. */
+  arrivedForLess: (host: string, amount: string, arrived: string | null) =>
+    `Отбеляза превод ${amount}, но ${host} ${arrived ? `вижда само ${arrived}` : 'не го вижда, защото сметката се промени'}. Ако прати ${amount}, кажи на ${host}.`,
   /** The news, not the money. */
   retryNow: 'Прати съобщението пак',
   /** The phone cannot send it any more, its seat is gone: the Guest has to. */

@@ -2,12 +2,20 @@ import * as React from 'react'
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 
+import { useBackCloses } from '#/hooks/use-back-closes.ts'
 import { cn } from '#/lib/utils.ts'
 
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  const layer = useBackCloses(props)
+  return (
+    <DropdownMenuPrimitive.Root
+      data-slot="dropdown-menu"
+      {...props}
+      {...layer}
+    />
+  )
 }
 
 function DropdownMenuPortal({

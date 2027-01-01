@@ -18,13 +18,20 @@ export type TransferIntent = {
   /** The other Guests picked on the Pay step. */
   otherIds: string[]
   method?: 'cash'
-  /** What the slip read at the tap, to show again. The server prices it anew. */
+  /** What the slip read at the tap, to show again. */
   amountCents: number
+  /**
+   * The same by seat. The Host is told no more than this, whatever the seat
+   * came to owe since. Missing on a tap saved by an earlier release.
+   */
+  seatCents?: Record<string, number>
   at: number
   /** The answer is slow or an attempt failed: time to tell the Guest. */
   late?: true
   /** The server said no, and why. Sent again only when the Guest asks. */
   refused?: string
+  /** Since when the server crashes on every attempt, without a reason. */
+  crashedAt?: number
   /** The server answered; the page's live queries may still be behind. */
   delivered?: true
   /** The Guest took it back; now that is what the server has to hear. */
@@ -35,8 +42,8 @@ export type TransferIntent = {
    */
   coveredBy?: string
   /**
-   * What the Host was told, when that is less than was marked: someone else had
-   * paid for one of its people. Kept only for the notice.
+   * What the Host was told, when that is less than was marked, or 0: the bill
+   * changed first. Kept only for the notice.
    */
   arrivedCents?: number
   /** The Guest closed the notice about it (`dismiss`). */
@@ -52,6 +59,8 @@ export interface TransferServer {
       otherParticipantIds: string[]
       method?: 'cash'
       withdrawnIntentIds?: string[]
+      /** By seat, or the total alone when the phone knows no more. */
+      markedCents?: number | Record<string, number>
     },
     signal: AbortSignal,
   ) => Promise<unknown>
@@ -65,6 +74,8 @@ export interface TransferServer {
 export const INTENT_LIFETIME_MS = 24 * 60 * 60_000
 /** No answer for this long: the Guest is told the Host does not know yet. */
 export const SLOW_ANSWER_MS = 2_500
+/** Two crashes this far apart are no passing hiccup. */
+const CRASHES_APART_MS = 1_000
 /** An attempt without an answer by then is given up, and the next one starts. */
 export const ATTEMPT_MS = 10_000
 
@@ -103,6 +114,18 @@ function classifyFailure(error: unknown): 'seat' | 'refused' | 'passing' {
   return reason === null || reason === GUEST_FLOW_MESSAGES.tooManyRequests
     ? 'passing'
     : 'refused'
+}
+
+/**
+ * The function itself failed, without a reason. Production says no more than
+ * this, also when it does not know an argument.
+ */
+function isServerCrash(error: unknown): boolean {
+  return (
+    getConvexErrorData(error) === null &&
+    error instanceof Error &&
+    /^\[Request ID: \w+\] Server Error/.test(error.message)
+  )
 }
 
 /**
@@ -187,19 +210,35 @@ export function createTransferOutbox(deps: {
     const takenBack = list()
       .filter((one) => one.withdrawn && one.billId === billId)
       .map((one) => one.intentId)
+    const tap = {
+      billId,
+      sessionToken,
+      intentId,
+      otherParticipantIds: intent.otherIds,
+      ...(intent.method ? { method: intent.method } : {}),
+      ...(takenBack.length > 0 ? { withdrawnIntentIds: takenBack } : {}),
+    }
+    // Cash is for what the slip says when it is handed over.
+    const marked =
+      intent.method === 'cash'
+        ? {}
+        : { markedCents: intent.seatCents ?? intent.amountCents }
     const answer = withdrawn
       ? server.withdraw({ billId, sessionToken, intentId }, signal)
-      : server.deliver(
-          {
-            billId,
-            sessionToken,
-            intentId,
-            otherParticipantIds: intent.otherIds,
-            ...(intent.method ? { method: intent.method } : {}),
-            ...(takenBack.length > 0 ? { withdrawnIntentIds: takenBack } : {}),
-          },
-          signal,
-        )
+      : server
+          .deliver({ ...tap, ...marked }, signal)
+          .catch((error: unknown) => {
+            // A server rolled back to before `markedCents` crashes on it every
+            // time, and the payment must still get there. Not at the first
+            // crash: without the sums the Host may be told too much.
+            const sure =
+              isServerCrash(error) &&
+              'markedCents' in marked &&
+              intent.crashedAt !== undefined &&
+              now() - intent.crashedAt >= CRASHES_APART_MS
+            if (!sure) throw error
+            return server.deliver(tap, signal)
+          })
     void answer
       .then(
         () => {
@@ -209,6 +248,11 @@ export function createTransferOutbox(deps: {
         },
         (error: unknown) => {
           if (!isCurrent()) return
+          patch(intentId, {
+            crashedAt: isServerCrash(error)
+              ? (intent.crashedAt ?? now())
+              : undefined,
+          })
           const failure = classifyFailure(error)
           if (failure === 'passing') patch(intentId, { late: true })
           // A withdrawal the server refuses has nothing left to take back.
@@ -241,7 +285,12 @@ export function createTransferOutbox(deps: {
     keep(
       tap: Pick<
         TransferIntent,
-        'billId' | 'seatId' | 'otherIds' | 'method' | 'amountCents'
+        | 'billId'
+        | 'seatId'
+        | 'otherIds'
+        | 'method'
+        | 'amountCents'
+        | 'seatCents'
       >,
     ): string {
       const intentId = deps.newId()
@@ -251,7 +300,7 @@ export function createTransferOutbox(deps: {
     drop,
     /**
      * The server has it, but the Host was told of nothing (someone else had
-     * paid) or of less than was marked: the Guest is told.
+     * paid, or nothing is owed) or of less than was marked: the Guest is told.
      */
     mismatched: (
       intentId: string,

@@ -66,11 +66,56 @@ export function participantRemainingCents(
   return Math.max(0, totals.byParticipant[participantId].balanceCents)
 }
 
+/** What a phone marked for each seat; a seat not in it was not marked. */
+export type MarkedCents = ReadonlyMap<string, number>
+
+/**
+ * What a Pay request takes for a seat: all it owes now, but never more than
+ * the phone marked for it, when it said.
+ */
+export function payableCents(
+  totals: BillTotals,
+  participantId: string,
+  marked?: MarkedCents,
+): number {
+  const remaining = participantRemainingCents(totals, participantId)
+  return marked
+    ? Math.min(remaining, marked.get(participantId) ?? 0)
+    : remaining
+}
+
+/**
+ * A line may move between the people of one tap after it: what they need no
+ * more of the marked total goes to the rest of their debt, `ownId` first.
+ * `knownCents` of it the Host has by hand, so that is not told again.
+ */
+export function spreadMarked(
+  totals: BillTotals,
+  ownId: string,
+  marked: MarkedCents,
+  knownCents: number,
+): MarkedCents {
+  const spread = new Map<string, number>()
+  for (const id of [ownId, ...marked.keys()]) {
+    spread.set(id, payableCents(totals, id, marked))
+  }
+  const sum = (sums: MarkedCents) =>
+    [...sums.values()].reduce((a, b) => a + b, 0)
+  let left = Math.max(0, sum(marked) - sum(spread) - knownCents)
+  for (const [id, cents] of spread) {
+    const more = Math.min(left, participantRemainingCents(totals, id) - cents)
+    spread.set(id, cents + more)
+    left -= more
+  }
+  return spread
+}
+
 function validateCoveredParticipantIds(
   coveredParticipantIds: string[],
   payerParticipantId: string,
   coveredPendingIds: Set<string>,
   totals: BillTotals,
+  marked: MarkedCents | undefined,
 ):
   | { ok: true; coveredAmountsByParticipant: Record<string, number> }
   | { ok: false; message: string } {
@@ -91,7 +136,7 @@ function validateCoveredParticipantIds(
         message: COMBINED_PAYMENT_MESSAGES.coveredPendingExists,
       }
     }
-    const coveredAmountCents = participantRemainingCents(totals, coveredId)
+    const coveredAmountCents = payableCents(totals, coveredId, marked)
     if (coveredAmountCents <= 0) {
       return {
         ok: false,
@@ -115,10 +160,12 @@ export function pricePayRequest(input: {
   /** Seats another live Pay request already pays for. */
   coveredPendingIds: Set<string>
   totals: BillTotals
+  marked?: MarkedCents
 }): ({ ok: true } & PayRequestPrice) | { ok: false; message: string } {
-  const payerAmountCents = participantRemainingCents(
+  const payerAmountCents = payableCents(
     input.totals,
     input.payerParticipantId,
+    input.marked,
   )
   if (input.coveredParticipantIds.length === 0) {
     if (payerAmountCents <= 0) {
@@ -138,6 +185,7 @@ export function pricePayRequest(input: {
     input.payerParticipantId,
     input.coveredPendingIds,
     input.totals,
+    input.marked,
   )
   if (!covered.ok) return covered
 

@@ -21,7 +21,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
   const ani = `Ани ${stamp}`
   const bobi = `Боби ${stamp}`
 
-  // Сглобяване: restaurant, people, one line of two beers.
+  // „Бележка“: restaurant, people, one line of two beers.
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
   await configureRevolut(hostPage)
@@ -34,7 +34,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
   await addBillItem(hostPage, { name: 'Бира', price: '4.00', quantity: 2 })
   const joinUrl = await getJoinUrl(hostPage)
 
-  // На масата: Ани claims from her phone and sends the money.
+  // „Маса“: Ани claims from her phone and sends the money.
   const guest = await joinAsGuest(browser, joinUrl, ani)
   await takeUnit(guest.page, 'Бира')
   await expect(guest.page.getByTestId('claim-pay-bar-amount')).toHaveText(
@@ -60,8 +60,8 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     timeout: 15_000,
   })
 
-  // Разплащане: confirm Ани's transfer, mark Боби's money as received, finalize.
-  await hostPage.getByRole('button', { name: 'Към разплащане' }).click()
+  // „Плащане“: confirm Ани's transfer, mark Боби's money as received, finalize.
+  await hostPage.getByRole('button', { name: 'Към плащане' }).click()
   const banner = hostPage.getByText(new RegExp(`${ani} отбеляза превод 4,00`))
   await expect(banner).toBeVisible({ timeout: 15_000 })
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()
@@ -86,6 +86,14 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     .click()
   await hostPage.waitForURL(/summary/, { timeout: 20_000 })
   await expect(hostPage.getByText('Приключена').first()).toBeVisible()
+  // The stamp lands big: a page it makes wider pushes the dock off the phone.
+  await expect(
+    hostPage.getByRole('button', { name: 'Към сметките' }),
+  ).toBeVisible()
+  await hostPage.waitForTimeout(1_500)
+  expect(await hostPage.evaluate(() => window.innerWidth)).toBe(
+    hostPage.viewportSize()?.width,
+  )
 
   await guest.context.close()
   await hostContext.close()

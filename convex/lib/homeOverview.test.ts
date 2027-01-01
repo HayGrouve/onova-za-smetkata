@@ -122,7 +122,7 @@ describe('homeOverview', () => {
       ['b3', 'finish', '2 ничии'],
     ])
 
-    // Zero-Share guests stay out of owingGuestCount denominator; empty draft hints missing restaurant
+    // Zero-Share guests stay out of owingGuestCount denominator; empty draft hints missing lines, never the name
     const zeroShare = draft('b5', {
       listGuestBalances: [
         {
@@ -151,7 +151,7 @@ describe('homeOverview', () => {
       {
         nextAction: 'finish',
         firstIncompleteStep: 1,
-        missing: 'Липсва ресторант',
+        missing: 'Няма редове с цена',
       },
     ])
   })
@@ -191,8 +191,8 @@ describe('homeOverview', () => {
       listOutstandingCents: 0,
       listCollectedCents: 0,
       listGuestBalances: [],
-      listPrepared: false,
-      listFirstIncompleteStep: 3,
+      listPrepared: true,
+      listFirstIncompleteStep: 4,
       listHasPricedItems: true,
     }
     expect(
