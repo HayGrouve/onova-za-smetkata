@@ -70,7 +70,7 @@ export const TABLE_DOCK_COPY = {
         : took
     const both = `${paidText} ${nothing}`
     // How many took nothing matters more than a second name.
-    return empty.length > NAMED_MAX && both.length > SURE_CHARS
+    return empty.length > 1 && both.length > SURE_CHARS
       ? `${paidText} Още нищо не взеха: ${shortList(empty, 1)}.`
       : both
   },
