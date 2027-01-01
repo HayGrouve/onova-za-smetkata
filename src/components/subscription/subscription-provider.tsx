@@ -32,12 +32,14 @@ export function SubscriptionProvider({
   const [message, setMessage] = useState<string>(
     SUBSCRIPTION_MESSAGES.QUOTA_BILLS,
   )
+  const [code, setCode] = useState<QuotaErrorCode>('QUOTA_BILLS')
   const openPaywall = useCallback(
-    (code?: QuotaErrorCode, customMessage?: string) => {
+    (nextCode?: QuotaErrorCode, customMessage?: string) => {
+      setCode(nextCode ?? 'QUOTA_BILLS')
       setMessage(
         customMessage ??
-          (code
-            ? SUBSCRIPTION_MESSAGES[code]
+          (nextCode
+            ? SUBSCRIPTION_MESSAGES[nextCode]
             : SUBSCRIPTION_MESSAGES.QUOTA_BILLS),
       )
       setOpen(true)
@@ -67,6 +69,7 @@ export function SubscriptionProvider({
         <QuotaPaywallSheet
           open={open}
           onOpenChange={setOpen}
+          code={code}
           message={message}
         />
       </MountOnFirstOpen>

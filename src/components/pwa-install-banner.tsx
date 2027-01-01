@@ -97,6 +97,7 @@ export function PwaInstallBanner() {
             <Button
               type="button"
               size="sm"
+              variant="outline"
               onClick={() => void handleInstall()}
             >
               Инсталирай
