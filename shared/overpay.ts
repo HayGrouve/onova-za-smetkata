@@ -73,10 +73,10 @@ function addTo(list: MoneyBack[], toId: string, cents: number) {
 /**
  * One seat's overpay, split by who sent the money. Each refund took back the
  * newest money its recipient had on the seat when it was given; what the seat
- * still has above its Share goes back newest payment first. So if X paid 5 € in cash,
- * then B covered X for 15 € and X's Units moved away, B gets 15 € back and X
- * gets 5 € — not 20 € to B. Rounding and shortfalls are not taken out here:
- * they count per sender across the bill (`settleBySender`).
+ * still has above its Share goes back newest payment first. So if X paid 5 €
+ * in cash, then B covered X for 15 € and X's Units moved away, B gets 15 €
+ * back and X gets 5 €, not 20 € to B. Rounding and shortfalls are not taken
+ * out here: they count per sender across the bill (`settleBySender`).
  */
 export function seatOverpay(input: {
   seatId: string
