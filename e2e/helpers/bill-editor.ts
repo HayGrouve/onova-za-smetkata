@@ -7,12 +7,11 @@ export function billIdFromUrl(url: string): string | undefined {
 }
 
 /**
- * The receipt's phase timeline: steps 1 and 2 are both Сглобяване (the
- * people section is lower on the same paper), 3 is На масата, 4 Разплащане.
+ * The receipt's phase timeline: steps 1 and 2 are both „Бележка“ (the
+ * people section is lower on the same paper), 3 is „Маса“, 4 „Плащане“.
  */
 export async function goToBillStep(hostPage: Page, step: 1 | 2 | 3 | 4) {
-  const phase =
-    step === 4 ? 'Разплащане' : step === 3 ? 'На масата' : 'Сглобяване'
+  const phase = step === 4 ? 'Плащане' : step === 3 ? 'Маса' : 'Бележка'
   await hostPage
     .getByRole('list', { name: 'Етап на сметката' })
     .getByRole('button', { name: phase })

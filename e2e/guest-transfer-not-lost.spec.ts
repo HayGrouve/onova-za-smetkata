@@ -74,7 +74,7 @@ async function phoneAtPayStep(browser: Browser, joinUrl: string, name: string) {
   }
 }
 
-/** The Host's bill on Разплащане, with a Бира for everyone. */
+/** The Host's bill on „Плащане“, with a Бира for everyone. */
 async function hostBill(browser: Browser, names: string[]) {
   const { context, page } = await openHostContext(browser)
   await configureRevolut(page)
