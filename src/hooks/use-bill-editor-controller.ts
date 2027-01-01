@@ -450,6 +450,19 @@ export function useBillEditorController({
     if (tapped) void flushSave()
   }
 
+  /**
+   * An amount that turned invalid: what was typed on the way to it („5“, then
+   * „5a“) is not meant any more.
+   */
+  function forgetAmount(kind: 'tip' | 'discount' | 'service') {
+    const pending = pendingSaveRef.current
+    if (!pending) return
+    const patch = { ...pending.patch }
+    delete patch[`${kind}Cents`]
+    pendingSaveRef.current =
+      Object.keys(patch).length > 0 ? { ...pending, patch } : null
+  }
+
   function handleExtraCents(kind: 'discount' | 'service', cents: number) {
     scheduleSave(
       kind === 'discount' ? { discountCents: cents } : { serviceCents: cents },
@@ -476,6 +489,7 @@ export function useBillEditorController({
     scheduleValidatedSave,
     handleTipValidCents,
     handleExtraCents,
+    forgetAmount,
     setMetadata,
     setFieldErrors,
     /** Send what is still waiting to be saved now. */

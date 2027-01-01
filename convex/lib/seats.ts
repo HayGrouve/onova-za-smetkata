@@ -1,7 +1,7 @@
 import { ConvexError } from 'convex/values'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
-import { PAYMENT_MESSAGES } from '../../shared/payment-messages'
+import { moneyHoldsSeat, namesSeat } from '../../shared/seat-removal'
 import { SEAT_MERGE_MESSAGES } from '../../shared/guest-flow-messages'
 import {
   mergeMovesOthersMoney,
@@ -23,33 +23,6 @@ import { forgetFreedSeats, rememberMerge } from './seatHandoff'
 import { hashSessionToken } from './sessionTokenHash'
 import { touchBill } from './touchBill'
 
-/**
- * A seat with money still counted on the bill cannot be removed: its own
- * payments net of refunds, or money it sent for other seats net of what came
- * back to it. The Host undoes the payment or gives the money back first.
- */
-function assertSeatHoldsNoMoney(
-  participant: Doc<'participants'>,
-  billPayments: readonly Doc<'payments'>[],
-) {
-  let own = 0
-  let sent = 0
-  for (const p of billPayments) {
-    if (p.participantId === participant._id) {
-      own += p.amountCents
-      continue
-    }
-    if (p.paidByParticipantId === participant._id) sent += p.amountCents
-    if (p.refundToParticipantId === participant._id) sent += p.amountCents
-  }
-  if (own !== 0) {
-    throw new ConvexError(PAYMENT_MESSAGES.seatHasPayments(participant.name))
-  }
-  if (sent !== 0) {
-    throw new ConvexError(PAYMENT_MESSAGES.seatPaidForOthers(participant.name))
-  }
-}
-
 export async function billPaymentsOf(
   ctx: QueryCtx | MutationCtx,
   billId: Id<'bills'>,
@@ -58,15 +31,6 @@ export async function billPaymentsOf(
     .query('payments')
     .withIndex('by_billId', (q) => q.eq('billId', billId))
     .collect()
-}
-
-/** A payment row names the seat: on it, sent by it, or given back to it. */
-export function namesSeat(payment: Doc<'payments'>, seatId: string) {
-  return (
-    payment.participantId === seatId ||
-    payment.paidByParticipantId === seatId ||
-    payment.refundToParticipantId === seatId
-  )
 }
 
 /**
@@ -80,7 +44,10 @@ export async function removeSeats(
   bill: Doc<'bills'>,
 ) {
   const billPayments = await billPaymentsOf(ctx, bill._id)
-  for (const seat of seats) assertSeatHoldsNoMoney(seat, billPayments)
+  for (const seat of seats) {
+    const refusal = moneyHoldsSeat(seat, billPayments)
+    if (refusal) throw new ConvexError(refusal)
+  }
   const leaving = new Set<string>(seats.map((seat) => seat._id))
   for (const p of billPayments) {
     if ([...leaving].some((seatId) => namesSeat(p, seatId))) {

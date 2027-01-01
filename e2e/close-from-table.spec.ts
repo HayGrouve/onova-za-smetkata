@@ -38,6 +38,14 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
     host.getByText(new RegExp(`${ani} отбеляза превод 4,00`)),
   ).toBeVisible({ timeout: 15_000 })
   await host.getByRole('button', { name: 'Друг', exact: true }).click()
+  // „5“, a pause, „5a“, out of the field: 5,00 € is not meant any more.
+  await host.locator('#tip').fill('5')
+  await host.waitForTimeout(800)
+  await host.locator('#tip').fill('5a')
+  await host.locator('#tip').blur()
+  await expect(host.locator('#tip-error')).toBeVisible()
+  await host.waitForTimeout(1000)
+  await expect(host.getByRole('alertdialog')).toBeHidden()
   await host.locator('#tip').fill('3,00')
   // Still in the field: asked after some quiet seconds, so it is never lost.
   const question = host.getByRole('alertdialog')

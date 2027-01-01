@@ -15,7 +15,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import { useAskSeatRemoval, useSeatRemoval } from '#/hooks/use-seat-removal.ts'
+import {
+  useAskSeatRemoval,
+  useSeatRemoval,
+  useSeatRemovalRefusal,
+} from '#/hooks/use-seat-removal.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { getClearAllGuestsCopy } from '#/lib/destructive-action-copy.ts'
@@ -70,6 +74,7 @@ export function ParticipantList({
   const addParticipant = useMutation(api.participants.add)
   const addGroupToBill = useMutation(api.friendGroups.addToBill)
   const askRemoval = useAskSeatRemoval(billId)
+  const refusalFor = useSeatRemovalRefusal(billId)
   const removeSeat = useSeatRemoval()
   const removeAllGuests = useMutation(api.participants.removeAllGuests)
   const recentNames = useQuery(api.participants.listRecentNames, { limit: 12 })
@@ -155,6 +160,11 @@ export function ParticipantList({
   }
 
   async function handleClearAllGuestsWithConfirm() {
+    const refusal = refusalFor(guestParticipants.map((guest) => guest._id))
+    if (refusal) {
+      toast.error(refusal)
+      return
+    }
     const confirmed = await confirm(
       getClearAllGuestsCopy(guestParticipants.length),
     )

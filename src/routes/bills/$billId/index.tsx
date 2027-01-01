@@ -116,6 +116,7 @@ function BillEditorContent({
     scheduleValidatedSave,
     handleTipValidCents,
     handleExtraCents,
+    forgetAmount,
     setMetadata,
     setFieldErrors,
     setAddGuestFocused,
@@ -222,6 +223,7 @@ function BillEditorContent({
             const validated = validateBillMetadataField('tip', value)
             if (!validated.ok) {
               setFieldErrors((prev) => ({ ...prev, tip: validated.message }))
+              forgetAmount('tip')
               return
             }
             clearFieldError('tip')
@@ -249,6 +251,7 @@ function BillEditorContent({
               discountCents={bill.discountCents ?? 0}
               serviceCents={bill.serviceCents ?? 0}
               onChange={handleExtraCents}
+              onInvalid={forgetAmount}
             />
           </div>
         ) : null}

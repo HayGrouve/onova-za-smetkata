@@ -127,6 +127,31 @@ describe('whose sum a change moves after they paid', () => {
     expect(moves(removeSeat('petar'), shared)).toEqual([
       move('maria', 'paid', { owesCents: 1000 }),
     ])
+    // They had paid for Мария and got it all back, then she paid herself:
+    // the payment and its return both leave with them.
+    expect(
+      moves(
+        removeSeat('petar'),
+        bill({
+          bill: { hostParticipantId: 'host' },
+          payments: [
+            {
+              participantId: 'maria',
+              amountCents: 2000,
+              paidAt: 1,
+              paidByParticipantId: 'petar',
+            },
+            {
+              participantId: 'maria',
+              amountCents: -2000,
+              paidAt: 2,
+              refundToParticipantId: 'petar',
+            },
+            { participantId: 'maria', amountCents: 2000, paidAt: 3 },
+          ],
+        }),
+      ),
+    ).toEqual([])
     // Their own Units only become free.
     expect(moves(removeSeat('petar'), bill({ bill: {} }))).toEqual([])
   })

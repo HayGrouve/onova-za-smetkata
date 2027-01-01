@@ -15,6 +15,7 @@ import {
 } from './overpay'
 import type { PaymentRecord } from './overpay'
 import { extraAfterImport, extraAfterUndo } from './receipt-extras'
+import { namesSeat } from './seat-removal'
 
 /** A bill as its money is worked out. */
 export interface MoneyBill extends LoadedBillRelations {
@@ -103,17 +104,13 @@ export function moneyMoves(input: {
   if (holders.size === 0) return []
 
   const changed = input.change(bill)
-  // Somebody removed takes what came in and went back for them along.
+  // Somebody removed takes every row that names them along, as on the server.
   const stays = new Set(changed.participants.map((seat) => seat._id))
+  const gone = bill.participants.filter((seat) => !stays.has(seat._id))
   const before = positions(bill, payments)
   const after = positions(
     changed,
-    payments.filter(
-      (row) =>
-        stays.has(row.participantId) &&
-        (row.paidByParticipantId === undefined ||
-          stays.has(row.paidByParticipantId)),
-    ),
+    payments.filter((row) => !gone.some((seat) => namesSeat(row, seat._id))),
   )
   const confirmed = peopleWithMoney(bill.participants, bill.payments)
   return [...changed.participants]

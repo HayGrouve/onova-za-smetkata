@@ -2,13 +2,17 @@
 import { act, renderHook } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
 import { useQuery } from 'convex/react'
+import { toast } from 'sonner'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Id } from '../../convex/_generated/dataModel'
 import type { ConfirmOptions } from '#/lib/destructive-action-copy.ts'
+import { COMBINED_PAYMENT_MESSAGES } from '../../shared/combined-payment-messages.ts'
+import { PAYMENT_MESSAGES } from '../../shared/payment-messages.ts'
 import { changeExtras } from '../../shared/money-moves.ts'
 import { useMoneyMoveGuard } from './use-money-move-guard.ts'
 import { useAskSeatRemoval } from './use-seat-removal.ts'
 
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 vi.mock('convex/react', () => ({ useMutation: vi.fn(), useQuery: vi.fn() }))
 
 const confirm = vi.fn<(options: ConfirmOptions) => Promise<boolean>>()
@@ -44,12 +48,15 @@ const shared = (payments: Array<[string, number]>) => ({
 })
 
 let data = shared([])
+let sent: unknown[] = []
 beforeEach(() => {
   confirm.mockReset()
+  vi.mocked(toast.error).mockClear()
+  sent = []
   vi.mocked(useQuery).mockImplementation(((ref: never) =>
     getFunctionName(ref) === 'bills:get'
       ? data
-      : []) as unknown as typeof useQuery)
+      : sent) as unknown as typeof useQuery)
 })
 
 const said = (call: number) => confirm.mock.calls[call][0].reasons
@@ -95,4 +102,35 @@ it('removing a person says in its one question what somebody who paid will owe',
   expect(said(0)?.join(' ').replace(/\s/g, ' ')).toBe(
     'Мария вече плати. Ще дължи още 10,00 €. Каквото Петър дели, остава за другите. До 30 секунди след това можеш да отмениш.',
   )
+})
+
+it('a person who cannot be removed is refused at once, with no question about debts', async () => {
+  confirm.mockResolvedValue(true)
+  const ask = async () => {
+    const { result } = renderHook(() => useAskSeatRemoval(BILL))
+    await act(async () => {
+      expect(await result.current(PETAR, 'Петър')).toBe(false)
+    })
+  }
+  data = shared([
+    ['maria', 1000],
+    ['petar', 1000],
+  ])
+  await ask()
+  expect(toast.error).toHaveBeenLastCalledWith(
+    PAYMENT_MESSAGES.seatHasPayments('Петър'),
+  )
+
+  data = shared([['maria', 1000]])
+  sent = [
+    {
+      payerParticipantId: 'petar',
+      seats: [{ participantId: 'petar', cents: 1000 }],
+    },
+  ]
+  await ask()
+  expect(toast.error).toHaveBeenLastCalledWith(
+    COMBINED_PAYMENT_MESSAGES.participantHasTransfer,
+  )
+  expect(confirm).not.toHaveBeenCalled()
 })

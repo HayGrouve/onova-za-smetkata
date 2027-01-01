@@ -8,6 +8,7 @@ import { useMoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
 import { getConvexErrorData } from '#/lib/convex-error.ts'
 import { getParticipantRemoveCopy } from '#/lib/destructive-action-copy.ts'
 import { removeSeat } from '../../shared/money-moves.ts'
+import { seatRemovalRefusal } from '../../shared/seat-removal.ts'
 
 /**
  * How long „Отмени“ stays on screen (named in `getParticipantRemoveCopy`).
@@ -20,15 +21,45 @@ const UNDO_SHOWN_MS = 30_000
 const REFUSAL_SHOWN_MS = 12_000
 
 /**
+ * Why the server will not remove these people now (their money, a transfer
+ * that waits), or null: said at once, before any question.
+ */
+export function useSeatRemovalRefusal(billId: Id<'bills'>) {
+  const data = useQuery(api.bills.get, { billId })
+  const sent = useQuery(
+    api.combinedPayments.listPendingForBill,
+    data && data.bill.status !== 'final' ? { billId } : 'skip',
+  )
+  return useCallback(
+    (ids: ReadonlyArray<Id<'participants'>>) =>
+      data
+        ? seatRemovalRefusal({
+            seats: data.participants.filter((seat) => ids.includes(seat._id)),
+            payments: data.payments,
+            sent: sent ?? [],
+          })
+        : null,
+    [data, sent],
+  )
+}
+
+/**
  * „Премахване на участник?“, with what becomes of their Units and of the sums
- * of people who already paid. True when the Host says yes.
+ * of people who already paid. True when the Host says yes; somebody who cannot
+ * be removed yet is refused without a question.
  */
 export function useAskSeatRemoval(billId: Id<'bills'>) {
   const assignments = useQuery(api.bills.get, { billId })?.assignments
   const { allows } = useMoneyMoveGuard(billId)
+  const refusalFor = useSeatRemovalRefusal(billId)
 
   return useCallback(
-    (participantId: Id<'participants'>, label: string) => {
+    async (participantId: Id<'participants'>, label: string) => {
+      const refusal = refusalFor([participantId])
+      if (refusal) {
+        toast.error(refusal)
+        return false
+      }
       const rows = assignments ?? []
       const held = rows.filter((row) => row.participantId === participantId)
       const isShared = (unit: (typeof held)[number]) =>
@@ -38,7 +69,7 @@ export function useAskSeatRemoval(billId: Id<'bills'>) {
             row.unitIndex === unit.unitIndex &&
             row.participantId !== participantId,
         )
-      return allows(
+      return await allows(
         removeSeat(participantId),
         getParticipantRemoveCopy(label, {
           alone: held.some((unit) => !isShared(unit)),
@@ -46,7 +77,7 @@ export function useAskSeatRemoval(billId: Id<'bills'>) {
         }),
       )
     },
-    [assignments, allows],
+    [assignments, allows, refusalFor],
   )
 }
 
