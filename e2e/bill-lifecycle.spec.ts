@@ -86,6 +86,14 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     .click()
   await hostPage.waitForURL(/summary/, { timeout: 20_000 })
   await expect(hostPage.getByText('Приключена').first()).toBeVisible()
+  // The stamp lands big: a page it makes wider pushes the dock off the phone.
+  await expect(
+    hostPage.getByRole('button', { name: 'Към сметките' }),
+  ).toBeVisible()
+  await hostPage.waitForTimeout(1_500)
+  expect(await hostPage.evaluate(() => window.innerWidth)).toBe(
+    hostPage.viewportSize()?.width,
+  )
 
   await guest.context.close()
   await hostContext.close()

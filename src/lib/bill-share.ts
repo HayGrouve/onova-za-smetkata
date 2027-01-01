@@ -3,6 +3,10 @@ import type {
   ParticipantTotals,
 } from '../../shared/bill-calculations.ts'
 import { extrasBySeat } from '../../shared/bill-calculations.ts'
+import {
+  readsAsDefaultBillName,
+  shownBillName,
+} from '../../shared/default-bill-name.ts'
 import { copyToClipboard } from './copy-to-clipboard.ts'
 import { formatEur } from './format-currency.ts'
 import {
@@ -38,7 +42,10 @@ const dateFormatter = new Intl.DateTimeFormat('bg-BG', {
 })
 
 export function formatBillShareText(input: BillShareInput): string {
-  const title = input.restaurantName.trim() || 'Без име'
+  const name = shownBillName({
+    restaurantName: input.restaurantName,
+    date: input.date.getTime(),
+  })
   const labels = Object.fromEntries(
     input.participants.map((participant) => [
       participant.id,
@@ -50,7 +57,8 @@ export function formatBillShareText(input: BillShareInput): string {
   )
 
   const sections: string[] = [
-    `Сметка: ${title}`,
+    // „Сметка 31.12“ says it already.
+    readsAsDefaultBillName(name) ? name : `Сметка: ${name}`,
     dateFormatter.format(input.date),
   ]
 

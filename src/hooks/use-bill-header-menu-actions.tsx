@@ -40,6 +40,7 @@ import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
+import { shownBillName } from '../../shared/default-bill-name.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
 import type { GiveBack } from '../../shared/overpay.ts'
@@ -178,6 +179,7 @@ export function useBillHeaderMenuActions({
       joinUrl,
       joinLinkMessage({
         restaurantName: billData.bill.restaurantName,
+        date: billData.bill.date,
         totalCents: totals?.billTotalCents ?? 0,
       }),
     )
@@ -260,10 +262,7 @@ export function useBillHeaderMenuActions({
     })
 
     try {
-      const result = await shareOrCopyText(
-        text,
-        billData.bill.restaurantName.trim() || 'Сметка',
-      )
+      const result = await shareOrCopyText(text, shownBillName(billData.bill))
       toast.success(result === 'shared' ? 'Споделено' : 'Копирано')
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {

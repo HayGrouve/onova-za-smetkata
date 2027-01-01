@@ -45,6 +45,7 @@ import {
   useUndo,
 } from '#/components/receipt/table.tsx'
 import type { RailSeat, UndoEntry } from '#/components/receipt/table.tsx'
+import { ReceiptLoading } from '#/components/receipt/receipt-states.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import type { Phase } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -52,7 +53,7 @@ import { freeUnitsText, freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
-import { useTableQr } from '#/hooks/use-table-qr.ts'
+import { useTableQr, useTableQrDecided } from '#/hooks/use-table-qr.ts'
 import { useShortPhone } from '#/hooks/use-short-phone.ts'
 import { useFlashError } from '#/hooks/use-flash-error.ts'
 import {
@@ -84,6 +85,7 @@ import {
   toBillCalculationSnapshot,
 } from '../../../shared/bill-calculation-snapshot.ts'
 import { withExtrasText } from '../../../shared/bill-extras.ts'
+import { shownBillName } from '../../../shared/default-bill-name.ts'
 import { evenSplitSeats } from '../../../shared/even-split.ts'
 import {
   giveBackOf,
@@ -138,6 +140,8 @@ export interface HostBillViewProps {
   onPhase?: (phase: Phase) => void
   /** Present on the editor; absent on the read-only summary. */
   assemble?: AssembleSlots
+  /** „Добави хората“ on „Маса“: to the people on „Бележка“. */
+  onAddPeople?: () => void
   /** Onboarding focus: the share button and the lines to allocate. */
   guidanceFocus?: GuidanceFocusHandle
   /** Onboarding bar, shown under the header. */
@@ -151,6 +155,25 @@ export interface HostBillViewProps {
  * stamps on the slips.
  */
 export function HostBillView(props: HostBillViewProps) {
+  const { billId, data, phase } = props
+  const final = data.bill.status === 'final'
+  const pendingRequests = useQuery(
+    api.combinedPayments.listPendingForBill,
+    final ? 'skip' : { billId },
+  )
+  const qrDecided = useTableQrDecided(billId)
+  // A payment may be waiting: until that is known „Маса“ has no QR or lines to
+  // show yet, and the bill goes on loading instead of turning one to the other.
+  if (
+    phase === 'table' &&
+    !final &&
+    !qrDecided &&
+    data.items.length > 0 &&
+    data.payments.length === 0 &&
+    pendingRequests === undefined
+  ) {
+    return <ReceiptLoading lines={7} />
+  }
   return (
     <SeatsProvider
       participants={props.data.participants}
@@ -169,6 +192,7 @@ function HostBillTable({
   phase,
   onPhase,
   assemble,
+  onAddPeople,
   guidanceFocus,
   guidance,
 }: HostBillViewProps) {
@@ -246,7 +270,11 @@ function HostBillTable({
   )
   const { membersOf, freeUnits, freeCents } = receipt
   const paymentsWait = (pendingRequests ?? []).length > 0
-  const tableQr = useTableQr(billId, paymentsWait || payments.length > 0)
+  const tableQr = useTableQr(
+    billId,
+    payments.length > 0 ||
+      (pendingRequests === undefined ? undefined : paymentsWait),
+  )
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const guestSeats = participants.filter(
     (p) => p._id !== bill.hostParticipantId,
@@ -367,13 +395,21 @@ function HostBillTable({
   }, [assembling])
 
   const paperRef = useRef<HTMLElement>(null)
+  // The tapped button goes with what it was on, so the keyboard moves to what
+  // came in its place, once it is there to be read out.
+  const focusPaperRef = useRef(false)
+  useEffect(() => {
+    if (!focusPaperRef.current || activePhase !== 'table') return
+    focusPaperRef.current = false
+    paperRef.current?.focus({ preventScroll: true })
+  }, [activePhase, qrOpen])
   /** The Host's own tap: the other side comes up from its top. */
   function showQr(open: boolean) {
     setBrushId(null)
     setOpenKey(null)
+    focusPaperRef.current = true
     tableQr.choose(open)
     window.scrollTo({ top: 0 })
-    paperRef.current?.focus({ preventScroll: true })
   }
 
   async function paint(group: ClaimGroup) {
@@ -458,13 +494,28 @@ function HostBillTable({
         QR
       </Button>
     ) : null
+  const qrAction =
+    qrButton && guidanceFocus && !dockShares ? (
+      <GuidanceTarget stepId="share" focus={guidanceFocus} className="shrink-0">
+        {qrButton}
+      </GuidanceTarget>
+    ) : (
+      qrButton
+    )
+  // With adding off, somebody has to be on the bill for a Guest to come in as.
+  const canJoin = bill.guestsMayAdd !== false || !waitingForGuests
 
   const paper = qrOpen ? (
     <TableQr
-      restaurantName={bill.restaurantName}
+      restaurantName={shownBillName(bill)}
       joinUrl={joinUrl}
-      picksName={
-        bill.guestsMayAdd === false || guestSeats.some((p) => !p.addedByGuest)
+      whatToDo={
+        !canJoin
+          ? 'Добави хората, после да сканират.'
+          : bill.guestsMayAdd === false ||
+              guestSeats.some((p) => !p.addedByGuest)
+            ? 'Сканирай, избери име, отбележи своето.'
+            : 'Сканирай, въведи име, отбележи своето.'
       }
       lineCount={receipt.lines.length}
       totalCents={totals.billTotalCents}
@@ -472,6 +523,8 @@ function HostBillTable({
         ({ seat, joined }) => !seat.isHost && (joined || seat.addedByGuest),
       )}
       onSeat={setDetailId}
+      // On a short phone a payment to confirm needs the room more.
+      saysNoWayToPay={!(noRoomForSeats && paymentsWait)}
       onShowLines={() => showQr(false)}
       guidanceFocus={guidanceFocus}
     />
@@ -487,10 +540,10 @@ function HostBillTable({
                 assemble.title
               ) : (
                 <div className="flex items-start justify-between gap-3">
-                  <RestaurantTitle name={bill.restaurantName} />
+                  <RestaurantTitle name={shownBillName(bill)} />
                   {/* On phones it sits with the people, while they are there. */}
-                  {railInDock || !qrButton ? null : (
-                    <div className="md:hidden">{qrButton}</div>
+                  {railInDock || !qrAction ? null : (
+                    <div className="md:hidden">{qrAction}</div>
                   )}
                 </div>
               )
@@ -532,17 +585,21 @@ function HostBillTable({
             </>
           )}
           {final ? (
-            // On its own strip of paper: it must not lie over „Покажи“.
-            <motion.div
-              initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
-              animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 18 }}
-              className="pointer-events-none mt-6 mb-3 flex justify-center"
-            >
-              <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
-                Приключена
-              </span>
-            </motion.div>
+            // On its own strip of paper: it must not lie over „Покажи“. It lands
+            // bigger than the phone is wide, and a page that grows wider pushes
+            // the pinned dock off the screen: hence the clip.
+            <div className="overflow-x-clip">
+              <motion.div
+                initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
+                animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+                className="pointer-events-none mt-6 mb-3 flex justify-center"
+              >
+                <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
+                  Приключена
+                </span>
+              </motion.div>
+            </div>
           ) : null}
         </div>
         {/* Slips continue the paper on phones; wider screens give them a column. */}
@@ -574,9 +631,13 @@ function HostBillTable({
       freeCents={freeCents}
       shares={dockShares}
       qrOpen={qrOpen}
-      onStartQr={tableQr.start}
+      onStartQr={() => {
+        focusPaperRef.current = true
+        tableQr.start()
+      }}
       onFoldQr={() => tableQr.choose(false)}
-      canJoin={bill.guestsMayAdd !== false || !waitingForGuests}
+      canJoin={canJoin}
+      onAddPeople={onAddPeople}
       onShare={() => {
         if (!joinUrl) return
         void shareJoinLink(
@@ -584,6 +645,7 @@ function HostBillTable({
           joinUrl,
           joinLinkMessage({
             restaurantName: bill.restaurantName,
+            date: bill.date,
             totalCents: totals.billTotalCents,
           }),
         )
@@ -671,6 +733,7 @@ function HostBillTable({
           // Clear of the pinned dock however tall it grows, so the last
           // control on the page scrolls into view above it.
           'pb-[calc(var(--dock-height,240px)+24px)] md:pb-24',
+          qrOpen && 'short:pt-2',
         )}
       >
         <aside
@@ -689,7 +752,7 @@ function HostBillTable({
             hint={brushable}
             holdHint={holdHint}
             holdHintFrees={activeIds.length > 0}
-            action={qrButton}
+            action={qrAction}
           />
           {activePhase !== 'assemble' ? (
             <ActivityFeed events={events} emptyText={feedEmptyText} />
@@ -735,12 +798,13 @@ function HostBillTable({
               hint={brushable}
               holdHint={holdHint}
               holdHintFrees={activeIds.length > 0}
-              action={qrButton}
+              action={qrAction}
             />
           </div>
           <div
             ref={dockRef}
-            className="fixed inset-x-0 bottom-0 z-40 after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-table-2 md:static md:z-auto md:after:hidden"
+            // No margin from the column's spacing: pinned, it would lift off.
+            className="fixed inset-x-0 bottom-0 z-40 max-md:mb-0! after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-table-2 md:static md:z-auto md:after:hidden"
           >
             <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
               {railInDock ? (
@@ -759,16 +823,8 @@ function HostBillTable({
                         label={brushable ? 'Избери човек' : 'Хората на масата'}
                       />
                     </div>
-                    {guidanceFocus && !dockShares ? (
-                      <GuidanceTarget
-                        stepId="share"
-                        focus={guidanceFocus}
-                        className="mt-2 shrink-0"
-                      >
-                        {qrButton}
-                      </GuidanceTarget>
-                    ) : qrButton ? (
-                      <div className="mt-2 shrink-0">{qrButton}</div>
+                    {qrAction ? (
+                      <div className="mt-2 shrink-0">{qrAction}</div>
                     ) : null}
                   </div>
                   {holdHint && !paymentsWait ? (
@@ -1081,6 +1137,7 @@ function PhaseActions({
   onStartQr,
   onFoldQr,
   canJoin,
+  onAddPeople,
   onShare,
   shareGuidance,
   freeWithExtrasCents,
@@ -1110,6 +1167,7 @@ function PhaseActions({
   onFoldQr: () => void
   /** There is a name to pick, or Guests may add themselves from the link. */
   canJoin: boolean
+  onAddPeople?: () => void
   onShare: () => void
   /** Onboarding: the dock's share button is the share step while waiting. */
   shareGuidance?: GuidanceFocusHandle
@@ -1149,10 +1207,14 @@ function PhaseActions({
   const shareButton = (
     <Button
       type="button"
-      className={qrOpen ? 'w-full' : 'shrink-0'}
+      // Nobody could come in by the link yet: adding people is the next step.
+      variant={canJoin ? 'default' : 'outline'}
+      className={canJoin ? (qrOpen ? 'w-full' : 'shrink-0') : 'w-full px-2'}
       onClick={onShare}
     >
-      <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      {canJoin ? (
+        <Share2Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      ) : null}
       Сподели линка
     </Button>
   )
@@ -1371,7 +1433,7 @@ function PhaseActions({
               className={cn(
                 'flex gap-2',
                 // With the QR open the button is all there is to do.
-                qrOpen
+                qrOpen || !canJoin
                   ? 'flex-col'
                   : 'items-center max-[359px]:flex-wrap md:flex-wrap',
               )}
@@ -1380,29 +1442,42 @@ function PhaseActions({
                 <span
                   className={cn(
                     'min-w-0 flex-1 text-[12px] leading-snug max-[359px]:basis-full md:basis-36',
-                    qrOpen && 'basis-auto! text-center',
+                    (qrOpen || !canJoin) && 'basis-auto! text-center',
                     // The QR says it; a short phone needs the room.
                     qrOpen && canJoin && 'short:hidden',
                   )}
                 >
                   {!canJoin
-                    ? 'Гостите не могат да се добавят сами. Добави ги в „Бележка“ или го позволи от ⋮.'
+                    ? 'Гостите не могат да се добавят сами. Добави ги или го позволи от ⋮.'
                     : qrOpen
                       ? 'Чакаме хората на масата.'
                       : 'Чакаме гостите. Ще се появят тук, щом се добавят.'}
                 </span>
               )}
-              {shareGuidance ? (
-                <GuidanceTarget
-                  stepId="share"
-                  focus={shareGuidance}
-                  className={qrOpen ? 'w-full' : 'shrink-0'}
-                >
-                  {shareButton}
-                </GuidanceTarget>
-              ) : (
-                shareButton
-              )}
+              <div
+                className={cn(
+                  canJoin
+                    ? !qrOpen && 'shrink-0'
+                    : 'grid grid-cols-2 gap-2 md:grid-cols-1',
+                )}
+              >
+                {shareGuidance ? (
+                  <GuidanceTarget stepId="share" focus={shareGuidance}>
+                    {shareButton}
+                  </GuidanceTarget>
+                ) : (
+                  shareButton
+                )}
+                {canJoin ? null : (
+                  <Button
+                    type="button"
+                    className="w-full px-2"
+                    onClick={onAddPeople}
+                  >
+                    Добави хората
+                  </Button>
+                )}
+              </div>
             </div>
           ) : freeUnits > 0 ? (
             // One row in the phone dock; in the narrow side column from md

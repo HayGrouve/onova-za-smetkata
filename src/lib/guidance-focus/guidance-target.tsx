@@ -22,8 +22,7 @@ export function GuidanceTarget({
   const reducedHighlight = focus.reducedHighlightStepId === stepId
 
   useLayoutEffect(() => {
-    focus.registerTarget(stepId, ref.current)
-    return () => focus.registerTarget(stepId, null)
+    if (ref.current) return focus.registerTarget(stepId, ref.current)
   }, [focus.registerTarget, stepId])
 
   function handleAnimationEnd(event: React.AnimationEvent<HTMLDivElement>) {

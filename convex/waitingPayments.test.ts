@@ -185,6 +185,14 @@ describe('the notice on the other Host screens', () => {
           names: ['Ани', 'Боби'],
         },
       ])
+      // A bill left without a name goes by its date, as everywhere else.
+      await t.run((ctx) =>
+        ctx.db.patch(bill.billId, {
+          restaurantName: '',
+          date: new Date(2026, 11, 31, 12).getTime(),
+        }),
+      )
+      expect((await notice(bill.host))[0].restaurantName).toBe('Сметка 31.12')
       await bill.host.mutation(api.combinedPayments.confirm, {
         billId: bill.billId,
         requestId,

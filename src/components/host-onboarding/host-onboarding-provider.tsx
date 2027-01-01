@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
@@ -107,13 +108,16 @@ interface HostOnboardingContextValue {
   }
   /**
    * Every way of sending a bill's join link goes through here: the first time
-   * a Host with no payment details shares, it asks for them once.
+   * a Host with no payment details shares, it asks for them once, unless
+   * „Няма как да ти преведат“ is on screen and has said it.
    */
   shareJoinLink: (
     billId: Id<'bills'>,
     joinUrl: string,
     message: string,
   ) => Promise<void>
+  /** „Няма как да ти преведат“ came on screen; returns what takes it off. */
+  noteNoWayToPayShown: () => () => void
   /** Напътствия are on: the first guided bill, or „Помощ и напътствия“. */
   guidanceOn: boolean
   stopGuidance: () => Promise<void>
@@ -158,6 +162,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
     joinUrl: string
     message: string
   } | null>(null)
+  const noWayToPayShownRef = useRef(0)
   const [billSessionVersion, setBillSessionVersion] = useState(0)
   const [replayActive, setReplayActive] = useState(isReplayActiveThisSession)
 
@@ -257,7 +262,8 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
       if (
         paymentStatus === 'unconfigured' &&
         onboarding?.paymentCheckpointDismissed === false &&
-        !checkpointAnswered
+        !checkpointAnswered &&
+        noWayToPayShownRef.current === 0
       ) {
         setPendingShare({ billId, joinUrl, message })
         setCheckpointOpen(true)
@@ -272,6 +278,13 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
       performShare,
     ],
   )
+
+  const noteNoWayToPayShown = useCallback(() => {
+    noWayToPayShownRef.current++
+    return () => {
+      noWayToPayShownRef.current--
+    }
+  }, [])
 
   const dismissWelcome = useCallback(() => {
     deferWelcomeThisSession()
@@ -390,6 +403,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
         }
       },
       shareJoinLink,
+      noteNoWayToPayShown,
       guidanceOn: replayActive || onboarding?.lifecycle === 'active',
       stopGuidance,
       startReplay,
@@ -404,6 +418,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
       replayActive,
       buildGuidance,
       shareJoinLink,
+      noteNoWayToPayShown,
       stopGuidance,
       startReplay,
       refreshBillSession,

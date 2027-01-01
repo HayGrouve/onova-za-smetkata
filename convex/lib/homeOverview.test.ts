@@ -191,8 +191,8 @@ describe('homeOverview', () => {
       listOutstandingCents: 0,
       listCollectedCents: 0,
       listGuestBalances: [],
-      listPrepared: false,
-      listFirstIncompleteStep: 3,
+      listPrepared: true,
+      listFirstIncompleteStep: 4,
       listHasPricedItems: true,
     }
     expect(

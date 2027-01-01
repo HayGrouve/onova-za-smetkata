@@ -612,10 +612,10 @@ async function importByItself(
   })
   // „Сметка 31.12“ gives way to what the receipt says; a typed name stays.
   if (bill.restaurantNameIsDefault || !bill.restaurantName.trim()) {
-    const name = restaurantNameSchema({ required: true }).safeParse(
+    const name = restaurantNameSchema().safeParse(
       scan.extractedRestaurantName ?? '',
     )
-    if (name.success) {
+    if (name.success && name.data) {
       await ctx.db.patch(bill._id, {
         restaurantName: name.data,
         restaurantNameIsDefault: undefined,

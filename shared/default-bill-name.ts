@@ -14,6 +14,17 @@ export function defaultBillName(dateMs: number): string {
 }
 
 /**
+ * The name everyone but the Host's own field reads (Guests, messages): while
+ * it is empty, on a bill not at the table yet or being retyped, the default.
+ */
+export function shownBillName(bill: {
+  restaurantName: string
+  date: number
+}): string {
+  return bill.restaurantName.trim() || defaultBillName(bill.date)
+}
+
+/**
  * For wording only („сметката в …“ reads wrong around it). Whether the name on
  * a bill was typed is `bills.restaurantNameIsDefault`.
  */

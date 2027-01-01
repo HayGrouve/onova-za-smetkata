@@ -1,6 +1,7 @@
 import { v } from 'convex/values'
 import { query } from './_generated/server'
 import { getOptionalAuthUserId } from './lib/auth'
+import { shownBillName } from '../shared/default-bill-name'
 
 /**
  * Open bills looked at, the last touched first. A payment that lands touches
@@ -41,7 +42,7 @@ export const listForHost = query({
       .sort((a, b) => b._creationTime - a._creationTime)
       .map((bill) => ({
         billId: bill._id,
-        restaurantName: bill.restaurantName,
+        restaurantName: shownBillName(bill),
         names: (bill.listWaitingSeats ?? []).map(
           (seat) =>
             (bill.listGuestBalances ?? []).find(

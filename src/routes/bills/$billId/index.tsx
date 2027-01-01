@@ -126,11 +126,11 @@ function BillEditorContent({
   useEffect(() => {
     if (step !== 2) return
     setPeopleOpen(true)
-    const frame = window.requestAnimationFrame(() =>
-      document
-        .getElementById('bill-people')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-    )
+    const frame = window.requestAnimationFrame(() => {
+      const people = document.getElementById('bill-people')
+      people?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      people?.focus({ preventScroll: true })
+    })
     return () => window.cancelAnimationFrame(frame)
   }, [step])
 
@@ -257,7 +257,12 @@ function BillEditorContent({
 
   const folds = (
     <div className="divide-y divide-rule">
-      <section id="bill-people" className="scroll-mt-24">
+      <section
+        id="bill-people"
+        aria-label="Кой беше на масата?"
+        tabIndex={-1}
+        className="scroll-mt-24 outline-none"
+      >
         <Fold
           title="Кой беше на масата?"
           detail={participants.length > 1 ? participants.length : 'по желание'}
@@ -335,6 +340,7 @@ function BillEditorContent({
         data={data}
         phase={phase}
         onPhase={(next) => goToStep(stepForPhase(next))}
+        onAddPeople={() => goToStep(2)}
         guidance={guidanceBar ? <GuidanceBar {...guidanceBar} /> : null}
         guidanceFocus={onboardingActive ? guidanceFocus : undefined}
         assemble={{
