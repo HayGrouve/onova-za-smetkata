@@ -932,7 +932,7 @@ function MySlip({
             onClick={onNews}
             className="min-h-11 min-w-0 flex-1 text-left text-[12px] leading-[14px] font-semibold"
           >
-            <span className="line-clamp-3">
+            <span className="line-clamp-3 pb-1">
               {news}{' '}
               <span className="underline decoration-dotted decoration-2 underline-offset-2">
                 {CLAIM_COPY.see}
