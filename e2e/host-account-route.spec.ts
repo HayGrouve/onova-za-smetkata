@@ -3,6 +3,8 @@ import {
   billIdFromUrl,
   expectParticipantAdded,
   goToBillStep,
+  startEmptyBill,
+  unfoldPeople,
 } from './helpers/bill-editor'
 import {
   avatarTrigger,
@@ -70,7 +72,9 @@ test('signed-in Host on /abonament goes Home while billing is off', async ({
 
   await page.goto('/abonament?checkout=success&session_id=cs_test')
   await expect(page).toHaveURL(/\/$/, { timeout: 30_000 })
-  await expect(page.getByRole('button', { name: 'Нова сметка' })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Снимай бележката' }),
+  ).toBeVisible()
 
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Абонамент' })).toHaveCount(0)
@@ -144,13 +148,10 @@ test('guest join and claim have no avatar; theme stays in the kebab', async ({
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
 
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await goToBillStep(hostPage, 2)
-  await expect(hostPage.getByPlaceholder('Име на участник')).toBeVisible({
-    timeout: 30_000,
-  })
+  await startEmptyBill(hostPage)
+  const nameField = await unfoldPeople(hostPage)
   const participantName = `Guest ${Date.now()}`
-  await hostPage.getByPlaceholder('Име на участник').fill(participantName)
+  await nameField.fill(participantName)
   await hostPage.getByRole('button', { name: 'Добави', exact: true }).click()
   await expectParticipantAdded(hostPage, participantName)
 

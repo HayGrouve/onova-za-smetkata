@@ -3,6 +3,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import {
   goToPayStep,
@@ -23,7 +24,7 @@ test('host banner hidden until guest opens Revolut', async ({ browser }) => {
     await openHostContext(browser)
   // Payment settings live in the home-page menu.
   await configureRevolut(hostPage)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [participantA, participantB])
   await addBillItem(hostPage, { name: 'Пица', price: '5.00', quantity: 2 })
   const joinUrl = await getJoinUrl(hostPage)

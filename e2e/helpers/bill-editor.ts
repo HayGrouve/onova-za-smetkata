@@ -8,7 +8,7 @@ export function billIdFromUrl(url: string): string | undefined {
 
 /**
  * The receipt's phase timeline: steps 1 and 2 are both „Бележка“ (the
- * people section is lower on the same paper), 3 is „Маса“, 4 „Плащане“.
+ * people are folded lower on the same paper), 3 is „Маса“, 4 „Плащане“.
  */
 export async function goToBillStep(hostPage: Page, step: 1 | 2 | 3 | 4) {
   const phase = step === 4 ? 'Плащане' : step === 3 ? 'Маса' : 'Бележка'
@@ -16,6 +16,18 @@ export async function goToBillStep(hostPage: Page, step: 1 | 2 | 3 | 4) {
     .getByRole('list', { name: 'Етап на сметката' })
     .getByRole('button', { name: phase })
     .click()
+}
+
+/**
+ * A new bill from Home with nothing on it: „Въведи на ръка“ opens its first
+ * line, closed here.
+ */
+export async function startEmptyBill(page: Page) {
+  await page.getByRole('button', { name: 'Въведи на ръка' }).click()
+  const sheet = page.getByTestId('item-edit-sheet')
+  await expect(sheet).toBeVisible({ timeout: 30_000 })
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
 }
 
 /** Item rows open the edit sheet; their accessible name is „Редактирай …“. */
@@ -32,10 +44,21 @@ export async function expectParticipantAdded(page: Page, name: string) {
   ).toBeVisible()
 }
 
-export async function addBillParticipants(page: Page, names: string[]) {
+/** The people are folded at the foot of „Бележка“. */
+export async function unfoldPeople(page: Page) {
   await goToBillStep(page, 2)
+  const people = page.getByRole('button', { name: /^Кой беше на масата/ })
+  await expect(people).toBeVisible({ timeout: 30_000 })
+  if ((await people.getAttribute('aria-expanded')) !== 'true') {
+    await people.click()
+  }
   const input = page.getByPlaceholder('Име на участник')
-  await expect(input).toBeVisible({ timeout: 30_000 })
+  await expect(input).toBeVisible()
+  return input
+}
+
+export async function addBillParticipants(page: Page, names: string[]) {
+  const input = await unfoldPeople(page)
   for (const name of names) {
     await input.fill(name)
     await page.getByRole('button', { name: 'Добави', exact: true }).click()

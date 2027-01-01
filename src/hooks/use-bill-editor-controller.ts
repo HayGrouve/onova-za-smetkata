@@ -120,32 +120,53 @@ export function useBillEditorController({
     }
   }, [bill])
 
-  /** Send every field edited since the last save in one update. */
-  function flushSave() {
+  // The server names the bill from a receipt it read by itself (also while
+  // this phone was away). What the Host is typing stays.
+  const savedName = bill.restaurantNameIsDefault ? '' : bill.restaurantName
+  const seenNameRef = useRef(savedName)
+  useEffect(() => {
+    const before = seenNameRef.current
+    if (before === savedName) return
+    seenNameRef.current = savedName
+    if (pendingSaveRef.current?.patch.restaurantName !== undefined) return
+    setMetadata((prev) =>
+      prev.restaurantName === before
+        ? { ...prev, restaurantName: savedName }
+        : prev,
+    )
+  }, [savedName])
+
+  /**
+   * Send every field edited since the last save in one update; false when it
+   * did not go through (it says so).
+   */
+  async function flushSave(): Promise<boolean> {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     saveTimeoutRef.current = null
     const pending = pendingSaveRef.current
     pendingSaveRef.current = null
-    if (!pending) return
-    void updateBill({ billId: pending.billId, ...pending.patch }).catch(
-      (error: unknown) => {
-        toast.error(getConvexErrorMessage(error))
-      },
-    )
+    if (!pending) return true
+    try {
+      await updateBill({ billId: pending.billId, ...pending.patch })
+      return true
+    } catch (error) {
+      toast.error(getConvexErrorMessage(error))
+      return false
+    }
   }
 
   function scheduleSave(patch: BillMetadataPatchInput) {
     // Edits to different fields within the debounce window are merged, never
     // dropped; a pending save for another bill goes out first.
     if (pendingSaveRef.current && pendingSaveRef.current.billId !== billId) {
-      flushSave()
+      void flushSave()
     }
     pendingSaveRef.current = {
       billId,
       patch: { ...pendingSaveRef.current?.patch, ...patch },
     }
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(flushSave, 500)
+    saveTimeoutRef.current = setTimeout(() => void flushSave(), 500)
   }
 
   function clearFieldError(field: keyof typeof fieldErrors) {
@@ -175,7 +196,7 @@ export function useBillEditorController({
   const flushSaveRef = useRef(flushSave)
   flushSaveRef.current = flushSave
   useEffect(() => {
-    return () => flushSaveRef.current()
+    return () => void flushSaveRef.current()
   }, [])
 
   useEffect(() => {
@@ -204,6 +225,9 @@ export function useBillEditorController({
     receiptScan.completedScan,
   ])
 
+  // What was just edited is on the bill before another stage shows it.
+  useEffect(() => void flushSaveRef.current(), [step])
+
   // At the table by any way (the button, the phase, a link) a bill has a name:
   // the one just typed goes out first, and only without one it is „Сметка 31.12“.
   const needsDefaultName =
@@ -213,7 +237,6 @@ export function useBillEditorController({
     !bill.restaurantName.trim()
   useEffect(() => {
     if (!needsDefaultName) return
-    flushSaveRef.current()
     // Nothing waits for it: closing fills the name in as well.
     void fillDefaultName({ billId }).catch(() => undefined)
   }, [needsDefaultName, billId, fillDefaultName])
@@ -345,8 +368,10 @@ export function useBillEditorController({
     })
   }, [onboardingActive, billId, relations, recordPreparedIfNeeded])
 
-  function handleTipValidCents(cents: number) {
+  function handleTipValidCents(cents: number, { tapped }: { tapped: boolean }) {
     scheduleSave({ tipCents: cents })
+    // „Общо“ follows a tapped percent at once.
+    if (tapped) void flushSave()
   }
 
   function handleExtraCents(kind: 'discount' | 'service', cents: number) {
@@ -376,6 +401,8 @@ export function useBillEditorController({
     handleExtraCents,
     setMetadata,
     setFieldErrors,
+    /** Send what is still waiting to be saved now. */
+    saveEdits: flushSave,
     goToStep,
   }
 }

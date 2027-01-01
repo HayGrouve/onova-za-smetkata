@@ -36,23 +36,25 @@ function thumbnails(page: Page, count: number) {
   })
 }
 
-async function openNewBill(page: Page) {
-  await page.getByRole('button', { name: 'Нова сметка' }).click()
-  await page.waitForURL(/\/bills\//)
-}
-
-async function pickFromEmptyGallery(page: Page, count: number) {
+/** Home's „От галерията“: the picked photos make the bill and go up on it. */
+async function startFromGallery(page: Page, count: number) {
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'От галерията' }).click(),
   ])
   expect(chooser.isMultiple()).toBe(true)
   await chooser.setFiles(photos(count))
+  await page.waitForURL(/\/bills\//)
+}
+
+/** With lines on the bill the photos fold away under them. */
+async function unfoldPhotos(page: Page) {
+  await page.getByRole('button', { name: /^Снимки на бележки/ }).click()
 }
 
 /** „Още бележка“ → one of its two menu items opens a file chooser. */
-async function chooserFromAddTile(page: Page, item: 'Снимай' | 'От галерията') {
-  await receiptStrip(page).getByRole('button', { name: 'Още бележка' }).click()
+async function chooserFromMenu(page: Page, item: 'Снимай' | 'От галерията') {
+  await page.getByRole('button', { name: 'Още бележка' }).click()
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('menuitem', { name: item }).click(),
@@ -64,8 +66,7 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
   browser,
 }) => {
   const { context, page } = await openHostContext(browser)
-  await openNewBill(page)
-  await pickFromEmptyGallery(page, 3)
+  await startFromGallery(page, 3)
 
   await expect(thumbnails(page, 3)).toHaveCount(3, { timeout: 30_000 })
   for (const n of [1, 2, 3]) {
@@ -87,6 +88,7 @@ test('several receipt photos at once; one comes off, the lines stay', async ({
   ).toBeVisible()
   await expect(page.getByText('Празна бележка')).toHaveCount(0)
   await addBillItem(page, { name: 'Бира', price: '4.00', quantity: 2 })
+  await unfoldPhotos(page)
 
   // Отказ keeps the photo and the viewer open.
   await receiptStrip(page)
@@ -122,18 +124,17 @@ test('„Още бележка“ offers camera and gallery, and stops at the ca
   browser,
 }) => {
   const { context, page } = await openHostContext(browser)
-  await openNewBill(page)
-  await pickFromEmptyGallery(page, 1)
+  await startFromGallery(page, 1)
   await expect(thumbnails(page, 1)).toHaveCount(1, { timeout: 30_000 })
 
-  const camera = await chooserFromAddTile(page, 'Снимай')
+  const camera = await chooserFromMenu(page, 'Снимай')
   expect(camera.isMultiple()).toBe(false)
   // Close the chooser by picking nothing.
   await camera.setFiles([])
 
   // Pick more than fit: what fits goes up, the rest is called out.
   const room = MAX_RECEIPTS_PER_BILL - 1
-  const gallery = await chooserFromAddTile(page, 'От галерията')
+  const gallery = await chooserFromMenu(page, 'От галерията')
   expect(gallery.isMultiple()).toBe(true)
   await gallery.setFiles(photos(room + 2))
 
@@ -144,9 +145,7 @@ test('„Още бележка“ offers camera and gallery, and stops at the ca
   await expect(
     page.getByText(`2 снимки не се събраха. ${BILL_RECEIPT_MESSAGES.tooMany}`),
   ).toBeVisible()
-  await expect(
-    receiptStrip(page).getByRole('button', { name: 'Още бележка' }),
-  ).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Още бележка' })).toHaveCount(0)
 
   await context.close()
 })

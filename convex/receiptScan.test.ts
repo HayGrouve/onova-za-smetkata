@@ -1022,3 +1022,278 @@ describe('receipt scans', () => {
     expect(await linesOf(bill)).toHaveLength(3)
   })
 })
+
+describe('a read the phone asked to go in by itself', () => {
+  /** What a clean read of a 12,00 € receipt lands with. */
+  const CLEAN = {
+    extractedRestaurantName: 'Механа Чучура',
+    extractedItems: [
+      {
+        name: 'Шопска',
+        unitPriceCents: 500,
+        quantity: 1,
+        confidence: 'high' as const,
+      },
+      {
+        name: 'Бира',
+        unitPriceCents: 300,
+        quantity: 2,
+        confidence: 'high' as const,
+      },
+      {
+        name: 'Вода',
+        unitPriceCents: 200,
+        quantity: 1,
+        confidence: 'high' as const,
+      },
+    ],
+    receiptTotalCents: 1200,
+    discountCents: 100,
+    itemsTotalCents: 1300,
+    totalsMismatch: false,
+  }
+
+  async function startRead(
+    t: TestConvex,
+    bill: Awaited<ReturnType<typeof seedBill>>,
+    {
+      byItself = true,
+      besideLines,
+    }: { byItself?: boolean; besideLines?: Id<'items'>[] } = {},
+  ) {
+    const receipt = await addReceipt(t, bill)
+    const scanId = await bill.host.mutation(api.receiptScan.startScan, {
+      billId: bill.billId,
+      receiptId: receipt.receiptId,
+      byItself,
+      besideLines,
+    })
+    return { ...receipt, scanId: scanId }
+  }
+
+  const land = (
+    t: TestConvex,
+    scanId: Id<'receiptScans'>,
+    read: Partial<typeof CLEAN> = {},
+  ) => t.mutation(internal.receiptScan.markDone, { scanId, ...CLEAN, ...read })
+
+  it('puts a clean read on the bill exactly once with no phone there, with its name, total and discount', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { restaurantName: '', items: [] })
+    const { receiptId, scanId } = await startRead(t, bill)
+
+    await land(t, scanId)
+    // The read landing twice, and a phone that still has the old scan.
+    await land(t, scanId)
+    await expect(
+      bill.host.mutation(api.receiptScan.importScannedItems, {
+        scanId,
+        mode: 'add',
+        selectedIndexes: [0, 1, 2],
+        updateRestaurantName: false,
+      }),
+    ).rejects.toThrow()
+
+    const lines = await linesOf(bill)
+    expect(lines.map((line) => [line.name, line.quantity])).toEqual([
+      ['Шопска', 1],
+      ['Бира', 2],
+      ['Вода', 1],
+    ])
+    expect(lines.every((line) => line.receiptId === receiptId)).toBe(true)
+    expect(await receiptState(bill, receiptId)).toMatchObject({
+      importedAt: expect.any(Number),
+      receiptTotalCents: 1200,
+      discountCents: 100,
+    })
+    expect(
+      (await bill.host.query(api.bills.get, { billId: bill.billId })).bill,
+    ).toMatchObject({ restaurantName: 'Механа Чучура', discountCents: 100 })
+    expect(
+      await bill.host.query(api.receiptScan.getLatestScan, {
+        billId: bill.billId,
+      }),
+    ).toBeNull()
+
+    // A phone that was away takes them off again, the discount with them.
+    const linesByItself =
+      (await receiptState(bill, receiptId))?.linesByItself ?? []
+    expect(linesByItself.map((line) => line.name)).toEqual([
+      'Шопска',
+      'Бира',
+      'Вода',
+    ])
+    await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId,
+      lines: linesByItself,
+    })
+    const undone = await bill.host.query(api.bills.get, { billId: bill.billId })
+    expect(undone.items).toEqual([])
+    expect(undone.bill.discountCents ?? 0).toBe(0)
+    expect(await receiptState(bill, receiptId)).not.toHaveProperty(
+      'linesByItself',
+    )
+  })
+
+  it('keeps the name the Host typed', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { restaurantName: 'При Ани', items: [] })
+    const { scanId } = await startRead(t, bill)
+    await land(t, scanId)
+    const { bill: after } = await bill.host.query(api.bills.get, {
+      billId: bill.billId,
+    })
+    expect(after.restaurantName).toBe('При Ани')
+  })
+
+  it('leaves the read for the Host’s check when it is unclear, not asked for, or the bill changed meanwhile', async () => {
+    const t = setupConvex()
+    const cases: Array<{
+      byItself?: boolean
+      read?: Partial<typeof CLEAN>
+      meanwhile?: (
+        bill: Awaited<ReturnType<typeof seedBill>>,
+      ) => Promise<unknown>
+    }> = [
+      { byItself: false },
+      { read: { receiptTotalCents: 1500 } },
+      {
+        read: {
+          extractedItems: CLEAN.extractedItems.map((item) => ({
+            ...item,
+            confidence: 'low' as never,
+          })),
+        },
+      },
+      {
+        meanwhile: (bill) =>
+          bill.host.mutation(api.items.add, {
+            billId: bill.billId,
+            name: 'Ракия',
+            unitPriceCents: 400,
+            quantity: 1,
+          }),
+      },
+      {
+        meanwhile: (bill) =>
+          bill.host.mutation(api.items.update, {
+            itemId: bill.itemIds[0],
+            unitPriceCents: 350,
+          }),
+      },
+      {
+        meanwhile: (bill) =>
+          bill.host.mutation(api.bills.update, {
+            billId: bill.billId,
+            discountCents: 50,
+          }),
+      },
+    ]
+    for (const { byItself, read, meanwhile } of cases) {
+      const bill = await seedBill(t)
+      // „Добави“ was chosen for the typed line: only the change holds it.
+      const { receiptId, scanId } = await startRead(t, bill, {
+        byItself,
+        besideLines: bill.itemIds,
+      })
+      await meanwhile?.(bill)
+      const before = await linesOf(bill)
+      await land(t, scanId, read)
+      expect(await linesOf(bill)).toEqual(before)
+      expect(await receiptState(bill, receiptId)).toMatchObject({
+        waitingScanId: scanId,
+      })
+      await bill.host.mutation(api.receiptScan.dismissScan, { scanId })
+    }
+  })
+
+  it('goes in beside typed lines only when the Host chose „Добави“ for them, and beside other receipts’ lines always', async () => {
+    const t = setupConvex()
+    const typed = {
+      name: 'Ракия',
+      unitPriceCents: 400,
+      quantity: 1,
+    }
+    const typeLine = (bill: Awaited<ReturnType<typeof seedBill>>) =>
+      bill.host.mutation(api.items.add, { billId: bill.billId, ...typed })
+    const other = {
+      extractedItems: [{ ...CLEAN.extractedItems[0], name: 'Сок' }],
+      receiptTotalCents: 500,
+      discountCents: 0,
+      itemsTotalCents: 500,
+    }
+
+    // Typed before the read was asked for, whatever the phone thought.
+    const bill = await seedBill(t, { items: [] })
+    await typeLine(bill)
+    const held = await startRead(t, bill)
+    await land(t, held.scanId)
+    expect(await linesOf(bill)).toHaveLength(1)
+    expect(await receiptState(bill, held.receiptId)).toMatchObject({
+      waitingScanId: held.scanId,
+    })
+    await bill.host.mutation(api.receiptScan.dismissScan, {
+      scanId: held.scanId,
+    })
+
+    // Chosen for that line: this read goes in, and so does the next one.
+    const chosen = (await linesOf(bill)).map((line) => line._id)
+    const first = await startRead(t, bill, { besideLines: chosen })
+    await land(t, first.scanId)
+    expect(await linesOf(bill)).toHaveLength(4)
+    const second = await startRead(t, bill, { besideLines: chosen })
+    await land(t, second.scanId, other)
+    expect(await linesOf(bill)).toHaveLength(5)
+
+    // A line typed since the choice is not one the Host chose about.
+    await typeLine(bill)
+    const third = await startRead(t, bill, { besideLines: chosen })
+    await land(t, third.scanId, {
+      ...other,
+      receiptTotalCents: 900,
+      extractedItems: [{ ...other.extractedItems[0], unitPriceCents: 900 }],
+      itemsTotalCents: 900,
+    })
+    expect(await linesOf(bill)).toHaveLength(6)
+    expect(await receiptState(bill, third.receiptId)).toMatchObject({
+      waitingScanId: third.scanId,
+    })
+
+    // Only lines other receipts put in: nothing to ask.
+    const several = await seedBill(t, { items: [] })
+    await land(t, (await startRead(t, several)).scanId)
+    await land(t, (await startRead(t, several)).scanId, other)
+    expect(await linesOf(several)).toHaveLength(4)
+
+    // Their photo removed while the next one is read: nobody can tell now.
+    const removed = await seedBill(t, { items: [] })
+    const gone = await startRead(t, removed)
+    await land(t, gone.scanId)
+    const next = await startRead(t, removed)
+    await removed.host.mutation(api.billReceipts.removeReceipt, {
+      receiptId: gone.receiptId,
+    })
+    await land(t, next.scanId, other)
+    expect(await linesOf(removed)).toHaveLength(3)
+  })
+
+  it('asks before a receipt already on the bill goes in again, and leaves a closed bill alone', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { items: [] })
+    const first = await startRead(t, bill)
+    await land(t, first.scanId)
+    const again = await startRead(t, bill)
+    await land(t, again.scanId)
+    expect(await linesOf(bill)).toHaveLength(3)
+    expect(await receiptState(bill, again.receiptId)).toMatchObject({
+      waitingScanId: again.scanId,
+    })
+
+    const closed = await seedBill(t)
+    const read = await startRead(t, closed, { besideLines: closed.itemIds })
+    await setBillStatus(t, closed.billId, 'final')
+    await land(t, read.scanId)
+    expect(await linesOf(closed)).toHaveLength(1)
+  })
+})

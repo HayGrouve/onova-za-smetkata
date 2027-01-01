@@ -49,6 +49,14 @@ export const receiptCurrencyValidator = v.object({
   receiptTotal: v.optional(v.number()),
 })
 
+/** A line as a read put it on the bill. */
+export const importedLineValidator = v.object({
+  itemId: v.id('items'),
+  name: v.string(),
+  unitPriceCents: v.number(),
+  quantity: v.number(),
+})
+
 export default defineSchema({
   users: defineTable({
     clerkSubject: v.string(),
@@ -185,6 +193,12 @@ export default defineSchema({
         }),
       ),
     ),
+    /**
+     * A phone took a seat from the link at least once (`guestSessions.ts`).
+     * Stays when that phone goes quiet or leaves, so „Без линк“ never takes a
+     * bill away from someone. Absent on bills joined only before the field.
+     */
+    joinedFromLink: v.optional(v.literal(true)),
     /** Participant seat for the Host; set at bill create. */
     hostParticipantId: v.optional(v.id('participants')),
     createdAt: v.number(),
@@ -224,6 +238,11 @@ export default defineSchema({
     dismissedAt: v.optional(v.number()),
     /** Its own currency and the rate, when it was not in euro. */
     foreign: v.optional(receiptCurrencyValidator),
+    /**
+     * Its lines as they went in when the read did so by itself, so a phone
+     * that was away can still offer „Махни редовете“.
+     */
+    linesByItself: v.optional(v.array(importedLineValidator)),
   })
     .index('by_billId', ['billId', 'createdAt'])
     .index('by_storageId', ['storageId']),
@@ -478,6 +497,11 @@ export default defineSchema({
       v.literal('failed'),
       v.literal('done'),
     ),
+    /**
+     * Set when the read may go in by itself (`startScan` decides): the lines
+     * the bill had then. Changed since, the read waits for the Host's check.
+     */
+    importIfUnchanged: v.optional(v.string()),
     extractedRestaurantName: v.optional(v.string()),
     extractedItems: v.optional(v.array(extractedItemValidator)),
     receiptTotalCents: v.optional(v.number()),

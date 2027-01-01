@@ -14,9 +14,21 @@ export type QuickScanState =
   | { phase: 'failed'; message: string }
   | { phase: 'read' }
 
+/** The draft bill this quick bill was copied from, until the draft is gone. */
+export interface MovedFrom {
+  billId: string
+  /** What was copied (`movedContentKey`). */
+  content: string
+  /** Nobody has changed the copy yet: it may go if the draft must stay. */
+  untouched: boolean
+  /** The quick bill the copy replaced, to put back then. */
+  previous: StoredQuickBill | null
+}
+
 export interface StoredQuickBill {
   bill: QuickBill
   scan: QuickScanState
+  movedFrom?: MovedFrom
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -38,14 +50,32 @@ function parseScan(value: unknown): QuickScanState | null {
   return null
 }
 
-function parseStored(raw: string | null): StoredQuickBill | null {
+function parseMovedFrom(value: unknown): MovedFrom | undefined {
+  return isRecord(value) &&
+    typeof value.billId === 'string' &&
+    typeof value.content === 'string'
+    ? {
+        billId: value.billId,
+        content: value.content,
+        untouched: value.untouched === true,
+        previous: parseStored(value.previous),
+      }
+    : undefined
+}
+
+function parseStored(value: unknown): StoredQuickBill | null {
+  if (!isRecord(value)) return null
+  const bill = parseQuickBill(value.bill)
+  const scan = parseScan(value.scan)
+  if (!bill || !scan) return null
+  const movedFrom = parseMovedFrom(value.movedFrom)
+  return movedFrom ? { bill, scan, movedFrom } : { bill, scan }
+}
+
+function parseRaw(raw: string | null): StoredQuickBill | null {
   if (!raw) return null
   try {
-    const value: unknown = JSON.parse(raw)
-    if (!isRecord(value)) return null
-    const bill = parseQuickBill(value.bill)
-    const scan = parseScan(value.scan)
-    return bill && scan ? { bill, scan } : null
+    return parseStored(JSON.parse(raw))
   } catch {
     return null
   }
@@ -66,7 +96,7 @@ export function readQuickBill(
     value = unsaved.value
   } else {
     const raw = localStorage.getItem(QUICK_BILL_STORAGE_KEY)
-    if (cached?.raw !== raw) cached = { raw, value: parseStored(raw) }
+    if (cached?.raw !== raw) cached = { raw, value: parseRaw(raw) }
     value = cached.value
   }
   return value && !isQuickBillExpired(value.bill, now) ? value : null
@@ -88,6 +118,24 @@ export function writeQuickBill(next: StoredQuickBill | null): void {
   for (const listener of listeners) listener()
 }
 
+/**
+ * Replace the quick bill only if the phone really keeps it: false, with the
+ * one before untouched, when storage refuses. For a copy whose original is
+ * about to go.
+ */
+export function keepQuickBill(next: StoredQuickBill): boolean {
+  const raw = JSON.stringify(next)
+  try {
+    localStorage.setItem(QUICK_BILL_STORAGE_KEY, raw)
+    if (localStorage.getItem(QUICK_BILL_STORAGE_KEY) !== raw) return false
+  } catch {
+    return false
+  }
+  unsaved = null
+  for (const listener of listeners) listener()
+  return true
+}
+
 /** Change the current quick bill; touching it keeps it from expiring. */
 export function updateQuickBill(
   change: (current: StoredQuickBill) => StoredQuickBill,
@@ -101,7 +149,13 @@ export function updateQuickBill(
   }
   const next = change(current)
   if (next === current) return
-  writeQuickBill({ ...next, bill: { ...next.bill, updatedAt: now } })
+  writeQuickBill({
+    ...next,
+    bill: { ...next.bill, updatedAt: now },
+    ...(next.movedFrom
+      ? { movedFrom: { ...next.movedFrom, untouched: false } }
+      : {}),
+  })
 }
 
 /**

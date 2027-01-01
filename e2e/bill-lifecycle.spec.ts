@@ -3,6 +3,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import {
   goToPayStep,
@@ -25,8 +26,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
   await configureRevolut(hostPage)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await hostPage.waitForURL(/\/bills\//)
+  await startEmptyBill(hostPage)
   const restaurant = hostPage.locator('#restaurantName')
   await restaurant.fill(`Механа ${stamp}`)
   await restaurant.blur()

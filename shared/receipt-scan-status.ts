@@ -40,16 +40,10 @@ export interface ImportedLineState {
   quantity: number
 }
 
-/**
- * The read this phone asked for, until it lands. Only a photo unread when it
- * was asked for may go in by itself: a read photo from before lines
- * remembered their receipt can be read again to add, and its lines may
- * already be on the bill.
- */
+/** The read this phone asked for, until it lands. */
 export type ScanRequest = {
   receiptId: string
   mode: ScanImportMode
-  receiptWasUnread: boolean
 } | null
 
 // ---------------------------------------------------------------------------
@@ -73,8 +67,9 @@ export function lineChangedSinceImport(
 }
 
 /**
- * Whether „Махни редовете“ still takes the bill back to how it was: no line of that
- * receipt was added by hand or changed since the read put its lines in.
+ * Whether „Махни редовете“ still takes the bill back to how it was: some of the
+ * lines are there, and no line of that receipt was added by hand or changed
+ * since the read put its lines in.
  */
 export function undoStillFits<TId extends string>({
   imported,
@@ -86,6 +81,7 @@ export function undoStillFits<TId extends string>({
   lines: ReadonlyArray<BillLine & { _id: TId }>
 }): boolean {
   const byId = new Map(imported.map((line) => [line.itemId, line]))
+  if (!lines.some((line) => byId.has(line._id))) return false
   return !lines.some((line) => {
     const went = byId.get(line._id)
     if (!went) return receiptId !== undefined && line.receiptId === receiptId
@@ -96,18 +92,61 @@ export function undoStillFits<TId extends string>({
 // ---------------------------------------------------------------------------
 // A finished or failed read
 
+/** A finished read, as its scan holds it. */
+interface FinishedRead extends PrintedExtras {
+  receiptId?: string
+  items: readonly ScannedLine[]
+  receiptTotalCents?: number
+  foreign?: object
+}
+
+type ReceiptLine = {
+  receiptId?: string
+  unitPriceCents: number
+  quantity: number
+}
+
+/**
+ * Whether a finished read may go onto the bill with nobody checking it: its
+ * photo is still unread, it repeats no receipt already in, and it can be
+ * trusted (`isScanTrustworthy`). The server decides, so it holds with the
+ * phone locked or away.
+ */
+export function readNeedsNoCheck({
+  scan,
+  receipts,
+  lines,
+}: {
+  scan: FinishedRead
+  receipts: readonly ReceiptState[]
+  lines: readonly ReceiptLine[]
+}): boolean {
+  const receipt = receipts.find((r) => r._id === scan.receiptId)
+  return (
+    receipt !== undefined &&
+    receipt.importedAt === undefined &&
+    sameReceiptAlreadyAdded(
+      {
+        ...scan,
+        receiptId: receipt._id,
+        receiptTotalCents: scan.receiptTotalCents,
+      },
+      receipts,
+      lines,
+    ) === null &&
+    isScanTrustworthy(scan)
+  )
+}
+
 export type FinishedScanDecision =
   /** Read before its receipt's last import, and not asked for: old news. */
   | { action: 'ignore' }
-  /** This phone asked for it and it can be trusted: straight onto the bill. */
-  | { action: 'import' }
   /** The Host checks it first. */
   | { action: 'review'; mode: ScanImportMode; duplicateOf: string | null }
 
 /**
- * What a finished read does. Only a read this phone asked for, adding lines,
- * not looking like a receipt already in and trustworthy goes in by itself; a
- * read another phone started is always checked here.
+ * What a finished read left for the Host does on this phone. One that needs
+ * no check never gets here: the server puts it on the bill.
  */
 export function decideFinishedScan({
   scan,
@@ -115,22 +154,10 @@ export function decideFinishedScan({
   receipts,
   lines,
 }: {
-  scan: {
-    receiptId?: string
-    createdAt: number
-    items: readonly ScannedLine[]
-    receiptTotalCents?: number
-    discountCents?: number
-    serviceCents?: number
-    foreign?: object
-  }
+  scan: FinishedRead & { createdAt: number }
   request: ScanRequest
   receipts: readonly ReceiptState[]
-  lines: ReadonlyArray<{
-    receiptId?: string
-    unitPriceCents: number
-    quantity: number
-  }>
+  lines: readonly ReceiptLine[]
 }): FinishedScanDecision {
   const receipt = receipts.find((r) => r._id === scan.receiptId)
   if (
@@ -140,10 +167,10 @@ export function decideFinishedScan({
   ) {
     return { action: 'ignore' }
   }
-  const mine = request !== null && request.receiptId === scan.receiptId
-  const mode = mine
-    ? request.mode
-    : importModeForUnrequestedScan(receipts, scan.receiptId)
+  const mode =
+    request !== null && request.receiptId === scan.receiptId
+      ? request.mode
+      : importModeForUnrequestedScan(receipts, scan.receiptId)
   const duplicateOf =
     mode === 'add'
       ? sameReceiptAlreadyAdded(
@@ -156,15 +183,6 @@ export function decideFinishedScan({
           lines,
         )
       : null
-  if (
-    mine &&
-    request.receiptWasUnread &&
-    mode === 'add' &&
-    duplicateOf === null &&
-    isScanTrustworthy(scan)
-  ) {
-    return { action: 'import' }
-  }
   return { action: 'review', mode, duplicateOf }
 }
 
@@ -514,6 +532,9 @@ export type StatusAction =
   | { kind: 'readUnread'; othersImported: boolean }
   /** Take a new photo (the old one went, the new one did not go up). */
   | { kind: 'camera' }
+  /** The photo takes long to go up: type meanwhile, or let it go. */
+  | { kind: 'typeMeanwhile' }
+  | { kind: 'cancelUpload' }
 
 export type ReadStatusState =
   | 'reading'
@@ -544,6 +565,10 @@ export interface ReadStatus {
   actions: StatusAction[]
   /** One „+ Добави ред“ per receipt whose lines miss its total. */
   addMissing: AddMissing[]
+  /** The lines against the printed totals, whatever the state; null when they cannot be compared. */
+  check: { tone: 'ok' | 'warn'; message: string } | null
+  /** The state needs the Host's eyes now; the rest stays folded with the photos. */
+  onTop: boolean
   /** „Махни редовете“ for the last trusted import. */
   showUndo: boolean
   /**
@@ -567,6 +592,8 @@ export interface ReadStatusInput {
   /** The bill's discount and service charge. */
   extras: PrintedExtras
   uploading: boolean
+  /** The photo going up takes longer than it should. */
+  uploadSlow: boolean
   /** Uploading, reading, or about to read the next photo. */
   reading: boolean
   readingReceiptId: string | null
@@ -603,23 +630,32 @@ export function undoNoteCopy(
       ? `Редовете на бележка ${receiptNumber} са махнати.`
       : 'Редовете на бележката са махнати.'
   }
-  const kept = note.kept === 1 ? '1 ред остана' : `${note.kept} реда останаха`
-  return `${kept}: вече са взети или променени.`
+  return note.kept === 1
+    ? '1 ред остана: вече е взет или променен.'
+    : `${note.kept} реда останаха: вече са взети или променени.`
 }
 
 /**
  * What the status under the photos says and offers. One state wins, in this
  * order: reading, „Махни редовете“ at work, a read waiting for its check, a failed
- * read or retake, what „Махни редовете“ just did, the lines reads just put in, a
- * photo not read yet, then how the lines compare with the printed totals.
+ * read or retake, what „Махни редовете“ just did, a photo not read yet, the
+ * lines reads just put in, then how the lines compare with the printed totals.
  * „Махни редовете“ shows in every state but reading (and while it works), and the
  * add-missing buttons follow the short receipts alone (as the tiles' badges
  * do), whatever the state.
  */
 export function readStatus(input: ReadStatusInput): ReadStatus {
   const status = readStatusOnly(input)
+  const check = totalsCheck(input.receipts, input.lines, input.extras)
   return {
     ...status,
+    check,
+    // Lines that went in are vouched for by the sum check beside them. With
+    // none (typed lines among them) the note itself has to be seen.
+    onTop:
+      status.state === 'imported'
+        ? check === null
+        : !['check', 'added', 'none'].includes(status.state),
     quietDock:
       status.state === 'reading' ||
       status.state === 'unreviewed' ||
@@ -668,14 +704,16 @@ function totalsCheck(
     tone: diff === 0 ? 'ok' : 'warn',
     message:
       diff === 0
-        ? `${hasExtras ? 'Сметката дава' : 'Редовете дават'} ${formatEur(checkTotal.totalCents)}, колкото е и ${onPaper}.`
+        ? `Колкото ${onPaper}`
         : diff < 0
           ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред или ${hasService ? 'по-голяма такса' : 'такса'}?`
           : `${hasExtras ? 'Сметката е' : 'Редовете са'} с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред или ${hasDiscount ? 'по-голяма отстъпка' : 'отстъпка'}?`,
   }
 }
 
-function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
+function readStatusOnly(
+  input: ReadStatusInput,
+): Omit<ReadStatus, 'quietDock' | 'check' | 'onTop'> {
   const { receipts, lines, extras } = input
   const numberOf = (receiptId: string | null | undefined) => {
     const index = receipts.findIndex((r) => r._id === receiptId)
@@ -699,6 +737,20 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
     manualLine: lines.length === 0 && !input.reading,
   }
 
+  if (input.uploading && input.uploadSlow) {
+    return {
+      ...base,
+      state: 'reading',
+      tone: 'busy',
+      message: 'Снимката се качва бавно. Връзката е слаба.',
+      hint: 'Изчакай тук или продължи с редовете на ръка.',
+      actions: [
+        // With lines on the bill „Добави ред“ is right under them.
+        ...(lines.length === 0 ? [{ kind: 'typeMeanwhile' as const }] : []),
+        { kind: 'cancelUpload' },
+      ],
+    }
+  }
   if (input.reading) {
     const number = numberOf(input.readingReceiptId)
     return {
@@ -782,17 +834,6 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
       actions: receipt ? [{ kind: 'readAgain', receiptId: receipt._id }] : [],
     }
   }
-  if (input.importNote) {
-    const check = totalsCheck(receipts, lines, extras)
-    return {
-      ...base,
-      state: 'imported',
-      tone: 'muted',
-      message: importNoteCopy(input.importNote, undoNumber),
-      // How they compare with the paper, when it is off.
-      hint: check?.tone === 'warn' ? check.message : null,
-    }
-  }
   const next = nextReceiptToScan(receipts)
   if (next) {
     const unread = receipts.filter(isWaitingToRead).length
@@ -806,6 +847,17 @@ function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
           : `Още ${unread} бележки не са прочетени.`
         : 'Бележката още не е прочетена.',
       actions: [{ kind: 'readUnread', othersImported: next.othersImported }],
+    }
+  }
+  if (input.importNote) {
+    const check = totalsCheck(receipts, lines, extras)
+    return {
+      ...base,
+      state: 'imported',
+      tone: 'muted',
+      message: importNoteCopy(input.importNote, undoNumber),
+      // How they compare with the paper, when it is off.
+      hint: check?.tone === 'warn' ? check.message : null,
     }
   }
   if (receipts.length === 0 || lines.length === 0) {

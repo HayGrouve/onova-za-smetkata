@@ -93,6 +93,9 @@ describe('ReceiptScanReviewSheet', () => {
       scanProblemLines(input).map((problem) => plain(problem.text))
 
     expect(scanProblemLines(base)).toEqual([])
+    expect(texts({ ...base, besideOwnLines: true })).toEqual([
+      'Вече има редове на сметката. Виж да не са същите.',
+    ])
 
     const missing = scanProblemLines({ ...base, linesCents: 1000 })
     expect(missing).toEqual([

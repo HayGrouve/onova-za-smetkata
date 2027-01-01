@@ -12,12 +12,8 @@ import { buildParticipantInitials } from '#/lib/participant-initials.ts'
 import { buildPaymentReminder } from '#/lib/payment-reminder.ts'
 import { cn } from '#/lib/utils.ts'
 import { debtToRemind } from '../../../shared/bill-collection.ts'
+import { billNameAndDate } from '../../../shared/default-bill-name.ts'
 import type { Debtor, DebtorBill } from '../../../shared/bill-collection.ts'
-
-const shortDate = new Intl.DateTimeFormat('bg-BG', {
-  day: 'numeric',
-  month: 'short',
-})
 
 export const DEBTORS_COPY = {
   remind: 'Напомни',
@@ -30,10 +26,12 @@ export const DEBTORS_COPY = {
 
 export interface DebtorsListProps {
   debtors: Debtor[]
+  /** What they owe together. */
+  owedCents: number
 }
 
 /** „Кой дължи“: Guests with Outstanding, merged by name across open bills. */
-export function DebtorsList({ debtors }: DebtorsListProps) {
+export function DebtorsList({ debtors, owedCents }: DebtorsListProps) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const initials = useMemo(
     () =>
@@ -51,9 +49,14 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
       aria-labelledby="home-debtors-title"
       className="flex flex-col gap-2"
     >
-      <h2 id="home-debtors-title" className="text-[15px] font-bold">
-        Кой дължи
-      </h2>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="home-debtors-title" className="text-[15px] font-bold">
+          Кой дължи
+        </h2>
+        <p className="money text-[14px] font-semibold">
+          {formatEur(owedCents)}
+        </p>
+      </div>
       <div className="paper-shadow">
         <ul className="paper paper-edge thermal px-3">
           {debtors.map((debtor, index) => {
@@ -129,8 +132,7 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
                           className="flex min-h-11 items-baseline gap-2 py-2 text-[12px] text-ink hover:underline"
                         >
                           <span className="min-w-0 truncate">
-                            {bill.restaurantName.trim() || 'Без име'},{' '}
-                            {shortDate.format(new Date(bill.date))}
+                            {billNameAndDate(bill)}
                           </span>
                           {bill.waitingCents ? (
                             <span className="shrink-0 text-ink-muted">

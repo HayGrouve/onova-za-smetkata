@@ -4,7 +4,7 @@ export const HOST_ONBOARDING_WELCOME = {
   introTitle: 'Здравей!',
   introBody:
     'Направи първата си сметка стъпка по стъпка: от касовата бележка до споделянето с гостите.',
-  introPrimary: 'Да започваме',
+  introPrimary: 'Снимай бележката',
   introSecondary: 'Не сега',
   creating: 'Създаване...',
   existingBillsTitle: 'Вече имаш сметки',

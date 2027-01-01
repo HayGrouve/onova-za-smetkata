@@ -115,7 +115,7 @@ export type HostBillData = NonNullable<FunctionReturnType<typeof api.bills.get>>
 export interface AssembleSlots {
   /** Restaurant name field (replaces the printed title). */
   title: ReactNode
-  /** Lines, tip and the people at the table. */
+  /** The sum and its check, tip, lines and the folded rest. */
   body: ReactNode
   /** The phase's main action („Покажи QR кода“). */
   primary: {
@@ -126,6 +126,8 @@ export interface AssembleSlots {
     quiet?: boolean
   }
   blockers: string[]
+  /** Under the red button („Без линк, подаваме си телефона“). */
+  below?: ReactNode
   /** Increments to replay the onboarding "next" pop on the primary button. */
   popToken?: number
   onPopEnd?: () => void
@@ -468,15 +470,14 @@ function HostBillTable({
     ? labels[bill.hostParticipantId]
     : undefined
 
-  // A waiting payment takes the seats' place: on „Бележка“ always (the people
-  // are on the page too), on „Маса“ when a short phone has no room for both.
+  // On „Бележка“ the people are folded on the page. On „Маса“ a waiting payment
+  // takes the seats' place when a short phone has no room for both.
   // A picked person stays in sight, since taps give lines to them. With the QR
   // open there is nothing to give: who came in is under the code.
   const railInDock =
-    (activePhase === 'assemble' && !paymentsWait) ||
-    (activePhase === 'table' &&
-      !qrOpen &&
-      !(noRoomForSeats && paymentsWait && !brushId))
+    activePhase === 'table' &&
+    !qrOpen &&
+    !(noRoomForSeats && paymentsWait && !brushId)
   // While the table waits, the dock's red button is „Сподели линка“.
   const dockShares =
     waitingForGuests || (qrOpen && nobodyJoined && freeUnits > 0)
@@ -532,7 +533,7 @@ function HostBillTable({
       <div className="paper-shadow">
         <div className="paper paper-top thermal relative px-4 pb-4 sm:px-6">
           <ReceiptHeader
-            date={bill.date}
+            date={assembling ? undefined : bill.date}
             right={hostName ? `Маса на ${hostName}` : undefined}
             title={
               assembling ? (
@@ -552,7 +553,7 @@ function HostBillTable({
               <p className="mt-2 text-[12px] text-ink-muted">{bill.note}</p>
             ) : null}
           </ReceiptHeader>
-          <Rule />
+          {assembling ? null : <Rule />}
           {guidanceFocus && activePhase === 'table' ? (
             // Watching people claim, then giving out the leftovers: both on the lines.
             <GuidanceTarget stepId="claims" focus={guidanceFocus}>
@@ -563,21 +564,26 @@ function HostBillTable({
           ) : (
             lines
           )}
-          <Rule />
-          <ReceiptTotals
-            subtotalCents={receipt.subtotalCents}
-            extras={receipt.extras}
-          >
-            {freeUnits > 0 && !assembling ? (
-              <div className="flex items-baseline text-ink-muted">
-                <span>{freeUnitsWord(freeUnits)}</span>
-                <span className="leader" aria-hidden />
-                <span>
-                  {freeUnits} бр., {formatEur(freeCents)}
-                </span>
-              </div>
-            ) : null}
-          </ReceiptTotals>
+          {/* „Бележка“ has its sum on top. */}
+          {assembling ? null : (
+            <>
+              <Rule />
+              <ReceiptTotals
+                subtotalCents={receipt.subtotalCents}
+                extras={receipt.extras}
+              >
+                {freeUnits > 0 ? (
+                  <div className="flex items-baseline text-ink-muted">
+                    <span>{freeUnitsWord(freeUnits)}</span>
+                    <span className="leader" aria-hidden />
+                    <span>
+                      {freeUnits} бр., {formatEur(freeCents)}
+                    </span>
+                  </div>
+                ) : null}
+              </ReceiptTotals>
+            </>
+          )}
           {final ? (
             // On its own strip of paper: it must not lie over „Покажи“. It lands
             // bigger than the phone is wide, and a page that grows wider pushes
@@ -814,18 +820,6 @@ function HostBillTable({
                         seatAction={brushable ? 'brush' : 'open'}
                         onSeatHold={seatHold}
                         markSelfAdded={markSelfAdded}
-                        onAdd={
-                          activePhase === 'assemble'
-                            ? () =>
-                                document
-                                  .getElementById('bill-people')
-                                  ?.scrollIntoView({
-                                    behavior: 'smooth',
-                                    block: 'start',
-                                  })
-                            : undefined
-                        }
-                        addNote="(по желание)"
                         label={brushable ? 'Избери човек' : 'Хората на масата'}
                       />
                     </div>
@@ -1287,6 +1281,7 @@ function PhaseActions({
             {assemble.primary.label}
           </Button>
         </div>
+        {assemble.below}
       </Box>
     )
   }

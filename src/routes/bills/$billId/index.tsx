@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { withReducedMotion } from '#/components/motion-root.tsx'
 import { BillAdvancedSettings } from '#/components/bills/bill-advanced-settings.tsx'
 import { ExtraFields } from '#/components/bills/extra-fields.tsx'
@@ -10,6 +10,7 @@ import { ReceiptScanReviewSheet } from '#/components/bills/receipt-scan-review-s
 import { TipField } from '#/components/bills/tip-field.tsx'
 import type { BillStep } from '#/lib/bill-steps.ts'
 import { AssembleLines } from '#/components/host/assemble-lines.tsx'
+import { Fold } from '#/components/host/fold.tsx'
 import { HostBillView } from '#/components/host/host-bill-view.tsx'
 import { GuidanceBar } from '#/components/host-onboarding/guidance-bar.tsx'
 import { BillHeaderTitleSync } from '#/components/layout/bill-header-title.tsx'
@@ -26,6 +27,7 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { useBillEditorController } from '#/hooks/use-bill-editor-controller.ts'
+import { useMoveToPhone } from '#/hooks/use-move-to-phone.ts'
 import { useRequireHostAuth } from '#/hooks/use-require-host-auth.ts'
 import { buildNoIndexHead } from '#/lib/site-meta.ts'
 import {
@@ -117,11 +119,14 @@ function BillEditorContent({
     setMetadata,
     setFieldErrors,
     setAddGuestFocused,
+    saveEdits,
   } = editor
 
-  // Step 2 is the people section of the same receipt: bring it into view.
+  // Step 2 is the people of the same receipt: open them and bring them up.
+  const [peopleOpen, setPeopleOpen] = useState(step === 2)
   useEffect(() => {
     if (step !== 2) return
+    setPeopleOpen(true)
     const frame = window.requestAnimationFrame(() => {
       const people = document.getElementById('bill-people')
       people?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -130,30 +135,53 @@ function BillEditorContent({
     return () => window.cancelAnimationFrame(frame)
   }, [step])
 
+  const mayMove = useQuery(
+    api.moveToPhone.possible,
+    bill.status === 'draft' && step <= 2 ? { billId } : 'skip',
+  )
+  const { move, moving } = useMoveToPhone(billId, saveEdits)
+  // Everything is read and checked: what the phone copies is the whole bill.
+  const canMove =
+    mayMove === true && items.length > 0 && !receiptScan.status.quietDock
+
+  const [extrasOpen, setExtrasOpen] = useState(false)
+
   const phase = phaseForStep(step)
   // Names are optional: Guests add themselves from the link, and a bill with
   // no restaurant goes on as „Сметка 31.12“.
-  const blockers = items.length === 0 ? ['Добави поне един ред.'] : []
+  const noLinesYet =
+    receiptScan.status.tone === 'busy'
+      ? 'Още четем бележката.'
+      : 'Добави поне един ред.'
+  const blockers = items.length === 0 ? [noLinesYet] : []
 
   const restaurantField = (
     <div>
       <label htmlFor="restaurantName" className="sr-only">
         Име на заведението
       </label>
-      <input
+      <textarea
         id="restaurantName"
+        rows={1}
         value={metadata.restaurantName}
         onChange={(event) => {
-          const value = event.target.value
+          // One name on as many lines as it needs, never a line break in it.
+          const value = event.target.value.replace(/\s*\n\s*/g, ' ')
           setMetadata((prev) => ({ ...prev, restaurantName: value }))
           if (fieldErrors.restaurantName) clearFieldError('restaurantName')
           scheduleValidatedSave('restaurantName', value)
         }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          event.currentTarget.blur()
+        }}
+        enterKeyHint="done"
         // „Сметка 31.12“ until a name is typed or read from a receipt.
         placeholder={
           bill.restaurantNameIsDefault ? bill.restaurantName : 'Заведение'
         }
-        className="paper-input font-display text-[22px] font-bold uppercase"
+        className="paper-input paper-input-quiet field-sizing-content block resize-none font-display text-[22px] leading-[1.15] font-bold uppercase"
         aria-invalid={Boolean(fieldErrors.restaurantName)}
         aria-describedby={
           fieldErrors.restaurantName
@@ -169,33 +197,20 @@ function BillEditorContent({
           {fieldErrors.restaurantName}
         </p>
       ) : null}
-      <p id="restaurantName-hint" className="mt-1 text-[11px] text-ink-muted">
+      <p id="restaurantName-hint" className="sr-only">
         По желание. Попълва се от снимката, гостите го виждат.
       </p>
     </div>
   )
 
-  const assembleBody = (
-    <>
-      <AssembleLines
-        billId={billId}
-        items={items}
-        receiptScan={receiptScan}
-        receiptUploaded={receiptUploaded}
-        guidanceFocus={guidanceFocus}
-      />
-      <Rule />
-      <section
-        aria-label="Отстъпка, такса, бакшиш и детайли"
-        className="space-y-3"
-      >
-        <ExtraFields
-          key={`extras-${bill._id}`}
-          linesCents={derived.itemsSubtotalCents}
-          discountCents={bill.discountCents ?? 0}
-          serviceCents={bill.serviceCents ?? 0}
-          onChange={handleExtraCents}
-        />
+  // Nothing to tip or take off an empty bill, unless it already has some.
+  const extras =
+    items.length > 0 ||
+    (bill.tipCents ?? 0) +
+      (bill.discountCents ?? 0) +
+      (bill.serviceCents ?? 0) >
+      0 ? (
+      <>
         <TipField
           key={bill._id}
           itemsSubtotalCents={percentBaseCents(
@@ -218,64 +233,104 @@ function BillEditorContent({
           onValidCents={handleTipValidCents}
           error={fieldErrors.tip}
           onClearError={() => clearFieldError('tip')}
+          aside={
+            <Button
+              type="button"
+              variant="link"
+              className="h-11 px-0 text-[12px] font-normal text-ink-muted"
+              aria-expanded={extrasOpen}
+              onClick={() => setExtrasOpen((open) => !open)}
+            >
+              Отстъпка или такса
+            </Button>
+          }
         />
-        <BillAdvancedSettings
-          note={metadata.note}
-          date={metadata.date}
-          noteError={fieldErrors.note}
-          dateError={fieldErrors.date}
-          onNoteChange={(value) => {
-            setMetadata((prev) => ({ ...prev, note: value }))
-            if (fieldErrors.note) clearFieldError('note')
-            scheduleValidatedSave('note', value)
-          }}
-          onDateChange={(value) => {
-            setMetadata((prev) => ({ ...prev, date: value }))
-            if (fieldErrors.date) clearFieldError('date')
-            scheduleValidatedSave('date', value, {
-              dateMs: fromBillEditorDateInputValue(value),
-            })
-          }}
-        />
-      </section>
-      <Rule />
+        {extrasOpen ? (
+          <div className="mt-3">
+            <ExtraFields
+              key={`extras-${bill._id}`}
+              linesCents={derived.itemsSubtotalCents}
+              discountCents={bill.discountCents ?? 0}
+              serviceCents={bill.serviceCents ?? 0}
+              onChange={handleExtraCents}
+            />
+          </div>
+        ) : null}
+        <Rule />
+      </>
+    ) : null
+
+  const folds = (
+    <div className="divide-y divide-rule">
       <section
         id="bill-people"
-        aria-labelledby="bill-people-title"
+        aria-label="Кой беше на масата?"
         tabIndex={-1}
         className="scroll-mt-24 outline-none"
       >
-        <h2
-          id="bill-people-title"
-          className="mb-2 font-display text-[17px] font-bold"
+        <Fold
+          title="Кой беше на масата?"
+          detail={participants.length > 1 ? participants.length : 'по желание'}
+          open={peopleOpen}
+          onOpenChange={setPeopleOpen}
         >
-          Кой беше на масата?
-        </h2>
-        {bill.guestsMayAdd !== false && bill.status === 'draft' ? (
-          <p className="mb-2 text-[11px] text-ink-muted">
-            По желание. Гостите могат да се добавят сами от линка.
-          </p>
-        ) : null}
-        <ParticipantList
-          billId={billId}
-          participants={participants}
-          labels={labels}
-          hostParticipantId={bill.hostParticipantId}
-          readOnly={bill.status === 'final'}
-          suggestedGroupName={
-            bill.restaurantNameIsDefault ? '' : bill.restaurantName
-          }
-          participantsGuidance={
-            onboardingActive
-              ? {
-                  focus: guidanceFocus,
-                  onAddGuestFocusChange: setAddGuestFocused,
-                }
-              : undefined
-          }
-        />
+          {bill.guestsMayAdd !== false && bill.status === 'draft' ? (
+            <p className="mb-2 text-[11px] text-ink-muted">
+              По желание. Гостите могат да се добавят сами от линка.
+            </p>
+          ) : null}
+          <ParticipantList
+            billId={billId}
+            participants={participants}
+            labels={labels}
+            hostParticipantId={bill.hostParticipantId}
+            readOnly={bill.status === 'final'}
+            suggestedGroupName={
+              bill.restaurantNameIsDefault ? '' : bill.restaurantName
+            }
+            participantsGuidance={
+              onboardingActive
+                ? {
+                    focus: guidanceFocus,
+                    onAddGuestFocusChange: setAddGuestFocused,
+                  }
+                : undefined
+            }
+          />
+        </Fold>
       </section>
-    </>
+      <BillAdvancedSettings
+        note={metadata.note}
+        date={metadata.date}
+        noteError={fieldErrors.note}
+        dateError={fieldErrors.date}
+        onNoteChange={(value) => {
+          setMetadata((prev) => ({ ...prev, note: value }))
+          if (fieldErrors.note) clearFieldError('note')
+          scheduleValidatedSave('note', value)
+        }}
+        onDateChange={(value) => {
+          setMetadata((prev) => ({ ...prev, date: value }))
+          if (fieldErrors.date) clearFieldError('date')
+          scheduleValidatedSave('date', value, {
+            dateMs: fromBillEditorDateInputValue(value),
+          })
+        }}
+      />
+    </div>
+  )
+
+  const assembleBody = (
+    <AssembleLines
+      billId={billId}
+      items={items}
+      bill={bill}
+      receiptScan={receiptScan}
+      receiptUploaded={receiptUploaded}
+      guidanceFocus={guidanceFocus}
+      extras={extras}
+      folds={folds}
+    />
   )
 
   return (
@@ -298,7 +353,7 @@ function BillEditorContent({
           body: assembleBody,
           blockers,
           // Straight from the lines to the table and its QR code: the people
-          // section below is optional, and the seats rail's „+“ reaches it.
+          // folded below are optional.
           primary: {
             label: 'Покажи QR кода',
             onClick: () => goToStep(3),
@@ -306,6 +361,17 @@ function BillEditorContent({
             // Steps back (outlined) while photos are being read or need a check.
             quiet: receiptScan.status.quietDock,
           },
+          below: canMove ? (
+            <Button
+              type="button"
+              variant="link"
+              className="mt-1 -mb-1.5 h-11 w-full text-[13px]"
+              disabled={moving}
+              onClick={() => void move()}
+            >
+              Без линк, подаваме си телефона
+            </Button>
+          ) : null,
           popToken: guidanceFocus.nextButtonPopToken,
           onPopEnd: guidanceFocus.onNextButtonPopEnd,
         }}
@@ -350,6 +416,7 @@ function BillEditorContent({
           receiptPosition={receiptScan.reviewReceiptPosition}
           receiptUrl={receiptScan.reviewReceiptUrl}
           duplicateOfNumber={receiptScan.reviewDuplicateNumber}
+          besideOwnLines={receiptScan.reviewBesideOwnLines}
           asksCurrency={receiptScan.reviewAsksCurrency}
           onImportSuccess={receiptScan.handleReviewImported}
           onRemovePhoto={receiptScan.removeReviewedPhoto}

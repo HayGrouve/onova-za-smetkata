@@ -2,6 +2,7 @@ import {
   addBillItem,
   addBillParticipants,
   getJoinUrl,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { claimGroup, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -15,7 +16,7 @@ test('guests taking the same drink by count never split a unit', async ({
 
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [ani, bobi])
   await addBillItem(hostPage, { name: 'Бира', price: '3.00', quantity: 4 })
   const joinUrl = await getJoinUrl(hostPage)

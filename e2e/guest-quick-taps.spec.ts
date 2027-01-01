@@ -2,6 +2,7 @@ import {
   addBillItem,
   addBillParticipants,
   getJoinUrl,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { claimGroup, expectOnClaimPage } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -12,7 +13,7 @@ test('nothing moves under a tapping finger: each tap lands on what the Guest saw
   const ani = `Ани ${Date.now()}`
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [ani])
   for (const [name, quantity] of [
     ['Супа', 1],

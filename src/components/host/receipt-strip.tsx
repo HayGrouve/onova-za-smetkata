@@ -1,22 +1,13 @@
 import {
   AlertTriangleIcon,
-  CameraIcon,
   CheckIcon,
-  ImageIcon,
   ListChecksIcon,
-  PlusIcon,
   ScanLineIcon,
   Trash2Icon,
 } from 'lucide-react'
 import { useRef } from 'react'
 import { ReceiptTapToFullscreen } from '#/components/bills/receipt-tap-to-fullscreen.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '#/components/ui/dropdown-menu.tsx'
 import type { BillReceipt } from '#/hooks/use-receipt-scan.ts'
 import { cn } from '#/lib/utils.ts'
 import type { PrintedExtras } from '../../../shared/bill-receipts.ts'
@@ -25,8 +16,7 @@ import type { Id } from '../../../convex/_generated/dataModel'
 
 /**
  * The bill's receipt photos in a row, oldest first. Tap one to see it full
- * size, read it (again), check its waiting read or take it off the bill; the
- * last tile adds another.
+ * size, read it (again), check its waiting read or take it off the bill.
  */
 export function ReceiptStrip({
   receipts,
@@ -36,12 +26,9 @@ export function ReceiptStrip({
   waitingReceiptId = null,
   failedReceiptId = null,
   busy,
-  canAdd,
   onScan,
   onReview,
   onRemove,
-  onTakePhoto,
-  onPickFromGallery,
 }: {
   receipts: BillReceipt[]
   /** The bill's lines: an imported photo whose lines miss its total warns. */
@@ -59,7 +46,6 @@ export function ReceiptStrip({
   failedReceiptId?: string | null
   /** Uploading or reading: no receipt may change meanwhile. */
   busy: boolean
-  canAdd: boolean
   /** `notInEuro`: the Host says so, so the read asks for its currency. */
   onScan: (
     receiptId: Id<'billReceipts'>,
@@ -72,8 +58,6 @@ export function ReceiptStrip({
     receiptId: Id<'billReceipts'>,
     onConfirmed: () => void,
   ) => Promise<boolean>
-  onTakePhoto: () => void
-  onPickFromGallery: () => void
 }) {
   const listRef = useRef<HTMLUListElement>(null)
 
@@ -226,35 +210,6 @@ export function ReceiptStrip({
           </li>
         )
       })}
-      {canAdd ? (
-        <li className="shrink-0">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                disabled={busy}
-                className="flex h-[100px] w-20 flex-col items-center justify-center gap-1 border-2 border-dashed border-rule text-[11px] font-semibold text-ink-muted hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-stamp disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <PlusIcon className="size-5" strokeWidth={1.75} aria-hidden />
-                Още бележка
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem className="min-h-11" onSelect={onTakePhoto}>
-                <CameraIcon strokeWidth={1.75} aria-hidden />
-                Снимай
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className="min-h-11"
-                onSelect={onPickFromGallery}
-              >
-                <ImageIcon strokeWidth={1.75} aria-hidden />
-                От галерията
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </li>
-      ) : null}
     </ul>
   )
 }

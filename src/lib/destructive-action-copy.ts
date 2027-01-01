@@ -1,5 +1,10 @@
 import { joinLabels } from '#/lib/participant-labels.ts'
 import type { GiveBack } from '../../shared/overpay.ts'
+import {
+  QUICK_BILL_SEATS_MAX,
+  QUICK_BILL_TTL_MS,
+} from '../../shared/quick-bill.ts'
+import type { LeftBehind } from '../../shared/quick-bill-from-bill.ts'
 
 /** The confirm button stays disabled until the field reads exactly `expected`. */
 export type TypedConfirmation = {
@@ -70,6 +75,42 @@ export function getQuickBillReplaceCopy(): ConfirmOptions {
     description:
       'Текущата бърза сметка вече е започната. Новата снимка ще я замени.',
     confirmLabel: 'Започни нова',
+  })
+}
+
+/** „Без линк, подаваме си телефона“: what changes and what does not go along. */
+export function getMoveToPhoneCopy({
+  left,
+  replaces,
+}: {
+  left: LeftBehind
+  /** A Бърза сметка is already on this phone. */
+  replaces: boolean
+}): ConfirmOptions {
+  const lost = [
+    ...(left.photos === 1 ? ['снимката'] : left.photos > 1 ? ['снимките'] : []),
+    ...(left.note ? ['бележката към сметката'] : []),
+    ...(left.lineNotes ? ['бележките към редовете'] : []),
+    ...(left.claims ? ['кой какво е взел'] : []),
+    ...(left.rate ? ['курсът на бележката'] : []),
+  ]
+  return withDefaults({
+    title: 'Без линк, само на този телефон?',
+    reasons: [
+      'Подаваш телефона и всеки отбелязва своето. Няма линк и QR код.',
+      `Остане ли ${QUICK_BILL_TTL_MS / 3_600_000} часа без промени, сметката изчезва.`,
+      ...(lost.length > 0
+        ? [`Не минават и се изтриват: ${lost.join(', ')}.`]
+        : []),
+      ...(left.seats > 0
+        ? [`Минават първите ${QUICK_BILL_SEATS_MAX} души.`]
+        : []),
+      ...(replaces
+        ? ['Бързата сметка, която вече е на телефона, ще бъде заменена.']
+        : []),
+    ],
+    confirmLabel: 'Продължи без линк',
+    variant: 'default',
   })
 }
 

@@ -1,4 +1,8 @@
-import { addBillItem, addBillParticipants } from './helpers/bill-editor'
+import {
+  addBillItem,
+  addBillParticipants,
+  startEmptyBill,
+} from './helpers/bill-editor'
 import {
   expectOnClaimPage,
   goToPayStep,
@@ -14,8 +18,7 @@ import type { Page } from '@playwright/test'
 
 /** A new bill with a restaurant and lines; no names typed. */
 async function newBillWithLines(hostPage: Page, stamp: number) {
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await hostPage.waitForURL(/\/bills\//)
+  await startEmptyBill(hostPage)
   const restaurant = hostPage.locator('#restaurantName')
   await restaurant.fill(`Механа ${stamp}`)
   await restaurant.blur()

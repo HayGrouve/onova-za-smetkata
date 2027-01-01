@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import { CameraIcon } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { PhotoInput } from '#/components/home/photo-input.tsx'
+import { SlowStart } from '#/components/home/slow-start.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Sheet,
@@ -9,6 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '#/components/ui/sheet.tsx'
+import { useStartBill } from '#/hooks/use-start-bill.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { HOST_ONBOARDING_WELCOME } from '../../../shared/host-onboarding-messages.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -34,6 +38,9 @@ export function WelcomeSheet({
   const [error, setError] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
   const hasExistingBills = billCount > 0
+  const cameraRef = useRef<HTMLInputElement>(null)
+  /** The first bill is the guided one, and made only once there is a photo. */
+  const { mayStart, start, starting, slowStart, giveUp } = useStartBill()
 
   async function navigateToGuidedBill(billId: Id<'bills'>) {
     await navigate({
@@ -51,20 +58,6 @@ export function WelcomeSheet({
       await navigateToGuidedBill(billId)
     } catch (startError) {
       setError(getConvexErrorMessage(startError))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  async function handleCreateFirstBill() {
-    if (hasExistingBills) return
-    setSubmitting(true)
-    setError(undefined)
-    try {
-      const billId = await onCreateFirstBill()
-      await navigateToGuidedBill(billId)
-    } catch (createError) {
-      setError(getConvexErrorMessage(createError))
     } finally {
       setSubmitting(false)
     }
@@ -116,25 +109,32 @@ export function WelcomeSheet({
                 {HOST_ONBOARDING_WELCOME.introBody}
               </SheetDescription>
             </SheetHeader>
-            {error ? (
-              <p className="px-4 text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
             <SheetFooter className="mt-6 flex-col gap-2 sm:flex-col">
+              <PhotoInput
+                ref={cameraRef}
+                camera
+                onPhotos={(files) =>
+                  void start({ kind: 'photos', files }, onCreateFirstBill)
+                }
+              />
               <Button
-                className="h-11 w-full"
-                disabled={submitting}
-                onClick={() => void handleCreateFirstBill()}
+                size="lg"
+                className="w-full"
+                disabled={starting}
+                onClick={() => {
+                  if (mayStart('photos')) cameraRef.current?.click()
+                }}
               >
-                {submitting
+                <CameraIcon strokeWidth={2} aria-hidden />
+                {starting
                   ? HOST_ONBOARDING_WELCOME.creating
                   : HOST_ONBOARDING_WELCOME.introPrimary}
               </Button>
+              <SlowStart slowStart={slowStart} giveUp={giveUp} />
               <Button
                 variant="outline"
                 className="h-11 w-full"
-                disabled={submitting}
+                disabled={starting}
                 onClick={onDismiss}
               >
                 {HOST_ONBOARDING_WELCOME.introSecondary}

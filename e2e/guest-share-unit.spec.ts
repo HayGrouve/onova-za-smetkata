@@ -2,6 +2,7 @@ import {
   addBillItem,
   addBillParticipants,
   getJoinUrl,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { claimGroup, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -15,7 +16,7 @@ test('sharing a drink puts half of it on the friend right away', async ({
 
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [ani, bobi])
   await addBillItem(hostPage, { name: 'Голяма бира', price: '8.00' })
   const joinUrl = await getJoinUrl(hostPage)

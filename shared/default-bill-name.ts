@@ -24,6 +24,23 @@ export function shownBillName(bill: {
   return bill.restaurantName.trim() || defaultBillName(bill.date)
 }
 
+const shortDate = new Intl.DateTimeFormat('bg-BG', {
+  day: '2-digit',
+  month: 'short',
+  timeZone: 'Europe/Sofia',
+})
+
+/** „Механа Чучура, 31 дек.“ in a list; a bill that goes by its date says it once. */
+export function billNameAndDate(bill: {
+  restaurantName: string
+  date: number
+}): string {
+  const name = bill.restaurantName.trim()
+  return readsAsDefaultBillName(name)
+    ? name
+    : `${name || 'Без име'}, ${shortDate.format(new Date(bill.date))}`
+}
+
 /**
  * For wording only („сметката в …“ reads wrong around it). Whether the name on
  * a bill was typed is `bills.restaurantNameIsDefault`.
