@@ -31,6 +31,8 @@ export interface MovableBill {
     note?: string
     receiptId?: string
   }>
+  /** Oldest first. */
+  receipts: readonly ReceiptState[]
 }
 
 function inOrder<T extends { _id: string; sortOrder: number }>(
@@ -50,6 +52,7 @@ export function movedContentKey({
   bill,
   participants,
   items,
+  receipts,
 }: MovableBill): string {
   return JSON.stringify([
     bill.restaurantNameIsDefault ? '' : bill.restaurantName,
@@ -65,6 +68,8 @@ export function movedContentKey({
       item.quantity,
       item.note ?? '',
     ]),
+    // A photo is not copied, but one added since must not go unseen.
+    receipts.map((receipt) => [receipt._id, receipt.receiptTotalCents ?? null]),
   ])
 }
 
@@ -74,10 +79,7 @@ export function quickBillFromBill({
   items,
   receipts,
   now,
-}: MovableBill & {
-  receipts: readonly ReceiptState[]
-  now: number
-}): QuickBill {
+}: MovableBill & { now: number }): QuickBill {
   const lines = inOrder(items).map((item, index) => ({
     id: `l${index + 1}`,
     name: item.name,
@@ -139,10 +141,7 @@ export function leftBehindByMove({
   items,
   receipts,
   assignments,
-}: MovableBill & {
-  receipts: readonly ReceiptState[]
-  assignments: readonly unknown[]
-}): LeftBehind {
+}: MovableBill & { assignments: readonly unknown[] }): LeftBehind {
   return {
     photos: receipts.length,
     note: Boolean(bill.note?.trim()),

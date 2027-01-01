@@ -50,6 +50,7 @@ export async function findUntouchedDraft(
       bill.restaurantName.trim() ||
       bill.note?.trim() ||
       bill.guestsMayAdd !== undefined ||
+      bill.joinedFromLink ||
       bill.tipCents ||
       bill.discountCents ||
       bill.serviceCents

@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useConvex, useConvexAuth, useMutation } from 'convex/react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -7,6 +7,7 @@ import { useQuickBill } from '#/hooks/use-quick-bill.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { getMoveToPhoneCopy } from '#/lib/destructive-action-copy.ts'
 import { copyDraftToPhone, finishMove } from '#/lib/move-to-phone.ts'
+import { saysOffline } from '#/lib/offline.ts'
 import { readQuickBill } from '#/lib/quick-bill-storage.ts'
 import { leftBehindByMove } from '../../shared/quick-bill-from-bill.ts'
 import { api } from '../../convex/_generated/api'
@@ -24,16 +25,23 @@ export function useMoveToPhone(
 ) {
   const convex = useConvex()
   const navigate = useNavigate()
+  const router = useRouter()
   const { confirm } = useConfirmAction()
   const [moving, setMoving] = useState(false)
   const movingRef = useRef(false)
 
   async function copy(): Promise<void> {
     if (!(await saveEdits())) return
-    const [data, receipts] = await Promise.all([
+    const [data, receipts, page] = await Promise.all([
       convex.query(api.bills.get, { billId }),
       convex.query(api.billReceipts.listReceipts, { billId }),
+      // Its page too, so that from here on it opens with no connection.
+      router.preloadRoute({ to: '/quick-bill', search: {} }),
     ])
+    if (!page || page.some((match) => match.status === 'error')) {
+      toast.error('Връзката прекъсна. Опитай пак.')
+      return
+    }
     const draft = { ...data, receipts }
     const sure = await confirm(
       getMoveToPhoneCopy({
@@ -50,7 +58,7 @@ export function useMoveToPhone(
   }
 
   async function move() {
-    if (movingRef.current) return
+    if (movingRef.current || saysOffline()) return
     movingRef.current = true
     setMoving(true)
     try {
@@ -67,8 +75,16 @@ export function useMoveToPhone(
 }
 
 const REFUSED = {
-  joined: 'Някой вече влезе от линка, затова сметката остава с линк.',
-  changed: 'Сметката се промени от друг телефон. Отвори я и опитай пак.',
+  joined: 'Някой вече е на сметката, затова тя остава с линк.',
+  changed: 'Сметката се промени от друг телефон, затова остава с линк.',
+}
+
+/** The same when the copy is in use already, so both stay. */
+const BOTH_STAY = {
+  joined:
+    'Някой вече е на сметката с линк, затова и тя остава в „Отворени сметки“.',
+  changed:
+    'Сметката с линк се промени от друг телефон, затова и тя остава в „Отворени сметки“.',
 }
 
 /**
@@ -79,6 +95,7 @@ export function useFinishMoveToPhone() {
   const { isAuthenticated } = useConvexAuth()
   const finish = useMutation(api.moveToPhone.finish)
   const navigate = useNavigate()
+  const router = useRouter()
   const waiting = useQuickBill()?.movedFrom?.billId
 
   useEffect(() => {
@@ -88,13 +105,9 @@ export function useFinishMoveToPhone() {
     ).then(
       (refused) => {
         if (!refused) return
-        if (refused.kept) {
-          toast.error(
-            'Сметката с линк също остана в „Отворени сметки“: някой я промени.',
-          )
-          return
-        }
-        toast.error(REFUSED[refused.reason])
+        toast.error((refused.kept ? BOTH_STAY : REFUSED)[refused.reason])
+        // The copy is gone from its own page; Home lists the draft.
+        if (refused.kept || router.history.location.pathname === '/') return
         void navigate({
           to: '/bills/$billId',
           params: { billId: refused.billId },
@@ -105,5 +118,5 @@ export function useFinishMoveToPhone() {
       // The draft is still there and so is the copy: the next visit asks again.
       (error: unknown) => console.warn('Draft not removed yet', error),
     )
-  }, [isAuthenticated, waiting, finish, navigate])
+  }, [isAuthenticated, waiting, finish, navigate, router])
 }

@@ -6,6 +6,7 @@ import { requireAuth, requireBillOwner } from './lib/auth'
 import { isBillOwner } from './lib/bill_ownership'
 import { loadBillRelations } from './lib/billListSummary'
 import type { BillRelations } from './lib/billListSummary'
+import { receiptsOfBill } from './lib/billReceipts'
 import { deleteBillWithRelations } from './lib/deleteBill'
 import { hostCounterKey } from './lib/hostCounters'
 import { decrementUsageCount, formatUsageMonthKey } from './lib/hostTier'
@@ -17,15 +18,25 @@ import { movedContentKey } from '../shared/quick-bill-from-bill'
  * draft to go, so a crash in between leaves two copies, never none.
  */
 
-/** Nobody came by the link yet and no money is written down. */
-async function stillOnlyTheHosts(
+/**
+ * Somebody besides the Host is on the bill: a phone ever took a seat from the
+ * link, a seat holds Units, or money is written down. A phone that went quiet
+ * has no session any more, so the session alone proves nothing; the rest also
+ * covers bills joined before `joinedFromLink`.
+ */
+async function someoneIsOnIt(
   ctx: QueryCtx,
   bill: Doc<'bills'>,
-  relations: BillRelations,
+  { participants, assignments, payments }: BillRelations,
 ): Promise<boolean> {
-  if (bill.status !== 'draft') return false
-  if (relations.payments.length > 0) return false
-  if (relations.participants.some((p) => p.addedByGuest)) return false
+  if (
+    bill.joinedFromLink ||
+    payments.length > 0 ||
+    participants.some((p) => p.addedByGuest) ||
+    assignments.some((a) => a.participantId !== bill.hostParticipantId)
+  ) {
+    return true
+  }
   const [session, request, intent] = await Promise.all([
     ctx.db
       .query('guestSessions')
@@ -40,7 +51,7 @@ async function stillOnlyTheHosts(
       .withIndex('by_billId_intentId', (q) => q.eq('billId', bill._id))
       .first(),
   ])
-  return !session && !request && !intent
+  return Boolean(session ?? request ?? intent)
 }
 
 /** Whether „Без линк“ is offered: the rule `finish` holds to. */
@@ -49,11 +60,12 @@ export const possible = query({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
-    return await stillOnlyTheHosts(
+    if (bill.status !== 'draft') return false
+    return !(await someoneIsOnIt(
       ctx,
       bill,
       await loadBillRelations(ctx, bill._id),
-    )
+    ))
   },
 })
 
@@ -80,10 +92,14 @@ export const finish = mutation({
       throw new ConvexError('Сметката не е намерена.')
     }
     const relations = await loadBillRelations(ctx, bill._id)
-    if (!(await stillOnlyTheHosts(ctx, bill, relations))) {
+    if (await someoneIsOnIt(ctx, bill, relations)) {
       return { ok: false as const, reason: 'joined' as const }
     }
-    if (movedContentKey({ bill, ...relations }) !== args.content) {
+    const receipts = await receiptsOfBill(ctx, bill._id)
+    if (
+      bill.status !== 'draft' ||
+      movedContentKey({ bill, ...relations, receipts }) !== args.content
+    ) {
       return { ok: false as const, reason: 'changed' as const }
     }
     const owner = await ctx.db.get(bill.ownerId)
