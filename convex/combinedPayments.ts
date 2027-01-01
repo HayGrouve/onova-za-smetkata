@@ -184,6 +184,10 @@ export const deliverTransfer = mutation({
     method: v.optional(v.literal('cash')),
     /** Earlier taps the Guest took back, not known to have been heard. */
     withdrawnIntentIds: v.optional(v.array(v.string())),
+    /** What the slip read at the tap, per seat; a page of before has a total. */
+    markedCents: v.optional(
+      v.union(v.number(), v.record(v.id('participants'), v.number())),
+    ),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -193,6 +197,7 @@ export const deliverTransfer = mutation({
       otherSeatIds: args.otherParticipantIds,
       method: args.method,
       withdrawnIds: args.withdrawnIntentIds,
+      markedCents: args.markedCents,
     })
     return null
   },

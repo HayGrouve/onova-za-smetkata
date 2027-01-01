@@ -66,11 +66,30 @@ export function participantRemainingCents(
   return Math.max(0, totals.byParticipant[participantId].balanceCents)
 }
 
+/** What a phone marked for each seat; a seat not in it was not marked. */
+export type MarkedCents = ReadonlyMap<string, number>
+
+/**
+ * What a Pay request takes for a seat: all it owes now, but never more than
+ * the phone marked for it, when it said.
+ */
+export function payableCents(
+  totals: BillTotals,
+  participantId: string,
+  marked?: MarkedCents,
+): number {
+  const remaining = participantRemainingCents(totals, participantId)
+  return marked
+    ? Math.min(remaining, marked.get(participantId) ?? 0)
+    : remaining
+}
+
 function validateCoveredParticipantIds(
   coveredParticipantIds: string[],
   payerParticipantId: string,
   coveredPendingIds: Set<string>,
   totals: BillTotals,
+  marked: MarkedCents | undefined,
 ):
   | { ok: true; coveredAmountsByParticipant: Record<string, number> }
   | { ok: false; message: string } {
@@ -91,7 +110,7 @@ function validateCoveredParticipantIds(
         message: COMBINED_PAYMENT_MESSAGES.coveredPendingExists,
       }
     }
-    const coveredAmountCents = participantRemainingCents(totals, coveredId)
+    const coveredAmountCents = payableCents(totals, coveredId, marked)
     if (coveredAmountCents <= 0) {
       return {
         ok: false,
@@ -115,10 +134,12 @@ export function pricePayRequest(input: {
   /** Seats another live Pay request already pays for. */
   coveredPendingIds: Set<string>
   totals: BillTotals
+  marked?: MarkedCents
 }): ({ ok: true } & PayRequestPrice) | { ok: false; message: string } {
-  const payerAmountCents = participantRemainingCents(
+  const payerAmountCents = payableCents(
     input.totals,
     input.payerParticipantId,
+    input.marked,
   )
   if (input.coveredParticipantIds.length === 0) {
     if (payerAmountCents <= 0) {
@@ -138,6 +159,7 @@ export function pricePayRequest(input: {
     input.payerParticipantId,
     input.coveredPendingIds,
     input.totals,
+    input.marked,
   )
   if (!covered.ok) return covered
 
