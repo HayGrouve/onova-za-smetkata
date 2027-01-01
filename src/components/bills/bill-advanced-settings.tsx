@@ -34,15 +34,15 @@ export function BillAdvancedSettings({
   }
 
   return (
-    <Fold title="Дата и бележка" open={open} onOpenChange={handleOpenChange}>
+    <Fold title="Дата и коментар" open={open} onOpenChange={handleOpenChange}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="note">Бележка</Label>
+          <Label htmlFor="note">Коментар</Label>
           <Input
             id="note"
             value={note}
             onChange={(e) => onNoteChange(e.target.value)}
-            placeholder="Незадължителна бележка"
+            placeholder="По желание"
             className="h-11"
             aria-invalid={Boolean(noteError)}
             aria-describedby={noteError ? 'note-error' : undefined}

@@ -36,8 +36,8 @@ export const PAY_COPY = {
     `Сумата се промени: беше ${before}, сега е ${now}.`,
   freeUnits: (count: number) =>
     count === 1
-      ? 'Още 1 бройка не е взета. Твоя ли е?'
-      : `Още ${count} бройки не са взети. Има ли твоя?`,
+      ? 'Още 1 бройка е ничия. Твоя ли е?'
+      : `Още ${count} бройки са ничии. Има ли твоя?`,
   payOthers: 'Плати и за още хора',
   owing: (count: number) => (count === 1 ? '1 дължи' : `${count} дължат`),
   payingFor: (names: string) => `и за ${names}`,

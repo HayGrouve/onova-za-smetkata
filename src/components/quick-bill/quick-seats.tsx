@@ -14,6 +14,7 @@ import {
   summarizeQuickBill,
 } from '../../../shared/quick-bill.ts'
 import type { QuickBill } from '../../../shared/quick-bill.ts'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 
 /** „Чий ред е?“: the phone goes round; each person taps their own seat. */
 export function QuickSeats({
@@ -106,7 +107,7 @@ export function QuickSeats({
           ? 'Всички отбелязаха.'
           : `Отбелязали: ${doneCount} от ${bill.seats.length}.`}
         {summary.unassignedUnits > 0
-          ? ` Никой още не е взел ${summary.unassignedUnits} бр. за ${formatEur(summary.unassignedCents)}.`
+          ? ` ${freeUnitsWord(summary.unassignedUnits)}: ${summary.unassignedUnits} бр. за ${formatEur(summary.unassignedCents)}.`
           : null}
       </p>
 

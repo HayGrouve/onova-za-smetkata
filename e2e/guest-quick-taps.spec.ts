@@ -49,7 +49,7 @@ test('nothing moves under a tapping finger: each tap lands on what the Guest saw
   }
   const mine = (name: string, count: number) =>
     expect(line(name)).toHaveAccessibleName(
-      count > 0 ? new RegExp(`твои ${count}$`) : /свободни (\d+) от \1$/,
+      count > 0 ? new RegExp(`твои ${count}$`) : /ничии (\d+) от \1$/,
     )
 
   const places = [

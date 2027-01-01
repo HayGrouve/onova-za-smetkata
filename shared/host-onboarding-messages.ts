@@ -31,7 +31,7 @@ export const HOST_ONBOARDING_HINTS = {
   claims: 'Всеки отбелязва своето. Изчакай ги.',
   /** Someone already paid while the rest still claim. */
   claimsPaying: 'Първо потвърди плащанията.',
-  leftovers: 'Раздай остатъка: избери човек, после ред.',
+  leftovers: 'Раздай ничиите: избери човек, после ред.',
   review: 'Потвърди плащанията и приключи.',
   handoff: 'Готово! Приключи, щом всички платят.',
   dismiss: 'Скрий напътствието',

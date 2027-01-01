@@ -14,6 +14,7 @@ import type {
   UnitRef,
 } from '../../../shared/claim-groups.ts'
 import { splitUnitShareAmongAssignees } from '../../../shared/unit-share-allocation.ts'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 
 /**
  * The small panel that opens under a receipt line. Once open, it scrolls clear
@@ -204,7 +205,7 @@ export function ClaimLineDrawer({
                 ? `${forName} още няма`
                 : 'още нямаш'}
             <br />
-            свободни {view.freeUnits.length} от {view.totalUnits}
+            ничии {view.freeUnits.length} от {view.totalUnits}
           </span>
           {/* Its place stays when one Unit or none is left: a tap on the
               line with the panel open must not move the lines below. */}
@@ -230,7 +231,7 @@ export function ClaimLineDrawer({
         <div className="flex min-h-11 items-center gap-2 pb-2 text-[12px]">
           <span className="min-w-0 flex-1">
             {view.freeUnits.length > 0
-              ? 'Свободно'
+              ? freeUnitsWord(1)
               : forName
                 ? `За ${forName}`
                 : 'Твое'}

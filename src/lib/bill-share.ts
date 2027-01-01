@@ -64,7 +64,7 @@ export function formatBillShareText(input: BillShareInput): string {
 
   const trimmedNote = input.note?.trim()
   if (trimmedNote) {
-    sections.push(`Бележка: ${trimmedNote}`)
+    sections.push(`Коментар: ${trimmedNote}`)
   }
 
   sections.push('')

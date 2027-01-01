@@ -33,6 +33,7 @@ import {
   takeQuickBillUnit,
 } from '../../../shared/quick-bill.ts'
 import type { QuickBill, QuickBillSeat } from '../../../shared/quick-bill.ts'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import { PERSON_NAME_MAX } from '../../../shared/validation/constants.ts'
 
 /**
@@ -88,7 +89,7 @@ export function QuickTurn({
       flashError(
         group.key,
         receipt.lineFor(group, seatId).myUnitCount > 0
-          ? 'Свободна бройка няма. Махаш своите от ⋯ вдясно.'
+          ? 'Няма повече бройки. Махаш своите от ⋯ вдясно.'
           : 'Всичко от реда е взето. Делиш от ⋯ вдясно.',
       )
       return
@@ -294,7 +295,7 @@ export function QuickTurn({
               label={
                 <span className="block truncate">
                   {summary.unassignedUnits > 0
-                    ? 'Неотбелязани от никого'
+                    ? freeUnitsWord(summary.unassignedUnits)
                     : CLAIM_COPY.allTaken}
                 </span>
               }

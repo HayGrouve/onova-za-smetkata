@@ -7,6 +7,7 @@ import { formatEur } from '#/lib/format-currency.ts'
 import { cn } from '#/lib/utils.ts'
 import { unitKey } from '../../../shared/claim-groups.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 
 /**
  * paint: host has a seat as the brush, a tap gives that seat a Unit.
@@ -119,7 +120,7 @@ export function ClaimLine({
         ) : null}
       </>
     ) : untouched && mode !== 'readonly' ? (
-      'никой още'
+      freeUnitsWord(count).toLowerCase()
     ) : null
 
   const errorText = (
@@ -154,7 +155,7 @@ export function ClaimLine({
               'absolute inset-0 transition-colors disabled:cursor-default',
               tappable && 'hover:bg-paper-2 active:bg-paper-2',
             )}
-            aria-label={`${tapLabel ? `${tapLabel}: ` : ''}${group.name}, ${formatEur(group.unitPriceCents)} за бройка, свободни ${free} от ${count}${heldBy}`}
+            aria-label={`${tapLabel ? `${tapLabel}: ` : ''}${group.name}, ${formatEur(group.unitPriceCents)} за бройка, ничии ${free} от ${count}${heldBy}`}
           />
           <div className="pointer-events-none relative min-h-[60px] px-2 py-2.5">
             <span

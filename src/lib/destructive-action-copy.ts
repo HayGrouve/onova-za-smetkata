@@ -92,7 +92,7 @@ export function getMoveToPhoneCopy({
 }): ConfirmOptions {
   const lost = [
     ...(left.photos === 1 ? ['снимката'] : left.photos > 1 ? ['снимките'] : []),
-    ...(left.note ? ['бележката към сметката'] : []),
+    ...(left.note ? ['коментара към сметката'] : []),
     ...(left.lineNotes ? ['бележките към редовете'] : []),
     ...(left.claims ? ['кой какво е взел'] : []),
     ...(left.rate ? ['курсът на бележката'] : []),

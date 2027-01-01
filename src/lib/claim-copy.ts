@@ -11,7 +11,6 @@ export const CLAIM_COPY = {
   /** On the slip before the first line is taken. */
   empty: 'Докосни ред, за да видиш колко плащаш.',
   partlyPaid: (paid: string, share: string) => `Платени ${paid} от ${share}`,
-  notTaken: 'Още не са взети',
   allTaken: 'Всичко е взето',
   cover: (already: boolean) =>
     already ? 'Промени за кого плащаш' : 'Плащам и за още някого',
@@ -33,7 +32,7 @@ export const CLAIM_COPY = {
   giveBackHow: 'Махаш и делиш от ⋯.',
   /** A tap on a line with nothing free, where this seat has a Unit. */
   alreadyTaken: (units: number, name: string | null) => {
-    if (units > 1) return 'Друга свободна бройка няма.'
+    if (units > 1) return 'Няма повече бройки.'
     return name ? stop(`Вече е за ${name}`) : 'Вече е твое.'
   },
   /** The same where only others have it. */

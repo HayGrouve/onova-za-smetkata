@@ -72,6 +72,7 @@ import type { FriendPays } from '../../../shared/combined-payment.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import { parseParticipantName } from '../../../shared/participant-schema.ts'
 import type { LiveReceiptSeat } from '../../../shared/live-receipt.ts'
+import { freeUnitsWord } from '../../../shared/unit-coverage.ts'
 import type { FunctionReturnType } from 'convex/server'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -541,7 +542,7 @@ function GuestClaimTable({
                     // On one row, whatever the sum beside it.
                     <span className="block truncate">
                       {freeUnits > 0
-                        ? CLAIM_COPY.notTaken
+                        ? freeUnitsWord(freeUnits)
                         : CLAIM_COPY.allTaken}
                     </span>
                   }
