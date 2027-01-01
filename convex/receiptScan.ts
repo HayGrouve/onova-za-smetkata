@@ -454,6 +454,9 @@ export const undoImport = mutation({
       if (!left && removed > 0) {
         await takeReceiptExtrasOff(ctx, bill, receipt)
         await ctx.db.patch(receipt._id, UNREAD_RECEIPT)
+      } else if (receipt.linesByItself) {
+        // Whatever it kept stays for good: no phone offers this undo again.
+        await ctx.db.patch(receipt._id, { linesByItself: undefined })
       }
     }
     if (removed > 0) await touchBill(ctx, bill._id)

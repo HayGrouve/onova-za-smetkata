@@ -7,6 +7,7 @@ import { ReceiptLoading } from '#/components/receipt/receipt-states.tsx'
 import { stepForPhase } from '#/components/receipt/timeline.tsx'
 import { useRequireHostAuth } from '#/hooks/use-require-host-auth.ts'
 import { buildNoIndexHead } from '#/lib/site-meta.ts'
+import { shownBillName } from '../../../../shared/default-bill-name.ts'
 import { api } from '../../../../convex/_generated/api'
 import type { Id } from '../../../../convex/_generated/dataModel'
 
@@ -30,7 +31,7 @@ function BillSummary() {
   }
   return (
     <>
-      <BillHeaderTitleSync title={data.bill.restaurantName} />
+      <BillHeaderTitleSync title={shownBillName(data.bill)} />
       <HostBillView
         billId={billId}
         data={data}

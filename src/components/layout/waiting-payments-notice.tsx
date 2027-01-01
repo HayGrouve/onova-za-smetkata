@@ -15,7 +15,6 @@ const COPY = {
   moreBills: (count: number) =>
     count === 1 ? 'и още 1 сметка' : `и още ${count} сметки`,
   open: 'Отвори сметката',
-  unnamed: 'Без име',
 } as const
 
 /** The bill id in `/bills/<id>…`; the shell sits above the bill's route. */
@@ -76,7 +75,7 @@ function Notice({
   const count = first.names.length
   const who = count === 1 ? first.names[0] : COPY.people(count)
   const waits = COPY.waits(count)
-  const where = first.restaurantName.trim() || COPY.unnamed
+  const where = first.restaurantName
   const more = rest.length > 0 ? COPY.moreBills(rest.length) : null
   return (
     <Link

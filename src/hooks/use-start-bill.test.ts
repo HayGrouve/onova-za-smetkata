@@ -4,6 +4,7 @@ import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BILL_NOT_MADE, useStartBill } from './use-start-bill.ts'
 import { takePhotosFor } from '#/lib/photo-start.ts'
+import type { Id } from '../../convex/_generated/dataModel'
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
@@ -11,9 +12,10 @@ const mocks = vi.hoisted(() => ({
   path: { current: '/' },
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
 }))
+const limits = vi.hoisted((): { current: unknown } => ({ current: undefined }))
 vi.mock('convex/react', () => ({
   useMutation: () => mocks.create,
-  useQuery: () => undefined,
+  useQuery: () => limits.current,
 }))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   mocks.path.current = '/'
+  limits.current = undefined
 })
 afterEach(() => {
   cleanup()
@@ -91,6 +94,20 @@ describe('useStartBill', () => {
       expect(mocks.toast.error).toHaveBeenLastCalledWith(said)
       expect(result.current.starting).toBe(false)
     }
+  })
+
+  it('makes the guided first bill from the day limit’s „Въведи на ръка“ too', async () => {
+    limits.current = {
+      bill: [],
+      scan: [{ quota: null, message: 'Стига за днес.', until: Infinity }],
+    }
+    const first = vi.fn(() => Promise.resolve('first' as Id<'bills'>))
+    const { result } = renderHook(() => useStartBill(first))
+    expect(result.current.mayStart('photos')).toBe(false)
+    const { action } = mocks.toast.error.mock.calls[0][1]
+    await act(async () => action.onClick())
+    expect(first).toHaveBeenCalledOnce()
+    expect(mocks.create).not.toHaveBeenCalled()
   })
 
   it('says a start takes long, and opens it if the Host waits', async () => {

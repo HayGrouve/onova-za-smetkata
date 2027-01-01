@@ -109,8 +109,6 @@ export function TipField({
         )
       : undefined
 
-  const percentNow = Math.round(((tipCents ?? 0) / itemsSubtotalCents) * 100)
-
   function handlePercentSelect(percent: TipPercent) {
     const cents = centsFromPercent(itemsSubtotalCents, percent)
     setPickedPercent(percent)
@@ -246,9 +244,8 @@ export function TipField({
         </p>
       ) : driftedTo && tipCents !== null ? (
         <p className="text-xs text-foreground" data-testid="tip-drift">
-          Бакшишът е {formatEur(tipCents)}
-          {percentNow === driftedTo.percent ? '' : `, вече е ${percentNow}%`}.
-          Натисни {driftedTo.percent}% за {formatEur(driftedTo.cents)}.
+          Бакшишът е {formatEur(tipCents)}. Натисни {driftedTo.percent}% за{' '}
+          {formatEur(driftedTo.cents)}.
         </p>
       ) : linesCents <= 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="tip-disabled">

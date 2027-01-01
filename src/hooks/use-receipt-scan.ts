@@ -87,6 +87,8 @@ const SLOW_UPLOAD_MS = 6000
 interface ImportPart {
   receiptId: Id<'billReceipts'> | undefined
   lines: ImportedLine[]
+  /** Put in by the server, which keeps them (`linesByItself`) until undone. */
+  byItself: boolean
 }
 
 /**
@@ -351,10 +353,11 @@ export function useReceiptScan({
     lines: ImportedLine[],
     mode: ScanImportMode,
     receiptId: Id<'billReceipts'> | undefined,
+    byItself = false,
   ) {
     undoEraRef.current++
     setUndoNote(null)
-    const part = { receiptId, lines }
+    const part = { receiptId, lines, byItself }
     setLastImport((prev) =>
       mode === 'add' && prev?.mode === 'add'
         ? { mode, parts: [...prev.parts, part] }
@@ -416,7 +419,7 @@ export function useReceiptScan({
       if (there.length === 0) continue
       saidRef.current.add(key)
       if (requestRef.current?.receiptId === _id) clearRequest()
-      announceImport(there, 'add', _id)
+      announceImport(there, 'add', _id, true)
     }
   }, [listedReceipts, items])
 
@@ -549,24 +552,29 @@ export function useReceiptScan({
 
   // A photo's lines leave the note and „Махни редовете“ once the Host adds or edits
   // a line on that receipt (the undo would no longer take the bill back to
-  // how it was), or once none is left (taken off in another tab). The other
-  // photos' lines stay.
+  // how it was), once none is left, or once another tab took them off, whatever
+  // it had to keep. The other photos' lines stay.
   useEffect(() => {
     for (const item of items) seenLinesRef.current.add(item._id)
     if (!lastImport) return
+    const undoneElsewhere = (receiptId: ImportPart['receiptId']) =>
+      listedReceipts?.some(
+        (r) => r._id === receiptId && r.linesByItself === undefined,
+      )
     const parts = lastImport.parts.filter(
       (part) =>
+        !(part.byItself && undoneElsewhere(part.receiptId)) &&
         // Lines just taken in may come with the next update.
-        !part.lines.some((line) => seenLinesRef.current.has(line.itemId)) ||
-        undoStillFits({
-          imported: part.lines,
-          receiptId: part.receiptId,
-          lines: items,
-        }),
+        (!part.lines.some((line) => seenLinesRef.current.has(line.itemId)) ||
+          undoStillFits({
+            imported: part.lines,
+            receiptId: part.receiptId,
+            lines: items,
+          })),
     )
     if (parts.length === lastImport.parts.length) return
     setLastImport(parts.length > 0 ? { ...lastImport, parts } : null)
-  }, [items, lastImport])
+  }, [items, lastImport, listedReceipts])
 
   const isOcrBusy = isUploading || isScanning
 

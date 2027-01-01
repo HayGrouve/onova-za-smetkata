@@ -70,9 +70,7 @@ describe('TipField', () => {
     expect(lit(10)).toBe('false')
     const drift = () =>
       screen.getByTestId('tip-drift').textContent.replace(/\s/g, ' ')
-    expect(drift()).toBe(
-      'Бакшишът е 50,39 €, вече е 8%. Натисни 10% за 60,39 €.',
-    )
+    expect(drift()).toBe('Бакшишът е 50,39 €. Натисни 10% за 60,39 €.')
     // Still 10% to the eye: no number that looks the same as the tap's.
     rerender('50,39', 51390)
     expect(drift()).toBe('Бакшишът е 50,39 €. Натисни 10% за 51,39 €.')
@@ -133,7 +131,7 @@ describe('TipField', () => {
     expect(lit(10)).toBe('false')
     expect(
       screen.getByTestId('tip-drift').textContent.replace(/\s/g, ' '),
-    ).toBe('Бакшишът е 2,00 €, вече е 7%. Натисни 10% за 3,00 €.')
+    ).toBe('Бакшишът е 2,00 €. Натисни 10% за 3,00 €.')
 
     // Re-tapping 10% updates to 3,00 € and clears drift.
     fireEvent.click(chip(10))

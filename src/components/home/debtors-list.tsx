@@ -12,7 +12,10 @@ import { buildParticipantInitials } from '#/lib/participant-initials.ts'
 import { buildPaymentReminder } from '#/lib/payment-reminder.ts'
 import { cn } from '#/lib/utils.ts'
 import { debtToRemind } from '../../../shared/bill-collection.ts'
-import { billNameAndDate } from '../../../shared/default-bill-name.ts'
+import {
+  billNameAndDate,
+  shownBillName,
+} from '../../../shared/default-bill-name.ts'
 import type { Debtor, DebtorBill } from '../../../shared/bill-collection.ts'
 
 export const DEBTORS_COPY = {
@@ -92,7 +95,7 @@ export function DebtorsList({ debtors, owedCents }: DebtorsListProps) {
                       </span>
                       <span className="block truncate text-[11px] text-ink-muted">
                         {debtor.bills.length === 1
-                          ? debtor.bills[0].restaurantName.trim() || 'Без име'
+                          ? shownBillName(debtor.bills[0])
                           : `в ${debtor.bills.length} сметки`}
                       </span>
                       {toRemind && waitingCents > 0 ? (

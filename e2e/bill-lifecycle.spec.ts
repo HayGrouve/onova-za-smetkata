@@ -79,7 +79,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Приключи' })
     .click()
-  await hostPage.waitForURL(/summary/, { timeout: 20_000 })
+  await hostPage.waitForURL(/step=4/, { timeout: 20_000 })
   await expect(hostPage.getByText('Приключена').first()).toBeVisible()
   // The stamp lands big: a page it makes wider pushes the dock off the phone.
   await expect(

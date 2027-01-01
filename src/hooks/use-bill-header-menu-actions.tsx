@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -39,7 +39,7 @@ import {
 } from '#/lib/scroll-to-give-back.ts'
 import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
-import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
+import { nextBillStop } from '#/hooks/use-final-bill-steps.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { shownBillName } from '../../shared/default-bill-name.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
@@ -96,6 +96,7 @@ export function useBillHeaderMenuActions({
   giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
+  const router = useRouter()
   const { confirm, choose } = useConfirmAction()
   const { shareJoinLink } = useHostOnboarding()
   const finalizeBill = useMutation(api.bills.finalize)
@@ -141,10 +142,13 @@ export function useBillHeaderMenuActions({
   async function openPhase(phase: 'table' | 'settle') {
     if (!billId) return
     setTableQrChoice(billId, 'folded')
+    const step = stepForPhase(phase)
+    const { search } = router.state.location
     await navigate({
       to: '/bills/$billId',
       params: { billId },
-      search: { step: stepForPhase(phase) },
+      search: { step },
+      state: 'step' in search && search.step === step ? true : nextBillStop,
     })
   }
 
@@ -228,7 +232,6 @@ export function useBillHeaderMenuActions({
     try {
       await finalizeBill({ billId })
       toast.success('Сметката е приключена')
-      await navigateToFinalBillSummary(navigate, billId)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     }

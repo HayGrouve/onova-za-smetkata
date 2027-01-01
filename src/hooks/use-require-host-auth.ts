@@ -1,9 +1,11 @@
 import { useHostAuth } from '#/hooks/use-host-auth.ts'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useEffect } from 'react'
+import { useIsSigningOut } from '#/lib/host-sign-out.ts'
 
 export function useRequireHostAuth(redirectPath: string) {
   const { isSignedIn, isLoaded } = useHostAuth()
+  const signingOut = useIsSigningOut()
   const navigate = useNavigate()
   // Path, search and hash, without the origin.
   const href = useRouterState({ select: (s) => s.location.href })
@@ -19,13 +21,15 @@ export function useRequireHostAuth(redirectPath: string) {
     // Already on the way: the page stays mounted for a moment on /login, and
     // a second redirect from there would drop the search string.
     if (pathname === '/login') return
+    // „Изход“ goes to the landing page, not to sign in again.
+    if (signingOut || pathname === '/') return
     if (!isSignedIn) {
       void navigate({
         to: '/login',
         search: { redirect },
       })
     }
-  }, [isLoaded, isSignedIn, navigate, pathname, redirect])
+  }, [isLoaded, isSignedIn, navigate, pathname, redirect, signingOut])
 
   return {
     isAuthenticated: isSignedIn ?? false,

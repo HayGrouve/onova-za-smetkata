@@ -1136,6 +1136,26 @@ describe('a read the phone asked to go in by itself', () => {
     )
   })
 
+  it('offers „Махни редовете“ no more once it kept a taken line', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { items: [] })
+    const { receiptId, scanId } = await startRead(t, bill)
+    await land(t, scanId)
+    const wentIn = (await receiptState(bill, receiptId))?.linesByItself ?? []
+    expect(wentIn).toHaveLength(3)
+    await hostTakesUnits(bill, wentIn[1].itemId, [bill.seats['Ани']])
+    expect(
+      await bill.host.mutation(api.receiptScan.undoImport, {
+        billId: bill.billId,
+        receiptId,
+        lines: wentIn,
+      }),
+    ).toEqual({ removed: 2, kept: 1 })
+    const after = await receiptState(bill, receiptId)
+    expect(after).not.toHaveProperty('linesByItself')
+    expect(after?.importedAt).toBeDefined()
+  })
+
   it('keeps the name the Host typed', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, { restaurantName: 'При Ани', items: [] })

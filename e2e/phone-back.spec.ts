@@ -101,7 +101,49 @@ test('a close request closes the newest layer, one at a time', async ({
   await context.close()
 })
 
-test('Back gets past a closed bill', async ({ browser }) => {
+for (const walk of [[3], [3, 4, 1, 3]] as const) {
+  test(`one Back leaves a closed bill, stages walked: ${walk.join(', ')}`, async ({
+    browser,
+  }) => {
+    const { context, page } = await openHostContext(browser)
+    await openNewBill(page)
+    const closed = new RegExp(`${new URL(page.url()).pathname}\\?step=4`)
+    await goToBillStep(page, 3)
+    await page.getByRole('button', { name: 'Виж редовете' }).click()
+    await page
+      .getByRole('button', { name: /^Бира,/ })
+      .first()
+      .click()
+    await page.getByRole('button', { name: /, бройка 1$/ }).click()
+    await expect(page.getByText('твой дял 4,00 €').first()).toBeVisible()
+    for (const step of walk.slice(1)) await goToBillStep(page, step)
+    await page.getByRole('button', { name: 'Приключи', exact: true }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Приключи' })
+      .click()
+    await expect(page).toHaveURL(closed)
+    await expect(page.getByText('Приключена').first()).toBeVisible()
+    await page.waitForTimeout(500)
+    await page.goBack()
+    await expect(newBill(page)).toBeVisible()
+    await expect(page).toHaveURL(/\/$/)
+
+    // Forward stops at that one page and adds no more Backs.
+    for (let press = 0; press < 3; press++) {
+      await page.goForward().catch(() => null)
+      await page.waitForTimeout(500)
+    }
+    await expect(page).toHaveURL(closed)
+    await page.goBack()
+    await expect(newBill(page)).toBeVisible()
+    await context.close()
+  })
+}
+
+test('closing shows the stamp, also far down a bill opened on „Плащане“', async ({
+  browser,
+}) => {
   const { context, page } = await openHostContext(browser)
   await openNewBill(page)
   await goToBillStep(page, 3)
@@ -112,23 +154,22 @@ test('Back gets past a closed bill', async ({ browser }) => {
     .click()
   await page.getByRole('button', { name: /, бройка 1$/ }).click()
   await expect(page.getByText('твой дял 4,00 €').first()).toBeVisible()
+  // The way Home opens it: no stage of the bill under this one.
   const { pathname } = new URL(page.url())
-
-  // Opened straight on „На масата“, then closed from „Разплащане“.
   await page.goto('/')
-  await page.goto(`${pathname}?step=3`)
-  await goToBillStep(page, 4)
-  await page.getByRole('button', { name: 'Приключи', exact: true }).click()
+  await page.goto(`${pathname}?step=4`)
+  await page.setViewportSize({ width: 393, height: 420 })
+  const close = page.getByRole('button', { name: 'Приключи', exact: true })
+  await expect(close).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  await close.click()
   await page
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Приключи' })
     .click()
-  await page.waitForURL(/summary/)
-
-  await page.goBack()
-  await expect(page).toHaveURL(/step=4/)
-  await page.goBack()
-  await expect(newBill(page)).toBeVisible()
+  await expect(page.getByText('Приключена').first()).toBeInViewport()
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
   await context.close()
 })
 

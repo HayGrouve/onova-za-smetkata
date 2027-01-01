@@ -31,7 +31,7 @@ const DRAFTS_TO_CHECK = 20
 
 /**
  * The newest draft nobody has touched: no restaurant, note, lines, photos or
- * Guests. A new bill opens it again instead of leaving a „Без име“ behind
+ * Guests. A new bill opens it again instead of leaving a nameless one behind
  * each time.
  */
 export async function findUntouchedDraft(

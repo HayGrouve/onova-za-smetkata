@@ -265,7 +265,13 @@ async function goesIn(
   await serve(hook, {
     latestScan: null,
     receipts: receipts.map((r) =>
-      r._id === rid(n) ? { ...r, linesByItself } : r,
+      // The server keeps each photo's until they are undone.
+      r._id === rid(n)
+        ? { ...r, linesByItself }
+        : {
+            ...store.receipts?.find((held) => held._id === r._id),
+            ...r,
+          },
     ),
   })
 }
@@ -810,6 +816,20 @@ describe('useReceiptScan', () => {
     expect(otherTab.result.current.status.showUndo).toBe(false)
     otherTab.unmount()
 
+    // There it kept a taken line: that is settled here too.
+    resetStore()
+    billLines = []
+    const keptThere = renderScan()
+    await upload(keptThere, 1)
+    await goesIn(keptThere)
+    expect(keptThere.result.current.status.showUndo).toBe(true)
+    billLines = billLines.slice(1)
+    await serve(keptThere, {
+      receipts: [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })],
+    })
+    expect(keptThere.result.current.status.showUndo).toBe(false)
+    keptThere.unmount()
+
     // 2. Partial-kept and nothing-left feedback.
     for (const [result, expectedMessage] of [
       [
@@ -900,7 +920,7 @@ describe('useReceiptScan', () => {
 
   it('batches consecutive imports under one undo, retries partial failure, and drops stale in-flight undo after new import', async () => {
     const hook = renderScan()
-    const { read } = await readInARow(hook, 3)
+    await readInARow(hook, 3)
     expect(hook.result.current.status.message).toBe(
       '6 реда от 3 бележки добавени.',
     )
@@ -915,7 +935,9 @@ describe('useReceiptScan', () => {
     })
     expect(undoneReceipts()).toEqual(['r1', 'r2'])
     expect(toast.error).toHaveBeenCalled()
-    await serve(hook, { receipts: [receipt(1), read(2), read(3)] })
+    await serve(hook, {
+      receipts: [receipt(1), ...(store.receipts ?? []).slice(1)],
+    })
     expect(hook.result.current.status.state).toBe('undone')
     expect(hook.result.current.status.showUndo).toBe(true)
 

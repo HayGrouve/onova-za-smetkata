@@ -81,7 +81,8 @@ export function Timeline({
         return (
           <li
             key={p.key}
-            className={cn('min-w-0 flex-auto @max-[180px]:flex-1 sm:flex-1')}
+            // Never narrower than a finger: „Маса“ is a short word.
+            className="min-w-11 flex-auto @max-[180px]:flex-1 sm:flex-1"
             aria-current={active ? 'step' : undefined}
           >
             {onPhase ? (

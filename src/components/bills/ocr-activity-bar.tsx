@@ -10,7 +10,7 @@ export function OcrActivityBar({
   const busy = isUploading || isScanning
   if (!busy) return null
 
-  const label = isUploading ? 'Качване…' : 'Разпознаване…'
+  const label = isUploading ? 'Качване…' : 'Четем бележката…'
 
   return (
     <div
