@@ -1,6 +1,6 @@
 import { AnimatePresence } from 'motion/react'
 import { useMutation } from 'convex/react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { CheckIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Perforation } from '#/components/receipt/paper.tsx'
@@ -244,12 +244,16 @@ export function HostSlip({
             {(canReceive
               ? [C.owes(formatEur(remaining))]
               : slipSubtitle(slip)
-            ).map((part, index) => (
-              <span key={part}>
-                {index > 0 ? ', ' : null}
-                {/* Drops to its own line, then wraps: never under the stamp. */}
-                <span className="inline-block">{part}</span>
-              </span>
+            ).map((part, index, parts) => (
+              <Fragment key={part}>
+                {index > 0 ? ' ' : null}
+                {/* Drops to its own line, then wraps: never under the stamp.
+                    The comma stays with the part before it. */}
+                <span className="inline-block">
+                  {part}
+                  {index < parts.length - 1 ? ',' : null}
+                </span>
+              </Fragment>
             ))}
           </span>
           {gaveInAll ? (

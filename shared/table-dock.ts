@@ -11,8 +11,11 @@ export type DockSeat = Pick<LiveReceiptSeat, 'id' | 'status' | 'remainingCents'>
 export type TableDock =
   /** Money the Host has to confirm. */
   | { kind: 'waits' }
-  /** Somebody paid more than their Share, and nothing else is left to do. */
-  | { kind: 'giveBack'; to: MoneyBack[] }
+  /**
+   * Somebody paid more than their Share, and nothing else is left to do.
+   * `canClose`: a bill whose lines were all deleted cannot be closed.
+   */
+  | { kind: 'giveBack'; to: MoneyBack[]; canClose: boolean }
   /** Somebody took something and has not paid. */
   | { kind: 'owes'; seatIds: string[]; cents: number; unitsFree: boolean }
   /**
@@ -45,7 +48,11 @@ export function tableDock(input: {
 
   const owing = seats.filter((seat) => seat.status === 'owes')
   if (input.moneyBack.length > 0 && owing.length === 0 && freeUnits === 0) {
-    return { kind: 'giveBack', to: [...input.moneyBack] }
+    return {
+      kind: 'giveBack',
+      to: [...input.moneyBack],
+      canClose: input.hasLines,
+    }
   }
   if (owing.length > 0) {
     return {

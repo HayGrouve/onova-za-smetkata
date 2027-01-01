@@ -81,7 +81,12 @@ describe('what the Host does next', () => {
     expect(dock({ seats: [host, maria], moneyBack })).toEqual({
       kind: 'giveBack',
       to: moneyBack,
+      canClose: true,
     })
+    // Every line was deleted after they paid: no bill to close, only money.
+    expect(
+      dock({ seats: [host, maria], moneyBack, hasLines: false }),
+    ).toMatchObject({ kind: 'giveBack', canClose: false })
     expect(dock({ seats: [host, maria], moneyBack, freeUnits: 1 }).kind).toBe(
       'leftovers',
     )

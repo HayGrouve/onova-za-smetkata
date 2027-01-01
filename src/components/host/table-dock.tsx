@@ -259,15 +259,21 @@ export function TableDockActions({
       case 'waits':
         return null
       case 'giveBack': {
-        const text = giveBack ? C.giveBack(giveBack.text) : null
+        const text = C.giveBack(
+          dock.to.map(({ toId, cents }) => ({ name: labelOf(toId), cents })),
+        )
         return {
           text,
-          stacked: text !== null && text.length > BESIDE_SHOW,
+          stacked: text.length > BESIDE_SHOW,
           button: { label: C.show, onClick: showGiveBack },
-          link: {
-            label: C.closeAnyway,
-            onClick: () => void closeWithMoneyBack(),
-          },
+          ...(dock.canClose
+            ? {
+                link: {
+                  label: C.closeAnyway,
+                  onClick: () => void closeWithMoneyBack(),
+                },
+              }
+            : {}),
         }
       }
       case 'owes': {

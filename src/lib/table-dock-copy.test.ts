@@ -21,6 +21,18 @@ it('keeps the dock short however many and however long the names are', () => {
   expect(C.owes(['Ани', 'Боби', 'Вики', 'Гого', 'Деси'], '40,00 €')).toBe(
     'Чакаме Ани, Боби и още 3: 40,00 €',
   )
+  const back = (name: string, cents: number) => ({ name, cents })
+  expect(
+    C.giveBack([
+      back('Александрина-Виктория Константинова', 2284),
+      back('Максимилиан Христов', 873),
+    ]).replace(/\s/g, ' '),
+  ).toBe('Да върнеш 22,84 € на Александрина…, 8,73 € на Максимилиан Х…')
+  expect(
+    C.giveBack(
+      ['Мария', 'Петър', 'Иван', 'Деси'].map((name) => back(name, 500)),
+    ).replace(/\s/g, ' '),
+  ).toBe('Да върнеш 20,00 € на Мария, Петър и още 2')
   // Two people with one name are still told apart.
   expect(cutName('Александрина Иванова (2)')).toBe('Александрина… (2)')
 })

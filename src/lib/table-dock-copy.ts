@@ -20,7 +20,7 @@ export function cutName(name: string): string {
     ? `${letters
         .slice(0, NAME_CHARS - 1)
         .join('')
-        .trimEnd()}…${twin || ''}`
+        .replace(/[\s-]+$/, '')}…${twin || ''}`
     : name
 }
 
@@ -87,7 +87,15 @@ export const TABLE_DOCK_COPY = {
       ? '1 бройка остана при теб: някой вече я дели с теб.'
       : `${count} бройки останаха при теб: някой вече ги дели с теб.`,
   somebodyMissing: 'Липсва някой? Покажи QR кода',
-  giveBack: (text: string) => `Да върнеш ${text}`,
+  /** „Да върнеш 8,80 € на Ани, 3,30 € на Боби“; of more people, the total. */
+  giveBack: (to: ReadonlyArray<{ name: string; cents: number }>) =>
+    `Да върнеш ${
+      to.length > NAMED_MAX
+        ? `${formatEur(to.reduce((sum, { cents }) => sum + cents, 0))} на ${shortList(to.map(({ name }) => name))}`
+        : to
+            .map(({ name, cents }) => `${formatEur(cents)} на ${cutName(name)}`)
+            .join(', ')
+    }`,
   show: 'Покажи',
   closeAnyway: 'Приключи все пак',
   allPaid: 'Всичко е платено.',

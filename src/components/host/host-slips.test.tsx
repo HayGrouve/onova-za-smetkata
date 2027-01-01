@@ -157,7 +157,11 @@ describe('HostSlip', () => {
     const figures = [
       ...screen.getByTestId('slip-subtitle').querySelectorAll('.inline-block'),
     ].map((node) => node.textContent)
-    expect(figures).toEqual([C.paid(formatEur(330)), C.share(formatEur(330))])
+    // The comma ends the first line, never starts the second.
+    expect(figures).toEqual([
+      `${C.paid(formatEur(330))},`,
+      C.share(formatEur(330)),
+    ])
   })
 
   it('handles pending transfers, settled „Платено“ without undo, and „даде общо“ with/without open overpay', () => {
