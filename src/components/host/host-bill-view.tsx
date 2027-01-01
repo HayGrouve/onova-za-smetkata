@@ -36,6 +36,7 @@ import {
 import { SeatsProvider, useSeatLookup } from '#/components/receipt/seats.tsx'
 import {
   ActivityFeed,
+  AddSeatButton,
   SeatsRail,
   TransientTicker,
   toRailSeats,
@@ -63,6 +64,7 @@ import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
 import { buildTableReminder } from '#/lib/payment-reminder.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
+import { closeQuestionOfBill } from '#/lib/close-blockers.ts'
 import { linesCopy } from '#/lib/scan-lines-toast.ts'
 import { cn } from '#/lib/utils.ts'
 import { calculateBillTotals } from '../../../shared/bill-calculations.ts'
@@ -464,7 +466,9 @@ function HostBillTable({
     freeUnits > 0 ? (
       <FreeUnitsRow
         count={freeUnits}
-        cents={freeCents}
+        amount={[formatEur(receipt.freeWithExtrasCents), extrasText]
+          .filter(Boolean)
+          .join(' ')}
         disabled={cannotSplit}
         onSplit={splitRest}
       />
@@ -637,7 +641,10 @@ function HostBillTable({
                 assembling ? (
                   assemble.title
                 ) : (
-                  <RestaurantTitle name={shownBillName(bill)} />
+                  <RestaurantTitle
+                    name={shownBillName(bill)}
+                    className="line-clamp-2 short:line-clamp-1"
+                  />
                 )
               }
             >
@@ -725,7 +732,6 @@ function HostBillTable({
             id: seat.id,
             status: seat.status,
             remainingCents: seat.remainingCents,
-            here: seat.joined || seatOf(seat.id)?.addedByGuest === true,
           })),
           freeUnits,
           moneyBack: moneyBackToGive,
@@ -738,9 +744,7 @@ function HostBillTable({
             name: line.name,
             free: line.units.length,
           })),
-          amount: [formatEur(receipt.freeWithExtrasCents), extrasText]
-            .filter(Boolean)
-            .join(' '),
+          amount: formatEur(receipt.freeWithExtrasCents),
         },
         giveBack,
         hasLines: items.length > 0,
@@ -757,6 +761,8 @@ function HostBillTable({
             })),
           joinUrl,
         }),
+        closeQuestion: () =>
+          closeQuestionOfBill({ ...data, sentRequests: pendingRequests ?? [] }),
         undo,
         clearUndo,
         pushUndo,
@@ -800,7 +806,8 @@ function HostBillTable({
         // Under the guidance line, then under the header once it scrolls away.
         <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+var(--notice-height,0px))] z-30 h-0 lg:hidden">
           <TransientTicker
-            latest={events[0]}
+            // „платено“ the Host did just now, and the toast says so.
+            latest={events.find((event) => event.kind !== 'paid')}
             // Under the faces, so it never hides who is picked.
             className={cn(!qrOpen && 'max-md:top-[92px]')}
           />
@@ -861,8 +868,8 @@ function HostBillTable({
                   'sticky top-[calc(3.5rem+env(safe-area-inset-top)+var(--notice-height,0px))] z-20 bg-table pb-1',
               )}
             >
-              <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
+              <div className="flex items-start gap-1">
+                <div className="min-w-0">
                   <SeatsRail
                     seats={railSeats}
                     meId={bill.hostParticipantId}
@@ -871,17 +878,25 @@ function HostBillTable({
                     onSeat={toggleBrush}
                     onSeatHold={seatHold}
                     markSelfAdded={markSelfAdded}
-                    onAdd={onAddPeople}
-                    addLabel="Добави"
                     label="Избери човек"
                   />
                 </div>
+                {/* Beside the faces, not after them: always in sight. */}
+                {onAddPeople ? (
+                  <AddSeatButton
+                    onAdd={onAddPeople}
+                    className="mt-2 w-[56px] px-0"
+                  />
+                ) : null}
                 {qrAction ? (
-                  <div className="mt-3 shrink-0">{qrAction}</div>
+                  <div className="mt-3 ml-auto shrink-0">{qrAction}</div>
                 ) : null}
               </div>
               {holdHint && !paymentsWait && !brushId ? (
-                <SeatHoldHint frees={activeIds.length > 0} />
+                // A short phone keeps the room for the lines.
+                <div className="short:hidden">
+                  <SeatHoldHint frees={activeIds.length > 0} />
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -900,23 +915,6 @@ function HostBillTable({
           aria-label="Действия и дялове"
           className="space-y-5 md:sticky md:top-[calc(5rem+var(--notice-height,0px))]"
         >
-          <div className="hidden md:block lg:hidden">
-            <TableColumn
-              seats={railSeats}
-              hostId={bill.hostParticipantId}
-              liveIds={liveIds}
-              brushId={brushable ? brushId : null}
-              onSeat={seatTap}
-              seatAction={brushable ? 'brush' : 'open'}
-              onSeatHold={seatHold}
-              markSelfAdded={markSelfAdded}
-              hint={brushable}
-              holdHint={holdHint}
-              holdHintFrees={activeIds.length > 0}
-              action={qrAction}
-              onAdd={brushable ? onAddPeople : undefined}
-            />
-          </div>
           <div
             ref={dockRef}
             // No margin from the column's spacing: pinned, it would lift off.
@@ -946,6 +944,24 @@ function HostBillTable({
               {final ? null : <CombinedPaymentBanner billId={billId} />}
               <div className="shrink-0">{actions}</div>
             </div>
+          </div>
+          {/* On a tablet the people are under the next step, however many. */}
+          <div className="hidden md:block lg:hidden">
+            <TableColumn
+              seats={railSeats}
+              hostId={bill.hostParticipantId}
+              liveIds={liveIds}
+              brushId={brushable ? brushId : null}
+              onSeat={seatTap}
+              seatAction={brushable ? 'brush' : 'open'}
+              onSeatHold={seatHold}
+              markSelfAdded={markSelfAdded}
+              hint={brushable}
+              holdHint={holdHint}
+              holdHintFrees={activeIds.length > 0}
+              action={qrAction}
+              onAdd={brushable ? onAddPeople : undefined}
+            />
           </div>
           {/* On „Плащане“ the people are on the paper itself. */}
           {!assembling && activePhase !== 'settle' ? (

@@ -17,6 +17,7 @@ import { HOST_SLIP_COPY as C, overpayForWhom } from '#/lib/money-back-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import type { ParticipantTotals } from '../../../shared/bill-calculations.ts'
 import type { SeatStatus } from '../../../shared/live-receipt.ts'
+import { ROUNDING_OVERPAY_CENTS } from '../../../shared/overpay.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -119,7 +120,13 @@ function slipSubtitle(
         : C.paysOther(pending.payerLabel),
     ]
   }
-  if (status === 'host') return [C.hostShare(formatEur(totals.owedCents))]
+  if (status === 'host') {
+    // A cent of the others' rounding is no Share yet: it goes with the free
+    // Units (`freeWithExtrasCents`).
+    return slip.units === 0 && totals.owedCents < ROUNDING_OVERPAY_CENTS
+      ? [C.nothingYet]
+      : [C.hostShare(formatEur(totals.owedCents))]
+  }
   if (status === 'paid') {
     // Net of refunds; the Share beside it only while money is to go back.
     const paid = slip.paidByLabel

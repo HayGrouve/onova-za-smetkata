@@ -2,13 +2,7 @@ import type { LiveReceiptSeat } from './live-receipt'
 import type { MoneyBack } from './overpay'
 
 /** A seat as the dock needs it. */
-export type DockSeat = Pick<
-  LiveReceiptSeat,
-  'id' | 'status' | 'remainingCents'
-> & {
-  /** Somebody came in on it: a phone holds it, or a Guest added it. */
-  here: boolean
-}
+export type DockSeat = Pick<LiveReceiptSeat, 'id' | 'status' | 'remainingCents'>
 
 /**
  * The one thing the Host does next on „Маса“ and „Плащане“. One at a time,
@@ -21,7 +15,10 @@ export type TableDock =
   | { kind: 'giveBack'; to: MoneyBack[] }
   /** Somebody took something and has not paid. */
   | { kind: 'owes'; seatIds: string[]; cents: number; unitsFree: boolean }
-  /** Everybody who took something paid, and Units are free. */
+  /**
+   * Everybody who took something paid, and Units are free. `emptyIds`: who
+   * took nothing, whether or not their phone is there.
+   */
   | { kind: 'leftovers'; paidIds: string[]; emptyIds: string[] }
   /** Nothing is free and nobody owes, waits or is owed. */
   | { kind: 'close' }
@@ -66,7 +63,7 @@ export function tableDock(input: {
     return {
       kind: 'leftovers',
       paidIds,
-      emptyIds: idsOf((seat) => seat.status === 'empty' && seat.here),
+      emptyIds: idsOf((seat) => seat.status === 'empty'),
     }
   }
   return freeUnits === 0 && input.hasLines

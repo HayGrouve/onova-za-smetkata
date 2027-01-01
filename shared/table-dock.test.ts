@@ -2,18 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { tableDock } from './table-dock'
 import type { DockSeat } from './table-dock'
 
-const host: DockSeat = {
-  id: 'host',
-  status: 'host',
-  remainingCents: 0,
-  here: true,
-}
+const host: DockSeat = { id: 'host', status: 'host', remainingCents: 0 }
 const seat = (
   id: string,
   status: DockSeat['status'],
   remainingCents = 0,
-  here = true,
-): DockSeat => ({ id, status, remainingCents, here })
+): DockSeat => ({ id, status, remainingCents })
 
 const dock = (input: Partial<Parameters<typeof tableDock>[0]>) =>
   tableDock({
@@ -42,7 +36,7 @@ describe('what the Host does next', () => {
       host,
       seat('maria', 'paid'),
       seat('petar', 'owes', 708),
-      seat('ivan', 'owes', 300, false),
+      seat('ivan', 'owes', 300),
     ]
     expect(dock({ seats, freeUnits: 2 })).toEqual({
       kind: 'owes',
@@ -60,12 +54,16 @@ describe('what the Host does next', () => {
           host,
           seat('maria', 'paid'),
           seat('petar', 'empty'),
-          // A typed name nobody came in on is not somebody still choosing.
-          seat('ivan', 'empty', 0, false),
+          // Came and left, or never came: nothing taken is nothing taken.
+          seat('ivan', 'empty'),
         ],
         freeUnits: 5,
       }),
-    ).toEqual({ kind: 'leftovers', paidIds: ['maria'], emptyIds: ['petar'] })
+    ).toEqual({
+      kind: 'leftovers',
+      paidIds: ['maria'],
+      emptyIds: ['petar', 'ivan'],
+    })
   })
 
   it('never offers the leftovers while nobody paid, or with no Host seat', () => {

@@ -1,6 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
-import { CheckCircleIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
@@ -29,8 +28,10 @@ import {
   getBillDeleteCopy,
   getCloseWithMoneyBackCopy,
 } from '#/lib/destructive-action-copy.ts'
-import { formatEur } from '#/lib/format-currency.ts'
-import { closeBlockersOfBill } from '#/lib/close-blockers.ts'
+import {
+  closeBlockersOfBill,
+  closeQuestionOfBill,
+} from '#/lib/close-blockers.ts'
 import { stepForPhase } from '#/components/receipt/timeline.tsx'
 import {
   flashSplitRest,
@@ -41,7 +42,6 @@ import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { shownBillName } from '../../shared/default-bill-name.ts'
-import { ICON } from '#/lib/app-icons.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
 import type { GiveBack } from '../../shared/overpay.ts'
 import { api } from '../../convex/_generated/api'
@@ -86,7 +86,6 @@ export interface BillData {
 export interface UseBillHeaderMenuActionsOptions {
   billId: Id<'bills'> | undefined
   billData: BillData | undefined
-  unpaidCount: number
   /** Overpay still to give back: Приключи asks once before closing. */
   giveBack?: GiveBack | null
 }
@@ -94,7 +93,6 @@ export interface UseBillHeaderMenuActionsOptions {
 export function useBillHeaderMenuActions({
   billId,
   billData,
-  unpaidCount,
   giveBack = null,
 }: UseBillHeaderMenuActionsOptions) {
   const navigate = useNavigate()
@@ -111,9 +109,6 @@ export function useBillHeaderMenuActions({
 
   const [rotateOpen, setRotateOpen] = useState(false)
   const [isRotating, setIsRotating] = useState(false)
-  const [finalizeOpen, setFinalizeOpen] = useState(false)
-  const [isFinalizing, setIsFinalizing] = useState(false)
-  const [isDeleting, setIsDeleting] = useState(false)
 
   const billSnapshot = useMemo(() => {
     if (!billData) return null
@@ -146,6 +141,7 @@ export function useBillHeaderMenuActions({
   async function startFinalize() {
     // Nothing may sit on top of either dialog.
     toast.dismiss()
+    if (!billData) return
     if (closeBlockers) {
       const understood = await confirm(closeBlockers.copy)
       if (understood && closeBlockers.leadsToTable && billId) {
@@ -167,7 +163,11 @@ export function useBillHeaderMenuActions({
       if (choice === 'secondary') await handleFinalize()
       return
     }
-    setFinalizeOpen(true)
+    const question = closeQuestionOfBill({
+      ...billData,
+      sentRequests: pendingRequests ?? [],
+    })
+    if (await confirm(question)) await handleFinalize()
   }
 
   async function handleShareJoinLink() {
@@ -216,16 +216,12 @@ export function useBillHeaderMenuActions({
 
   async function handleFinalize() {
     if (!billId) return
-    setIsFinalizing(true)
     try {
       await finalizeBill({ billId })
-      setFinalizeOpen(false)
       toast.success('Сметката е приключена')
       await navigateToFinalBillSummary(navigate, billId)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
-    } finally {
-      setIsFinalizing(false)
     }
   }
 
@@ -233,14 +229,11 @@ export function useBillHeaderMenuActions({
     if (!billId) return
     const confirmed = await confirm(getBillDeleteCopy())
     if (!confirmed) return
-    setIsDeleting(true)
     try {
       await removeBill({ billId })
       await navigate({ to: '/' })
     } catch {
       toast.error('Неуспешно изтриване на сметката')
-    } finally {
-      setIsDeleting(false)
     }
   }
 
@@ -336,57 +329,6 @@ export function useBillHeaderMenuActions({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {totals ? (
-        <Dialog open={finalizeOpen} onOpenChange={setFinalizeOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Приключване на сметката?</DialogTitle>
-              <DialogDescription asChild>
-                <div className="flex flex-col gap-2 text-sm text-muted-foreground">
-                  <p>
-                    Обща сума:{' '}
-                    <span className="money font-medium text-foreground">
-                      {formatEur(totals.billTotalCents)}
-                    </span>
-                  </p>
-                  {unpaidCount > 0 ? (
-                    <p>
-                      {unpaidCount} участник{unpaidCount === 1 ? '' : 'а'} все
-                      още не {unpaidCount === 1 ? 'е' : 'са'} платил
-                      {unpaidCount === 1 ? '' : 'и'} напълно.
-                    </p>
-                  ) : (
-                    <p>Всички участници са платили.</p>
-                  )}
-                  <p>
-                    След приключване бележката се заключва: гостите не могат да
-                    променят редовете, а плащанията не могат да се отменят или
-                    добавят.
-                  </p>
-                </div>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setFinalizeOpen(false)}
-                disabled={isFinalizing}
-              >
-                Отказ
-              </Button>
-              <Button
-                onClick={() => void handleFinalize()}
-                disabled={isFinalizing || unpaidCount > 0 || isDeleting}
-              >
-                <CheckCircleIcon className={ICON.button} aria-hidden />
-                {isFinalizing ? 'Приключване...' : 'Приключи'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : null}
     </>
   )
 

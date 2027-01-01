@@ -246,38 +246,61 @@ export function SeatsRail({
         )
       })}
       {onAdd ? (
-        <button
-          type="button"
-          onClick={onAdd}
-          className={cn(
-            'flex shrink-0 items-center rounded-2xl text-on-table hover:bg-table-2',
-            column
-              ? 'min-h-14 gap-3 px-2'
-              : cn(
-                  addNote ? 'min-w-[68px]' : 'w-[68px]',
-                  'flex-col px-1 pt-1 pb-1.5',
-                ),
-          )}
-        >
-          <span className="grid size-11 place-items-center rounded-full border-2 border-dashed border-current">
-            <PlusIcon className="size-5" strokeWidth={1.75} aria-hidden />
-          </span>
-          <span className={cn('text-[11px]', !column && 'mt-1.5')}>
-            {addLabel}
-            {addNote ? (
-              <span
-                className={cn(
-                  'text-[10px] whitespace-nowrap opacity-75',
-                  column ? 'ml-1' : 'block',
-                )}
-              >
-                {addNote}
-              </span>
-            ) : null}
-          </span>
-        </button>
+        <AddSeatButton
+          onAdd={onAdd}
+          label={addLabel}
+          note={addNote}
+          column={column}
+        />
       ) : null}
     </div>
+  )
+}
+
+/** „Добави“, shaped like a seat: the last in a row, or on its own beside it. */
+export function AddSeatButton({
+  onAdd,
+  label = 'Добави',
+  note,
+  column = false,
+  className,
+}: {
+  onAdd: () => void
+  label?: string
+  /** A second line, kept whole („(по желание)“). */
+  note?: string
+  column?: boolean
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      className={cn(
+        'flex shrink-0 items-center rounded-2xl text-on-table hover:bg-table-2',
+        column
+          ? 'min-h-14 gap-3 px-2'
+          : cn(note ? 'min-w-[68px]' : 'w-[68px]', 'flex-col px-1 pt-1 pb-1.5'),
+        className,
+      )}
+    >
+      <span className="grid size-11 place-items-center rounded-full border-2 border-dashed border-current">
+        <PlusIcon className="size-5" strokeWidth={1.75} aria-hidden />
+      </span>
+      <span className={cn('text-[11px]', !column && 'mt-1.5')}>
+        {label}
+        {note ? (
+          <span
+            className={cn(
+              'text-[10px] whitespace-nowrap opacity-75',
+              column ? 'ml-1' : 'block',
+            )}
+          >
+            {note}
+          </span>
+        ) : null}
+      </span>
+    </button>
   )
 }
 

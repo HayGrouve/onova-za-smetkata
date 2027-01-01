@@ -4,18 +4,36 @@ import { HOST_SLIP_COPY } from '#/lib/money-back-copy.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
 import type { SeatStatus } from '../../shared/live-receipt.ts'
 
-/** People or lines named in the dock; of more it says how many. */
-const NAMED_MAX = 3
+/** People named in the dock; of more it says how many. */
+const NAMED_MAX = 2
+const LINES_MAX = 3
+/** A longer name is cut, so the sum and the button keep their place. */
+const NAME_CHARS = 14
+/** About two lines of the narrowest phone. */
+const WHO_CHARS = 76
+
+/** „Александрина…“; the „(2)“ that tells two people apart stays. */
+export function cutName(name: string): string {
+  const [, own, twin] = /^(.*?)( \(\d+\))?$/.exec(name) ?? [name, name, '']
+  const letters = [...own]
+  return letters.length > NAME_CHARS
+    ? `${letters
+        .slice(0, NAME_CHARS - 1)
+        .join('')
+        .trimEnd()}…${twin || ''}`
+    : name
+}
 
 /** „Мария“, „Мария и Петър“, „Мария, Петър и още 4“. */
 function shortList(names: string[]): string {
+  const shown = names.slice(0, NAMED_MAX).map(cutName)
   return names.length > NAMED_MAX
-    ? `${names.slice(0, NAMED_MAX - 1).join(', ')} и още ${names.length - NAMED_MAX + 1}`
-    : joinLabels(names)
+    ? `${shown.join(', ')} и още ${names.length - NAMED_MAX}`
+    : joinLabels(shown)
 }
 
 const many = (names: string[], one: string, more: string) =>
-  `${shortList(names)} ${names.length === 1 ? one : more}`
+  `${shortList(names)} ${names.length === 1 ? one : more}.`
 
 const units = (count: number) => (count === 1 ? '1 бройка' : `${count} бройки`)
 
@@ -26,21 +44,36 @@ export const TABLE_DOCK_COPY = {
   noLines: 'На бележката още няма редове.',
   toLines: 'Към редовете',
   owes: (names: string[], amount: string) =>
-    `Чакаме ${shortList(names)}, ${amount}`,
+    // After „и още 5“ a comma would count on.
+    `Чакаме ${shortList(names)}${names.length > NAMED_MAX ? ':' : ','} ${amount}`,
   remind: 'Напомни в чата',
   /** Money that came by hand or by bank: „Получих“ is on „Плащане“. */
   gotItOtherwise: 'Платено в брой? Отбележи',
-  paid: (names: string[]) => `${many(names, 'плати', 'платиха')}.`,
-  /** Came in and took nothing: never among those who paid. */
-  tookNothing: (names: string[]) =>
-    `${many(names, 'още нищо не взе', 'още нищо не взеха')}.`,
-  left: (count: number, amount: string) =>
-    `${count === 1 ? 'Остава' : 'Остават'} ${units(count)} за ${amount}:`,
-  /** „Снежанка, 2 × Бира и още 3“ */
-  leftLines: (lines: ReadonlyArray<{ name: string; free: number }>) =>
-    lines.length > NAMED_MAX
-      ? shortList(lines.map(lineText))
-      : lines.map(lineText).join(', '),
+  /**
+   * „Мария и Петър платиха. Иван още нищо не взе.“ Who came and took nothing
+   * is never among those who paid. With no room for both, those who paid are
+   * only counted: the faces have their marks.
+   */
+  who: (paid: string[], empty: string[]) => {
+    const took = many(paid, 'плати', 'платиха')
+    if (empty.length === 0) return took
+    const nothing = many(empty, 'още нищо не взе', 'още нищо не взеха')
+    const both = `${took} ${nothing}`
+    return both.length > WHO_CHARS && paid.length > 1
+      ? `${paid.length} души платиха. ${nothing}`
+      : both
+  },
+  /** „Остават 5 бройки за 22,15 €: Снежанка, 2 × Бира и още 3 реда“ */
+  left: (
+    count: number,
+    amount: string,
+    lines: ReadonlyArray<{ name: string; free: number }>,
+  ) => {
+    const named = lines.slice(0, lines.length > LINES_MAX ? 2 : LINES_MAX)
+    const list = named.map(lineText).join(', ')
+    const more = lines.length - named.length
+    return `${count === 1 ? 'Остава' : 'Остават'} ${units(count)} за ${amount}: ${list}${more > 0 ? ` и още ${more} реда` : ''}`
+  },
   mine: (count: number) => (count === 1 ? 'Моя е' : 'Те са мои'),
   tookThem: (count: number) =>
     count === 1 ? '1 бройка е твоя' : `${count} бройки са твои`,
@@ -59,7 +92,7 @@ export const TABLE_DOCK_COPY = {
 } as const
 
 function lineText({ name, free }: { name: string; free: number }): string {
-  return free === 1 ? name : `${free} × ${name}`
+  return free === 1 ? cutName(name) : `${free} × ${cutName(name)}`
 }
 
 export interface CloseRow {

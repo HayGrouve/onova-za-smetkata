@@ -1,19 +1,42 @@
 import { expect, it } from 'vitest'
-import { TABLE_DOCK_COPY as C, getCloseCopy } from './table-dock-copy.ts'
+import {
+  TABLE_DOCK_COPY as C,
+  cutName,
+  getCloseCopy,
+} from './table-dock-copy.ts'
 import type { CloseRow } from './table-dock-copy.ts'
 
-it('keeps the dock short however many people and lines there are', () => {
-  expect(C.paid(['Мария'])).toBe('Мария плати.')
-  expect(C.paid(['Мария', 'Петър'])).toBe('Мария и Петър платиха.')
-  expect(C.owes(['Ани', 'Боби', 'Вики', 'Гого', 'Деси'], '40,00 €')).toBe(
-    'Чакаме Ани, Боби и още 3, 40,00 €',
+it('keeps the dock short however many and however long the names are', () => {
+  expect(C.who(['Мария'], [])).toBe('Мария плати.')
+  expect(C.who(['Мария', 'Петър'], ['Иван'])).toBe(
+    'Мария и Петър платиха. Иван още нищо не взе.',
   )
   expect(
-    C.leftLines([
-      { name: 'Снежанка', free: 1 },
-      { name: 'Бира', free: 2 },
-    ]),
-  ).toBe('Снежанка, 2 × Бира')
+    C.who(
+      ['Александрина Константинова-Димитрова', 'Константин Александровски'],
+      ['Иван', 'Гери', 'Ники', 'Ани'],
+    ),
+  ).toBe('2 души платиха. Иван, Гери и още 2 още нищо не взеха.')
+  expect(C.owes(['Петър'], '7,08 €')).toBe('Чакаме Петър, 7,08 €')
+  expect(C.owes(['Ани', 'Боби', 'Вики', 'Гого', 'Деси'], '40,00 €')).toBe(
+    'Чакаме Ани, Боби и още 3: 40,00 €',
+  )
+  // Two people with one name are still told apart.
+  expect(cutName('Александрина Иванова (2)')).toBe('Александрина… (2)')
+})
+
+it('counts lines as lines, never as more Units', () => {
+  const line = (name: string, free = 1) => ({ name, free })
+  expect(C.left(3, '12,80 €', [line('Снежанка'), line('Бира', 2)])).toBe(
+    'Остават 3 бройки за 12,80 €: Снежанка, 2 × Бира',
+  )
+  expect(
+    C.left(
+      5,
+      '20,00 €',
+      ['А', 'Б', 'В', 'Г', 'Д'].map((n) => line(n)),
+    ),
+  ).toBe('Остават 5 бройки за 20,00 €: А, Б и още 3 реда')
 })
 
 it('asks before closing with who paid what, and never calls empty seats paid', () => {

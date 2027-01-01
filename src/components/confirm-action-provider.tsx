@@ -93,8 +93,9 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
           if (!nextOpen && !isConfirming) close('cancel')
         }}
       >
-        <AlertDialogContent className="max-w-lg">
-          <AlertDialogHeader>
+        {/* A long list (thirty people) scrolls; the buttons stay. */}
+        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] max-w-lg grid-rows-[minmax(0,1fr)]">
+          <AlertDialogHeader className="min-h-0 *:shrink-0 *:data-[slot=alert-dialog-description]:min-h-0 *:data-[slot=alert-dialog-description]:shrink *:data-[slot=alert-dialog-description]:overflow-y-auto *:data-[slot=alert-dialog-description]:overscroll-contain">
             <AlertDialogTitle>{request?.title}</AlertDialogTitle>
             {request?.rows.length ? (
               // Who and what, like lines on the receipt, then the note.

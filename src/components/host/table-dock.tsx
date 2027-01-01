@@ -13,6 +13,7 @@ import { useSettled } from '#/hooks/use-settled.ts'
 import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { getCloseWithMoneyBackCopy } from '#/lib/destructive-action-copy.ts'
+import type { ConfirmOptions } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY } from '#/lib/money-back-copy.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
@@ -20,7 +21,7 @@ import {
   SPLIT_REST_ATTR,
   scrollToFirstGiveBack,
 } from '#/lib/scroll-to-give-back.ts'
-import { TABLE_DOCK_COPY as C, getCloseCopy } from '#/lib/table-dock-copy.ts'
+import { TABLE_DOCK_COPY as C } from '#/lib/table-dock-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
@@ -54,12 +55,13 @@ export function DockBox({
 /** One quiet row with what nobody took; a tap offers „Раздели поравно“. */
 export function FreeUnitsRow({
   count,
-  cents,
+  amount,
   disabled,
   onSplit,
 }: {
   count: number
-  cents: number
+  /** What the Host would pay for them: „22,15 € с бакшиша“. */
+  amount: string
   disabled: boolean
   onSplit: () => void
 }) {
@@ -74,8 +76,7 @@ export function FreeUnitsRow({
     >
       <span>
         {freeUnitsWord(count)}:{' '}
-        <span className="whitespace-nowrap">{count} бр.,</span>{' '}
-        <span className="whitespace-nowrap">{formatEur(cents)}</span>
+        <span className="whitespace-nowrap">{count} бр.,</span> {amount}
         <span className="sr-only">. Раздели поравно</span>
       </span>
       <ChevronRightIcon
@@ -91,12 +92,13 @@ export function FreeUnitsRow({
 export interface Leftovers {
   units: UnitRef[]
   lines: Array<{ name: string; free: number }>
-  /** With the extras they carry: what the Host would pay for them. */
+  /** The same sum as in the row over the lines. */
   amount: string
 }
 
 interface DockView {
   text: string | null
+  /** After the bold line, in plain type. */
   details?: string
   /** Text above a button as wide as the dock. */
   stacked?: boolean
@@ -128,6 +130,7 @@ export function TableDockActions({
   onShowQr,
   onPhase,
   reminderText,
+  closeQuestion,
   undo,
   clearUndo,
   pushUndo,
@@ -146,6 +149,8 @@ export function TableDockActions({
   onPhase?: (phase: 'table' | 'settle') => void
   /** One message naming everybody who owes. */
   reminderText: string
+  /** „Приключваш ли?“, worked out when it is asked. */
+  closeQuestion: () => ConfirmOptions
   undo: UndoEntry | null
   clearUndo: () => void
   pushUndo: (text: string, undo: () => void, ms?: number) => void
@@ -216,20 +221,7 @@ export function TableDockActions({
   async function close() {
     // Nothing may sit on top of the dialog.
     toast.dismiss()
-    const confirmed = await confirm(
-      getCloseCopy(
-        slips.map((slip) => ({
-          id: slip.seat.id,
-          label: slip.seat.label,
-          status: slip.status,
-          units: slip.units,
-          paidCents: slip.totals.paidCents,
-          paidByLabel: slip.paidByLabel,
-          owedCents: slip.totals.owedCents,
-        })),
-      ),
-    )
-    if (confirmed) await closeBill()
+    if (await confirm(closeQuestion())) await closeBill()
   }
 
   async function closeWithMoneyBack() {
@@ -270,7 +262,7 @@ export function TableDockActions({
         }
       case 'owes': {
         // Beside the QR code people are still coming in and choosing.
-        if (qrOpen) return { text: C.choosing }
+        if (qrOpen) return { text: nobodyJoined ? C.nobodyYet : C.choosing }
         const button = {
           label: C.remind,
           quiet: dock.unitsFree,
@@ -293,12 +285,12 @@ export function TableDockActions({
       case 'leftovers': {
         const empty = dock.emptyIds.map(labelOf)
         return {
-          text: [
-            C.paid(dock.paidIds.map(labelOf)),
-            ...(empty.length > 0 ? [C.tookNothing(empty)] : []),
-            C.left(leftovers.units.length, leftovers.amount),
-          ].join(' '),
-          details: C.leftLines(leftovers.lines),
+          text: C.who(dock.paidIds.map(labelOf), empty),
+          details: C.left(
+            leftovers.units.length,
+            leftovers.amount,
+            leftovers.lines,
+          ),
           stacked: true,
           button: {
             label: C.mine(leftovers.units.length),
@@ -352,6 +344,8 @@ export function TableDockActions({
   if (!view) return undoButton ? <DockBox tight>{undoButton}</DockBox> : null
 
   const { button, link, stacked } = view
+  // „Отмени“ stands beside or under the step, never in place of its words.
+  const undoBeside = undoButton && !stacked && !button
   return (
     <DockBox tight>
       <div
@@ -360,31 +354,29 @@ export function TableDockActions({
           stacked ? 'flex-col gap-1.5' : 'items-center md:flex-wrap',
         )}
       >
-        {/* „Отмени“ takes the note's place; what „Те са мои“ takes stays. */}
-        {undoButton && !stacked ? (
-          undoButton
-        ) : (
-          <div
-            role="status"
-            className={cn(
-              'min-w-0 text-[12px] leading-snug',
-              stacked ? 'contents' : 'flex min-h-11 flex-1 items-center',
-            )}
-          >
-            {view.text ? (
-              <p
-                data-testid={
-                  dock.kind === 'giveBack' ? 'settle-money-back' : 'dock-text'
-                }
-              >
-                <b className="font-semibold">{view.text}</b>
-                {view.details ? (
+        <div
+          role="status"
+          className={cn(
+            'min-w-0 text-[12px] leading-snug',
+            stacked ? 'contents' : 'flex min-h-11 flex-1 items-center',
+          )}
+        >
+          {view.text ? (
+            <p
+              data-testid={
+                dock.kind === 'giveBack' ? 'settle-money-back' : 'dock-text'
+              }
+            >
+              <b className="line-clamp-2 font-semibold">{view.text}</b>
+              {view.details ? (
+                <>
+                  {' '}
                   <span className="mt-0.5 line-clamp-2">{view.details}</span>
-                ) : null}
-              </p>
-            ) : null}
-          </div>
-        )}
+                </>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
         {button ? (
           <Button
             type="button"
@@ -397,22 +389,31 @@ export function TableDockActions({
             {button.label}
           </Button>
         ) : null}
+        {undoBeside ? undoButton : null}
       </div>
-      {stacked && undoButton ? (
-        <div className="mt-1 flex">{undoButton}</div>
-      ) : link ? (
-        <button
-          type="button"
-          disabled={busy}
+      {(undoButton && !undoBeside) || link ? (
+        <div
           className={cn(
-            // Its tap area runs into the padding under it.
-            '-mb-2 flex min-h-11 items-center text-[11px] underline decoration-dotted decoration-2 underline-offset-4',
-            stacked && 'mx-auto',
+            'flex items-center gap-3',
+            undoButton && !undoBeside
+              ? 'mt-1 justify-between'
+              : // Its tap area runs into the padding under it.
+                '-mb-2',
+            stacked && !undoButton && 'justify-center',
           )}
-          onClick={link.onClick}
         >
-          {link.label}
-        </button>
+          {undoBeside ? null : undoButton}
+          {link && !(stacked && undoButton) ? (
+            <button
+              type="button"
+              disabled={busy}
+              className="flex min-h-11 shrink-0 items-center text-[11px] underline decoration-dotted decoration-2 underline-offset-4"
+              onClick={link.onClick}
+            >
+              {link.label}
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </DockBox>
   )

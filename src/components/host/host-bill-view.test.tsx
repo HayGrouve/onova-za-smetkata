@@ -263,15 +263,15 @@ const aniPaid = (extra: Partial<Props['data']> = {}) =>
     ...extra,
   }) as Props['data']
 
-const show = (bill: Props['data'], phase: Props['phase'] = 'table') =>
-  render(
-    <HostBillView
-      billId={'bill' as Id<'bills'>}
-      data={bill}
-      phase={phase}
-      onPhase={vi.fn()}
-    />,
-  )
+const viewOf = (bill: Props['data'], phase: Props['phase'] = 'table') => (
+  <HostBillView
+    billId={'bill' as Id<'bills'>}
+    data={bill}
+    phase={phase}
+    onPhase={vi.fn()}
+  />
+)
+const show = (...args: Parameters<typeof viewOf>) => render(viewOf(...args))
 /** Past the moment a button that just came up waits. */
 const settle = () => act(() => vi.advanceTimersByTime(800))
 const tap = async (name: string) => {
@@ -288,11 +288,13 @@ it('once everybody who took something paid, „Те са мои“ takes exactly
   try {
     show(aniPaid())
     const button = () => screen.getByRole('button', { name: 'Те са мои' })
-    expect(dockText()).toBe('Ани плати. Остават 2 бройки за 6,00 €:2 × Бира')
+    expect(dockText()).toBe(
+      'Ани плати. Боби още нищо не взе. Остават 2 бройки за 6,00 €: 2 × Бира',
+    )
     // It may stand where „Потвърди“ just was: not tappable at once.
     expect(button()).toHaveProperty('disabled', true)
     settle()
-    expect(button().getAttribute('data-variant')).toBe('default')
+    expect(button().getAttribute('data-variant')).toBe('outline')
 
     await tap('Те са мои')
     const units = [
@@ -314,15 +316,44 @@ it('once everybody who took something paid, „Те са мои“ takes exactly
   }
 })
 
-it('names who came in and took nothing, and then „Те са мои“ is not the red button', () => {
-  active = [{ participantId: 'Ани' }, { participantId: 'Боби' }]
-  show(aniPaid())
-  expect(dockText()).toContain('Ани плати. Боби още нищо не взе.')
-  expect(
+it('keeps saying who owes while „Отмени“ is up', async () => {
+  vi.useFakeTimers()
+  try {
+    const page = show(aniPaid())
+    settle()
+    await tap('Те са мои')
+    // Боби sits down meanwhile and takes a beer of his own.
+    const later = aniPaid({
+      items: [{ ...data.items[0], quantity: 4 }],
+      assignments: [
+        ...data.assignments,
+        { ...data.assignments[2], unitIndex: 3 },
+      ].map((row, index) => ({
+        ...row,
+        participantId: ['Ани', 'host', 'host', 'Боби'][index],
+      })) as Props['data']['assignments'],
+    })
+    page.rerender(viewOf(later))
+    expect(screen.getByLabelText('Отмени: 2 бройки са твои')).toBeTruthy()
+    expect(dockText()).toBe('Чакаме Боби, 3,00 €')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('„Те са мои“ is the red button only when everybody took something', () => {
+  const variant = () =>
     screen
       .getByRole('button', { name: 'Те са мои' })
-      .getAttribute('data-variant'),
-  ).toBe('outline')
+      .getAttribute('data-variant')
+  // Боби has nothing, and no phone of his is there.
+  const page = show(aniPaid())
+  expect(variant()).toBe('outline')
+  page.rerender(
+    viewOf(aniPaid({ participants: data.participants.slice(0, 2) })),
+  )
+  expect(variant()).toBe('default')
+  expect(dockText()).toMatch(/^Ани плати. Остават/)
 })
 
 it('closes from „Маса“ once nothing is free and nobody owes, after saying who paid what', async () => {
