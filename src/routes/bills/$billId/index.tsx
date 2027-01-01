@@ -91,7 +91,8 @@ function BillEditorContent({
 
   useEffect(() => {
     if (shouldRedirectFinalBillToSummary(data.bill.status, step)) {
-      void navigate({ search: { step: 4 }, resetScroll: true })
+      // Replace: Back must not land on a step that only sends it here again.
+      void navigate({ search: { step: 4 }, resetScroll: true, replace: true })
     }
   }, [data.bill.status, step, navigate])
 
