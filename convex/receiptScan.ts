@@ -1,5 +1,4 @@
 import { ConvexError, v } from 'convex/values'
-import type { Infer } from 'convex/values'
 import { internal } from './_generated/api'
 import {
   internalMutation,
@@ -11,7 +10,7 @@ import type { MutationCtx } from './_generated/server'
 import type { Doc, Id } from './_generated/dataModel'
 import schema, { extractedItemValidator, foreignReadValidator } from './schema'
 import { assertBillDraft } from './lib/assertBillDraft'
-import { assertLinesFit } from './lib/billLines'
+import { importLines, linesOfBill } from './lib/importLines'
 import { requireBillOwner } from './lib/auth'
 import {
   isCurrencyCode,
@@ -22,16 +21,13 @@ import {
 } from '../shared/receipt-currency'
 import type { ReceiptRate } from '../shared/receipt-currency'
 import { restaurantNameSchema } from '../shared/validation/fields'
+import { BILL_ITEMS_MAX } from '../shared/validation/constants'
 import { validateReceiptImportItems } from '../shared/receipt-import-schema'
 import { assertRateLimit } from './lib/rateLimit'
 import { touchBill } from './lib/touchBill'
-import { nextSortOrder } from '../shared/sort-order'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
-import {
-  importReceiptExtras,
-  takeReceiptExtrasOff,
-  UNREAD_RECEIPT,
-} from './lib/receiptExtras'
+import { takeReceiptExtrasOff, UNREAD_RECEIPT } from './lib/receiptExtras'
+import { sha256Hex } from './lib/sessionTokenHash'
 import { isUsableList } from './lib/receiptRate'
 import { receiptsOfBill, receiptsWithWaitingReads } from './lib/billReceipts'
 import {
@@ -46,6 +42,7 @@ import {
   checkFirstCopy,
   lineChangedSinceImport,
   readHeldBy,
+  readNeedsNoCheck,
 } from '../shared/receipt-scan-status'
 
 /**
@@ -64,6 +61,11 @@ export const startScan = mutation({
   args: {
     billId: v.id('bills'),
     receiptId: v.id('billReceipts'),
+    /**
+     * A read that leaves nothing to check goes onto the bill by itself, with
+     * no phone there (`markDone`). Only for lines added from an unread photo.
+     */
+    byItself: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
@@ -142,6 +144,9 @@ export const startScan = mutation({
       receiptId: receipt._id,
       storageId: receipt.storageId,
       status: 'pending',
+      ...(args.byItself && receipt.importedAt === undefined
+        ? { importIfUnchanged: await billStateKey(ctx, bill) }
+        : {}),
     })
     // Read again: no longer a photo whose read was dropped.
     if (receipt.dismissedAt !== undefined) {
@@ -175,6 +180,7 @@ async function replaceScans(
     receiptId: Id<'billReceipts'>
     storageId: Id<'_storage'>
     status: 'pending' | 'failed'
+    importIfUnchanged?: string
     errorMessage?: string
   },
 ): Promise<Id<'receiptScans'>> {
@@ -361,82 +367,15 @@ export const importScannedItems = mutation({
     }
     const total = await importedTotal(ctx, scan, args.rate)
 
-    const existing = await ctx.db
-      .query('items')
-      .withIndex('by_billId', (q) => q.eq('billId', scan.billId))
-      .collect()
-
-    const replaced =
-      args.mode === 'replace'
-        ? existing
-        : args.mode === 'replaceReceipt'
-          ? existing.filter((item) => item.receiptId === receipt?._id)
-          : []
-    assertLinesFit(
-      existing.length,
-      existing.length - replaced.length + validated.data.length,
-    )
-    for (const item of replaced) {
-      const assignments = await ctx.db
-        .query('itemAssignments')
-        .withIndex('by_itemId', (q) => q.eq('itemId', item._id))
-        .collect()
-      for (const a of assignments) await ctx.db.delete(a._id)
-      await ctx.db.delete(item._id)
-    }
-    const replacedIds = new Set(replaced.map((item) => item._id))
-    const sortOrderOffset = nextSortOrder(
-      existing.filter((item) => !replacedIds.has(item._id)),
-    )
-
-    const lines: Array<Infer<typeof importedLineValidator>> = []
-    for (const [index, item] of validated.data.entries()) {
-      const itemId = await ctx.db.insert('items', {
-        billId: scan.billId,
-        name: item.name,
-        unitPriceCents: item.unitPriceCents,
-        quantity: item.quantity,
-        sortOrder: sortOrderOffset + index,
-        ...(receipt ? { receiptId: receipt._id } : {}),
-      })
-      lines.push({
-        itemId,
-        name: item.name,
-        unitPriceCents: item.unitPriceCents,
-        quantity: item.quantity,
-      })
-    }
-
-    const now = Date.now()
-    const others = (await receiptsOfBill(ctx, scan.billId)).filter(
-      (other) => other._id !== receipt?._id,
-    )
-    const part = await importReceiptExtras(ctx, bill, receipt, {
+    const lines = await importLines(ctx, {
+      bill,
+      scan,
+      receipt,
+      mode: args.mode,
+      items: validated.data,
       printed: { discount: args.discountCents, service: args.serviceCents },
-      replaceAll: args.mode === 'replace',
-      // Nobody else's lines, typed ones included.
-      onlyReceipt: existing.length === replaced.length,
+      total,
     })
-    if (args.mode === 'replace') {
-      // Every other receipt's lines are gone with the rest.
-      for (const other of others) {
-        if (
-          other.importedAt === undefined &&
-          other.receiptTotalCents === undefined
-        ) {
-          continue
-        }
-        await ctx.db.patch(other._id, UNREAD_RECEIPT)
-      }
-    }
-    if (receipt) {
-      await ctx.db.patch(receipt._id, {
-        importedAt: now,
-        ...total,
-        ...part,
-        dismissedAt: undefined,
-      })
-    }
 
     if (args.updateRestaurantName) {
       const restaurantName = args.restaurantName ?? scan.extractedRestaurantName
@@ -454,8 +393,6 @@ export const importScannedItems = mutation({
       }
     }
 
-    await ctx.db.delete(scan._id)
-    await touchBill(ctx, scan.billId)
     // What went in, so „Махни редовете“ can tell a line the Host changed since.
     return { lines }
   },
@@ -602,10 +539,91 @@ export const markDone = internalMutation({
   },
   handler: async (ctx, args) => {
     const { scanId, ...rest } = args
-    if (!(await unfinishedScan(ctx, scanId))) return
+    const scan = await unfinishedScan(ctx, scanId)
+    if (!scan) return
+    const read = { ...scan, status: 'done' as const, ...rest }
+    if (await importByItself(ctx, read)) return
     await ctx.db.patch(scanId, { status: 'done', ...rest })
   },
 })
+
+/**
+ * What a read must find as it was to go in by itself: the lines, and the
+ * amounts a receipt prints (the tip is on none).
+ */
+async function billStateKey(
+  ctx: MutationCtx,
+  bill: Doc<'bills'>,
+): Promise<string> {
+  const lines = await linesOfBill(ctx, bill._id)
+  return await sha256Hex(
+    JSON.stringify([
+      bill.discountCents ?? 0,
+      bill.serviceCents ?? 0,
+      ...lines.map((line) => [
+        line._id,
+        line.name,
+        line.unitPriceCents,
+        line.quantity,
+        line.note ?? '',
+      ]),
+    ]),
+  )
+}
+
+/**
+ * Put a read asked to go in by itself on the bill, in the same transaction
+ * that lands it: once, whatever phones are open or none. False leaves it for
+ * the Host's check, so nothing here may throw.
+ */
+async function importByItself(
+  ctx: MutationCtx,
+  scan: Doc<'receiptScans'>,
+): Promise<boolean> {
+  if (scan.importIfUnchanged === undefined) return false
+  const bill = await ctx.db.get(scan.billId)
+  if (bill?.status !== 'draft') return false
+  const receipts = await receiptsOfBill(ctx, bill._id)
+  const receipt = receipts.find((r) => r._id === scan.receiptId)
+  const lines = await linesOfBill(ctx, bill._id)
+  const items = scan.extractedItems ?? []
+  if (
+    !receipt ||
+    !readNeedsNoCheck({ scan: { ...scan, items }, receipts, lines }) ||
+    lines.length + items.length > BILL_ITEMS_MAX ||
+    (await billStateKey(ctx, bill)) !== scan.importIfUnchanged
+  ) {
+    return false
+  }
+  const validated = validateReceiptImportItems(items)
+  if (!validated.ok) return false
+
+  await importLines(ctx, {
+    bill,
+    scan,
+    receipt,
+    mode: 'add',
+    items: validated.data,
+    printed: {
+      discount: scan.discountCents ?? 0,
+      service: scan.serviceCents ?? 0,
+    },
+    total: { receiptTotalCents: scan.receiptTotalCents, foreign: undefined },
+  })
+  // „Сметка 31.12“ gives way to what the receipt says; a typed name stays.
+  if (bill.restaurantNameIsDefault || !bill.restaurantName.trim()) {
+    const name = restaurantNameSchema({ required: true }).safeParse(
+      scan.extractedRestaurantName ?? '',
+    )
+    if (name.success) {
+      await ctx.db.patch(bill._id, {
+        restaurantName: name.data,
+        restaurantNameIsDefault: undefined,
+      })
+    }
+  }
+  return true
+}
 
 export const markFailed = internalMutation({
   args: {

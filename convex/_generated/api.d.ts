@@ -47,6 +47,7 @@ import type * as lib_hostCounters from "../lib/hostCounters.js";
 import type * as lib_hostOnboarding from "../lib/hostOnboarding.js";
 import type * as lib_hostOnboardingBillHooks from "../lib/hostOnboardingBillHooks.js";
 import type * as lib_hostTier from "../lib/hostTier.js";
+import type * as lib_importLines from "../lib/importLines.js";
 import type * as lib_money from "../lib/money.js";
 import type * as lib_ocrStart from "../lib/ocrStart.js";
 import type * as lib_payRequest from "../lib/payRequest.js";
@@ -66,6 +67,7 @@ import type * as lib_stripeWebhook from "../lib/stripeWebhook.js";
 import type * as lib_touchBill from "../lib/touchBill.js";
 import type * as lib_validateBillForFinalize from "../lib/validateBillForFinalize.js";
 import type * as lib_waitingSeats from "../lib/waitingSeats.js";
+import type * as moveToPhone from "../moveToPhone.js";
 import type * as participants from "../participants.js";
 import type * as paymentSettings from "../paymentSettings.js";
 import type * as payments from "../payments.js";
@@ -73,6 +75,7 @@ import type * as quickScan from "../quickScan.js";
 import type * as quickScanAction from "../quickScanAction.js";
 import type * as receiptScan from "../receiptScan.js";
 import type * as receiptScanAction from "../receiptScanAction.js";
+import type * as startLimits from "../startLimits.js";
 import type * as users from "../users.js";
 import type * as waitingPayments from "../waitingPayments.js";
 
@@ -122,6 +125,7 @@ declare const fullApi: ApiFromModules<{
   "lib/hostOnboarding": typeof lib_hostOnboarding;
   "lib/hostOnboardingBillHooks": typeof lib_hostOnboardingBillHooks;
   "lib/hostTier": typeof lib_hostTier;
+  "lib/importLines": typeof lib_importLines;
   "lib/money": typeof lib_money;
   "lib/ocrStart": typeof lib_ocrStart;
   "lib/payRequest": typeof lib_payRequest;
@@ -141,6 +145,7 @@ declare const fullApi: ApiFromModules<{
   "lib/touchBill": typeof lib_touchBill;
   "lib/validateBillForFinalize": typeof lib_validateBillForFinalize;
   "lib/waitingSeats": typeof lib_waitingSeats;
+  moveToPhone: typeof moveToPhone;
   participants: typeof participants;
   paymentSettings: typeof paymentSettings;
   payments: typeof payments;
@@ -148,6 +153,7 @@ declare const fullApi: ApiFromModules<{
   quickScanAction: typeof quickScanAction;
   receiptScan: typeof receiptScan;
   receiptScanAction: typeof receiptScanAction;
+  startLimits: typeof startLimits;
   users: typeof users;
   waitingPayments: typeof waitingPayments;
 }>;

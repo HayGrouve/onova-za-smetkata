@@ -10,6 +10,7 @@ import {
   planRetake,
   queueStepReads,
   readHeldBy,
+  readNeedsNoCheck,
   readStatus,
   receiptTileView,
   undoStillFits,
@@ -106,7 +107,7 @@ describe('receipt-scan-status', () => {
     )
   })
 
-  it('decideFinishedScan auto-imports only own trusted unread unique adds', () => {
+  it('needs no check only for a trusted read of an unread photo that repeats none, and reviews the rest in its mode', () => {
     const unread = { _id: 'r2' }
     const held = { _id: 'r1', importedAt: 1, receiptTotalCents: 1000 }
     const heldLines = [500, 300, 200].map((cents) => ({
@@ -115,64 +116,47 @@ describe('receipt-scan-status', () => {
       quantity: 1,
     }))
 
-    const run = (opts: {
-      mine: boolean
-      wasUnread?: boolean
-      mode?: ScanImportMode
-      trusted?: boolean
-      dup?: boolean
-    }) =>
-      decideFinishedScan({
-        scan: {
-          receiptId: 'r2',
-          createdAt: 5,
-          items:
-            opts.trusted !== false
-              ? THREE
-              : [...THREE.slice(0, 2), { ...THREE[2], confidence: 'low' }],
-          receiptTotalCents: 1000,
-        },
-        request: opts.mine
-          ? {
-              receiptId: 'r2',
-              mode: opts.mode ?? 'add',
-              receiptWasUnread: opts.wasUnread ?? true,
-            }
-          : null,
-        receipts: opts.dup ? [held, unread] : [unread],
-        lines: opts.dup ? heldLines : [],
-      })
+    const read = { receiptId: 'r2', items: THREE, receiptTotalCents: 1000 }
+    const alone = { receipts: [unread], lines: [] }
+    expect(readNeedsNoCheck({ scan: read, ...alone })).toBe(true)
+    expect(
+      readNeedsNoCheck({ scan: { ...read, receiptTotalCents: 900 }, ...alone }),
+    ).toBe(false)
+    expect(
+      readNeedsNoCheck({
+        scan: read,
+        receipts: [{ _id: 'r2', importedAt: 1 }],
+        lines: [],
+      }),
+    ).toBe(false)
+    expect(readNeedsNoCheck({ scan: read, receipts: [], lines: [] })).toBe(
+      false,
+    )
+    expect(
+      readNeedsNoCheck({
+        scan: read,
+        receipts: [held, unread],
+        lines: heldLines,
+      }),
+    ).toBe(false)
 
-    expect(run({ mine: true })).toMatchObject({ action: 'import' })
-    expect(run({ mine: true, trusted: false })).toEqual({
+    const decide = (mode: ScanImportMode | null) =>
+      decideFinishedScan({
+        scan: { ...read, createdAt: 5 },
+        request: mode && { receiptId: 'r2', mode },
+        receipts: [held, unread],
+        lines: heldLines,
+      })
+    expect(decide('add')).toEqual({
       action: 'review',
       mode: 'add',
-      duplicateOf: null,
+      duplicateOf: 'r1',
     })
-    expect(run({ mine: true, wasUnread: false })).toEqual({
-      action: 'review',
-      mode: 'add',
-      duplicateOf: null,
-    })
-    expect(run({ mine: true, mode: 'replace' })).toEqual({
+    expect(decide(null)).toEqual(decide('add'))
+    expect(decide('replace')).toEqual({
       action: 'review',
       mode: 'replace',
       duplicateOf: null,
-    })
-    expect(run({ mine: true, mode: 'replaceReceipt', dup: true })).toEqual({
-      action: 'review',
-      mode: 'replaceReceipt',
-      duplicateOf: null,
-    })
-    expect(run({ mine: true, dup: true })).toEqual({
-      action: 'review',
-      mode: 'add',
-      duplicateOf: 'r1',
-    })
-    expect(run({ mine: false, dup: true })).toEqual({
-      action: 'review',
-      mode: 'add',
-      duplicateOf: 'r1',
     })
     // Request for another receipt is not mine
     expect(
@@ -183,7 +167,7 @@ describe('receipt-scan-status', () => {
           items: THREE,
           receiptTotalCents: 1000,
         },
-        request: { receiptId: 'r9', mode: 'add', receiptWasUnread: true },
+        request: { receiptId: 'r9', mode: 'add' },
         receipts: [unread],
         lines: [],
       }),
@@ -208,7 +192,6 @@ describe('receipt-scan-status', () => {
     const req = {
       receiptId: 'r1',
       mode: 'add' as const,
-      receiptWasUnread: true,
     }
     expect(
       decideFailedScan({

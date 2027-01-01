@@ -30,6 +30,7 @@ import { formatQuickBillShareText } from '#/lib/quick-bill-share.ts'
 import { cn } from '#/lib/utils.ts'
 import {
   CASH_ROUNDING_CENTS,
+  setQuickBillTipPercent,
   splitQuickBillLeftovers,
   summarizeQuickBill,
 } from '../../../shared/quick-bill.ts'
@@ -54,6 +55,8 @@ export function QuickSummary({
 }) {
   const seatOf = useSeatLookup()
   const summary = summarizeQuickBill(bill)
+  /** None while the tip is an amount from the draft („Без линк“). */
+  const tipPercent = bill.tipCents === undefined ? bill.tipPercent : null
   const shareText = () => formatQuickBillShareText(bill, summary)
 
   async function share() {
@@ -176,12 +179,10 @@ export function QuickSummary({
                 <Button
                   key={percent}
                   type="button"
-                  variant={
-                    bill.tipPercent === percent ? 'secondary' : 'outline'
-                  }
-                  aria-pressed={bill.tipPercent === percent}
+                  variant={tipPercent === percent ? 'secondary' : 'outline'}
+                  aria-pressed={tipPercent === percent}
                   onClick={() =>
-                    editQuickBill((b) => ({ ...b, tipPercent: percent }))
+                    editQuickBill((b) => setQuickBillTipPercent(b, percent))
                   }
                 >
                   {percent}%
