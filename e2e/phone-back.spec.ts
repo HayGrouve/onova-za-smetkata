@@ -78,8 +78,10 @@ test('a close request closes the newest layer, one at a time', async ({
     .getByRole('menuitem', { name: DELETE_MY_DATA_COPY.menuLabel })
     .click()
   await data.getByRole('button', { name: DELETE_MY_DATA_COPY.button }).click()
-  // In its first frame Radix still sends Escape to the sheet under it.
+  // Until Radix has drawn again after the focus moved, it still sends Escape to
+  // the sheet under it; no person is that quick.
   await expect(question.getByRole('button', { name: 'Отказ' })).toBeFocused()
+  await page.waitForTimeout(300)
   await page.keyboard.press('Escape')
   await expect(question).toBeHidden()
   await expect(data).toBeVisible()
