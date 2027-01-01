@@ -1,16 +1,16 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router'
-import { installLayerHistory } from '#/lib/layer-history.ts'
+import { closeLayersLeftBehind } from '#/hooks/use-back-closes.ts'
 import { routeTree } from './routeTree.gen'
 
 export function getRouter() {
-  // First: the router's history then wraps the one that knows about layers.
-  installLayerHistory()
   const router = createTanStackRouter({
     routeTree,
     scrollRestoration: true,
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
   })
+
+  router.subscribe('onRendered', closeLayersLeftBehind)
 
   return router
 }
