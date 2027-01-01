@@ -73,6 +73,8 @@ export interface ReceiptScanReviewSheetProps {
   receiptUrl?: string | null
   /** The read looks like this receipt on the bill (its number), if any. */
   duplicateOfNumber?: number | null
+  /** Lines no receipt put there are on the bill: they may be the same ones. */
+  besideOwnLines?: boolean
   /** Read again because it is not in euro: ask for its currency at once. */
   asksCurrency?: boolean
   /** The lines went in; the caller says so (with „Махни редовете“). */
@@ -219,6 +221,7 @@ export function scanProblemLines({
   doubtful,
   unnamedCents = [],
   noRate = false,
+  besideOwnLines = false,
 }: {
   nothingRead: boolean
   linesCents: number
@@ -230,11 +233,15 @@ export function scanProblemLines({
   unnamedCents?: number[]
   /** Not in euro and no rate yet: the currency box asks, not „no total“. */
   noRate?: boolean
+  besideOwnLines?: boolean
 }): ScanProblem[] {
   const problems: ScanProblem[] = []
   if (nothingRead) {
     problems.push({ text: 'Не намерихме редове. Добави ги на ръка.' })
     return problems
+  }
+  if (besideOwnLines) {
+    problems.push({ text: 'Вече има редове на сметката. Виж да не са същите.' })
   }
   const diff = scanTotalsGapCents(linesCents, receiptTotalCents, extras)
   if (receiptTotalCents === undefined) {
@@ -299,6 +306,7 @@ export function ReceiptScanReviewSheet({
   receiptPosition,
   receiptUrl = null,
   duplicateOfNumber = null,
+  besideOwnLines = false,
   asksCurrency = false,
   onImportSuccess,
   onRemovePhoto,
@@ -576,6 +584,7 @@ export function ReceiptScanReviewSheet({
           extras,
           receiptTotalCents,
           noRate: foreign !== null && rate === null,
+          besideOwnLines,
           doubtful: rows.flatMap((row, index) => {
             if (row.removed || row.confidence !== 'low') return []
             const valid = validateReceiptImportRow({

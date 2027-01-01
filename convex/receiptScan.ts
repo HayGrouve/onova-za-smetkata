@@ -37,6 +37,7 @@ import { receiptsOfBill, receiptsWithWaitingReads } from './lib/billReceipts'
 import {
   BILL_RECEIPT_MESSAGES,
   MAX_RECEIPTS_PER_BILL,
+  linesFromNoReceipt,
 } from '../shared/bill-receipts'
 import {
   RECEIPT_IMAGE_MESSAGES,
@@ -67,9 +68,15 @@ export const startScan = mutation({
     receiptId: v.id('billReceipts'),
     /**
      * A read that leaves nothing to check goes onto the bill by itself, with
-     * no phone there (`markDone`). Only for lines added from an unread photo.
+     * no phone there (`markDone`). Only for lines added from an unread photo,
+     * on a bill whose other lines all came from receipts.
      */
     byItself: v.optional(v.boolean()),
+    /**
+     * The lines from no receipt the Host chose „Добави“ beside: any other one
+     * (the phone may not know of it) leaves the read for their check.
+     */
+    besideLines: v.optional(v.array(v.id('items'))),
   },
   handler: async (ctx, args) => {
     const bill = await requireBillOwner(ctx, args.billId)
@@ -144,13 +151,18 @@ export const startScan = mutation({
       3_600_000,
     )
 
+    const mayGoIn =
+      args.byItself === true &&
+      receipt.importedAt === undefined &&
+      linesFromNoReceipt(
+        await receiptsOfBill(ctx, bill._id),
+        await linesOfBill(ctx, bill._id),
+      ).every((line) => args.besideLines?.includes(line._id))
     const scanId = await replaceScans(ctx, bill._id, {
       receiptId: receipt._id,
       storageId: receipt.storageId,
       status: 'pending',
-      ...(args.byItself && receipt.importedAt === undefined
-        ? { importIfUnchanged: await billStateKey(ctx, bill) }
-        : {}),
+      ...(mayGoIn ? { importIfUnchanged: await billStateKey(ctx, bill) } : {}),
     })
     // Read again: no longer a photo whose read was dropped.
     if (receipt.dismissedAt !== undefined) {
@@ -545,14 +557,18 @@ export const markDone = internalMutation({
 })
 
 /**
- * What a read must find as it was to go in by itself: the lines, and the
- * amounts a receipt prints (the tip is on none).
+ * What a read must find as it was to go in by itself: the lines, which of them
+ * came from no receipt (checked in `startScan`), and the amounts a receipt
+ * prints (the tip is on none).
  */
 async function billStateKey(
   ctx: MutationCtx,
   bill: Doc<'bills'>,
 ): Promise<string> {
   const lines = await linesOfBill(ctx, bill._id)
+  const fromNone = new Set(
+    linesFromNoReceipt(await receiptsOfBill(ctx, bill._id), lines),
+  )
   return await sha256Hex(
     JSON.stringify([
       bill.discountCents ?? 0,
@@ -563,6 +579,7 @@ async function billStateKey(
         line.unitPriceCents,
         line.quantity,
         line.note ?? '',
+        fromNone.has(line),
       ]),
     ]),
   )

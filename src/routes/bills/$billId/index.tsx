@@ -411,6 +411,7 @@ function BillEditorContent({
           receiptPosition={receiptScan.reviewReceiptPosition}
           receiptUrl={receiptScan.reviewReceiptUrl}
           duplicateOfNumber={receiptScan.reviewDuplicateNumber}
+          besideOwnLines={receiptScan.reviewBesideOwnLines}
           asksCurrency={receiptScan.reviewAsksCurrency}
           onImportSuccess={receiptScan.handleReviewImported}
           onRemovePhoto={receiptScan.removeReviewedPhoto}

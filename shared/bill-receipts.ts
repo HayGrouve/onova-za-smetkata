@@ -90,6 +90,21 @@ export function chooseReceiptScanStart(input: {
 }
 
 /**
+ * The lines no imported receipt on the bill put there: typed by hand, or left
+ * by a photo since removed. A read may hold the same things again, so beside
+ * such lines it goes in only when the Host says so.
+ */
+export function linesFromNoReceipt<TLine extends { receiptId?: string }>(
+  receipts: readonly ReceiptState[],
+  lines: readonly TLine[],
+): TLine[] {
+  const imported = new Set(receipts.filter(isImported).map((r) => r._id))
+  return lines.filter(
+    (line) => line.receiptId === undefined || !imported.has(line.receiptId),
+  )
+}
+
+/**
  * The total printed on the imported receipts, to check the lines against.
  * Null until a receipt is imported, when one of them has no printed total, or
  * when the totals come to nothing. Also null when the bill mixes lines from a

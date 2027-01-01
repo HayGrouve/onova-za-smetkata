@@ -495,8 +495,8 @@ export default defineSchema({
       v.literal('done'),
     ),
     /**
-     * Set when the phone asked for the read to go in by itself: the lines the
-     * bill had then. Changed since, the read waits for the Host's check.
+     * Set when the read may go in by itself (`startScan` decides): the lines
+     * the bill had then. Changed since, the read waits for the Host's check.
      */
     importIfUnchanged: v.optional(v.string()),
     extractedRestaurantName: v.optional(v.string()),
