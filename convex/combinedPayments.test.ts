@@ -1049,7 +1049,16 @@ describe('privacy projections and authorization', () => {
       await billA.host.query(api.combinedPayments.listPendingForBill, {
         billId: billA.billId,
       }),
-    ).toEqual([{ ...onScreen, payerParticipantId: billA.seats['Ани'] }])
+    ).toEqual([
+      {
+        ...onScreen,
+        payerParticipantId: billA.seats['Ани'],
+        seats: [
+          { participantId: billA.seats['Ани'], cents: 300 },
+          { participantId: billA.seats['Боби'], cents: 300 },
+        ],
+      },
+    ])
     expect(
       await t.query(api.combinedPayments.getPendingCoverForGuest, {
         billId: billA.billId,

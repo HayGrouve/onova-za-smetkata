@@ -1,0 +1,298 @@
+import { calculateBillTotals } from './bill-calculations'
+import {
+  billContextOf,
+  toBillCalculationSnapshot,
+} from './bill-calculation-snapshot'
+import type {
+  BillCalculationContext,
+  LoadedBillRelations,
+} from './bill-calculation-snapshot'
+import type { WaitingSeat } from './bill-collection'
+import { coveringSenderOf, moneyStillToGiveBack, senderOf } from './overpay'
+import type { PaymentRecord } from './overpay'
+import { extraAfterImport, extraAfterUndo } from './receipt-extras'
+
+/** A bill as its money is worked out. */
+export interface MoneyBill extends LoadedBillRelations {
+  bill: BillCalculationContext
+  items: Array<LoadedBillRelations['items'][number] & { receiptId?: string }>
+}
+
+/** What the Host is about to change, as the bill would be after it. */
+export type MoneyChange = (bill: MoneyBill) => MoneyBill
+
+/** A Sent payment, as the Host would confirm it. */
+export interface SentPayment {
+  payerParticipantId: string
+  seats: readonly WaitingSeat[]
+}
+
+export interface MoneyMove {
+  seatId: string
+  /** Their money is in, marked as sent, or somebody else paid for them. */
+  how: 'paid' | 'sent' | 'covered'
+  kind: 'owesMore' | 'owesLess' | 'getsBack' | 'getsBackLess'
+  cents: number
+}
+
+/** The payments there will be once the Host confirms every Sent one. */
+function withSent(
+  payments: LoadedBillRelations['payments'],
+  sent: readonly SentPayment[],
+): PaymentRecord[] {
+  return [
+    ...payments,
+    ...sent.flatMap((request) =>
+      request.seats.map((seat) => ({
+        participantId: seat.participantId,
+        amountCents: seat.cents,
+        // Confirmed after everything that is in now.
+        paidAt: Number.MAX_SAFE_INTEGER,
+        ...(seat.participantId !== request.payerParticipantId
+          ? { paidByParticipantId: request.payerParticipantId }
+          : {}),
+      })),
+    ),
+  ]
+}
+
+/** What each seat owes and what each person gets back, by the one money rule. */
+function positions(data: MoneyBill, payments: PaymentRecord[]) {
+  const { calculationInput } = toBillCalculationSnapshot(
+    { ...data, payments },
+    billContextOf(data.bill),
+  )
+  const totals = calculateBillTotals(calculationInput)
+  const back = moneyStillToGiveBack({
+    totals,
+    payments,
+    hostParticipantId: data.bill.hostParticipantId,
+  })
+  return {
+    owes: (id: string) => Math.max(0, totals.byParticipant[id].balanceCents),
+    back: (id: string) => back.find((entry) => entry.toId === id)?.cents ?? 0,
+  }
+}
+
+/**
+ * Whose sum a change moves after they paid or marked it as sent, and by how
+ * much. Empty when nobody's does: also when only people who have not paid get
+ * another Share, or when it stays within rounding. In table order.
+ */
+export function moneyMoves(input: {
+  bill: MoneyBill
+  change: MoneyChange
+  sent: readonly SentPayment[]
+}): MoneyMove[] {
+  const { bill } = input
+  const payments = withSent(bill.payments, input.sent)
+  const hostId = bill.bill.hostParticipantId
+  const holdsMoney = new Set<string>()
+  for (const payment of payments) {
+    if (payment.amountCents <= 0) continue
+    holdsMoney.add(payment.participantId)
+    holdsMoney.add(senderOf(payment))
+  }
+  if (holdsMoney.size === 0) return []
+
+  const before = positions(bill, payments)
+  const after = positions(input.change(bill), payments)
+  const confirmed = new Set(
+    bill.payments
+      .filter((payment) => payment.amountCents > 0)
+      .flatMap((payment) => [payment.participantId, senderOf(payment)]),
+  )
+  return [...bill.participants]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .filter((seat) => seat._id !== hostId && holdsMoney.has(seat._id))
+    .flatMap(({ _id: seatId }) => {
+      const how =
+        coveringSenderOf(payments, seatId) !== null
+          ? 'covered'
+          : confirmed.has(seatId)
+            ? 'paid'
+            : 'sent'
+      const owes = after.owes(seatId) - before.owes(seatId)
+      const back = after.back(seatId) - before.back(seatId)
+      const moves: MoneyMove[] = []
+      if (owes !== 0) {
+        moves.push({
+          seatId,
+          how,
+          kind: owes > 0 ? 'owesMore' : 'owesLess',
+          cents: Math.abs(owes),
+        })
+      }
+      if (back !== 0) {
+        moves.push({
+          seatId,
+          how,
+          kind: back > 0 ? 'getsBack' : 'getsBackLess',
+          cents: Math.abs(back),
+        })
+      }
+      return moves
+    })
+}
+
+// ── The changes a Host can make ──────────────────────────────────────────
+
+type ExtraCents = Pick<
+  BillCalculationContext,
+  'tipCents' | 'discountCents' | 'serviceCents'
+>
+
+/** Another tip, discount or service charge. */
+export function changeExtras(extras: ExtraCents): MoneyChange {
+  return (data) => ({ ...data, bill: { ...data.bill, ...extras } })
+}
+
+interface LineMoney {
+  unitPriceCents: number
+  quantity: number
+}
+
+/** A line's new price or count. Units past the count leave with their people. */
+export function changeLine(
+  itemId: string,
+  next: Partial<LineMoney>,
+): MoneyChange {
+  return (data) => {
+    const quantity =
+      next.quantity ??
+      data.items.find((item) => item._id === itemId)?.quantity ??
+      0
+    return {
+      ...data,
+      items: data.items.map((item) =>
+        item._id === itemId
+          ? {
+              ...item,
+              quantity,
+              unitPriceCents: next.unitPriceCents ?? item.unitPriceCents,
+            }
+          : item,
+      ),
+      assignments: data.assignments.filter(
+        (row) => row.itemId !== itemId || row.unitIndex < quantity,
+      ),
+    }
+  }
+}
+
+function withLines(
+  data: MoneyBill,
+  lines: readonly LineMoney[],
+  receiptId?: string,
+): MoneyBill {
+  return {
+    ...data,
+    items: [
+      ...data.items,
+      ...lines.map((line, index) => ({
+        _id: `new-${index}`,
+        name: '',
+        unitPriceCents: line.unitPriceCents,
+        quantity: line.quantity,
+        receiptId,
+      })),
+    ],
+  }
+}
+
+function withoutLines(data: MoneyBill, itemIds: ReadonlySet<string>) {
+  return {
+    ...data,
+    items: data.items.filter((item) => !itemIds.has(item._id)),
+    assignments: data.assignments.filter((row) => !itemIds.has(row.itemId)),
+  }
+}
+
+/** One more line, nobody on it yet. */
+export function addLine(line: LineMoney): MoneyChange {
+  return (data) => withLines(data, [line])
+}
+
+export function removeLine(itemId: string): MoneyChange {
+  return (data) => withoutLines(data, new Set([itemId]))
+}
+
+/** A receipt and its part of the bill's discount and service charge. */
+export interface ReceiptPart {
+  _id: string
+  discountCents?: number
+  serviceCents?: number
+  discountTyped?: boolean
+  serviceTyped?: boolean
+}
+
+const PRINTED = [
+  { cents: 'discountCents', typed: 'discountTyped' },
+  { cents: 'serviceCents', typed: 'serviceTyped' },
+] as const
+
+/** A read receipt's lines go in, as `importScannedItems` puts them. */
+export function importReceipt(input: {
+  lines: readonly LineMoney[]
+  printed: { discountCents: number; serviceCents: number }
+  mode: 'add' | 'replace' | 'replaceReceipt'
+  receipt?: ReceiptPart
+}): MoneyChange {
+  return (data) => {
+    const { mode, receipt } = input
+    const goes = data.items.filter(
+      (item) =>
+        mode === 'replace' ||
+        (mode === 'replaceReceipt' &&
+          receipt !== undefined &&
+          item.receiptId === receipt._id),
+    )
+    const left = withoutLines(data, new Set(goes.map((item) => item._id)))
+    const bill = { ...data.bill }
+    for (const key of PRINTED) {
+      bill[key.cents] = extraAfterImport({
+        onBill: bill[key.cents] ?? 0,
+        part: {
+          cents: receipt?.[key.cents] ?? 0,
+          typed: receipt?.[key.typed] === true,
+        },
+        printed: input.printed[key.cents],
+        replaceAll: mode === 'replace',
+        onlyReceipt: goes.length === data.items.length,
+      }).onBill
+    }
+    return withLines({ ...left, bill }, input.lines, receipt?._id)
+  }
+}
+
+/**
+ * Lines of a receipt come off („Махни редовете“), or only its photo does
+ * (no `itemIds`). Once no line of it is left its discount and service charge
+ * go too. A line somebody is on stays, as on the server.
+ */
+export function takeReceiptOff(input: {
+  itemIds: readonly string[]
+  receipt: ReceiptPart | undefined
+}): MoneyChange {
+  return (data) => {
+    const taken = new Set(data.assignments.map((row) => row.itemId))
+    const goes = new Set(input.itemIds.filter((id) => !taken.has(id)))
+    const left = withoutLines(data, goes)
+    const { receipt } = input
+    if (!receipt || left.items.some((item) => item.receiptId === receipt._id)) {
+      return left
+    }
+    const bill = { ...data.bill }
+    for (const key of PRINTED) {
+      bill[key.cents] = extraAfterUndo({
+        onBill: bill[key.cents] ?? 0,
+        part: {
+          cents: receipt[key.cents] ?? 0,
+          typed: receipt[key.typed] === true,
+        },
+        linesLeft: left.items.length > 0,
+      })
+    }
+    return { ...left, bill }
+  }
+}

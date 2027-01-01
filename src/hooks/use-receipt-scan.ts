@@ -48,6 +48,9 @@ import type {
   ScanRequest,
   UndoNote,
 } from '../../shared/receipt-scan-status.ts'
+import { importReceipt, takeReceiptOff } from '../../shared/money-moves.ts'
+import type { MoneyBill } from '../../shared/money-moves.ts'
+import type { MoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
 import type { PrintedExtras } from '../../shared/bill-receipts.ts'
 import { api } from '../../convex/_generated/api'
 import type { Doc, Id } from '../../convex/_generated/dataModel'
@@ -95,6 +98,7 @@ export function useReceiptScan({
   items,
   assignments,
   extras,
+  money,
   onReceiptUploaded,
   onLastReceiptRemoved,
 }: {
@@ -103,6 +107,8 @@ export function useReceiptScan({
   assignments: Doc<'itemAssignments'>[]
   /** The bill's discount and service charge. */
   extras: PrintedExtras
+  /** Asked before lines go in or off: somebody may have paid already. */
+  money: MoneyMoveGuard
   /** Fires once per batch of photos with at least one uploaded. */
   onReceiptUploaded?: () => void
   onLastReceiptRemoved?: () => void
@@ -263,6 +269,15 @@ export function useReceiptScan({
    * it could not take off stays offered.
    */
   async function undoAddedLines(batch: ImportBatch) {
+    const off = batch.parts.map((part) =>
+      takeReceiptOff({
+        itemIds: part.lines.map((line) => line.itemId),
+        receipt: receiptById(part.receiptId),
+      }),
+    )
+    const allOff = (bill: MoneyBill) =>
+      off.reduce((left, take) => take(left), bill)
+    if (money.moves(allOff) && !(await money.allows(allOff))) return
     const era = undoEraRef.current
     setLastImport(null)
     setUndoNote(null)
@@ -333,9 +348,38 @@ export function useReceiptScan({
     setReviewSheetOpen(true)
   }
 
+  function receiptById(id: Id<'billReceipts'> | undefined) {
+    return receipts.find((receipt) => receipt._id === id)
+  }
+
+  /** May these lines go in, when somebody already paid? */
+  function allowsImport(
+    receiptId: Id<'billReceipts'> | undefined,
+    mode: ScanImportMode,
+    lines: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+    printed: PrintedExtras,
+  ): Promise<boolean> {
+    return money.allows(
+      importReceipt({
+        lines,
+        mode,
+        printed: {
+          discountCents: printed.discountCents ?? 0,
+          serviceCents: printed.serviceCents ?? 0,
+        },
+        receipt: receiptById(receiptId),
+      }),
+    )
+  }
+
   /** A scan to trust goes straight onto the bill, with „Махни редовете“ at hand. */
   async function importByItself(scan: Scan) {
     const read = scan.extractedItems ?? []
+    if (!(await allowsImport(scan.receiptId, 'add', read, scan))) {
+      // Not now: the read waits to be checked, as any other.
+      clearRequest()
+      return
+    }
     try {
       const { lines } = await importScannedItems({
         scanId: scan._id,
@@ -741,7 +785,11 @@ export function useReceiptScan({
     receiptId: Id<'billReceipts'>,
     onConfirmed?: () => void,
   ): Promise<boolean> {
-    if (!(await confirm(getReceiptRemoveCopy()))) return false
+    const photoOff = takeReceiptOff({
+      itemIds: [],
+      receipt: receiptById(receiptId),
+    })
+    if (!(await money.allows(photoOff, getReceiptRemoveCopy()))) return false
     onConfirmed?.()
     settleUndo()
     setAutoReadQueue((queue) => queue.filter((id) => id !== receiptId))
@@ -945,6 +993,11 @@ export function useReceiptScan({
       if (!receiptId) return
       void removeReceiptPhoto(receiptId, () => setReviewSheetOpen(false))
     },
+    /** Asked by the review before it takes its lines in. */
+    allowsReviewImport: (
+      lines: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+      printed: PrintedExtras,
+    ) => allowsImport(activeReceiptId, importMode, lines, printed),
     /** Lines the review took in: said under the photos, „Махни редовете“ included. */
     handleReviewImported: (lines: ImportedLine[]) => {
       announceImport(lines, importMode, activeReceiptId)

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import type { BillStep } from '#/lib/bill-steps.ts'
 import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
+import { useMoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
 import { useNow } from '#/hooks/use-now.ts'
 import { useReceiptScan } from '#/hooks/use-receipt-scan.ts'
 import { useGuidanceFocus } from '#/lib/guidance-focus/use-guidance-focus.ts'
@@ -21,6 +22,7 @@ import { validateBillMetadataField } from '../../shared/bill-metadata-schema.ts'
 import type { BillMetadataPatchInput } from '../../shared/bill-metadata-schema.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { GUIDANCE_FOCUS_TIMING } from '../../shared/guidance-controller.ts'
+import { changeExtras } from '../../shared/money-moves.ts'
 import { formatEurInputValue } from '../../shared/tip-calculations.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -46,6 +48,25 @@ function mapBillRelations(data: BillData): BillEditorRelations {
       unitIndex: assignment.unitIndex,
     })),
   }
+}
+
+/** The part of a save that changes what people owe; null when there is none. */
+function moneyPartOf(patch: BillMetadataPatchInput) {
+  const { tipCents, discountCents, serviceCents } = patch
+  const part = {
+    ...(tipCents !== undefined ? { tipCents } : {}),
+    ...(discountCents !== undefined ? { discountCents } : {}),
+    ...(serviceCents !== undefined ? { serviceCents } : {}),
+  }
+  return Object.keys(part).length > 0 ? part : null
+}
+
+/** The amount field being typed in: a question now would cut the number short. */
+function amountFieldInUse(): HTMLInputElement | null {
+  const field = document.activeElement
+  return field instanceof HTMLInputElement && field.inputMode === 'decimal'
+    ? field
+    : null
 }
 
 export interface UseBillEditorControllerOptions {
@@ -84,11 +105,13 @@ export function useBillEditorController({
   const [receiptUploadedForGuidance, setReceiptUploadedForGuidance] =
     useState(false)
 
+  const moneyGuard = useMoneyMoveGuard(billId)
   const receiptScan = useReceiptScan({
     billId,
     items,
     assignments,
     extras: bill,
+    money: moneyGuard,
     // Reading starts by itself: no step to point at until it fails.
     onReceiptUploaded: () => setReceiptUploadedForGuidance(true),
     onLastReceiptRemoved: () => setReceiptUploadedForGuidance(false),
@@ -104,6 +127,10 @@ export function useBillEditorController({
     date?: string
   }>({})
   const [addGuestFocused, setAddGuestFocused] = useState(false)
+  /** Changes when the Host takes an amount back: its field starts afresh. */
+  const [amountsKey, setAmountsKey] = useState(0)
+  const billRef = useRef(bill)
+  billRef.current = bill
   const initializedBillId = useRef(bill._id)
   const appliedRestaurantFromScanRef = useRef<Id<'receiptScans'> | null>(null)
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -120,18 +147,52 @@ export function useBillEditorController({
     }
   }, [bill])
 
-  /** Send every field edited since the last save in one update. */
-  function flushSave() {
+  function sendSave(toBill: Id<'bills'>, patch: BillMetadataPatchInput) {
+    void updateBill({ billId: toBill, ...patch }).catch((error: unknown) => {
+      toast.error(getConvexErrorMessage(error))
+    })
+  }
+
+  /**
+   * Send every field edited since the last save in one update. An amount that
+   * moves the sum of somebody who already paid is asked about first, once the
+   * Host is done typing it, or at once when `leaving` the fields.
+   */
+  function flushSave({ leaving = false } = {}) {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     saveTimeoutRef.current = null
     const pending = pendingSaveRef.current
-    pendingSaveRef.current = null
     if (!pending) return
-    void updateBill({ billId: pending.billId, ...pending.patch }).catch(
-      (error: unknown) => {
-        toast.error(getConvexErrorMessage(error))
-      },
-    )
+    const money = moneyPartOf(pending.patch)
+    const asks = money !== null && moneyGuard.moves(changeExtras(money))
+    const field = asks && !leaving ? amountFieldInUse() : null
+    if (field) {
+      field.addEventListener('blur', () => flushSaveRef.current(), {
+        once: true,
+      })
+      return
+    }
+    pendingSaveRef.current = null
+    if (!asks) {
+      sendSave(pending.billId, pending.patch)
+      return
+    }
+    const rest = Object.fromEntries(
+      Object.entries(pending.patch).filter(([key]) => !(key in money)),
+    ) as BillMetadataPatchInput
+    if (Object.keys(rest).length > 0) sendSave(pending.billId, rest)
+    void moneyGuard.allows(changeExtras(money)).then((allowed) => {
+      if (allowed) {
+        sendSave(pending.billId, money)
+        return
+      }
+      const { tip } = createInitialBillEditorMetadata(
+        billRef.current,
+        formatEurInputValue,
+      )
+      setMetadata((prev) => ({ ...prev, tip }))
+      setAmountsKey((key) => key + 1)
+    })
   }
 
   function scheduleSave(patch: BillMetadataPatchInput) {
@@ -145,7 +206,7 @@ export function useBillEditorController({
       patch: { ...pendingSaveRef.current?.patch, ...patch },
     }
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(flushSave, 500)
+    saveTimeoutRef.current = setTimeout(() => flushSaveRef.current(), 500)
   }
 
   function clearFieldError(field: keyof typeof fieldErrors) {
@@ -175,8 +236,13 @@ export function useBillEditorController({
   const flushSaveRef = useRef(flushSave)
   flushSaveRef.current = flushSave
   useEffect(() => {
-    return () => flushSaveRef.current()
+    return () => flushSaveRef.current({ leaving: true })
   }, [])
+  // On „Маса“ the amount fields are gone, without always saying so.
+  const amountsOnScreen = step < 3
+  useEffect(() => {
+    if (!amountsOnScreen) flushSaveRef.current({ leaving: true })
+  }, [amountsOnScreen])
 
   useEffect(() => {
     if (!receiptScan.completedScan?.extractedRestaurantName?.trim()) return
@@ -362,6 +428,7 @@ export function useBillEditorController({
     assignments,
     labels,
     metadata,
+    amountsKey,
     fieldErrors,
     setAddGuestFocused,
     derived,

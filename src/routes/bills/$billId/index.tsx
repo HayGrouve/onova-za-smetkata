@@ -102,6 +102,7 @@ function BillEditorContent({
     items,
     labels,
     metadata,
+    amountsKey,
     fieldErrors,
     derived,
     onboardingActive,
@@ -189,14 +190,14 @@ function BillEditorContent({
         className="space-y-3"
       >
         <ExtraFields
-          key={`extras-${bill._id}`}
+          key={`extras-${bill._id}-${amountsKey}`}
           linesCents={derived.itemsSubtotalCents}
           discountCents={bill.discountCents ?? 0}
           serviceCents={bill.serviceCents ?? 0}
           onChange={handleExtraCents}
         />
         <TipField
-          key={bill._id}
+          key={`tip-${bill._id}-${amountsKey}`}
           itemsSubtotalCents={percentBaseCents(
             'tip',
             derived.itemsSubtotalCents,
@@ -350,6 +351,7 @@ function BillEditorContent({
           receiptUrl={receiptScan.reviewReceiptUrl}
           duplicateOfNumber={receiptScan.reviewDuplicateNumber}
           asksCurrency={receiptScan.reviewAsksCurrency}
+          allowsImport={receiptScan.allowsReviewImport}
           onImportSuccess={receiptScan.handleReviewImported}
           onRemovePhoto={receiptScan.removeReviewedPhoto}
           scanId={receiptScan.activeScanId}

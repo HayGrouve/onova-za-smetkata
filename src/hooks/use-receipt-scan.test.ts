@@ -167,6 +167,11 @@ function renderScan(items: Items = [], assignments: Assignments = []) {
       items: billLines,
       assignments: billAssignments,
       extras: {},
+      money: {
+        moves: () => false,
+        allows: (_change, base) =>
+          base ? confirmAction() : Promise.resolve(true),
+      },
     }),
   )
 }

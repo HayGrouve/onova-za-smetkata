@@ -43,6 +43,7 @@ function renderSheet(
       onOpenChange={() => {}}
       importMode="add"
       scanId={scanId}
+      allowsImport={() => Promise.resolve(true)}
       onImportSuccess={() => {}}
       {...props}
     />,
@@ -225,7 +226,7 @@ describe('ReceiptScanReviewSheet', () => {
   })
 
   it('edits, removes/restores, adds missing-sum or manual lines, validates on blur, and completes import even if scan disappears mid-flight', async () => {
-    let finish: (value: { lines: string[] }) => void = () => {}
+    let finish: ((value: { lines: string[] }) => void) | undefined
     mutate = () =>
       new Promise((resolve) => {
         finish = resolve
@@ -287,6 +288,7 @@ describe('ReceiptScanReviewSheet', () => {
 
     // Import consumes scan before mutation resolves; sheet still hands off success cleanly.
     fireEvent.click(screen.getByRole('button', { name: 'Добави 4 реда' }))
+    await vi.waitFor(() => expect(finish).toBeDefined())
     scan = null
     view.rerender(
       <ReceiptScanReviewSheet
@@ -294,11 +296,12 @@ describe('ReceiptScanReviewSheet', () => {
         onOpenChange={onOpenChange}
         importMode="add"
         scanId={scanId}
+        allowsImport={() => Promise.resolve(true)}
         onImportSuccess={onImportSuccess}
       />,
     )
     await act(async () => {
-      finish({ lines: ['a', 'b', 'c', 'd'] })
+      finish?.({ lines: ['a', 'b', 'c', 'd'] })
       await Promise.resolve()
     })
     expect(toast.info).not.toHaveBeenCalled()
@@ -316,6 +319,7 @@ describe('ReceiptScanReviewSheet', () => {
         onOpenChange={onOpenChange}
         importMode="add"
         scanId={scanId}
+        allowsImport={() => Promise.resolve(true)}
         onImportSuccess={() => {}}
       />,
     )

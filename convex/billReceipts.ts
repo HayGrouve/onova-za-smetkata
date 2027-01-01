@@ -76,6 +76,9 @@ export const listReceipts = query({
       receiptTotalCents: v.optional(v.number()),
       discountCents: v.optional(v.number()),
       serviceCents: v.optional(v.number()),
+      /** The Host typed the bill's amount over this receipt's part. */
+      discountTyped: v.optional(v.boolean()),
+      serviceTyped: v.optional(v.boolean()),
       dismissedAt: v.optional(v.number()),
       foreign: v.optional(receiptCurrencyValidator),
       waitingScanId: v.optional(v.id('receiptScans')),
@@ -101,6 +104,8 @@ export const listReceipts = query({
         ...(receipt.serviceCents !== undefined
           ? { serviceCents: receipt.serviceCents }
           : {}),
+        ...(receipt.discountTyped ? { discountTyped: true } : {}),
+        ...(receipt.serviceTyped ? { serviceTyped: true } : {}),
         ...(receipt.dismissedAt !== undefined
           ? { dismissedAt: receipt.dismissedAt }
           : {}),

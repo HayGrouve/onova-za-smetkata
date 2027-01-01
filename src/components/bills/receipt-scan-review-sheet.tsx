@@ -75,6 +75,11 @@ export interface ReceiptScanReviewSheetProps {
   duplicateOfNumber?: number | null
   /** Read again because it is not in euro: ask for its currency at once. */
   asksCurrency?: boolean
+  /** Asked before the lines go in: somebody may have paid already. */
+  allowsImport: (
+    lines: ReadonlyArray<{ unitPriceCents: number; quantity: number }>,
+    printed: { discountCents: number; serviceCents: number },
+  ) => Promise<boolean>
   /** The lines went in; the caller says so (with „Махни редовете“). */
   /** Lines are in: the status under the photos says so (no toast). */
   onImportSuccess: (lines: ImportedLine[]) => void
@@ -300,6 +305,7 @@ export function ReceiptScanReviewSheet({
   receiptUrl = null,
   duplicateOfNumber = null,
   asksCurrency = false,
+  allowsImport,
   onImportSuccess,
   onRemovePhoto,
   scanReviewGuidance,
@@ -624,6 +630,7 @@ export function ReceiptScanReviewSheet({
 
     setIsSubmitting(true)
     try {
+      if (!(await allowsImport(importSelection.data, extras))) return
       // The import consumes the scan.
       const { lines } = await importScannedItems({
         scanId,
