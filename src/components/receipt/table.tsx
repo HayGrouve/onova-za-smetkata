@@ -299,7 +299,7 @@ export function TransientTicker({
   className?: string
 }) {
   const seatOf = useSeatLookup()
-  // Mounting (e.g. coming back to На масата) is not news: start caught up.
+  // Mounting (e.g. coming back to „Маса“) is not news: start caught up.
   const [seenId, setSeenId] = useState<string | undefined>(() => latest?.id)
   const visible = !!latest && latest.id !== seenId
   useEffect(() => {

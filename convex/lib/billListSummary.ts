@@ -93,7 +93,7 @@ export interface BillListSummaryFields {
 }
 
 export function buildListSummaryFields(
-  bill: BillCalculationContext & { restaurantName: string },
+  bill: BillCalculationContext,
   relations: BillRelations,
 ): BillListSummaryFields {
   const { calculationInput } = toBillCalculationSnapshot(
@@ -104,7 +104,6 @@ export function buildListSummaryFields(
 
   const collection = buildBillCollectionFields({
     ...calculationInput,
-    restaurantName: bill.restaurantName,
     participants: relations.participants.map((participant) => ({
       id: participant._id,
       name: participant.name,

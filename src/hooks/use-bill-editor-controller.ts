@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { BillStep } from '#/lib/bill-steps.ts'
 import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
+import { useActiveSeats } from '#/hooks/use-active-seats.ts'
 import { useNow } from '#/hooks/use-now.ts'
 import { useReceiptScan } from '#/hooks/use-receipt-scan.ts'
 import { useGuidanceFocus } from '#/lib/guidance-focus/use-guidance-focus.ts'
@@ -65,10 +66,16 @@ export function useBillEditorController({
   const recordPreparedIfNeeded = useMutation(
     api.hostOnboarding.recordPreparedIfNeeded,
   )
+  const recordShared = useMutation(api.hostOnboarding.recordShared)
+  const fillDefaultName = useMutation(api.bills.fillDefaultName)
   const { guidanceHintsEnabledForBill, guidanceFor } = useHostOnboarding()
   const pendingRequests = useQuery(
     api.combinedPayments.listPendingForBill,
     bill.status === 'final' ? 'skip' : { billId },
+  )
+  const joinedSeats = useActiveSeats(
+    billId,
+    bill.status === 'final' ? undefined : bill.shareToken,
   )
   const paymentsWaiting = (pendingRequests ?? []).length > 0
 
@@ -179,7 +186,10 @@ export function useBillEditorController({
       extractedRestaurantName:
         receiptScan.completedScan.extractedRestaurantName,
       appliedScanId: appliedRestaurantFromScanRef.current,
-      currentRestaurantName: bill.restaurantName,
+      // „Сметка 31.12“ gives way to what the receipt says.
+      currentRestaurantName: bill.restaurantNameIsDefault
+        ? ''
+        : bill.restaurantName,
       restaurantNameDraft: metadata.restaurantName,
     })
     if (!apply) return
@@ -188,7 +198,25 @@ export function useBillEditorController({
       apply.appliedScanId as Id<'receiptScans'>
     setMetadata((prev) => ({ ...prev, restaurantName: apply.restaurantName }))
     scheduleSave({ restaurantName: apply.restaurantName })
-  }, [bill.restaurantName, receiptScan.completedScan])
+  }, [
+    bill.restaurantName,
+    bill.restaurantNameIsDefault,
+    receiptScan.completedScan,
+  ])
+
+  // At the table by any way (the button, the phase, a link) a bill has a name:
+  // the one just typed goes out first, and only without one it is „Сметка 31.12“.
+  const needsDefaultName =
+    step >= 3 &&
+    bill.status === 'draft' &&
+    items.length > 0 &&
+    !bill.restaurantName.trim()
+  useEffect(() => {
+    if (!needsDefaultName) return
+    flushSaveRef.current()
+    // Nothing waits for it: closing fills the name in as well.
+    void fillDefaultName({ billId }).catch(() => undefined)
+  }, [needsDefaultName, billId, fillDefaultName])
 
   const labels = useMemo(
     () => buildParticipantLabels(participants),
@@ -210,6 +238,14 @@ export function useBillEditorController({
     receiptUploadedForGuidance,
   })
 
+  const linkUsed =
+    (joinedSeats ?? []).length > 0 ||
+    participants.some((participant) => participant.addedByGuest)
+  useEffect(() => {
+    // Scanned from this screen, the link is as shared as a sent one.
+    if (onboardingActive && linkUsed) void recordShared({ billId })
+  }, [onboardingActive, linkUsed, billId, recordShared])
+
   const unreviewedScanId = receiptScan.unreviewedScan?._id
   // Only „have the Guests had their chance“ depends on the clock.
   const now = useNow(onboardingActive && step === 3, 30_000)
@@ -220,7 +256,6 @@ export function useBillEditorController({
     return guidanceFor({
       billId,
       step,
-      restaurantName: metadata.restaurantName,
       guests: guests.map((guest) => ({
         id: guest._id,
         seatedAt: guest._creationTime,
@@ -229,8 +264,7 @@ export function useBillEditorController({
         participantId: assignment.participantId,
         takenAt: assignment._creationTime,
       })),
-      linkUsed: guests.some((guest) => guest.addedByGuest),
-      guestsMayAdd: bill.guestsMayAdd,
+      linkUsed,
       items: relations.items,
       assignments: relations.assignments,
       receiptUploaded,
@@ -245,11 +279,10 @@ export function useBillEditorController({
     guidanceFor,
     billId,
     step,
-    metadata.restaurantName,
+    linkUsed,
     participants,
     assignments,
     bill.hostParticipantId,
-    bill.guestsMayAdd,
     relations,
     receiptUploaded,
     receiptScan.isReading,
@@ -303,7 +336,6 @@ export function useBillEditorController({
     if (!onboardingActive) return
     void recordPreparedIfNeeded({
       billId,
-      restaurantName: metadata.restaurantName,
       items: relations.items.map(({ id, unitPriceCents, quantity }) => ({
         id,
         unitPriceCents,
@@ -311,13 +343,7 @@ export function useBillEditorController({
       })),
       assignments: relations.assignments,
     })
-  }, [
-    onboardingActive,
-    billId,
-    metadata.restaurantName,
-    relations,
-    recordPreparedIfNeeded,
-  ])
+  }, [onboardingActive, billId, relations, recordPreparedIfNeeded])
 
   function handleTipValidCents(cents: number) {
     scheduleSave({ tipCents: cents })

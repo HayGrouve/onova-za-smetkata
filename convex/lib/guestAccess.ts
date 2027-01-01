@@ -1,6 +1,7 @@
 import { ConvexError } from 'convex/values'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
+import { shownBillName } from '../../shared/default-bill-name'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages'
 
 type GuestAccessCtx = QueryCtx | MutationCtx
@@ -52,7 +53,7 @@ export type GuestVisibleBill = {
 export function toGuestVisibleBill(bill: Doc<'bills'>): GuestVisibleBill {
   return {
     _id: bill._id,
-    restaurantName: bill.restaurantName,
+    restaurantName: shownBillName(bill),
     date: bill.date,
     note: bill.note,
     status: bill.status,

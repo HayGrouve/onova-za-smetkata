@@ -2,11 +2,13 @@ import * as React from 'react'
 import { XIcon } from 'lucide-react'
 import { Dialog as SheetPrimitive } from 'radix-ui'
 
+import { useBackCloses } from '#/hooks/use-back-closes.ts'
 import { useReturnFocus } from '#/hooks/use-return-focus.ts'
 import { cn } from '#/lib/utils.ts'
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />
+  const layer = useBackCloses(props)
+  return <SheetPrimitive.Root data-slot="sheet" {...props} {...layer} />
 }
 
 function SheetTrigger({

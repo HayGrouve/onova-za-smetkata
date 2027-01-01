@@ -4,11 +4,13 @@ import { getFunctionName } from 'convex/server'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HostBillView } from './host-bill-view.tsx'
+import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /** What `combinedPayments.listPendingForBill` answers. */
-let waiting: unknown[] = []
+let waiting: unknown[] | undefined = []
+let paymentDetails: 'loading' | 'configured' | 'unconfigured' = 'configured'
 vi.mock('convex/react', () => ({
   useMutation: () => vi.fn(),
   useQuery: (query: Parameters<typeof getFunctionName>[0]) =>
@@ -17,11 +19,14 @@ vi.mock('convex/react', () => ({
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('#/hooks/use-active-seats.ts', () => ({ useActiveSeats: () => [] }))
 vi.mock('#/components/bills/payment-settings-provider.tsx', () => ({
-  usePaymentSettings: () => ({ settings: null }),
+  usePaymentSettings: () => ({ settings: null, status: paymentDetails }),
   usePaymentSettingsSheet: () => ({ openPaymentSettings: vi.fn() }),
 }))
 vi.mock('#/components/host-onboarding/host-onboarding-provider.tsx', () => ({
-  useHostOnboarding: () => ({ shareJoinLink: vi.fn() }),
+  useHostOnboarding: () => ({
+    shareJoinLink: vi.fn(),
+    noteNoWayToPayShown: () => () => {},
+  }),
 }))
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
   useConfirmAction: () => ({ confirm: vi.fn() }),
@@ -40,6 +45,7 @@ beforeEach(() => {
       disconnect() {}
     },
   )
+  vi.stubGlobal('scrollTo', () => {})
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -49,6 +55,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   waiting = []
+  paymentDetails = 'configured'
+  setTableQrChoice('bill', null)
   vi.unstubAllGlobals()
 })
 
@@ -96,8 +104,9 @@ const lineName = () =>
     .getAttribute('aria-label')
     ?.replace(/^.*свободни/, 'свободни')
 
-it('the seat picked on На масата is one of the holders on Разплащане, never „твои“', () => {
+it('the seat picked on „Маса“ is one of the holders on „Плащане“, never „твои“', () => {
   const page = render(view('table'))
+  fireEvent.click(screen.getByText('Виж редовете'))
   fireEvent.click(screen.getAllByLabelText(/^Избери Ани/)[0])
   expect(lineName()).toBe('свободни 0 от 3, за Ани 2, взето и от Боби')
 
@@ -109,7 +118,7 @@ it('the seat picked on На масата is one of the holders on Разплащ
 const assemble: Props['assemble'] = {
   title: 'Механа',
   body: 'редове',
-  primary: { label: 'Сложи я на масата', onClick: vi.fn(), ready: true },
+  primary: { label: 'Покажи QR кода', onClick: vi.fn(), ready: true },
   blockers: [],
 }
 const aniPays = {
@@ -128,8 +137,8 @@ it('across assemble, table, and settle a waiting payment and the next step alway
   waiting = [aniPays]
   const { confirm } = COMBINED_PAYMENT_MESSAGES
   for (const [phase, next] of [
-    ['assemble', 'Сложи я на масата'],
-    ['table', 'Към разплащане'],
+    ['assemble', 'Покажи QR кода'],
+    ['table', 'Към плащане'],
     ['settle', 'Приключи'],
   ] as const) {
     cleanup()
@@ -147,5 +156,78 @@ it('across assemble, table, and settle a waiting payment and the next step alway
       expect(buttons).toHaveLength(1)
       expect(hiddenOnPhone(buttons[0])).toBe(false)
     }
+  }
+})
+
+it('„Маса“ goes on loading until it is known whether a payment waits, so the QR never gives way to the lines', () => {
+  waiting = undefined
+  const page = render(view('table'))
+  const qr = () => screen.queryByRole('region', { name: 'QR код' })
+  expect(screen.getByText('Зареждане.')).toBeTruthy()
+  expect(qr()).toBeNull()
+
+  waiting = [aniPays]
+  page.rerender(view('table'))
+  expect(qr()).toBeNull()
+  expect(lineName()).toContain('Ани')
+})
+
+it('„Покажи QR кода“, „Виж редовете“ and „QR“ each take the keyboard to what they open', () => {
+  const page = (phase: Props['phase']) => (
+    <HostBillView
+      billId={'bill' as Id<'bills'>}
+      data={data}
+      phase={phase}
+      assemble={assemble}
+    />
+  )
+  const { rerender } = render(page('assemble'))
+  const tap = (name: string) =>
+    fireEvent.click(screen.getAllByRole('button', { name })[0])
+  const focused = () => document.activeElement?.getAttribute('aria-label')
+  tap('Покажи QR кода')
+  rerender(page('table'))
+  expect(focused()).toBe('QR код')
+  tap('Виж редовете')
+  expect(focused()).toBe('Бележка')
+  tap('Покажи QR кода')
+  expect(focused()).toBe('QR код')
+})
+
+it('with adding off and nobody on the bill the next step is adding people, not the link', () => {
+  const onAddPeople = vi.fn()
+  render(
+    <HostBillView
+      billId={'bill' as Id<'bills'>}
+      data={{
+        ...data,
+        bill: { ...data.bill, guestsMayAdd: false },
+        participants: data.participants.slice(0, 1),
+        assignments: [],
+      }}
+      phase="table"
+      onAddPeople={onAddPeople}
+    />,
+  )
+  expect(screen.queryByText(/избери име/)).toBeNull()
+  const variant = (name: string) =>
+    screen.getByRole('button', { name }).getAttribute('data-variant')
+  expect(variant('Сподели линка')).toBe('outline')
+  expect(variant('Добави хората')).toBe('default')
+  fireEvent.click(screen.getByRole('button', { name: 'Добави хората' }))
+  expect(onAddPeople).toHaveBeenCalledTimes(1)
+})
+
+it('says Guests cannot transfer money only once it is known that there is neither Revolut nor IBAN', () => {
+  const warning = () => screen.queryByText('Няма как да ти преведат')
+  for (const [status, shown] of [
+    ['loading', false],
+    ['configured', false],
+    ['unconfigured', true],
+  ] as const) {
+    cleanup()
+    paymentDetails = status
+    render(view('table'))
+    expect(warning() !== null).toBe(shown)
   }
 })

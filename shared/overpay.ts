@@ -338,7 +338,7 @@ function sumByPerson(
 
 /**
  * Overpay still to give back across the bill, summed per person: what the
- * Разплащане footer and the close dialog list. Closing does not wait for it;
+ * „Плащане“ footer and the close dialog list. Closing does not wait for it;
  * the Host is asked once.
  */
 export function moneyStillToGiveBack(input: {

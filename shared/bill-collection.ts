@@ -9,7 +9,6 @@ import type {
 import {
   hasPricedItems,
   isPreparedBillFromParticipants,
-  isRestaurantReady,
 } from './bill-readiness'
 import { getBillStepCompletion } from './bill-step-completion'
 import type { BillStepNumber } from './bill-step-completion'
@@ -40,7 +39,6 @@ export interface CollectionParticipantInput extends ParticipantInput {
 }
 
 export interface BillCollectionInput extends BillExtras {
-  restaurantName: string
   participants: CollectionParticipantInput[]
   items: ItemInput[]
   assignments: AssignmentInput[]
@@ -170,11 +168,9 @@ export function deriveBillNextAction(
  * that is missing, or null when the bill is prepared.
  */
 export function describeMissingForBill(input: {
-  restaurantName: string
   hasPricedItems: boolean
   freeUnitCount: number
 }): string | null {
-  if (!isRestaurantReady(input.restaurantName)) return 'Липсва ресторант'
   if (!input.hasPricedItems) return 'Няма редове с цена'
   if (input.freeUnitCount > 0) {
     return freeUnitsText(input.freeUnitCount)

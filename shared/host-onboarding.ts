@@ -1,9 +1,5 @@
 import type { AssignmentInput, ItemInput } from './bill-calculations'
-import {
-  hasPricedItems,
-  isAllocationReady,
-  isRestaurantReady,
-} from './bill-readiness'
+import { hasPricedItems, isAllocationReady } from './bill-readiness'
 import { HOST_ONBOARDING_HINTS as HINTS } from './host-onboarding-messages'
 
 export { isPreparedBill } from './bill-readiness'
@@ -27,7 +23,6 @@ export interface GuidanceStep {
 }
 
 export interface HostOnboardingBillContext {
-  restaurantName: string
   guestCount: number
   items: ItemInput[]
   assignments: AssignmentInput[]
@@ -38,8 +33,6 @@ export interface HostOnboardingBillContext {
   shared: boolean
   /** `guestsHadTheirChance`: only then are lines still free „leftovers“. */
   guestsHadChance: boolean
-  /** Absent means allowed, as on the bill. */
-  guestsMayAdd?: boolean
   /** Sent payments wait for the Host's „Потвърди“. */
   paymentsWaiting: boolean
 }
@@ -122,18 +115,12 @@ export function deriveHostOnboardingGuidance(
     items: bill.items,
     assignments: bill.assignments,
   })
-  // A Host who waved „Прати линка“ away paints the table alone: nobody to
+  // A Host who waved the share hint away paints the table alone: nobody to
   // wait for.
   const nobodyComing = !bill.shared && dismissedHintIds.includes('share')
 
   return [
     contentStep(bill),
-    {
-      id: 'restaurant',
-      step: 1,
-      text: HINTS.restaurant,
-      done: isRestaurantReady(bill.restaurantName),
-    },
     {
       id: 'items',
       step: 1,
@@ -145,7 +132,7 @@ export function deriveHostOnboardingGuidance(
     {
       id: 'share',
       step: 3,
-      text: bill.guestsMayAdd === false ? HINTS.shareNamesOnly : HINTS.share,
+      text: HINTS.share,
       done: bill.shared,
     },
     {
@@ -162,7 +149,7 @@ export function deriveHostOnboardingGuidance(
     {
       id: 'allocation',
       step: 3,
-      // An empty receipt has its own way back to Сглобяване.
+      // An empty receipt has its own way back to „Бележка“.
       text: bill.items.length > 0 ? HINTS.leftovers : undefined,
       done: allocationReady,
     },

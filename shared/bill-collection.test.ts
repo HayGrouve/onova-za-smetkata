@@ -19,7 +19,6 @@ function preparedBill(
   overrides: Partial<BillCollectionInput> = {},
 ): BillCollectionInput {
   return {
-    restaurantName: 'Механа',
     participants: [host, ivan, maria],
     items: [{ id: 'i1', unitPriceCents: 1000, quantity: 3 }],
     assignments: [
@@ -91,7 +90,6 @@ describe('bill-collection', () => {
   it('tracks readiness steps, next actions, and missing labels', () => {
     expect(
       buildBillCollectionFields({
-        restaurantName: '',
         participants: [host],
         items: [],
         assignments: [],
@@ -151,28 +149,18 @@ describe('bill-collection', () => {
 
     expect(
       describeMissingForBill({
-        restaurantName: ' ',
-        hasPricedItems: false,
-        freeUnitCount: 2,
-      }),
-    ).toBe('Липсва ресторант')
-    expect(
-      describeMissingForBill({
-        restaurantName: 'Механа',
         hasPricedItems: false,
         freeUnitCount: 2,
       }),
     ).toBe('Няма редове с цена')
     expect(
       describeMissingForBill({
-        restaurantName: 'Механа',
         hasPricedItems: true,
         freeUnitCount: 1,
       }),
     ).toBe('1 ничия')
     expect(
       describeMissingForBill({
-        restaurantName: 'Механа',
         hasPricedItems: true,
         freeUnitCount: 0,
       }),

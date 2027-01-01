@@ -5,12 +5,12 @@ import { cn } from '#/lib/utils.ts'
 export type Phase = 'assemble' | 'table' | 'settle'
 
 export const PHASES: Array<{ key: Phase; label: string }> = [
-  { key: 'assemble', label: 'Сглобяване' },
-  { key: 'table', label: 'На масата' },
-  { key: 'settle', label: 'Разплащане' },
+  { key: 'assemble', label: 'Бележка' },
+  { key: 'table', label: 'Маса' },
+  { key: 'settle', label: 'Плащане' },
 ]
 
-/** Steps 1 and 2 (Сметка, Участници) are both Сглобяване. */
+/** Steps 1 and 2 (Сметка, Участници) are both „Бележка“. */
 export function phaseForStep(step: 1 | 2 | 3 | 4): Phase {
   if (step === 4) return 'settle'
   if (step === 3) return 'table'

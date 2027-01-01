@@ -4,6 +4,7 @@ import * as React from 'react'
 import { XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 
+import { useBackCloses } from '#/hooks/use-back-closes.ts'
 import { useReturnFocus } from '#/hooks/use-return-focus.ts'
 import { cn } from '#/lib/utils.ts'
 import { Button } from '#/components/ui/button.tsx'
@@ -11,7 +12,8 @@ import { Button } from '#/components/ui/button.tsx'
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  const layer = useBackCloses(props)
+  return <DialogPrimitive.Root data-slot="dialog" {...props} {...layer} />
 }
 
 function DialogTrigger({

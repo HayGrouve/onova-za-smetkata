@@ -1,6 +1,7 @@
 import { paginationOptsValidator } from 'convex/server'
 import { stream } from 'convex-helpers/server/stream'
 import { mutation, query } from './_generated/server'
+import type { Doc } from './_generated/dataModel'
 import schema from './schema'
 import { ConvexError, v } from 'convex/values'
 import { assertBillDraft } from './lib/assertBillDraft'
@@ -38,6 +39,7 @@ import {
 import { firstZodIssueMessage } from '../shared/validation/errors'
 import { payerInstead } from '../shared/covering-payment'
 import { parseBillMetadataPatch } from '../shared/bill-metadata-schema'
+import { defaultBillName } from '../shared/default-bill-name'
 import { createShareToken } from './lib/shareToken'
 import { calculateBillTotals } from '../shared/bill-calculations'
 import { isAwaitingHostConfirmation } from '../shared/combined-payment'
@@ -324,8 +326,13 @@ export const update = mutation({
     await ctx.db.patch(billId, {
       updatedAt: Date.now(),
       ...(normalized.restaurantName !== undefined
-        ? { restaurantName: normalized.restaurantName }
-        : {}),
+        ? {
+            restaurantName: normalized.restaurantName,
+            restaurantNameIsDefault: undefined,
+          }
+        : normalized.date !== undefined && bill.restaurantNameIsDefault
+          ? { restaurantName: defaultBillName(normalized.date) }
+          : {}),
       ...(normalized.date !== undefined ? { date: normalized.date } : {}),
       ...(note !== undefined ? { note: normalized.note } : {}),
       ...(normalized.tipCents !== undefined
@@ -341,6 +348,30 @@ export const update = mutation({
     await markExtrasTyped(ctx, bill, normalized)
 
     await touchBill(ctx, billId)
+  },
+})
+
+/** What to write on a bill that still has no name; nothing when it has one. */
+function defaultNameFor(bill: Doc<'bills'>) {
+  return bill.restaurantName.trim()
+    ? {}
+    : {
+        restaurantName: defaultBillName(bill.date),
+        restaurantNameIsDefault: true,
+      }
+}
+
+/**
+ * The bill goes to the table without a name: it gets „Сметка 31.12“, so
+ * neither that step nor closing waits for one. Never touches a name it has.
+ */
+export const fillDefaultName = mutation({
+  args: { billId: v.id('bills') },
+  handler: async (ctx, args) => {
+    const bill = await requireBillOwner(ctx, args.billId)
+    if (bill.status === 'final' || bill.restaurantName.trim()) return
+    await ctx.db.patch(args.billId, defaultNameFor(bill))
+    await touchBill(ctx, args.billId)
   },
 })
 
@@ -360,10 +391,7 @@ export const finalize = mutation({
       billContextOf(bill),
     )
 
-    assertBillCanFinalize({
-      restaurantName: bill.restaurantName,
-      ...calculationInput,
-    })
+    assertBillCanFinalize(calculationInput)
     // Money still to give back does not block: the Host was asked once and
     // chose to close (the Guest left it, or keeps the change).
     await onBillFinalizing(ctx, args.billId)
@@ -371,6 +399,7 @@ export const finalize = mutation({
     await ctx.db.patch(args.billId, {
       status: 'final',
       updatedAt: Date.now(),
+      ...defaultNameFor(bill),
     })
     await touchBill(ctx, args.billId)
     await endGuestSessionsForBill(ctx, args.billId)
