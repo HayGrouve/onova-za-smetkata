@@ -934,7 +934,7 @@ function MySlip({
           >
             <span className="line-clamp-3">
               {news}{' '}
-              <span className="underline decoration-dotted decoration-2 underline-offset-4">
+              <span className="underline decoration-dotted decoration-2 underline-offset-2">
                 {CLAIM_COPY.see}
               </span>
             </span>

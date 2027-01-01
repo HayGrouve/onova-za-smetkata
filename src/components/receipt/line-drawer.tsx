@@ -16,9 +16,11 @@ import type {
 import { splitUnitShareAmongAssignees } from '../../../shared/unit-share-allocation.ts'
 
 /**
- * The small panel that opens under a receipt line. Once open, the line and
- * its panel scroll clear of the dock pinned over the page (the root's
- * `scroll-padding-bottom`); with reduced motion they jump there.
+ * The small panel that opens under a receipt line. Once open, it scrolls clear
+ * of the dock pinned over the page (the root's `scroll-padding-bottom`); with
+ * reduced motion it jumps there. The panel, not the line with it: on a low
+ * phone the two together are taller than the space the root leaves, and the
+ * panel's buttons would stay under the dock.
  */
 export function LinePanel({
   title,
@@ -35,7 +37,7 @@ export function LinePanel({
   const ref = useRef<HTMLDivElement>(null)
   const reduceMotion = useReducedMotion()
   function clearOfDock() {
-    ref.current?.closest('[data-line]')?.scrollIntoView({
+    ref.current?.scrollIntoView({
       block: 'nearest',
       behavior: reduceMotion ? 'auto' : 'smooth',
     })
