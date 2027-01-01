@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { COMBINED_PAYMENT_MESSAGES } from './combined-payment-messages'
 import {
+  besideFriendPays,
   participantRemainingCents,
   pricePayRequest,
   isAwaitingHostConfirmation,
@@ -10,6 +11,7 @@ import {
   isSoloPaymentRequest,
   getCoveredParticipantIds,
   getCoveredAmountsFromRequest,
+  notInRequestCents,
 } from './combined-payment'
 import type { BillTotals, ParticipantTotals } from './bill-calculations'
 
@@ -190,5 +192,73 @@ describe('request status and covered-seat helpers', () => {
         coveredAmountCents: 920,
       }),
     ).toEqual({ p2: 920 })
+  })
+})
+
+describe('notInRequestCents', () => {
+  it('counts per seat what was taken after sending, and lets a cheaper seat hide nothing', () => {
+    const left = (owes: Record<string, number>) =>
+      notInRequestCents(
+        { amountBySeat: { ani: 350, bobi: 500 } },
+        Object.keys(owes),
+        (id) => owes[id],
+      )
+    expect(left({ ani: 350, bobi: 500 })).toBe(0)
+    expect(left({ ani: 530, bobi: 500 })).toBe(180)
+    // Боби gave a Unit back: Ани still owes what she took.
+    expect(left({ ani: 530, bobi: 200 })).toBe(180)
+    // A seat that owed nothing when it was sent is not in it at all.
+    expect(left({ ani: 350, viki: 120 })).toBe(120)
+  })
+})
+
+describe('besideFriendPays', () => {
+  const owes =
+    (own: number, mate = 0) =>
+    (id: string) =>
+      id === 'me' ? own : mate
+  const of = (
+    cover: { coveredAmountCents: number; sent?: boolean },
+    remaining: (id: string) => number,
+    waiting: string[] = [],
+  ) =>
+    besideFriendPays(
+      { payerName: 'Ани', ...cover },
+      'me',
+      ['me', 'mate'],
+      waiting,
+      remaining,
+    )
+
+  it('a sent payment stays as it went; before that it has the whole Share', () => {
+    const cover = { coveredAmountCents: 350 }
+    expect(of({ ...cover, sent: true }, owes(670))).toEqual({
+      paysCents: 350,
+      leftCents: 320,
+    })
+    expect(of({ ...cover, sent: false }, owes(670))).toEqual({
+      paysCents: 670,
+      leftCents: 0,
+    })
+    // A Share that shrank leaves nothing, and an older server says nothing.
+    expect(of({ ...cover, sent: true }, owes(100))?.leftCents).toBe(0)
+    expect(of(cover, owes(670))).toEqual({ paysCents: 350, leftCents: 0 })
+  })
+
+  it('nothing owed any more: no word of a payment not sent yet, but a sent one stays', () => {
+    const cover = { coveredAmountCents: 350 }
+    expect(of({ ...cover, sent: false }, owes(0))).toBeNull()
+    expect(of({ ...cover, sent: true }, owes(0))?.paysCents).toBe(350)
+    // Only the Covered seat owes: the friend pays nothing of it.
+    expect(of({ ...cover, sent: false }, owes(0, 200))).toEqual({
+      paysCents: 0,
+      leftCents: 200,
+    })
+  })
+
+  it('a Covered seat of this phone is left to pay, unless its own payment waits', () => {
+    const cover = { coveredAmountCents: 350, sent: true }
+    expect(of(cover, owes(350, 200))?.leftCents).toBe(200)
+    expect(of(cover, owes(350, 200), ['mate'])?.leftCents).toBe(0)
   })
 })

@@ -219,3 +219,55 @@ export function getCoveredAmountsFromRequest(
   }
   return {}
 }
+
+/**
+ * What these seats still owe beyond a Sent request: Units taken after it went.
+ * Seat by seat, so one that got cheaper does not hide what another took.
+ */
+export function notInRequestCents(
+  request: { amountBySeat?: Partial<Record<string, number>> } | null,
+  seatIds: readonly string[],
+  remainingOf: (seatId: string) => number,
+): number {
+  const inIt = request?.amountBySeat
+  // Nothing sent, or a server from before it said so.
+  if (!inIt) return 0
+  return seatIds.reduce(
+    (sum, id) => sum + Math.max(0, remainingOf(id) - (inIt[id] ?? 0)),
+    0,
+  )
+}
+
+/** Somebody else's payment for this phone's Guest, as the phone hears of it. */
+export interface FriendPays {
+  payerName: string
+  coveredAmountCents: number
+  /** Absent from a server that does not say it yet. */
+  sent?: boolean
+}
+
+/**
+ * What a friend pays for this phone's Guest, and what the phone still owes
+ * beside it. Until it is sent it is priced from the bill as it stands, so it
+ * has all of the Guest's Share; then it stays as it went. The phone's Covered
+ * seats are never in it, unless a payment of their own waits. Null when there
+ * is nothing to say: not sent, and nothing owed any more.
+ */
+export function besideFriendPays(
+  cover: FriendPays,
+  ownId: string,
+  seatIds: readonly string[],
+  waitingIds: readonly string[],
+  remainingOf: (seatId: string) => number,
+): { paysCents: number; leftCents: number } | null {
+  const own = remainingOf(ownId)
+  const paysCents = cover.sent === false ? own : cover.coveredAmountCents
+  const others = seatIds
+    .filter((id) => id !== ownId && !waitingIds.includes(id))
+    .reduce((sum, id) => sum + remainingOf(id), 0)
+  if (cover.sent === false && own + others <= 0) return null
+  return {
+    paysCents,
+    leftCents: (cover.sent ? Math.max(0, own - paysCents) : 0) + others,
+  }
+}

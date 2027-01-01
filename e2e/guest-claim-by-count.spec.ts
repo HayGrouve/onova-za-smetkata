@@ -42,7 +42,7 @@ test('guests taking the same drink by count never split a unit', async ({
     await expect(row.locator('[data-free]')).toHaveCount(0)
     await expect(row.getByText(/делиш с/)).toHaveCount(0)
     await expect(page.getByTestId('claim-pay-bar-amount')).toHaveText(/6,00/)
-    await expect(page.getByText('Неотбелязани от никого')).toHaveCount(0)
+    await expect(page.getByText('Още не са взети')).toHaveCount(0)
   }
 
   await guestA.context.close()

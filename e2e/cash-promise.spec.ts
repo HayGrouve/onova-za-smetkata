@@ -40,16 +40,18 @@ test('a Guest says they will pay in cash, takes it back, says it again; Home sen
   await expect(reminder).toBeVisible({ timeout: 30_000 })
 
   await goToPayStep(guest.page)
-  const promise = guest.page.getByRole('button', { name: PAY_COPY.cash })
+  const promise = guest.page.getByRole('button', {
+    name: /^Ще дам (.+ )?в брой$/,
+  })
   const takeBack = guest.page.getByRole('button', { name: PAY_COPY.cancelCash })
-  // The slip slides in tilted. It must not widen the page: a phone then moves
-  // the page back under the first tap, and the tap misses its button.
+  // The slip must not widen the page: a phone then moves the page back under
+  // the first tap, and the tap misses its button.
   await expect(promise).toBeVisible()
   expect(await guest.page.evaluate(() => window.innerWidth)).toBe(
     guest.page.viewportSize()?.width,
   )
   await promise.click()
-  await expect(guest.page.getByText(PAY_COPY.cashLabel)).toBeVisible()
+  await expect(guest.page.getByTestId('pay-stamp')).toHaveText('Чака')
   await expect(waiting).toBeVisible({ timeout: 15_000 })
   await expect(reminder).toHaveCount(0)
 

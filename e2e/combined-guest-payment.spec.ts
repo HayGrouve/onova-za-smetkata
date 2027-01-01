@@ -6,6 +6,7 @@ import {
 } from './helpers/bill-editor'
 import {
   goToPayStep,
+  payAlsoFor,
   takeUnit,
   initiateRevolutPayment,
   joinAsGuest,
@@ -33,7 +34,7 @@ test('host banner hidden until guest opens Revolut', async ({ browser }) => {
   const guestA = await joinAsGuest(browser, joinUrl, participantA)
   await takeUnit(guestA.page, 'Пица')
   await goToPayStep(guestA.page)
-  await guestA.page.getByRole('button', { name: participantB }).click()
+  await payAlsoFor(guestA.page, participantB)
   await expect(guestA.page.getByTestId('pay-total')).toHaveText(/10,00/)
 
   // Bob's phone learns that Alice is paying for him.

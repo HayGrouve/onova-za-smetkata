@@ -69,6 +69,15 @@ describe('ClaimLine aria summary', () => {
         countIds: ['Боби'],
       }),
     ).toBe(`Мое: ${START} 0 от 2, твои 1, взето и от Ани`)
+    // Marking for somebody else: it says whose Units it counts.
+    expect(
+      lineSays([['Ани'], ['Боби']], {
+        tapLabel: 'За Боби',
+        highlightIds: ['Ани', 'Боби'],
+        countIds: ['Боби'],
+        countFor: 'Боби',
+      }),
+    ).toBe(`За Боби: ${START} 0 от 2, за Боби 1, взето и от Ани`)
     expect(
       lineSays([['Ани'], ['Боби']], {
         ...guest,
