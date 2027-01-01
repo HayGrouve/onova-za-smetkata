@@ -25,31 +25,31 @@ export function FriendGroupsSheet({
 }: FriendGroupsSheetProps) {
   const groups = useQuery(api.friendGroups.listAll, open ? {} : 'skip')
   const [editorOpen, setEditorOpen] = useState(false)
-  const [returnToSettings, setReturnToSettings] = useState(false)
+  /** The page the editor was opened on: the list comes back only there. */
+  const [returnOn, setReturnOn] = useState<string>()
   const [editingGroupId, setEditingGroupId] = useState<
     Id<'friendGroups'> | undefined
   >(undefined)
 
   function openCreate() {
     setEditingGroupId(undefined)
-    setReturnToSettings(true)
+    setReturnOn(window.location.pathname)
     onOpenChange(false)
     setEditorOpen(true)
   }
 
   function openEdit(groupId: Id<'friendGroups'>) {
     setEditingGroupId(groupId)
-    setReturnToSettings(true)
+    setReturnOn(window.location.pathname)
     onOpenChange(false)
     setEditorOpen(true)
   }
 
   function handleEditorOpenChange(nextOpen: boolean) {
     setEditorOpen(nextOpen)
-    if (!nextOpen && returnToSettings) {
-      setReturnToSettings(false)
-      onOpenChange(true)
-    }
+    if (nextOpen) return
+    setReturnOn(undefined)
+    if (returnOn === window.location.pathname) onOpenChange(true)
   }
 
   return (

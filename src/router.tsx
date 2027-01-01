@@ -1,4 +1,5 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router'
+import { closeLayersLeftBehind } from '#/hooks/use-back-closes.ts'
 import { routeTree } from './routeTree.gen'
 
 export function getRouter() {
@@ -8,6 +9,8 @@ export function getRouter() {
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
   })
+
+  router.subscribe('onRendered', closeLayersLeftBehind)
 
   return router
 }

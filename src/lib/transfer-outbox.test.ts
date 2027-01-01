@@ -179,6 +179,85 @@ describe('a marked payment', () => {
   })
 })
 
+describe('the sum marked for each seat', () => {
+  const marked = { ani: 300, bobi: 690 }
+  const FOR_TWO = {
+    ...TAP,
+    otherIds: ['bobi'],
+    amountCents: 990,
+    seatCents: marked,
+  }
+
+  it('is kept over a reload and sent; a tap saved before it existed sends its total', async () => {
+    const { open, deliver } = phone()
+    open().keep(FOR_TWO)
+    open().keep(TAP)
+    const page = open()
+    page.resend(page.list(), 'token')
+    await settle()
+    expect(deliver.mock.calls.map(([args]) => args)).toEqual([
+      expect.objectContaining({ markedCents: marked }),
+      expect.objectContaining({ markedCents: 300 }),
+    ])
+  })
+
+  const crash = () => new Error('[Request ID: 43139fba301371fd] Server Error')
+  /** The deliveries so far, as „with the sums“ or not. */
+  const withSums = (deliver: ReturnType<typeof phone>['deliver']) =>
+    deliver.mock.calls.map(([args]) => 'markedCents' in (args as object))
+
+  it('reaches a server that does not know it, once that is sure', async () => {
+    const { open, deliver } = phone()
+    deliver.mockImplementation((args) =>
+      'markedCents' in (args as object)
+        ? Promise.reject(crash())
+        : Promise.resolve(),
+    )
+    const page = open()
+    page.send(page.keep(FOR_TWO), 'token')
+    await settle()
+    // Twice in the same second may be one hiccup.
+    page.resend(page.list(), 'token')
+    await settle()
+    expect(withSums(deliver)).toEqual([true, true])
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    const after = open()
+    after.resend(after.list(), 'token')
+    await settle()
+    expect(withSums(deliver)).toEqual([true, true, true, false])
+    expect(after.list()[0].delivered).toBe(true)
+  })
+
+  it('stays as marked after one crash, or any other failure', async () => {
+    for (const failures of [
+      [crash()],
+      [crash(), new TypeError('Failed to fetch'), crash()],
+      [new Error('500 Internal Server Error'), new Error('503')],
+      [new ConvexError(COMBINED_PAYMENT_MESSAGES.payerCoveredByOther)],
+    ]) {
+      const { open, deliver } = phone()
+      for (const failure of failures) deliver.mockRejectedValueOnce(failure)
+      const page = open()
+      page.keep(FOR_TWO)
+      for (const _ of [...failures, 'then it works']) {
+        page.resend(page.list(), 'token', { asked: true })
+        await vi.advanceTimersByTimeAsync(5_000)
+      }
+      expect(withSums(deliver)).toEqual([...failures.map(() => true), true])
+      expect(page.list()[0].delivered).toBe(true)
+    }
+  })
+
+  it('cash goes without it', async () => {
+    const { open, deliver } = phone()
+    const page = open()
+    page.send(page.keep({ ...FOR_TWO, method: 'cash' }), 'token')
+    await settle()
+    expect(withSums(deliver)).toEqual([false])
+  })
+})
+
 describe('taking it back', () => {
   it('aborts an in-flight delivery, sends withdraw, and persists failed withdrawals across reload', async () => {
     // Aborts the active delivery and tells the server to withdraw instead.

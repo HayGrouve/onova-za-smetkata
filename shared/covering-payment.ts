@@ -1,9 +1,12 @@
+import { COMBINED_PAYMENT_MESSAGES } from './combined-payment-messages'
+
 /** A payment row, as far as who sent it goes. */
 type SentPayment = {
   participantId: string
   amountCents: number
   /** Set only when another seat's Pay request paid for this one. */
   paidByParticipantId?: string
+  note?: string
 }
 
 /**
@@ -25,4 +28,26 @@ export function payerInstead<TPayment extends SentPayment>(
         !phoneSeatIds.includes(payment.paidByParticipantId),
     )
     .at(-1)?.paidByParticipantId
+}
+
+/** How a confirmed Pay request is noted; what the Host marks never is. */
+const REQUEST_NOTES: ReadonlyArray<string | undefined> = [
+  COMBINED_PAYMENT_MESSAGES.combinedPaymentNote,
+  COMBINED_PAYMENT_MESSAGES.cashPaymentNote,
+]
+
+/** What the Host marked by hand („Получих“) for these seats. */
+export function byHandCents(
+  payments: readonly SentPayment[],
+  seatIds: readonly string[],
+): number {
+  return payments
+    .filter(
+      (payment) =>
+        seatIds.includes(payment.participantId) &&
+        payment.amountCents > 0 &&
+        payment.paidByParticipantId === undefined &&
+        !REQUEST_NOTES.includes(payment.note),
+    )
+    .reduce((sum, payment) => sum + payment.amountCents, 0)
 }
