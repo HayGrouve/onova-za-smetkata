@@ -290,7 +290,7 @@ export function LostPaymentNotices({
           ? PAY_COPY.arrivedForLess(
               hostName,
               formatEur(one.amountCents),
-              formatEur(one.arrivedCents),
+              one.arrivedCents > 0 ? formatEur(one.arrivedCents) : null,
             )
           : text(hostName, formatEur(one.amountCents), one.method === 'cash')}
     </MoneyNotice>

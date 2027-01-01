@@ -23,9 +23,11 @@ async function phoneAtPayStep(browser: Browser, joinUrl: string, name: string) {
   let online = true
   /** What the phone sends arrives, but it never hears the answer. */
   let deaf = false
+  /** Only the page's own socket is back; what the phone marked still waits. */
+  let socketOnly = false
   const sockets: Array<() => Promise<void>> = []
   await context.routeWebSocket(/\/sync$/, (socket) => {
-    if (!online) return void socket.close()
+    if (!online && !socketOnly) return void socket.close()
     socket.connectToServer()
     sockets.push(() => socket.close())
   })
@@ -51,6 +53,9 @@ async function phoneAtPayStep(browser: Browser, joinUrl: string, name: string) {
     },
     restore: () => {
       online = true
+    },
+    restorePage: () => {
+      socketOnly = true
     },
     /** The seat lapses, as after 90 seconds in the bank app. */
     lapse: async () => {
@@ -299,6 +304,57 @@ test('someone else pays for a Guest whose own transfer is stuck on the phone: th
   await expect(notice).toHaveCount(0)
 
   await other.context.close()
+  await phone.context.close()
+  await hostContext.close()
+})
+
+test('a line taken before the marked transfer arrives: the Host sees the sum that was sent, and the rest stays to pay', async ({
+  browser,
+}) => {
+  const name = `Ани ${Date.now()}`
+  const { hostContext, hostPage, joinUrl } = await hostBill(browser, [name])
+  await addBillItem(hostPage, { name: 'Салата', price: '6.90' })
+  await goToBillStep(hostPage, 4)
+  const phone = await phoneAtPayStep(browser, joinUrl, name)
+  const { page } = phone
+
+  await phone.cut()
+  await page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await expect(page.getByTestId('payment-undelivered')).toBeVisible({
+    timeout: 15_000,
+  })
+  phone.restorePage()
+  await page
+    .getByRole('button', { name: 'Обратно към бележката' })
+    .first()
+    .click()
+  await expectOnClaimPage(page)
+  await takeUnit(page, 'Салата')
+  // The bill has the Салата before it hears of the transfer.
+  await expect(
+    hostPage.getByText(/9,90/).filter({ visible: true }).first(),
+  ).toBeVisible({ timeout: 30_000 })
+
+  phone.restore()
+  const waiting = hostPage.getByText(new RegExp(`${name} отбеляза превод`))
+  await expect(waiting.first()).toContainText('3,00', { timeout: 30_000 })
+  await goToPayStep(page)
+  await expect(page.getByTestId('pay-stamp')).toHaveText('Чака')
+  await expect(page.getByTestId('pay-total')).toHaveText(/^3,00/)
+  // All that was marked arrived, so there is nothing to sort out.
+  await expect(page.getByTestId('lost-payment')).toHaveCount(0)
+
+  await hostPage
+    .getByRole('button', { name: 'Потвърди', exact: true })
+    .first()
+    .click()
+  await expect(page.getByTestId('pay-total')).toHaveText(/^6,90/, {
+    timeout: 30_000,
+  })
+  await expect(
+    page.getByRole('button', { name: 'Плати с Revolut' }),
+  ).toBeVisible()
+
   await phone.context.close()
   await hostContext.close()
 })
