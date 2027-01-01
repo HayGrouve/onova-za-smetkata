@@ -239,8 +239,9 @@ export function useBillHeaderMenuActions({
     const confirmed = await confirm(getBillDeleteCopy())
     if (!confirmed) return
     try {
+      // Off the bill first: its page would go on reading what is deleted.
+      await navigate({ to: '/', replace: true })
       await removeBill({ billId })
-      await navigate({ to: '/' })
     } catch {
       toast.error('Неуспешно изтриване на сметката')
     }

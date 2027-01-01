@@ -448,7 +448,10 @@ export default defineSchema({
     intentId: v.string(),
     /** Missing when the tap made none: nothing was owed, or it was taken back first. */
     requestId: v.optional(v.id('combinedPaymentRequests')),
-    /** What that request came to: the phone tells its Guest if it marked more. */
+    /**
+     * What the Host knows of it: that request, or with none what they marked by
+     * hand for these seats. The phone tells its Guest if it marked more.
+     */
     sentCents: v.optional(v.number()),
     /** How this tap pays; missing for a transfer, as on the request. */
     method: v.optional(v.literal('cash')),

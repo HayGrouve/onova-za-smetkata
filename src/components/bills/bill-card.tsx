@@ -129,10 +129,7 @@ export function BillCard({
             <DropdownMenuItem
               variant="destructive"
               disabled={isDeleting}
-              onSelect={(e) => {
-                e.preventDefault()
-                void handleDeleteWithConfirm()
-              }}
+              onSelect={() => void handleDeleteWithConfirm()}
             >
               <Trash2Icon className={ICON.button} aria-hidden />
               Изтрий

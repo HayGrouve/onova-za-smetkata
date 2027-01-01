@@ -37,6 +37,8 @@ export const COMBINED_PAYMENT_MESSAGES = {
     'Вече е отбелязано плащане от това име и чака домакина. Не плащай втори път.',
   /** A bill remembers so many taps at most (`PAY_INTENTS_PER_BILL`). */
   tooManyTaps: 'По тази сметка вече има твърде много отбелязани плащания.',
+  /** The sums a phone says it marked; the app never sends such. */
+  invalidMarked: 'Невалидна сума.',
   participantHasTransfer:
     'За този участник има отбелязано плащане. Първо го потвърди или отхвърли.',
   transfersAwaitingHost:
