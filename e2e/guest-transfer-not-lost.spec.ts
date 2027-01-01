@@ -131,11 +131,12 @@ test('a transfer marked without a connection reaches the Host: after a reload, a
     ani.page.getByText(COMBINED_PAYMENT_MESSAGES.statusPending),
   ).toBeVisible({ timeout: 30_000 })
 
-  // One transfer in the banner, the other behind „Още 1 чака“.
+  // One transfer in the banner, the other behind „Още 1 чака“. By keyboard:
+  // the devtools badge of the dev server stands in that corner.
   await hostPage
     .getByRole('button', { name: /^Още 1 чака/ })
     .first()
-    .click({ timeout: 30_000 })
+    .press('Enter', { timeout: 30_000 })
   const waiting = hostPage.getByRole('dialog', {
     name: 'Чакат потвърждение',
   })

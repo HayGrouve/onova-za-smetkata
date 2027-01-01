@@ -12,6 +12,7 @@ import {
 } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
 import { HOST_SLIP_COPY } from '../src/lib/money-back-copy'
+import { TABLE_DOCK_COPY } from '../src/lib/table-dock-copy'
 import { configureRevolut } from './helpers/payment-settings'
 
 test('a bill from the first line to finalized: guest pays by Revolut, host paints and marks the rest received', async ({
@@ -56,30 +57,24 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
     .getByRole('button', { name: /^Бира,/ })
     .first()
     .click()
-  await expect(hostPage.getByText('Всичко е разпределено.')).toBeVisible({
-    timeout: 15_000,
-  })
 
-  // „Плащане“: confirm Ани's transfer, mark Боби's money as received, finalize.
-  await hostPage.getByRole('button', { name: 'Към плащане' }).click()
+  // Ани's transfer is the one thing to do; then the dock names who owes.
   const banner = hostPage.getByText(new RegExp(`${ani} отбеляза превод 4,00`))
   await expect(banner).toBeVisible({ timeout: 15_000 })
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()
   await expect(banner).toBeHidden({ timeout: 15_000 })
+  await expect(hostPage.getByTestId('dock-text')).toHaveText(
+    new RegExp(`Чакаме ${bobi}, 4,00`),
+  )
+
+  // „Плащане“: mark Боби's cash as received, and close right there.
+  await hostPage
+    .getByRole('button', { name: TABLE_DOCK_COPY.gotItOtherwise })
+    .click()
   await hostPage
     .getByRole('button', { name: HOST_SLIP_COPY.receivedAria(bobi) })
-    .first()
     .click()
-
-  const finalize = hostPage.getByRole('button', {
-    name: 'Приключи',
-    exact: true,
-  })
-  // Faded but tappable while blocked: wait until nothing blocks it.
-  await expect(finalize.first()).not.toHaveAttribute('data-blocked', 'true', {
-    timeout: 15_000,
-  })
-  await finalize.first().click()
+  await hostPage.getByRole('button', { name: 'Приключи', exact: true }).click()
   await hostPage
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Приключи' })
