@@ -9,14 +9,13 @@ import type {
   ParticipantInput,
   PaymentInput,
 } from './bill-calculations'
-import { isAllocationReady, isBillDetailsStepReady } from './bill-readiness'
+import { hasPricedItems, isAllocationReady } from './bill-readiness'
 
 export type BillStepNumber = 1 | 2 | 3 | 4
 
 export type BillStepCompletion = Record<BillStepNumber, boolean>
 
 export interface BillStepCompletionInput extends BillExtras {
-  restaurantName: string
   participants: ParticipantInput[]
   items: ItemInput[]
   assignments: AssignmentInput[]
@@ -27,10 +26,7 @@ export interface BillStepCompletionInput extends BillExtras {
 export function getBillStepCompletion(
   input: BillStepCompletionInput,
 ): BillStepCompletion {
-  const step1 = isBillDetailsStepReady({
-    restaurantName: input.restaurantName,
-    items: input.items,
-  })
+  const step1 = hasPricedItems(input.items)
   // Names are optional: Guests may add themselves from the link.
   const step2 = true
   const step3 = isAllocationReady({

@@ -216,9 +216,8 @@ describe('calculateBillTotals and breakdown', () => {
     ])
   })
 
-  it('validateBillForFinalize enforces restaurant, zero-free-units (including 0€), and paid guests', () => {
+  it('validateBillForFinalize enforces zero-free-units (including 0€), and paid guests', () => {
     const missingAll = validateBillForFinalize({
-      restaurantName: '   ',
       participants: [{ id: 'p1', sortOrder: 0 }],
       items: [
         { id: 'i1', unitPriceCents: 1000, quantity: 2 },
@@ -228,13 +227,11 @@ describe('calculateBillTotals and breakdown', () => {
       payments: [],
     })
     expect(missingAll.map((e) => e.code)).toEqual([
-      'missing_restaurant',
       'empty_units',
       'unpaid_participants',
     ])
 
     const ready = validateBillForFinalize({
-      restaurantName: 'Механа',
       participants: [
         { id: 'p1', sortOrder: 0 },
         { id: 'zero', sortOrder: 1 },

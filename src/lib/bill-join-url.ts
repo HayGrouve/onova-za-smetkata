@@ -1,3 +1,6 @@
+import { shownBillName } from '../../shared/default-bill-name.ts'
+import { formatEur } from './format-currency.ts'
+
 export function buildBillJoinPath(billId: string, shareToken?: string): string {
   const base = `/bills/${billId}/join`
   if (!shareToken) return base
@@ -18,4 +21,14 @@ export function buildBillJoinUrl(
 ): string {
   const base = origin.replace(/\/$/, '')
   return `${base}${buildBillJoinPath(billId, shareToken)}`
+}
+
+/** What goes with the link: the bill, never the people or what they took. */
+export function joinLinkMessage(bill: {
+  restaurantName: string
+  date: number
+  totalCents: number
+}): string {
+  const sum = bill.totalCents > 0 ? `: ${formatEur(bill.totalCents)}` : ''
+  return `${shownBillName(bill)}${sum}. Отвори линка и отбележи своето.`
 }

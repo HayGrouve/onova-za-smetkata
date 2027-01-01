@@ -150,7 +150,7 @@ export function HostSlip({
 }: {
   billId: Id<'bills'>
   slip: HostSlipModel
-  /** Разплащане: bigger amounts and every action. */
+  /** „Плащане“: bigger amounts and every action. */
   big: boolean
   readOnly: boolean
   restaurantName: string

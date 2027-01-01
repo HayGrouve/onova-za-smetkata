@@ -130,6 +130,7 @@ export function createInitialBillEditorMetadata(
   bill: {
     _id: string
     restaurantName: string
+    restaurantNameIsDefault?: boolean
     date: number
     note?: string
     tipCents?: number
@@ -137,7 +138,8 @@ export function createInitialBillEditorMetadata(
   formatTip: (cents: number) => string,
 ): BillEditorMetadataFields {
   return {
-    restaurantName: bill.restaurantName,
+    // „Сметка 31.12“ stands behind the empty field: nothing to erase first.
+    restaurantName: bill.restaurantNameIsDefault ? '' : bill.restaurantName,
     date: toBillEditorDateInputValue(bill.date),
     note: bill.note ?? '',
     tip: formatTip(bill.tipCents ?? 0),

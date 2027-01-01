@@ -27,7 +27,6 @@ import {
 } from '#/components/ui/dialog.tsx'
 import { useBillEditorController } from '#/hooks/use-bill-editor-controller.ts'
 import { useRequireHostAuth } from '#/hooks/use-require-host-auth.ts'
-import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { buildNoIndexHead } from '#/lib/site-meta.ts'
 import {
   clampBillEditorStep,
@@ -122,59 +121,57 @@ function BillEditorContent({
   // Step 2 is the people section of the same receipt: bring it into view.
   useEffect(() => {
     if (step !== 2) return
-    const frame = window.requestAnimationFrame(() =>
-      document
-        .getElementById('bill-people')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-    )
+    const frame = window.requestAnimationFrame(() => {
+      const people = document.getElementById('bill-people')
+      people?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      people?.focus({ preventScroll: true })
+    })
     return () => window.cancelAnimationFrame(frame)
   }, [step])
 
   const phase = phaseForStep(step)
-  // Names are optional: Guests add themselves from the link.
-  const blockers: string[] = []
-  if (!metadata.restaurantName.trim())
-    blockers.push('Въведи име на заведението.')
-  if (items.length === 0) blockers.push('Добави поне един ред.')
+  // Names are optional: Guests add themselves from the link, and a bill with
+  // no restaurant goes on as „Сметка 31.12“.
+  const blockers = items.length === 0 ? ['Добави поне един ред.'] : []
 
   const restaurantField = (
-    <GuidanceTarget stepId="restaurant" focus={guidanceFocus}>
-      <div>
-        <label htmlFor="restaurantName" className="sr-only">
-          Име на заведението
-        </label>
-        <input
-          id="restaurantName"
-          value={metadata.restaurantName}
-          onChange={(event) => {
-            const value = event.target.value
-            setMetadata((prev) => ({ ...prev, restaurantName: value }))
-            if (fieldErrors.restaurantName) clearFieldError('restaurantName')
-            scheduleValidatedSave('restaurantName', value)
-          }}
-          placeholder="Заведение"
-          className="paper-input font-display text-[22px] font-bold uppercase"
-          aria-invalid={Boolean(fieldErrors.restaurantName)}
-          aria-describedby={
-            fieldErrors.restaurantName
-              ? 'restaurantName-error restaurantName-hint'
-              : 'restaurantName-hint'
-          }
-        />
-        {fieldErrors.restaurantName ? (
-          <p
-            id="restaurantName-error"
-            className="mt-1 text-[11px] font-semibold text-destructive"
-          >
-            {fieldErrors.restaurantName}
-          </p>
-        ) : null}
-        <p id="restaurantName-hint" className="mt-1 text-[11px] text-ink-muted">
-          Гостите го виждат, когато отворят линка. Попълва се от снимката на
-          бележката.
+    <div>
+      <label htmlFor="restaurantName" className="sr-only">
+        Име на заведението
+      </label>
+      <input
+        id="restaurantName"
+        value={metadata.restaurantName}
+        onChange={(event) => {
+          const value = event.target.value
+          setMetadata((prev) => ({ ...prev, restaurantName: value }))
+          if (fieldErrors.restaurantName) clearFieldError('restaurantName')
+          scheduleValidatedSave('restaurantName', value)
+        }}
+        // „Сметка 31.12“ until a name is typed or read from a receipt.
+        placeholder={
+          bill.restaurantNameIsDefault ? bill.restaurantName : 'Заведение'
+        }
+        className="paper-input font-display text-[22px] font-bold uppercase"
+        aria-invalid={Boolean(fieldErrors.restaurantName)}
+        aria-describedby={
+          fieldErrors.restaurantName
+            ? 'restaurantName-error restaurantName-hint'
+            : 'restaurantName-hint'
+        }
+      />
+      {fieldErrors.restaurantName ? (
+        <p
+          id="restaurantName-error"
+          className="mt-1 text-[11px] font-semibold text-destructive"
+        >
+          {fieldErrors.restaurantName}
         </p>
-      </div>
-    </GuidanceTarget>
+      ) : null}
+      <p id="restaurantName-hint" className="mt-1 text-[11px] text-ink-muted">
+        По желание. Попълва се от снимката, гостите го виждат.
+      </p>
+    </div>
   )
 
   const assembleBody = (
@@ -244,7 +241,8 @@ function BillEditorContent({
       <section
         id="bill-people"
         aria-labelledby="bill-people-title"
-        className="scroll-mt-24"
+        tabIndex={-1}
+        className="scroll-mt-24 outline-none"
       >
         <h2
           id="bill-people-title"
@@ -263,7 +261,9 @@ function BillEditorContent({
           labels={labels}
           hostParticipantId={bill.hostParticipantId}
           readOnly={bill.status === 'final'}
-          suggestedGroupName={bill.restaurantName}
+          suggestedGroupName={
+            bill.restaurantNameIsDefault ? '' : bill.restaurantName
+          }
           participantsGuidance={
             onboardingActive
               ? {
@@ -289,16 +289,17 @@ function BillEditorContent({
         data={data}
         phase={phase}
         onPhase={(next) => goToStep(stepForPhase(next))}
+        onAddPeople={() => goToStep(2)}
         guidance={guidanceBar ? <GuidanceBar {...guidanceBar} /> : null}
         guidanceFocus={onboardingActive ? guidanceFocus : undefined}
         assemble={{
           title: restaurantField,
           body: assembleBody,
           blockers,
-          // Straight from the lines to the table and its link: the people
+          // Straight from the lines to the table and its QR code: the people
           // section below is optional, and the seats rail's „+“ reaches it.
           primary: {
-            label: 'Сложи я на масата',
+            label: 'Покажи QR кода',
             onClick: () => goToStep(3),
             ready: blockers.length === 0,
             // Steps back (outlined) while photos are being read or need a check.

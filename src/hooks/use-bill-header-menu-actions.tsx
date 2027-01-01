@@ -19,7 +19,11 @@ import {
   billContextOf,
   toBillCalculationSnapshot,
 } from '../../shared/bill-calculation-snapshot.ts'
-import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
+import {
+  buildBillJoinUrl,
+  joinLinkMessage,
+  resolveAppOrigin,
+} from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
   getBillDeleteCopy,
@@ -32,9 +36,11 @@ import {
   flashSplitRest,
   scrollToFirstGiveBack,
 } from '#/lib/scroll-to-give-back.ts'
+import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
+import { shownBillName } from '../../shared/default-bill-name.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import type { AppHeaderMenuBillActionId } from '../../shared/app-header-menu-config.ts'
 import type { GiveBack } from '../../shared/overpay.ts'
@@ -143,6 +149,8 @@ export function useBillHeaderMenuActions({
     if (closeBlockers) {
       const understood = await confirm(closeBlockers.copy)
       if (understood && closeBlockers.leadsToTable && billId) {
+        // „Раздели поравно“ is with the lines.
+        setTableQrChoice(billId, 'folded')
         await navigate({
           to: '/bills/$billId',
           params: { billId },
@@ -166,7 +174,15 @@ export function useBillHeaderMenuActions({
     if (!billId || !billData?.bill.shareToken) return
     const origin = resolveAppOrigin(window.location.origin)
     const joinUrl = buildBillJoinUrl(billId, origin, billData.bill.shareToken)
-    await shareJoinLink(billId, joinUrl)
+    await shareJoinLink(
+      billId,
+      joinUrl,
+      joinLinkMessage({
+        restaurantName: billData.bill.restaurantName,
+        date: billData.bill.date,
+        totalCents: totals?.billTotalCents ?? 0,
+      }),
+    )
   }
 
   async function handleRotateConfirm() {
@@ -246,10 +262,7 @@ export function useBillHeaderMenuActions({
     })
 
     try {
-      const result = await shareOrCopyText(
-        text,
-        billData.bill.restaurantName.trim() || 'Сметка',
-      )
+      const result = await shareOrCopyText(text, shownBillName(billData.bill))
       toast.success(result === 'shared' ? 'Споделено' : 'Копирано')
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {

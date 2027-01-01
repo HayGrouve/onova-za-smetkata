@@ -23,18 +23,20 @@ async function newBillWithLines(hostPage: Page, stamp: number) {
   await addBillItem(hostPage, { name: 'Салата', price: '6.00' })
 }
 
-/** Сглобяване's button takes the bill to the table with nobody named. */
+/** The button on „Бележка“ takes the bill to the table with nobody named. */
 async function shareFromTable(hostPage: Page) {
-  await hostPage
-    .getByRole('button', { name: 'Сложи я на масата' })
-    .first()
-    .click()
+  await hostPage.getByRole('button', { name: 'Покажи QR кода' }).first().click()
   const joinUrl = await hostPage.getByTestId('join-url').textContent()
   expect(joinUrl).toBeTruthy()
   return joinUrl!
 }
 
-/** The Host's seats rail (the brush picker on На масата). */
+/** The QR gives way to the lines, where the Host's seats rail is. */
+async function seeLines(hostPage: Page) {
+  await hostPage.getByRole('button', { name: 'Виж редовете' }).click()
+}
+
+/** The Host's seats rail (the brush picker on „Маса“). */
 function hostSeat(hostPage: Page, name: string) {
   return hostPage
     .getByRole('group', { name: 'Избери човек' })
@@ -141,6 +143,7 @@ test('a name already at the table: „Ти ли си…?“ for a free seat, a l
   await expectOnClaimPage(other.page)
 
   // The pre-made and the self-added seat sit side by side on the Host's table.
+  await seeLines(hostPage)
   await expect(hostSeat(hostPage, `${mimi} К.`).first()).toBeVisible({
     timeout: 15_000,
   })
@@ -285,6 +288,7 @@ test('a seat stuck on another phone: the Host frees it and the person takes it o
   )
 
   // The Host holds the seat and frees it.
+  await seeLines(hostPage)
   const seat = hostSeat(hostPage, dani).first()
   await expect(seat).toBeVisible({ timeout: 15_000 })
   const box = await seat.boundingBox()

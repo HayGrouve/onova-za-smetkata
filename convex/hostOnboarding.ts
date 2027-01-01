@@ -114,8 +114,8 @@ export const dismissPaymentCheckpoint = mutation({
 export const recordPreparedIfNeeded = mutation({
   args: {
     billId: v.id('bills'),
-    restaurantName: v.string(),
-    /** Ignored: a Prepared bill needs no Guest seat. Kept for older clients. */
+    /** Both ignored: a Prepared bill needs neither. Kept for older clients. */
+    restaurantName: v.optional(v.string()),
     guestCount: v.optional(v.number()),
     items: v.array(
       v.object({
@@ -141,7 +141,6 @@ export const recordPreparedIfNeeded = mutation({
 
     if (
       !isPreparedBill({
-        restaurantName: args.restaurantName,
         items: args.items,
         assignments: args.assignments,
       })

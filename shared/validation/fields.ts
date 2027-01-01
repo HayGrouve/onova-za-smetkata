@@ -51,22 +51,18 @@ export function groupNameSchema() {
     .refine(hasVisibleText, 'Името на групата е задължително')
 }
 
-export function restaurantNameSchema(options: { required?: boolean } = {}) {
-  const base = z
-    .string()
-    .trim()
-    .max(
-      RESTAURANT_NAME_MAX,
-      `Името може да е до ${RESTAURANT_NAME_MAX} символа`,
-    )
-    // Invisible-only text counts as no name (readiness checks look at it).
-    .transform((value) => (hasVisibleText(value) ? value : ''))
-
-  if (options.required) {
-    return base.pipe(z.string().min(1, 'Въведи име на ресторант.'))
-  }
-
-  return base
+export function restaurantNameSchema() {
+  return (
+    z
+      .string()
+      .trim()
+      .max(
+        RESTAURANT_NAME_MAX,
+        `Името може да е до ${RESTAURANT_NAME_MAX} символа`,
+      )
+      // Invisible-only text counts as no name.
+      .transform((value) => (hasVisibleText(value) ? value : ''))
+  )
 }
 
 export const itemNameSchema = z

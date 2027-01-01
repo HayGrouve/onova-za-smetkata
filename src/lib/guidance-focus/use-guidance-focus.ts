@@ -13,10 +13,11 @@ import {
   runScrollPopSequence,
 } from './scroll-pop-target.ts'
 
+/** Returns what takes the target away again. */
 export type GuidanceTargetRegister = (
   stepId: string,
-  element: HTMLElement | null,
-) => void
+  element: HTMLElement,
+) => () => void
 
 export interface GuidanceFocusHandle {
   registerTarget: GuidanceTargetRegister
@@ -43,7 +44,8 @@ export interface UseGuidanceFocusOptions {
 export function useGuidanceFocus(
   options: UseGuidanceFocusOptions,
 ): GuidanceFocusHandle {
-  const targetsRef = useRef(new Map<string, HTMLElement>())
+  // One step may have a target per layout (dock, side column), one on screen.
+  const targetsRef = useRef(new Map<string, Set<HTMLElement>>())
   const [poppingStepId, setPoppingStepId] = useState<string | null>(null)
   const [reducedHighlightStepId, setReducedHighlightStepId] = useState<
     string | null
@@ -76,18 +78,19 @@ export function useGuidanceFocus(
 
   const registerTarget: GuidanceTargetRegister = useCallback(
     (stepId, element) => {
-      if (element) {
-        targetsRef.current.set(stepId, element)
-        if (
-          queuedStepIdRef.current === stepId ||
-          stepId === activeStepIdRef.current
-        ) {
-          lastScrolledStepIdRef.current = null
-        }
-      } else {
-        targetsRef.current.delete(stepId)
+      const targets = targetsRef.current.get(stepId) ?? new Set()
+      targetsRef.current.set(stepId, targets.add(element))
+      if (
+        queuedStepIdRef.current === stepId ||
+        stepId === activeStepIdRef.current
+      ) {
+        lastScrolledStepIdRef.current = null
       }
       setTargetsVersion((version) => version + 1)
+      return () => {
+        targets.delete(element)
+        setTargetsVersion((version) => version + 1)
+      }
     },
     [],
   )
@@ -102,7 +105,9 @@ export function useGuidanceFocus(
     const { shouldScrollPop, scrollBlock } = focusPlanForStep(step)
     if (!shouldScrollPop) return
 
-    const element = targetsRef.current.get(step.id)
+    const element = [...(targetsRef.current.get(step.id) ?? [])].find(
+      (target) => target.getClientRects().length > 0,
+    )
     if (!element) return
 
     queuedStepIdRef.current = null

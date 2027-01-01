@@ -60,7 +60,7 @@ function shareJoinLinkItem(
   const hidden = input.billStatus === 'final'
   return {
     id: 'shareJoinLink',
-    label: 'Сподели линк',
+    label: 'Сподели линка',
     hidden,
     disabled: hidden ? undefined : input.participantCount < 1,
   }

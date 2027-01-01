@@ -311,8 +311,9 @@ describe('taking back a tap whose answer never came', () => {
     }
   })
 
-  it('converges regardless of when the Host taps confirm, reject, or received in between', async () => {
-    for (const host of ['confirm', 'reject', 'received'] as const) {
+  it.each(['confirm', 'reject', 'received'] as const)(
+    'converges regardless of when the Host taps %s in between',
+    async (host) => {
       for (const order of orders<Message>(['1', '-1', '2', '2'])) {
         for (const after of [1, 2, 3]) {
           const table = await setup()
@@ -346,8 +347,8 @@ describe('taking back a tap whose answer never came', () => {
           expect(await table.waiting(), at).toEqual(cashWaits ? cash : [])
         }
       }
-    }
-  })
+    },
+  )
 })
 
 describe('a tap that arrives after someone else paid for the seat', () => {

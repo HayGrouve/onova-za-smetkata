@@ -29,7 +29,7 @@ export interface CloseSeat {
 export interface CloseBlockers {
   /** For the footer, without who waits: the payment above it says that. */
   glimpse: string[]
-  /** Free Units are among the reasons: „Покажи“ leads to На масата. */
+  /** Free Units are among the reasons: „Покажи“ leads to „Маса“. */
   leadsToTable: boolean
   /** „Още не можеш да приключиш“, with every reason. */
   copy: ConfirmOptions
@@ -96,7 +96,7 @@ type SnapshotSource = Parameters<typeof toBillCalculationSnapshot>[0]
 
 /** The same reasons from the bill as stored, for the header menu. */
 export function closeBlockersOfBill(input: {
-  bill: Parameters<typeof billContextOf>[0] & { restaurantName: string }
+  bill: Parameters<typeof billContextOf>[0]
   participants: ReadonlyArray<{ _id: string; name: string; sortOrder: number }>
   items: SnapshotSource['items']
   assignments: SnapshotSource['assignments']
@@ -129,10 +129,7 @@ export function closeBlockersOfBill(input: {
       calculationInput.items,
       calculationInput.assignments,
     ),
-    validationErrors: validateBillForFinalize({
-      ...calculationInput,
-      restaurantName: input.bill.restaurantName,
-    }),
+    validationErrors: validateBillForFinalize(calculationInput),
     seats: participants.map(({ _id, name }) => ({
       label: labels[_id] ?? name,
       status: seatStatus({ isHost: _id === hostId, money: ledger[_id] }),

@@ -26,9 +26,6 @@ describe('validation/fields', () => {
     ).toBe(false)
 
     expect(restaurantNameSchema().safeParse('').success).toBe(true)
-    expect(restaurantNameSchema({ required: true }).safeParse('').success).toBe(
-      false,
-    )
     expect(
       restaurantNameSchema().safeParse('x'.repeat(RESTAURANT_NAME_MAX + 1))
         .success,
@@ -85,9 +82,7 @@ describe('validation/fields', () => {
       expect(personNameSchema.safeParse(name).success).toBe(false)
       expect(itemNameSchema.safeParse(name).success).toBe(false)
       expect(groupNameSchema().safeParse(name).success).toBe(false)
-      expect(
-        restaurantNameSchema({ required: true }).safeParse(name).success,
-      ).toBe(false)
+      expect(restaurantNameSchema().parse(name)).toBe('')
     }
     expect(personNameSchema.safeParse('Мама 👩\u200d👧').success).toBe(true)
   })
