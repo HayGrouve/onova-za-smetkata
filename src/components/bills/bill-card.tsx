@@ -16,6 +16,7 @@ import { getBillDeleteCopy } from '#/lib/destructive-action-copy.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import { cn } from '#/lib/utils.ts'
 import { deriveBillNextAction } from '../../../shared/bill-collection.ts'
+import { shownBillName } from '../../../shared/default-bill-name.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Doc } from '../../../convex/_generated/dataModel'
 
@@ -77,13 +78,8 @@ export function BillCard({
             <span>{dateFormatter.format(new Date(bill.date))}</span>
             <span>{formatEur(billTotalCents)}</span>
           </div>
-          <p
-            className={cn(
-              'mt-1 truncate font-display text-[15px] font-bold text-stamp-ink uppercase',
-              !bill.restaurantName.trim() && 'text-ink-muted italic',
-            )}
-          >
-            {bill.restaurantName.trim() || 'Без име'}
+          <p className="mt-1 truncate font-display text-[15px] font-bold text-stamp-ink uppercase">
+            {shownBillName(bill)}
           </p>
           <div className="mt-2 flex items-center justify-between gap-3">
             <p className="min-w-0 text-[11px] leading-snug text-ink-muted">

@@ -1,3 +1,5 @@
+import { shownBillName } from '../../shared/default-bill-name'
+
 /**
  * Bills one search page may scan. A Host with more bills than this keeps
  * searching by loading the next page; the page just comes back short.
@@ -9,11 +11,16 @@ export function normalizeHomeBillSearch(search: string | undefined): string {
 }
 
 export function billMatchesHomeSearch(
-  bill: { restaurantName: string; listParticipantNames?: string[] },
+  bill: {
+    restaurantName: string
+    date: number
+    listParticipantNames?: string[]
+  },
   normalizedSearch: string,
 ): boolean {
   if (!normalizedSearch) return true
-  if (bill.restaurantName.toLowerCase().includes(normalizedSearch)) return true
+  // By the name Home shows: a nameless bill is „Сметка 31.12“ there.
+  if (shownBillName(bill).toLowerCase().includes(normalizedSearch)) return true
   return (bill.listParticipantNames ?? []).some((name) =>
     name.toLowerCase().includes(normalizedSearch),
   )

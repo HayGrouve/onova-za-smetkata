@@ -40,7 +40,8 @@ export function WelcomeSheet({
   const hasExistingBills = billCount > 0
   const cameraRef = useRef<HTMLInputElement>(null)
   /** The first bill is the guided one, and made only once there is a photo. */
-  const { mayStart, start, starting, slowStart, giveUp } = useStartBill()
+  const { mayStart, start, starting, slowStart, giveUp } =
+    useStartBill(onCreateFirstBill)
 
   async function navigateToGuidedBill(billId: Id<'bills'>) {
     await navigate({
@@ -65,7 +66,19 @@ export function WelcomeSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="rounded-t-2xl">
+      <SheetContent
+        side="bottom"
+        className="rounded-t-2xl"
+        onInteractOutside={(event) => {
+          // „Въведи на ръка“ in the limit's toast starts the bill from here.
+          const { target } = event.detail.originalEvent
+          if (
+            target instanceof Element &&
+            target.closest('[data-sonner-toast]')
+          )
+            event.preventDefault()
+        }}
+      >
         {hasExistingBills ? (
           <>
             <SheetHeader>
@@ -113,9 +126,7 @@ export function WelcomeSheet({
               <PhotoInput
                 ref={cameraRef}
                 camera
-                onPhotos={(files) =>
-                  void start({ kind: 'photos', files }, onCreateFirstBill)
-                }
+                onPhotos={(files) => void start({ kind: 'photos', files })}
               />
               <Button
                 size="lg"

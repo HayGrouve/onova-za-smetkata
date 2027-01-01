@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router'
 import type { FunctionReturnType } from 'convex/server'
 import { ChevronRightIcon } from 'lucide-react'
 import { formatEur } from '#/lib/format-currency.ts'
-import { cn } from '#/lib/utils.ts'
 import { billNameAndDate } from '../../../shared/default-bill-name.ts'
 import type { api } from '../../../convex/_generated/api'
 
@@ -104,12 +103,7 @@ function OpenBillRow({ bill }: { bill: OpenBill }) {
       className="-mx-2 flex min-h-16 items-center gap-3 px-2 py-2.5 text-ink! hover:bg-paper-2"
     >
       <span className="min-w-0 flex-1">
-        <span
-          className={cn(
-            'block truncate font-medium',
-            !bill.restaurantName.trim() && 'text-ink-muted italic',
-          )}
-        >
+        <span className="block truncate font-medium">
           {billNameAndDate(bill)}
         </span>
         <span className="mt-0.5 block text-[11px] leading-snug text-ink-muted">

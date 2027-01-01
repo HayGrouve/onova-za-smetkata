@@ -67,6 +67,12 @@ describe('quick-bill-share', () => {
     expect(extrasText.split(EXTRA_SHARE_RULE_TEXT)).toHaveLength(2)
     expect(extrasText).toContain('бакшиш 10%')
 
+    // An amount that is no percent is named as it is.
+    const byAmount = { ...base, tipCents: 118 }
+    expect(
+      formatQuickBillShareText(byAmount, summarizeQuickBill(byAmount)),
+    ).toContain(`бакшиш ${formatEur(118)}`)
+
     // Cash rounding excludes free Units until everything is claimed
     const roundedWithFree = { ...base, roundForCash: true }
     expect(

@@ -36,9 +36,11 @@ export function centsFromPercent(baseCents: number, percent: number): number {
   return Math.round((baseCents * percent) / 100)
 }
 
-/** Whole percent an extra comes to, 0 when it is too small to name. */
-export function percentOf(cents: number, baseCents: number): number {
-  return baseCents > 0 ? Math.round((cents / baseCents) * 100) : 0
+/** The whole percent that gives exactly this much, to the cent; 0 when none does. */
+function exactPercentOf(cents: number, baseCents: number): number {
+  if (baseCents <= 0) return 0
+  const percent = Math.round((cents / baseCents) * 100)
+  return centsFromPercent(baseCents, percent) === cents ? percent : 0
 }
 
 export interface ExtraRow {
@@ -54,7 +56,8 @@ export function billExtraRows(
   extras: BillExtras,
 ): ExtraRow[] {
   const counted = countedExtras(foodCents, extras)
-  const tipPercent = percentOf(
+  // „10%“ over a tap that gives another amount for 10% would be wrong twice.
+  const tipPercent = exactPercentOf(
     counted.tipCents,
     percentBaseCents('tip', foodCents, extras),
   )

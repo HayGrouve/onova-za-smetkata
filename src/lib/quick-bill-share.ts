@@ -88,7 +88,11 @@ export function formatQuickBillShareText(
   if (serviceCents > 0) {
     extras.push([EXTRA_LABELS.service, formatEur(serviceCents)])
   }
-  if (tipCents > 0) extras.push([EXTRA_LABELS.tip, `${bill.tipPercent}%`])
+  if (tipCents > 0) {
+    const tip =
+      bill.tipCents === undefined ? `${bill.tipPercent}%` : formatEur(tipCents)
+    extras.push([EXTRA_LABELS.tip, tip])
+  }
   if (extras.length > 0) lines.push(QUICK_BILL_SHARE_COPY.extras(extras))
   lines.push(`Общо: ${formatEur(summary.totalCents)}`)
   if (summary.unassignedWithExtrasCents > 0) {

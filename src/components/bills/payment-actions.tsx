@@ -156,7 +156,7 @@ export function PaymentActions({
         <>
           <Button className="h-11 w-full" onClick={handleMarkPaid}>
             <CheckIcon className={ICON.button} aria-hidden />
-            Платено
+            Получих
           </Button>
           <div className="flex gap-2">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -194,7 +194,7 @@ export function PaymentActions({
               disabled={!canSubmitPartial}
             >
               <CoinsIcon className={ICON.button} aria-hidden />
-              Плати
+              Получих част
             </Button>
           </div>
         </>

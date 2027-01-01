@@ -17,7 +17,7 @@ import { cn } from '#/lib/utils.ts'
 import { api } from '../../../convex/_generated/api'
 
 /**
- * „Предишни бележки“: closed bills, newest first. Open ones are listed above,
+ * „Приключени сметки“: closed bills, newest first. Open ones are listed above,
  * so they show here only when a search asks for them.
  */
 export function BillHistory() {
@@ -73,7 +73,7 @@ export function BillHistory() {
       className="flex flex-col gap-3"
     >
       <h2 id="home-history-title" className="text-[15px] font-bold">
-        Предишни бележки
+        Приключени сметки
       </h2>
       <div className="relative">
         <Label htmlFor="home-bill-search" className="sr-only">

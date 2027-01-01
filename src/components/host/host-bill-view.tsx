@@ -1274,7 +1274,7 @@ function PhaseActions({
       <DockBox>
         <p className="flex items-center gap-2 text-[12px]">
           <LockIcon className="size-4" strokeWidth={1.75} aria-hidden />
-          Сметката е приключена и заключена.
+          Сметката вече не може да се променя.
         </p>
         <Button
           type="button"

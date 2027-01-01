@@ -20,7 +20,10 @@ const SLOW_START_MS = 4000
  * (`mayStart` awaits nothing), and the bill is made only once there is a
  * photo: a closed camera leaves nothing behind.
  */
-export function useStartBill() {
+export function useStartBill(
+  /** Makes the bill; the welcome sheet's is the guided first one. */
+  create?: () => Promise<Id<'bills'>>,
+) {
   const navigate = useNavigate()
   const router = useRouter()
   const createBill = useMutation(api.bills.create)
@@ -69,6 +72,9 @@ export function useStartBill() {
           },
         },
         actionButtonStyle: { height: 44 },
+        // Over the welcome sheet too, where the page takes no taps: a tap on
+        // the words must not go through to what closes the sheet.
+        style: { pointerEvents: 'auto' },
       })
     }
     return false
@@ -78,10 +84,7 @@ export function useStartBill() {
    * Make the bill and open it on „Бележка“, where the photos go up. False when
    * nothing came of it here: given up on, refused, or the Host went on.
    */
-  async function start(
-    begin: BillStart,
-    create: () => Promise<Id<'bills'>> = () => createBill({}),
-  ): Promise<boolean> {
+  async function start(begin: BillStart): Promise<boolean> {
     if (attemptRef.current) return false
     const attempt = Symbol()
     const givenUp = () => attemptRef.current !== attempt
@@ -92,7 +95,7 @@ export function useStartBill() {
     }, SLOW_START_MS)
     const startedOn = router.history.location.pathname
     try {
-      const billId = await create()
+      const billId = await (create ? create() : createBill({}))
       // Left empty, it is the bill the next start opens.
       if (givenUp()) return false
       leaveStartFor(billId, begin)

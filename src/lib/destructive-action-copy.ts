@@ -97,13 +97,17 @@ export function getMoveToPhoneCopy({
     ...(left.claims ? ['кой какво е взел'] : []),
     ...(left.rate ? ['курсът на бележката'] : []),
   ]
+  // „снимките“ and „бележките към редовете“ are many on their own.
+  const lostOne = lost.length === 1 && left.photos <= 1 && !left.lineNotes
   return withDefaults({
     title: 'Без линк, само на този телефон?',
     reasons: [
       'Подаваш телефона и всеки отбелязва своето. Няма линк и QR код.',
       `Остане ли ${QUICK_BILL_TTL_MS / 3_600_000} часа без промени, сметката изчезва.`,
       ...(lost.length > 0
-        ? [`Не минават и се изтриват: ${lost.join(', ')}.`]
+        ? [
+            `${lostOne ? 'Не минава и се изтрива' : 'Не минават и се изтриват'}: ${lost.join(', ')}.`,
+          ]
         : []),
       ...(left.seats > 0
         ? [`Минават първите ${QUICK_BILL_SEATS_MAX} души.`]

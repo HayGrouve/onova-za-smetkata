@@ -351,7 +351,7 @@ export function HostSlip({
                     variant="outline"
                     size="sm"
                     // Outlined for a moment when the close dialog leads here.
-                    className="shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp data-[flash]:ring-offset-2 data-[flash]:ring-offset-paper motion-safe:transition-shadow"
+                    className="min-h-11 shrink-0 data-[flash]:ring-2 data-[flash]:ring-stamp data-[flash]:ring-offset-2 data-[flash]:ring-offset-paper motion-safe:transition-shadow"
                     disabled={busy}
                     aria-label={C.gaveBackAria(
                       formatEur(open.cents),

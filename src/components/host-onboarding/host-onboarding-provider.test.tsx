@@ -7,10 +7,18 @@ import {
   useHostOnboarding,
 } from './host-onboarding-provider.tsx'
 import { NoWayToPay } from '#/components/host/table-qr.tsx'
+import { writeQuickBill } from '#/lib/quick-bill-storage.ts'
+import { createQuickBill } from '../../../shared/quick-bill.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 const shareLink = vi.hoisted(() => vi.fn(() => Promise.resolve('shared')))
 const called = vi.hoisted(() => [] as string[])
+const viewer = vi.hoisted(() => ({
+  billCount: 1,
+  lifecycle: 'active',
+  guidedBillId: 'bill',
+  paymentCheckpointDismissed: false,
+}))
 vi.mock('#/lib/share-link.ts', () => ({ shareLink }))
 vi.mock('#/hooks/use-host-auth.ts', () => ({
   useHostAuth: () => ({ isSignedIn: true }),
@@ -29,13 +37,12 @@ vi.mock('#/components/host-onboarding/payment-checkpoint-sheet.tsx', () => ({
   PaymentCheckpointSheet: ({ open }: { open: boolean }) =>
     open ? <p>Как да ти платят?</p> : null,
 }))
+vi.mock('#/components/host-onboarding/welcome-sheet.tsx', () => ({
+  WelcomeSheet: ({ open }: { open: boolean }) =>
+    open ? <p>Здравей!</p> : null,
+}))
 vi.mock('convex/react', () => ({
-  useQuery: () => ({
-    billCount: 1,
-    lifecycle: 'active',
-    guidedBillId: 'bill',
-    paymentCheckpointDismissed: false,
-  }),
+  useQuery: () => viewer,
   useMutation: (mutation: Parameters<typeof getFunctionName>[0]) => () => {
     called.push(getFunctionName(mutation))
     return Promise.resolve()
@@ -76,4 +83,19 @@ it('sharing asks how to be paid once, but never beside the line that already say
   await act(async () => fireEvent.click(screen.getByText('Сподели линка')))
   expect(await screen.findByText('Как да ти платят?')).toBeTruthy()
   expect(shareLink).toHaveBeenCalledTimes(1)
+})
+
+it('a first bill that went on as a Бърза сметка is not covered by the welcome', async () => {
+  Object.assign(viewer, { billCount: 0, lifecycle: 'notStarted' })
+  const now = Date.now()
+  writeQuickBill({ bill: createQuickBill({ now }), scan: { phase: 'read' } })
+  // Awaited: the sheet loads on its first use.
+  const settle = (change: () => void) => act(async () => change())
+  await settle(() =>
+    render(<HostOnboardingProvider>Сметки</HostOnboardingProvider>),
+  )
+  expect(screen.queryByText('Здравей!')).toBeNull()
+
+  await settle(() => writeQuickBill(null))
+  expect(screen.queryByText('Здравей!')).not.toBeNull()
 })

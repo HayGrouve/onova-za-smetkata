@@ -64,7 +64,7 @@ export function BillHeaderTitleSync({ title }: { title: string }) {
 
   useEffect(() => {
     if (!context) return
-    context.setTitle(title.trim() || 'Без име')
+    context.setTitle(title)
     return () => context.setTitle(null)
   }, [context, title])
 

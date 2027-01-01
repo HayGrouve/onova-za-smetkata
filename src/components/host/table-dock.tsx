@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
@@ -16,7 +15,6 @@ import { getCloseWithMoneyBackCopy } from '#/lib/destructive-action-copy.ts'
 import type { ConfirmOptions } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY } from '#/lib/money-back-copy.ts'
-import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import {
   SPLIT_REST_ATTR,
   scrollToFirstGiveBack,
@@ -155,7 +153,6 @@ export function TableDockActions({
   clearUndo: () => void
   pushUndo: (text: string, undo: () => void, ms?: number) => void
 }) {
-  const navigate = useNavigate()
   const takeLeftovers = useMutation(api.assignments.takeLeftovers)
   const undoLeftovers = useMutation(api.assignments.undoLeftovers)
   const finalizeBill = useMutation(api.bills.finalize)
@@ -239,7 +236,6 @@ export function TableDockActions({
     try {
       await finalizeBill({ billId })
       toast.success('Сметката е приключена')
-      await navigateToFinalBillSummary(navigate, billId)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
     } finally {

@@ -27,15 +27,19 @@ import {
   DialogTitle,
 } from '#/components/ui/dialog.tsx'
 import { useBillEditorController } from '#/hooks/use-bill-editor-controller.ts'
+import {
+  nextBillStop,
+  useFinalBillSteps,
+} from '#/hooks/use-final-bill-steps.ts'
 import { useMoveToPhone } from '#/hooks/use-move-to-phone.ts'
 import { useRequireHostAuth } from '#/hooks/use-require-host-auth.ts'
 import { buildNoIndexHead } from '#/lib/site-meta.ts'
 import {
   clampBillEditorStep,
   fromBillEditorDateInputValue,
-  shouldRedirectFinalBillToSummary,
 } from '../../../../shared/bill-editing-controller.ts'
 import { percentBaseCents } from '../../../../shared/bill-extras.ts'
+import { shownBillName } from '../../../../shared/default-bill-name.ts'
 import { validateBillMetadataField } from '../../../../shared/bill-metadata-schema.ts'
 import type { FunctionReturnType } from 'convex/server'
 import { api } from '../../../../convex/_generated/api'
@@ -87,16 +91,12 @@ function BillEditorContent({
   function goToStep(next: BillStep, options?: { resetScroll?: boolean }) {
     void navigate({
       search: { step: next },
+      state: next === step ? true : nextBillStop,
       resetScroll: options?.resetScroll ?? true,
     })
   }
 
-  useEffect(() => {
-    if (shouldRedirectFinalBillToSummary(data.bill.status, step)) {
-      // Replace: Back must not land on a step that only sends it here again.
-      void navigate({ search: { step: 4 }, resetScroll: true, replace: true })
-    }
-  }, [data.bill.status, step, navigate])
+  useFinalBillSteps(billId, data.bill.status, step)
 
   const editor = useBillEditorController({ billId, data, step, goToStep })
   const {
@@ -148,7 +148,8 @@ function BillEditorContent({
 
   const [extrasOpen, setExtrasOpen] = useState(false)
 
-  const phase = phaseForStep(step)
+  // Closed from „Маса“: no other step shows on the way to its one page.
+  const phase = bill.status === 'final' ? 'settle' : phaseForStep(step)
   // Names are optional: Guests add themselves from the link, and a bill with
   // no restaurant goes on as „Сметка 31.12“.
   const noLinesYet =
@@ -343,7 +344,7 @@ function BillEditorContent({
         isUploading={receiptScan.isUploading}
         isScanning={receiptScan.isScanning}
       />
-      <BillHeaderTitleSync title={bill.restaurantName} />
+      <BillHeaderTitleSync title={shownBillName(bill)} />
       <HostBillView
         billId={billId}
         data={data}

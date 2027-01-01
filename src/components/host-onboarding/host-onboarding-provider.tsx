@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { useHostAuth } from '#/hooks/use-host-auth.ts'
+import { useQuickBill } from '#/hooks/use-quick-bill.ts'
 import { useMutation, useQuery } from 'convex/react'
 import { toast } from 'sonner'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
@@ -180,9 +181,11 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
     )
   }, [onboarding, welcomeDeferred])
 
+  const quickBill = useQuickBill()
   const showWelcome =
     welcomeForcedOpen ||
-    (eligibleForWelcome && onboarding?.lifecycle === 'notStarted')
+    // A Бърза сметка on the phone may be their first bill, gone on „Без линк“.
+    (eligibleForWelcome && onboarding?.lifecycle === 'notStarted' && !quickBill)
 
   const guidanceOnForBill = useCallback(
     (billId: Id<'bills'>) => {

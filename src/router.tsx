@@ -24,5 +24,7 @@ declare module '@tanstack/react-router' {
     fromReceipt?: boolean
     /** A quick bill turn opened from „Чий ред е?“: „Готово“ returns to it. */
     fromQuickSeats?: boolean
+    /** Steps of the same bill under this one in the history (`nextBillStop`). */
+    billStops?: number
   }
 }

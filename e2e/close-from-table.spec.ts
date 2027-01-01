@@ -78,7 +78,7 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
   await expect(question).toContainText(/платени 4,00/)
   await expect(question).toContainText(/Ти.*8,00/)
   await question.getByRole('button', { name: 'Приключи' }).click()
-  await host.waitForURL(/summary/, { timeout: 20_000 })
+  await host.waitForURL(/step=4/, { timeout: 20_000 })
 
   await guest.context.close()
   await hostContext.close()

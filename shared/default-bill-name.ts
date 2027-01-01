@@ -14,7 +14,7 @@ export function defaultBillName(dateMs: number): string {
 }
 
 /**
- * The name everyone but the Host's own field reads (Guests, messages): while
+ * The name everyone but the Host's own field reads (Guests, messages, Home): while
  * it is empty, on a bill not at the table yet or being retyped, the default.
  */
 export function shownBillName(bill: {
@@ -35,10 +35,10 @@ export function billNameAndDate(bill: {
   restaurantName: string
   date: number
 }): string {
-  const name = bill.restaurantName.trim()
+  const name = shownBillName(bill)
   return readsAsDefaultBillName(name)
     ? name
-    : `${name || 'Без име'}, ${shortDate.format(new Date(bill.date))}`
+    : `${name}, ${shortDate.format(new Date(bill.date))}`
 }
 
 /**

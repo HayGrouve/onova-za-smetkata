@@ -12,6 +12,7 @@ describe('billListSearch', () => {
 
     const bill = {
       restaurantName: 'Meze Bar',
+      date: Date.UTC(2026, 11, 31, 12),
       listParticipantNames: ['Иван', 'Мария'],
     }
     expect(billMatchesHomeSearch(bill, '')).toBe(true)
@@ -20,9 +21,12 @@ describe('billListSearch', () => {
     expect(billMatchesHomeSearch(bill, 'pizza')).toBe(false)
     expect(
       billMatchesHomeSearch(
-        { restaurantName: 'X', listParticipantNames: undefined },
+        { ...bill, restaurantName: 'X', listParticipantNames: undefined },
         'иван',
       ),
     ).toBe(false)
+    expect(
+      billMatchesHomeSearch({ ...bill, restaurantName: '' }, 'сметка 31.12'),
+    ).toBe(true)
   })
 })
