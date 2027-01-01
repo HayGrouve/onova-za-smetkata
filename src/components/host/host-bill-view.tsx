@@ -539,7 +539,7 @@ function HostBillTable({
                 assemble.title
               ) : (
                 <div className="flex items-start justify-between gap-3">
-                  <RestaurantTitle name={bill.restaurantName} />
+                  <RestaurantTitle name={shownBillName(bill)} />
                   {/* On phones it sits with the people, while they are there. */}
                   {railInDock || !qrAction ? null : (
                     <div className="md:hidden">{qrAction}</div>
