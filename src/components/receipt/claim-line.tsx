@@ -92,6 +92,8 @@ export function ClaimLine({
       ? `, взето ${mine > 0 ? 'и ' : ''}от ${fewNames(others, 3)}`
       : '',
   ].join('')
+  /** On a row of their own: beside the words they would wrap as they fill. */
+  const slotsBelow = perUnit && count > 4
   const tappable = mode !== 'readonly' && !!onTap
   const hold = useLongPress(
     onMore && mode !== 'readonly' ? () => onMore() : undefined,
@@ -100,22 +102,36 @@ export function ClaimLine({
   const hint =
     mode === 'claim' && mine > 0 ? (
       <>
+        <span className={cn(countFor ? 'truncate' : 'shrink-0')}>
+          {count > 1 || countFor ? whose : 'твое'}
+        </span>
         {count > 1 ? (
-          <>
-            {whose}:{' '}
+          <span className="shrink-0 whitespace-pre">
+            :{' '}
             <span data-testid={`claim-count-${group.itemIds[0]}`}>{mine}</span>
             <span className="font-normal text-ink-muted"> от {count}</span>
-          </>
-        ) : (
-          (countFor && whose) || 'твое'
-        )}
-        {sharedWith.length > 0
-          ? `, ${countFor ? 'дели' : 'делиш'} с ${fewNames(sharedWith, 2)}`
-          : null}
+          </span>
+        ) : null}
+        {sharedWith.length > 0 ? (
+          <span className="truncate whitespace-pre">
+            {`, ${countFor ? 'дели' : 'делиш'} с ${fewNames(sharedWith, 2)}`}
+          </span>
+        ) : null}
       </>
     ) : untouched && mode !== 'readonly' ? (
       'никой още'
     ) : null
+
+  const errorText = (
+    <>
+      <AlertTriangleIcon
+        className="size-3.5 shrink-0 text-stamp"
+        strokeWidth={2}
+        aria-hidden
+      />
+      {error}
+    </>
+  )
 
   return (
     <motion.li
@@ -128,7 +144,6 @@ export function ClaimLine({
         <div className="relative min-w-0 flex-1">
           <button
             type="button"
-            data-take
             disabled={!tappable}
             onClick={() => {
               if (hold.endedHold()) return
@@ -169,8 +184,23 @@ export function ClaimLine({
                 {formatEur(group.unitPriceCents * (perUnit ? 1 : count))}
               </span>
             </span>
-            <span className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-              <span className="min-w-0 text-[11px] text-ink-muted">
+            {/* Who takes a line here taps several in a row: none of them may
+                grow when one is taken, so the words keep to one row. */}
+            <span
+              className={cn(
+                'mt-1.5 flex items-center justify-between gap-x-2 gap-y-1.5',
+                (!perUnit || slotsBelow) && 'flex-wrap',
+              )}
+            >
+              <span
+                className={cn(
+                  'text-[11px] text-ink-muted',
+                  perUnit
+                    ? 'min-w-16 flex-1 truncate leading-[22px]'
+                    : 'min-w-0',
+                  slotsBelow && 'basis-full',
+                )}
+              >
                 {perUnit && mine > 0
                   ? null
                   : count > 1 && !perUnit
@@ -179,7 +209,9 @@ export function ClaimLine({
                 {hint ? (
                   <>
                     {perUnit && mine > 0 ? null : <span aria-hidden> / </span>}
-                    <span className={cn(mine > 0 && 'font-semibold text-ink')}>
+                    <span
+                      className={cn(mine > 0 && 'flex font-semibold text-ink')}
+                    >
                       {hint}
                     </span>
                   </>
@@ -189,8 +221,25 @@ export function ClaimLine({
                 group={group}
                 members={members}
                 highlightIds={highlightIds}
+                steady={perUnit}
               />
             </span>
+            {perUnit ? (
+              <AnimatePresence initial={false}>
+                {error ? (
+                  // Over the line's own words, so the lines below stay put.
+                  <motion.span
+                    role="alert"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="absolute inset-x-0 bottom-0 flex min-h-9 items-center gap-1.5 bg-paper px-2 text-[11px] leading-tight font-semibold"
+                  >
+                    {errorText}
+                  </motion.span>
+                ) : null}
+              </AnimatePresence>
+            ) : null}
           </div>
         </div>
         {onMore && mode !== 'readonly' ? (
@@ -213,7 +262,7 @@ export function ClaimLine({
         ) : null}
       </div>
       <AnimatePresence initial={false}>
-        {error ? (
+        {error && !perUnit ? (
           <motion.p
             role="alert"
             initial={{ opacity: 0, height: 0 }}
@@ -221,12 +270,7 @@ export function ClaimLine({
             exit={{ opacity: 0, height: 0 }}
             className="flex items-center gap-1.5 overflow-hidden px-2 pb-2 text-[11px] font-semibold text-ink"
           >
-            <AlertTriangleIcon
-              className="size-3.5 shrink-0 text-stamp"
-              strokeWidth={2}
-              aria-hidden
-            />
-            {error}
+            {errorText}
           </motion.p>
         ) : null}
       </AnimatePresence>
@@ -237,20 +281,22 @@ export function ClaimLine({
 
 /**
  * One slot per Unit: dashed when free, seat avatars when taken (stacked when
- * shared). Only pictures: a tap anywhere on them is a tap on the line, so
- * the same tap repeated never gives a Unit back.
+ * shared). Only pictures: a tap anywhere on them is a tap on the line.
  */
 function Slots({
   group,
   members,
   highlightIds,
+  steady,
 }: {
   group: ClaimGroup
   members: string[][]
   highlightIds: string[]
+  /** A free Unit is as big as a taken one: taking it moves nothing. */
+  steady: boolean
 }) {
   const seatOf = useSeatLookup()
-  const many = group.units.length > 6
+  const small = !steady && group.units.length > 6
   return (
     <span
       data-slots
@@ -266,7 +312,7 @@ function Slots({
               data-free
               className={cn(
                 'inline-block rounded-full border-[1.5px] border-dashed border-ink-muted',
-                many ? 'size-4' : 'size-[22px]',
+                small ? 'size-4' : 'size-[22px]',
               )}
             />
           )

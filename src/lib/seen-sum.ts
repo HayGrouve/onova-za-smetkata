@@ -39,8 +39,8 @@ export function sumBefore(seen: SeenSum | null, now: SeenSum): number | null {
 }
 
 /**
- * The Pay step's big number in parts: this phone's seats as one, and each
- * other person the Guest picked.
+ * What the people in the Pay step's big number owe in all, paid or not: this
+ * phone's seats as one, and each other person the Guest picked.
  */
 export type SumParts = Readonly<Record<string, number>>
 
@@ -57,10 +57,18 @@ export function seenParts(seen: SumParts, now: SumParts): SumParts {
 const total = (parts: SumParts) =>
   Object.values(parts).reduce((sum, cents) => sum + cents, 0)
 
-/** What the number was before somebody else moved it; null if nobody did. */
-export function numberBefore(seen: SumParts, now: SumParts): number | null {
-  const before = total(seenParts(seen, now))
-  return before === total(now) ? null : before
+/**
+ * What the number (`cents`, still to pay) was before somebody else moved it;
+ * null if nobody did. Money that came in changes no Share, so it is no news.
+ */
+export function numberBefore(
+  seen: SumParts,
+  now: SumParts,
+  cents: number,
+): number | null {
+  const moved = total(now) - total(seenParts(seen, now))
+  const before = Math.max(0, cents - moved)
+  return before === cents ? null : before
 }
 
 /** Per bill, on this phone; only the last few bills are kept. */

@@ -11,13 +11,17 @@ export interface CombinedCoverNoticeProps {
   note?: string
 }
 
-function formatCoveredGuestBanner(
+/** „Петър ще плати и за теб (3,50 €)“; the sum only when there is one. */
+export function formatCoveredGuestBanner(
   payerName: string,
   coveredAmountCents: number,
 ): string {
   return COMBINED_PAYMENT_MESSAGES.coveredGuestBanner
     .replace('{payer}', payerName)
-    .replace('{amount}', formatEur(coveredAmountCents))
+    .replace(
+      ' ({amount})',
+      coveredAmountCents > 0 ? ` (${formatEur(coveredAmountCents)})` : '',
+    )
 }
 
 export function CombinedCoverNotice({

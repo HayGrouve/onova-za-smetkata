@@ -137,7 +137,7 @@ it('a payment the Host does not know of: says so in the page and asks for no oth
   const retry = vi.fn()
   claimPage({ intent: { ...intent, late: true }, retry })
   expect(toPay()).toBeNull()
-  screen.getByRole('button', { name: 'Виж плащането' })
+  screen.getByRole('button', { name: /^Виж плащането/ })
   expect(screen.queryByText('Чака')).toBeNull()
   // The page has just opened and is sending it: usually nothing to say.
   expect(screen.queryByTestId('undelivered-notice')).toBeNull()
@@ -145,6 +145,13 @@ it('a payment the Host does not know of: says so in the page and asks for no oth
   expect(screen.getByTestId('undelivered-notice').textContent).toContain(
     PAY_COPY.undelivered('Цвети', false),
   )
+  // The notice may be off the screen: the slip says it too and leads there.
+  const news = screen.getByText(CLAIM_COPY.notKnown('Цвети'))
+  expect(screen.getByTestId('claim-dock').contains(news)).toBe(true)
+  fireEvent.click(news)
+  expect(
+    document.activeElement?.contains(screen.getByTestId('undelivered-notice')),
+  ).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: PAY_COPY.retryNow }))
   expect(retry).toHaveBeenCalledOnce()
 })
@@ -259,8 +266,8 @@ it('a friend pays and the Guest took more after: says how much is left and when,
   claimPage({}, more, ['Ани'], friend)
   const left = PAY_COPY.notInFriends('3,20\u00a0€', 'Цвети')
   expect(left).toContain('Имаш още 3,20\u00a0€, които не са в това плащане.')
-  // On the page and on the slip.
-  expect(document.body.textContent.split(left)).toHaveLength(3)
+  // On the slip, so it is on the screen wherever the receipt is scrolled.
+  expect(screen.getByTestId('claim-dock').textContent).toContain(left)
   expect(screen.queryByText(/Не е нужно/)).toBeNull()
   expect(
     screen
@@ -280,56 +287,69 @@ it('whom the taps are for can be switched while a payment waits, as long as line
   expect(screen.queryByText('Отбелязваш за')).toBeNull()
 })
 
-it('a tap repeated on the same spot takes again, also when „Махни“ has come under the finger', () => {
+it('a friend who has not paid yet, and nothing of mine left: no word of it and no payment to look at', () => {
+  const friend = { payerName: 'Боби', coveredAmountCents: 300, sent: false }
+  claimPage({}, data, ['Ани'], friend)
+  expect(screen.getByText(/Боби ще плати и за теб/)).toBeTruthy()
+  const nothing = {
+    ...data,
+    assignments: [],
+    participantBalances: data.participantBalances.map((seat) => ({
+      ...seat,
+      owedCents: 0,
+      remainingCents: 0,
+    })),
+  } as Props['data']
+  claimPage({}, nothing, ['Ани'], friend)
+  expect(screen.queryByText(/Боби ще плати/)).toBeNull()
+  expect(screen.queryByText(/Виж плащането/)).toBeNull()
+  expect(screen.getByText(CLAIM_COPY.empty)).toBeTruthy()
+})
+
+it('a take opens nothing on the receipt: the slip has the dish, „Махни“ once and „Делим“', async () => {
   const six = {
     ...data,
     items: [{ ...data.items[0], quantity: 6 }],
-    assignments: [],
-  } as Props['data']
+  }
   claimPage({}, six)
-  const tap = (name: RegExp, clientY: number) =>
-    fireEvent.click(screen.getByRole('button', { name }), {
-      detail: 1,
-      clientX: 180,
-      clientY,
-    })
-  tap(/^Мое: Бира/, 300)
-  tap(/^Делим: Бира/, 304)
-  tap(/^Мое: Бира/, 300)
-  expect(change()).toEqual(['takeUnit', 'takeUnit', 'takeUnit'])
-  // Somewhere else it is a button of its own.
-  tap(/^Делим: Бира/, 360)
+  const dock = screen.getByTestId('claim-dock')
+  const receipt = document.querySelector('[data-line]')!
+  const before = receipt.querySelectorAll('button').length
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  expect(receipt.querySelectorAll('button')).toHaveLength(before)
+  const giveBack = screen.getByRole('button', { name: 'Махни: Бира' })
+  expect(dock.contains(giveBack)).toBe(true)
+  giveBack.focus()
+  fireEvent.click(giveBack)
+  // Nothing is left there for the second tap of a double one.
+  expect(screen.queryByRole('button', { name: 'Махни: Бира' })).toBeNull()
+  expect(dock.contains(document.activeElement)).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Делим: Бира' }))
   expect(screen.getByRole('region', { name: 'Бира' })).toBeTruthy()
-  expect(change()).toHaveLength(3)
-  // „Делим“ is gone: the focus is on what closes the panel.
   expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true')
+  await act(() => Promise.resolve())
+  expect(change().filter((name) => name === 'takeUnit')).toHaveLength(2)
 })
 
-it('another line that has come under the finger: a double tap is still the first line, a later tap is its own', () => {
-  const two = {
-    ...data,
-    items: [
-      { ...data.items[0], quantity: 6 },
-      { ...data.items[0], _id: 'soup', name: 'Супа', sortOrder: 1 },
-    ],
-    assignments: [],
-  } as unknown as Props['data']
-  vi.useFakeTimers()
-  claimPage({}, two)
-  const tap = (name: RegExp) =>
-    fireEvent.click(screen.getByRole('button', { name }), {
-      detail: 1,
-      clientX: 180,
-      clientY: 300,
-    })
-  const items = () => sent.flatMap(([, args]) => args.itemIds)
-  tap(/^Мое: Бира/)
-  vi.advanceTimersByTime(300)
-  tap(/^Мое: Супа/)
-  expect(items()).toEqual(['beer', 'beer'])
-  vi.advanceTimersByTime(700)
-  tap(/^Мое: Супа/)
-  expect(items()).toEqual(['beer', 'beer', 'soup'])
+it('a dish that is no longer mine leaves the slip, without „Взето от“ nobody', () => {
+  // The server's answer never comes here, so the Unit stays free.
+  claimPage({}, { ...data, assignments: [] })
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  expect(change()).toEqual(['takeUnit'])
+  expect(screen.queryByText(/Взето от/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Махни: Бира' })).toBeNull()
+})
+
+it('„Махни“ in the panel: the focus goes to „Затвори“, not nowhere', () => {
+  claimPage()
+  fireEvent.click(screen.getByRole('button', { name: /^Бройки на Бира/ }))
+  const giveBack = screen.getByRole('button', { name: 'Махни: Бира' })
+  giveBack.focus()
+  fireEvent.click(giveBack)
+  expect(change()).toEqual(['releaseUnit'])
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Затвори')
 })
 
 it('„Махни“ on a Unit shared with a Covered seat gives back for the one marked for, and the panel names them', () => {

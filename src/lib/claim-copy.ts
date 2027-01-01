@@ -10,22 +10,25 @@ export const CLAIM_COPY = {
       : 'Докосни това, което е твое.',
   /** On the slip before the first line is taken. */
   empty: 'Докосни ред, за да видиш колко плащаш.',
-  units: (count: number) => (count === 1 ? '1 бройка' : `${count} бройки`),
-  /** For everyone this phone marks for, named right above it. */
-  unitsTogether: (count: number) =>
-    count === 1 ? 'Общо 1 бройка' : `Общо ${count} бройки`,
   partlyPaid: (paid: string, share: string) => `Платени ${paid} от ${share}`,
   notTaken: 'Още не са взети',
+  allTaken: 'Всичко е взето',
   cover: (already: boolean) =>
     already ? 'Промени за кого плащаш' : 'Плащам и за още някого',
   toPay: 'Към плащане',
   seePayment: 'Виж плащането',
   breakdown: 'Разбивка',
-  /** Under the line tapped last. */
-  took: (item: string) => `Взе ${item}`,
-  tookFor: (name: string) => stop(`Взето за ${name}`),
+  /** On the slip, over the name of the dish tapped last. */
+  took: (units: number, inAll: number, name: string | null) =>
+    [
+      units > 1 ? `Взе ${units}` : 'Взе',
+      name ? ` за ${name}` : '',
+      inAll > units ? `, общо ${inAll}` : '',
+    ].join(''),
   giveBack: (units: number) => (units > 1 ? `Махни ${units}` : 'Махни'),
   share: 'Делим',
+  /** In the same place, with nothing tapped last. */
+  more: 'Докосни ред, за да добавиш още.',
   /** A tap on a line with nothing free, where this seat has a Unit. */
   alreadyTaken: (units: number, name: string | null) => {
     if (units > 1) return 'Друга свободна бройка няма.'
@@ -33,4 +36,9 @@ export const CLAIM_COPY = {
   },
   /** The same where only others have it. */
   takenBy: (names: string) => `${stop(`Взето от ${names}`)} Делите ли го?`,
+  /** One line on the slip: what it is about is a notice at the top. */
+  notSeen: (host: string) => `${host} не вижда плащането ти.`,
+  notKnown: (host: string) => `${host} още не знае за плащането ти.`,
+  paymentNews: 'Има новина за плащането ти.',
+  see: 'Виж',
 } as const

@@ -129,13 +129,12 @@ export function GuestPayView({
     assignments: data.assignments,
     seatIds: mySeatIds,
     owedCents: owed,
-    remainingCents: remaining,
     others: Object.fromEntries(
       payment.coveredIds
         .filter((id) => !mySeatIds.some((mine) => mine === id))
-        .map((id) => [id, payment.remainingOf(id)]),
+        .map((id) => [id, receipt.seat(id)?.owedCents ?? 0]),
     ),
-    sentCents: data.sentByMeCents,
+    numberCents: payment.amountCents,
   })
   const friend =
     pendingCover &&

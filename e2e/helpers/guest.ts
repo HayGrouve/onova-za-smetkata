@@ -56,7 +56,7 @@ export async function takeUnit(page: Page, itemName: string, forName?: string) {
 /** On to the Pay step: the amount first. */
 export async function goToPayStep(page: Page) {
   await page
-    .getByRole('button', { name: /^Към плащане|^Виж плащането$/ })
+    .getByRole('button', { name: /^Към плащане|^Виж плащането/ })
     .click()
   await expect(page.getByTestId('pay-total')).toBeVisible()
 }

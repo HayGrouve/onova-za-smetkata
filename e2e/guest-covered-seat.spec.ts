@@ -55,7 +55,6 @@ test('one phone claims and pays for two seats', async ({ browser }) => {
   await expect(pizza().locator('[data-testid^="claim-count-"]')).toHaveText('1')
   await expect(pizza().locator('[data-free]')).toHaveCount(1)
 
-  await expect(payer.page.getByText('Общо 2 бройки')).toBeVisible()
   await expect(payer.page.getByTestId('claim-pay-bar-amount')).toHaveText(
     /20,00/,
   )

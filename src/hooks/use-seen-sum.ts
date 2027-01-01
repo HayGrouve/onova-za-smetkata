@@ -65,40 +65,28 @@ export function useNumberBefore({
   assignments,
   seatIds,
   owedCents,
-  remainingCents,
   others,
-  sentCents,
+  numberCents,
 }: {
   billId: string
   assignments: Parameters<typeof unitsSeen>[0]
   seatIds: readonly string[]
   owedCents: number
-  /** Of the same seats, what is still to pay. */
-  remainingCents: number
-  /** What each other person picked still owes. */
+  /** What each other person picked owes in all. */
   others: SumParts
-  /** Confirmed money this phone sent: after its own payment, count anew. */
-  sentCents: number
+  /** The big number itself. */
+  numberCents: number
 }): number | null {
   const mine = useSumNow(assignments, seatIds, owedCents)
-  const now: SumParts = { ...others, mine: remainingCents }
-  const [seen, setSeen] = useState(() => {
-    const before = sumBefore(seenSums.read(billId), mine) ?? owedCents
-    const parts: SumParts = {
-      ...now,
-      mine: Math.max(0, remainingCents + before - owedCents),
-    }
-    return { sentCents, parts }
-  })
-  const parts = seen.sentCents === sentCents ? seenParts(seen.parts, now) : now
-  if (
-    seen.sentCents !== sentCents ||
-    Object.keys(parts).join() !== Object.keys(seen.parts).join()
-  ) {
-    setSeen({ sentCents, parts })
-  }
+  const now: SumParts = { ...others, mine: owedCents }
+  const [seen, setSeen] = useState<SumParts>(() => ({
+    ...now,
+    mine: sumBefore(seenSums.read(billId), mine) ?? owedCents,
+  }))
+  const parts = seenParts(seen, now)
+  if (Object.keys(parts).join() !== Object.keys(seen).join()) setSeen(parts)
   useEffect(() => {
     seenSums.write(billId, mine)
   }, [billId, mine])
-  return numberBefore(parts, now)
+  return numberBefore(parts, now, numberCents)
 }

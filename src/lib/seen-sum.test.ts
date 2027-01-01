@@ -62,16 +62,21 @@ describe('the big number with other people in it', () => {
     const alone = { mine: 300 }
     const withAni = { mine: 300, ani: 200 }
     let seen = seenParts(alone, withAni)
-    expect(numberBefore(seen, withAni)).toBeNull()
-    expect(numberBefore(seen, { mine: 300, ani: 250 })).toBe(500)
+    expect(numberBefore(seen, withAni, 500)).toBeNull()
+    expect(numberBefore(seen, { mine: 300, ani: 250 }, 550)).toBe(500)
     // Dropped with her new price, and picked again: back to no news.
     seen = seenParts(seen, alone)
-    expect(numberBefore(seen, alone)).toBeNull()
-    expect(
-      numberBefore(seenParts(seen, { mine: 300, ani: 250 }), {
-        mine: 300,
-        ani: 250,
-      }),
-    ).toBeNull()
+    expect(numberBefore(seen, alone, 300)).toBeNull()
+    const again = { mine: 300, ani: 250 }
+    expect(numberBefore(seenParts(seen, again), again, 550)).toBeNull()
+  })
+
+  it('money that came in is no news; a price moved after it is', () => {
+    const seen = { mine: 1921 }
+    // A friend's 17,31 € confirmed: 1,90 € left of the same Share.
+    expect(numberBefore(seen, { mine: 1921 }, 190)).toBeNull()
+    expect(numberBefore(seen, { mine: 1971 }, 240)).toBe(190)
+    // All paid, then dearer: there was nothing to pay before.
+    expect(numberBefore(seen, { mine: 1971 }, 50)).toBe(0)
   })
 })

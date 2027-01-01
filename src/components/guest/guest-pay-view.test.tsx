@@ -419,3 +419,12 @@ it('after paying and after cancelling the focus is on the sum, not lost', async 
   expect(undelivered()).toBeNull()
   expect(focused()).toBe(`${PAY_COPY.toPay('Цвети')}: 3,00\u00a0€`)
 })
+
+it('a friend’s payment the Host confirmed is not a changed sum', () => {
+  owedCents = 1921
+  const becomes = payPage('checked')
+  paidCents = 1731
+  becomes('checked')
+  expect(amount()?.textContent).toBe('1,90\u00a0€')
+  expect(screen.queryByTestId('pay-sum-changed')).toBeNull()
+})

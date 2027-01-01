@@ -16,6 +16,34 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
+function overpaidText({ cents, forName, fromName }: PhoneOverpay): string {
+  return fromName === null
+    ? C.overpaidMine(formatEur(cents), forName)
+    : C.overpaidOther(fromName, formatEur(cents), forName)
+}
+
+function askBackText({ fromName }: PhoneOverpay, hostName: string): string {
+  return fromName === null
+    ? C.askMine(hostName)
+    : C.askOther(hostName, fromName)
+}
+
+/** The claim page's slip has one place for words: the same, as plain text. */
+export function moneyBackText(
+  items: readonly PhoneOverpay[],
+  returnedCents: number,
+  hostName: string,
+): string {
+  return [
+    ...items.map(
+      (item) => `${overpaidText(item)} ${askBackText(item, hostName)}`,
+    ),
+    ...(returnedCents > 0
+      ? [C.returned(hostName, formatEur(returnedCents))]
+      : []),
+  ].join(' ')
+}
+
 /**
  * On the Guest's slip: money paid above a Share, to get back. This phone's own
  * money reads „Даде 3,30 € повече за Мария.“; a Covered seat's own money
@@ -42,18 +70,7 @@ export function OverpaidNote({
             aria-hidden
           />
           <span>
-            <b>
-              {item.fromName === null
-                ? C.overpaidMine(formatEur(item.cents), item.forName)
-                : C.overpaidOther(
-                    item.fromName,
-                    formatEur(item.cents),
-                    item.forName,
-                  )}
-            </b>{' '}
-            {item.fromName === null
-              ? C.askMine(hostName)
-              : C.askOther(hostName, item.fromName)}
+            <b>{overpaidText(item)}</b> {askBackText(item, hostName)}
           </span>
         </p>
       ))}
@@ -234,25 +251,31 @@ function MoneyNotice({
 /** The page has just opened and sends it: usually it is there before this. */
 const SETTLE_MS = 2_000
 
+/** A payment to warn about on the claim page: the Host does not know of it. */
+export function useUndelivered(intent: GuestTransfers['intent']) {
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  const stuck = intent && !intent.delivered && (intent.late || intent.refused)
+  return settled && stuck ? intent : null
+}
+
 /**
  * On the claim page, where a phone lands after its seat lapsed in the bank
  * app: the Host does not know of the payment yet. The Pay step says the same
  * on the slip itself, with „Отмени“.
  */
 export function UndeliveredNotice({
-  transfers: { intent, retry },
+  intent,
+  retry,
   hostName,
 }: {
-  transfers: Pick<GuestTransfers, 'intent' | 'retry'>
+  intent: NonNullable<GuestTransfers['intent']>
+  retry: GuestTransfers['retry']
   hostName: string
 }) {
-  const [settled, setSettled] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(true), SETTLE_MS)
-    return () => clearTimeout(timer)
-  }, [])
-  if (!settled || !intent || intent.delivered) return null
-  if (!intent.late && !intent.refused) return null
   return (
     <MoneyNotice
       role="status"

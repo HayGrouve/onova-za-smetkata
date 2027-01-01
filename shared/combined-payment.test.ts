@@ -241,13 +241,24 @@ describe('besideFriendPays', () => {
       leftCents: 0,
     })
     // A Share that shrank leaves nothing, and an older server says nothing.
-    expect(of({ ...cover, sent: true }, owes(100)).leftCents).toBe(0)
+    expect(of({ ...cover, sent: true }, owes(100))?.leftCents).toBe(0)
     expect(of(cover, owes(670))).toEqual({ paysCents: 350, leftCents: 0 })
+  })
+
+  it('nothing owed any more: no word of a payment not sent yet, but a sent one stays', () => {
+    const cover = { coveredAmountCents: 350 }
+    expect(of({ ...cover, sent: false }, owes(0))).toBeNull()
+    expect(of({ ...cover, sent: true }, owes(0))?.paysCents).toBe(350)
+    // Only the Covered seat owes: the friend pays nothing of it.
+    expect(of({ ...cover, sent: false }, owes(0, 200))).toEqual({
+      paysCents: 0,
+      leftCents: 200,
+    })
   })
 
   it('a Covered seat of this phone is left to pay, unless its own payment waits', () => {
     const cover = { coveredAmountCents: 350, sent: true }
-    expect(of(cover, owes(350, 200)).leftCents).toBe(200)
-    expect(of(cover, owes(350, 200), ['mate']).leftCents).toBe(0)
+    expect(of(cover, owes(350, 200))?.leftCents).toBe(200)
+    expect(of(cover, owes(350, 200), ['mate'])?.leftCents).toBe(0)
   })
 })

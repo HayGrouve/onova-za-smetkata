@@ -202,7 +202,8 @@ export interface FriendPays {
  * What a friend pays for this phone's Guest, and what the phone still owes
  * beside it. Until it is sent it is priced from the bill as it stands, so it
  * has all of the Guest's Share; then it stays as it went. The phone's Covered
- * seats are never in it, unless a payment of their own waits.
+ * seats are never in it, unless a payment of their own waits. Null when there
+ * is nothing to say: not sent, and nothing owed any more.
  */
 export function besideFriendPays(
   cover: FriendPays,
@@ -210,13 +211,13 @@ export function besideFriendPays(
   seatIds: readonly string[],
   waitingIds: readonly string[],
   remainingOf: (seatId: string) => number,
-): { paysCents: number; leftCents: number } {
+): { paysCents: number; leftCents: number } | null {
   const own = remainingOf(ownId)
-  const paysCents =
-    cover.sent === false && own > 0 ? own : cover.coveredAmountCents
+  const paysCents = cover.sent === false ? own : cover.coveredAmountCents
   const others = seatIds
     .filter((id) => id !== ownId && !waitingIds.includes(id))
     .reduce((sum, id) => sum + remainingOf(id), 0)
+  if (cover.sent === false && own + others <= 0) return null
   return {
     paysCents,
     leftCents: (cover.sent ? Math.max(0, own - paysCents) : 0) + others,

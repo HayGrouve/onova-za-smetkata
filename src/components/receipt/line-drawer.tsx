@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { MinusIcon, PlusIcon, UsersIcon, XIcon } from 'lucide-react'
 import { SeatAvatar, useSeats } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
@@ -23,10 +23,13 @@ import { splitUnitShareAmongAssignees } from '../../../shared/unit-share-allocat
 export function LinePanel({
   title,
   onClose,
+  closeRef,
   children,
 }: {
   title: string
   onClose: () => void
+  /** „Затвори“: always there, for a focus whose own button goes away. */
+  closeRef?: Ref<HTMLButtonElement>
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -66,6 +69,7 @@ export function LinePanel({
             {title}
           </h3>
           <button
+            ref={closeRef}
             type="button"
             onClick={close}
             aria-label="Затвори"
@@ -140,6 +144,13 @@ export function ClaimLineDrawer({
   const names = (ids: string[]) =>
     joinLabels(ids.map((id) => labels[id] ?? 'Участник'))
 
+  const closeButton = useRef<HTMLButtonElement>(null)
+  /** For a button its own action takes away: the focus goes to „Затвори“. */
+  const thenGone = (act: () => Promise<unknown>) => () => {
+    closeButton.current?.focus({ preventScroll: true })
+    void act()
+  }
+
   async function submitShare() {
     // Cleared at once, so a slow answer never invites a second share.
     setWithIds([])
@@ -151,7 +162,7 @@ export function ClaimLineDrawer({
   }
 
   return (
-    <LinePanel title={title} onClose={onClose}>
+    <LinePanel title={title} onClose={onClose} closeRef={closeButton}>
       {canCount ? (
         <div className="flex flex-wrap items-center gap-3 pb-3">
           <div
@@ -193,13 +204,18 @@ export function ClaimLineDrawer({
             <br />
             свободни {view.freeUnits.length} от {view.totalUnits}
           </span>
-          {view.freeUnits.length > 1 ? (
+          {/* Its place stays when one Unit or none is left: a tap on the
+              line with the panel open must not move the lines below. */}
+          {group.units.length > 2 ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="ml-auto"
-              onClick={() => void actions.takeAll()}
+              className={cn(
+                'ml-auto',
+                view.freeUnits.length < 2 && 'invisible',
+              )}
+              onClick={thenGone(actions.takeAll)}
             >
               Вземи всички {view.freeUnits.length}
             </Button>
@@ -207,20 +223,38 @@ export function ClaimLineDrawer({
         </div>
       ) : null}
 
-      {group.units.length === 1 && view.mySoloUnits.length > 0 ? (
+      {group.units.length === 1 &&
+      view.mySoloUnits.length + view.freeUnits.length > 0 ? (
         <div className="flex min-h-11 items-center gap-2 pb-2 text-[12px]">
           <span className="min-w-0 flex-1">
-            {forName ? `За ${forName}` : 'Твое'}, {formatEur(view.myShareCents)}
+            {view.freeUnits.length > 0
+              ? 'Свободно'
+              : forName
+                ? `За ${forName}`
+                : 'Твое'}
+            , {formatEur(group.unitPriceCents)}
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label={`Махни: ${group.name}`}
-            onClick={() => void actions.release()}
-          >
-            Махни
-          </Button>
+          {view.freeUnits.length > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Вземи: ${group.name}`}
+              onClick={thenGone(actions.take)}
+            >
+              Вземи
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Махни: ${group.name}`}
+              onClick={thenGone(actions.release)}
+            >
+              Махни
+            </Button>
+          )}
         </div>
       ) : null}
 
@@ -254,7 +288,7 @@ export function ClaimLineDrawer({
               <button
                 type="button"
                 className="min-h-11 px-1.5 text-[11px] font-semibold underline decoration-dotted decoration-2 underline-offset-4"
-                onClick={() => void actions.leave(shared.unit)}
+                onClick={thenGone(() => actions.leave(shared.unit))}
               >
                 {forName ? `Махни ${forName}` : 'Махни ме'}
               </button>
@@ -307,7 +341,7 @@ export function ClaimLineDrawer({
               type="button"
               variant="secondary"
               disabled={withIds.length === 0}
-              onClick={() => void submitShare()}
+              onClick={thenGone(submitShare)}
             >
               {editing ? 'Запази' : 'Сподели 1 бройка'}
             </Button>
@@ -359,7 +393,7 @@ export function ClaimLineDrawer({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void actions.join(option.units[0])}
+                onClick={thenGone(() => actions.join(option.units[0]))}
               >
                 Споделихме я
               </Button>
