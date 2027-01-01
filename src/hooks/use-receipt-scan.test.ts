@@ -85,7 +85,22 @@ const mutations = {
   'receiptScan:dismissScan': vi.fn(),
 }
 
+/** What the server has now, whatever the page last saw. */
+const server: { receipts: Receipt[]; items: unknown[] } = {
+  receipts: [],
+  items: [],
+}
+const convexClient = {
+  query: (fn: FunctionReference<'query'>) =>
+    Promise.resolve(
+      getFunctionName(fn) === 'bills:get'
+        ? { items: server.items, assignments: [] }
+        : server.receipts,
+    ),
+}
+
 vi.mock('convex/react', () => ({
+  useConvex: () => convexClient,
   useQuery: (fn: FunctionReference<'query'>, args: unknown) =>
     getFunctionName(fn) === 'billReceipts:listReceipts'
       ? listReceipts()
@@ -284,6 +299,8 @@ function resetStore() {
   store.latestScan = null
   store.scans = []
   listCache = null
+  server.receipts = []
+  server.items = []
 }
 
 beforeEach(() => {
@@ -440,6 +457,7 @@ describe('useReceiptScan', () => {
       },
     } as unknown as React.ChangeEvent<HTMLInputElement>)
     hook.unmount()
+    server.receipts = [receipt(1), receipt(2), receipt(3)]
     await going
     expect(startedFor()).toEqual(['r1'])
 
@@ -457,6 +475,77 @@ describe('useReceiptScan', () => {
       receipt(3),
     ])
     expect(startedFor()).toEqual(['r1', 'r2', 'r3'])
+  })
+
+  it('asks about lines typed while the photo went up, also once the Host left and is back', async () => {
+    const typed = [
+      { _id: 'i0', name: 'Хляб', unitPriceCents: 200, quantity: 1 },
+    ] as unknown as Items
+    const hook = renderScan()
+    mutations['billReceipts:addReceipt'].mockResolvedValue(rid(1))
+    const going = hook.result.current.handleReceiptChange({
+      target: { files: [new File(['x'], 'a.jpg')], value: 'x' },
+    } as unknown as React.ChangeEvent<HTMLInputElement>)
+    hook.unmount()
+    // Typed since the upload began: the page that is gone never saw it.
+    server.receipts = [receipt(1)]
+    server.items = typed
+    await going
+    expect(startedFor()).toEqual([])
+
+    store.receipts = [receipt(1)]
+    const back = renderScan(typed)
+    await serve(back, {})
+    expect(startedFor()).toEqual([])
+    expect(back.result.current.preScanDialogOpen).toBe(true)
+    await act(() => back.result.current.handlePreScanChoice('add'))
+    expect(mutations['receiptScan:startScan']).toHaveBeenLastCalledWith({
+      billId,
+      receiptId: 'r1',
+      byItself: true,
+      besideLines: ['i0'],
+    })
+    await goesIn(back)
+    expect(back.result.current.status).toMatchObject({
+      state: 'imported',
+      onTop: true,
+    })
+
+    // The next photo: the Host chose about that line already.
+    store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
+    await upload(back, 1, 2)
+    expect(mutations['receiptScan:startScan']).toHaveBeenLastCalledWith({
+      billId,
+      receiptId: 'r2',
+      byItself: true,
+      besideLines: ['i0'],
+    })
+
+    // A line typed while that one is read: the server leaves it for the check.
+    billLines = [
+      ...billLines,
+      { _id: 'i9', name: 'Вода', unitPriceCents: 150, quantity: 1 },
+    ] as unknown as Items
+    expect(back.result.current.reviewBesideOwnLines).toBe(false)
+    await serve(back, { latestScan: doneScan(7, 2) })
+    expect(back.result.current.reviewSheetOpen).toBe(true)
+    expect(back.result.current.reviewBesideOwnLines).toBe(true)
+    back.unmount()
+
+    // Left again with only a receipt's lines there: nothing to ask about.
+    resetStore()
+    store.receipts = [receipt(1, { importedAt: 2, receiptTotalCents: 1300 })]
+    const second = renderScan(linesOfPhoto(1))
+    mutations['billReceipts:addReceipt'].mockResolvedValue(rid(2))
+    const landing = second.result.current.handleReceiptChange({
+      target: { files: [new File(['x'], 'b.jpg')], value: 'x' },
+    } as unknown as React.ChangeEvent<HTMLInputElement>)
+    second.unmount()
+    server.receipts = [...store.receipts, receipt(2)]
+    server.items = linesOfPhoto(1)
+    mutations['receiptScan:startScan'].mockClear()
+    await landing
+    expect(startedFor()).toEqual(['r2'])
   })
 
   it('reads multi-photo uploads sequentially, skips already-read or removed photos, and stops if active read vanishes', async () => {
@@ -709,12 +798,25 @@ describe('useReceiptScan', () => {
     ])
     hook.unmount()
 
+    // Taken off in another tab: nothing left to offer here.
+    resetStore()
+    billLines = []
+    const otherTab = renderScan()
+    await upload(otherTab, 1)
+    await goesIn(otherTab)
+    expect(otherTab.result.current.status.showUndo).toBe(true)
+    billLines = []
+    await serve(otherTab, { receipts: [receipt(1)] })
+    expect(otherTab.result.current.status.showUndo).toBe(false)
+    otherTab.unmount()
+
     // 2. Partial-kept and nothing-left feedback.
     for (const [result, expectedMessage] of [
       [
         { removed: 0, kept: 2 },
         '2 реда останаха: вече са взети или променени.',
       ],
+      [{ removed: 1, kept: 1 }, '1 ред остана: вече е взет или променен.'],
       [{ removed: 0, kept: 0 }, 'Редовете вече не са в сметката.'],
     ] as const) {
       resetStore()

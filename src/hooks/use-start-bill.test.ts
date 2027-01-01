@@ -41,12 +41,15 @@ async function slowly() {
     }),
   )
   const hook = renderHook(() => useStartBill())
+  let started = Promise.resolve(false)
   await act(async () => {
-    void hook.result.current.start(photo())
+    started = hook.result.current.start(photo())
     await vi.advanceTimersByTimeAsync(5000)
   })
   return {
     hook,
+    /** True once the start opened or left a bill, false when it came to nothing. */
+    started: () => started,
     answer: (billId: string) =>
       act(async () => {
         answer(billId)
@@ -91,19 +94,22 @@ describe('useStartBill', () => {
   })
 
   it('says a start takes long, and opens it if the Host waits', async () => {
-    const { hook, answer } = await slowly()
+    const { hook, answer, started } = await slowly()
     expect(hook.result.current.slowStart).toBe('photos')
     await answer('b1')
+    expect(await started()).toBe(true)
     expect(mocks.navigate).toHaveBeenCalledTimes(1)
     expect(hook.result.current.starting).toBe(false)
     expect(takePhotosFor('b1')).toHaveLength(1)
   })
 
   it('opens nothing once the Host gave up on it, and the next start works', async () => {
-    const { hook, answer } = await slowly()
+    const { hook, answer, started } = await slowly()
     act(() => hook.result.current.giveUp())
     expect(hook.result.current.starting).toBe(false)
     await answer('b1')
+    // So whoever started it does not act as if a bill opened.
+    expect(await started()).toBe(false)
     expect(mocks.navigate).not.toHaveBeenCalled()
     expect(takePhotosFor('b1')).toBeNull()
     mocks.create.mockResolvedValue('b1')
@@ -117,7 +123,10 @@ describe('useStartBill', () => {
     hook.unmount()
     await answer('b2')
     expect(mocks.navigate).not.toHaveBeenCalled()
-    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    expect(mocks.toast).toHaveBeenCalledWith(
+      'Новата сметка е готова. Отвори я, за да влезе снимката.',
+      expect.anything(),
+    )
     // The same empty bill again for a second start: neither photo is lost.
     mocks.path.current = '/'
     const again = renderHook(() => useStartBill())

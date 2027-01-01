@@ -105,6 +105,8 @@ describe('receipt-scan-status', () => {
     expect(undoStillFits({ imported, receiptId: 'r1', lines: [asIn[0]] })).toBe(
       true,
     )
+    // None of them is left: nothing to take off.
+    expect(undoStillFits({ imported, receiptId: 'r1', lines: [] })).toBe(false)
   })
 
   it('needs no check only for a trusted read of an unread photo that repeats none, and reviews the rest in its mode', () => {
@@ -640,6 +642,17 @@ describe('readStatus', () => {
       importNote: { receiptIds: ['r2'], count: 2, mode: 'add' },
     })
     expect(one.message).toBe('2 реда от бележка 2 добавени.')
+    // Folded with the photos while the sum check vouches for the lines; on
+    // top when typed lines leave nothing to compare them with.
+    const wentIn = { receiptIds: ['r1'], count: 1, mode: 'add' as const }
+    for (const typed of [false, true]) {
+      expect(
+        readStatus({
+          ...makeInput('settled', { short: false, noLines: false, typed }),
+          importNote: wentIn,
+        }).onTop,
+      ).toBe(typed)
+    }
     expect(one.undoLabel).toBe('Махни редовете на бележка 2')
 
     const batch = readStatus({

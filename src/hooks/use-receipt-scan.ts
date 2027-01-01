@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -28,6 +28,7 @@ import {
   MAX_RECEIPTS_PER_BILL,
   chooseReceiptScanStart,
   importModeForUnrequestedScan,
+  linesFromNoReceipt,
   nextReceiptToScan,
   planReceiptUploads,
   receiptPosition,
@@ -123,6 +124,7 @@ export function useReceiptScan({
   onReceiptUploaded?: () => void
   onLastReceiptRemoved?: () => void
 }) {
+  const convex = useConvex()
   const generateUploadUrl = useMutation(api.files.generateUploadUrl)
   const addReceipt = useMutation(api.billReceipts.addReceipt)
   const removeReceipt = useMutation(api.billReceipts.removeReceipt)
@@ -243,6 +245,10 @@ export function useReceiptScan({
   >(null)
   /** Imports by themselves already told here (receipt and when). */
   const saidRef = useRef(new Set<string>())
+  /** Every line this page has seen on the bill. */
+  const seenLinesRef = useRef(new Set<Id<'items'>>())
+  /** The lines from no receipt the Host chose „Добави“ beside. */
+  const besideLinesRef = useRef<Id<'items'>[]>([])
   const listedReceiptsRef = useRef(listedReceipts)
   listedReceiptsRef.current = listedReceipts
   /**
@@ -542,16 +548,21 @@ export function useReceiptScan({
   }, [latestScan, listedReceipts])
 
   // A photo's lines leave the note and „Махни редовете“ once the Host adds or edits
-  // a line on that receipt: the undo would no longer take the bill back to
-  // how it was. The other photos' lines stay.
+  // a line on that receipt (the undo would no longer take the bill back to
+  // how it was), or once none is left (taken off in another tab). The other
+  // photos' lines stay.
   useEffect(() => {
+    for (const item of items) seenLinesRef.current.add(item._id)
     if (!lastImport) return
-    const parts = lastImport.parts.filter((part) =>
-      undoStillFits({
-        imported: part.lines,
-        receiptId: part.receiptId,
-        lines: items,
-      }),
+    const parts = lastImport.parts.filter(
+      (part) =>
+        // Lines just taken in may come with the next update.
+        !part.lines.some((line) => seenLinesRef.current.has(line.itemId)) ||
+        undoStillFits({
+          imported: part.lines,
+          receiptId: part.receiptId,
+          lines: items,
+        }),
     )
     if (parts.length === lastImport.parts.length) return
     setLastImport(parts.length > 0 ? { ...lastImport, parts } : null)
@@ -594,7 +605,13 @@ export function useReceiptScan({
     requestRef.current = request
     setRequestedReceiptId(receiptId)
     setScanRequested(true)
-    void startScan({ billId, receiptId, byItself }).catch((error: unknown) => {
+    const besideLines = besideLinesRef.current
+    void startScan({
+      billId,
+      receiptId,
+      byItself,
+      ...(byItself && besideLines.length > 0 ? { besideLines } : {}),
+    }).catch((error: unknown) => {
       if (requestRef.current === request) clearRequest()
       if (isCheckFirstRefusal(getConvexErrorData(error))) {
         // The status says so once the list shows that read: the queue
@@ -785,6 +802,12 @@ export function useReceiptScan({
           return
         }
       }
+      if (mode === 'add') {
+        // Holds for the next photos too: nobody asks twice about these lines.
+        besideLinesRef.current = linesFromNoReceipt(receipts, items).map(
+          (line) => line._id,
+        )
+      }
       beginScan(receiptId, mode, preScanNotInEuro)
     } finally {
       choosingRef.current = false
@@ -951,7 +974,7 @@ export function useReceiptScan({
       // about, the read still starts, and a clean one goes in by itself. The
       // rest are read once they are back.
       const first = toRead.at(0)
-      if (first && receipts.length === 0 && items.length === 0) {
+      if (first && (await nothingToAskNow())) {
         void startScan({ billId, receiptId: first, byItself: true }).catch(() =>
           leaveUnreadFor(billId, [first]),
         )
@@ -962,6 +985,23 @@ export function useReceiptScan({
     }
     if (toRead.length > 0) setAutoReadQueue((queue) => [...queue, ...toRead])
     if (!failed && plan.overflow > 0) toast.error(overflowCopy(plan.overflow))
+  }
+
+  /**
+   * Whether the bill has lines from receipts only, asked of the server: this
+   * page is closed and no longer hears what was typed since. False when it
+   * cannot tell.
+   */
+  async function nothingToAskNow(): Promise<boolean> {
+    try {
+      const [{ items: lines }, photos] = await Promise.all([
+        convex.query(api.bills.get, { billId }),
+        convex.query(api.billReceipts.listReceipts, { billId }),
+      ])
+      return linesFromNoReceipt(photos, lines).length === 0
+    } catch {
+      return false
+    }
   }
 
   // The photos picked on Home, which made this bill for them.
@@ -1106,6 +1146,12 @@ export function useReceiptScan({
       reviewDuplicateOf === null
         ? null
         : (receiptPosition(receipts, reviewDuplicateOf)?.number ?? null),
+    /** Lines the Host did not choose „Добави“ beside: the review says so. */
+    reviewBesideOwnLines:
+      importMode === 'add' &&
+      linesFromNoReceipt(receipts, items).some(
+        (line) => !besideLinesRef.current.includes(line._id),
+      ),
     /** Read again as not in euro: the review asks for its currency. */
     reviewAsksCurrency,
     reviewReceiptUrl: activeReceipt?.url ?? null,

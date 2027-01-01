@@ -67,8 +67,9 @@ export function lineChangedSinceImport(
 }
 
 /**
- * Whether „Махни редовете“ still takes the bill back to how it was: no line of that
- * receipt was added by hand or changed since the read put its lines in.
+ * Whether „Махни редовете“ still takes the bill back to how it was: some of the
+ * lines are there, and no line of that receipt was added by hand or changed
+ * since the read put its lines in.
  */
 export function undoStillFits<TId extends string>({
   imported,
@@ -80,6 +81,7 @@ export function undoStillFits<TId extends string>({
   lines: ReadonlyArray<BillLine & { _id: TId }>
 }): boolean {
   const byId = new Map(imported.map((line) => [line.itemId, line]))
+  if (!lines.some((line) => byId.has(line._id))) return false
   return !lines.some((line) => {
     const went = byId.get(line._id)
     if (!went) return receiptId !== undefined && line.receiptId === receiptId
@@ -628,8 +630,9 @@ export function undoNoteCopy(
       ? `Редовете на бележка ${receiptNumber} са махнати.`
       : 'Редовете на бележката са махнати.'
   }
-  const kept = note.kept === 1 ? '1 ред остана' : `${note.kept} реда останаха`
-  return `${kept}: вече са взети или променени.`
+  return note.kept === 1
+    ? '1 ред остана: вече е взет или променен.'
+    : `${note.kept} реда останаха: вече са взети или променени.`
 }
 
 /**
@@ -643,10 +646,16 @@ export function undoNoteCopy(
  */
 export function readStatus(input: ReadStatusInput): ReadStatus {
   const status = readStatusOnly(input)
+  const check = totalsCheck(input.receipts, input.lines, input.extras)
   return {
     ...status,
-    check: totalsCheck(input.receipts, input.lines, input.extras),
-    onTop: !['imported', 'check', 'added', 'none'].includes(status.state),
+    check,
+    // Lines that went in are vouched for by the sum check beside them. With
+    // none (typed lines among them) the note itself has to be seen.
+    onTop:
+      status.state === 'imported'
+        ? check === null
+        : !['check', 'added', 'none'].includes(status.state),
     quietDock:
       status.state === 'reading' ||
       status.state === 'unreviewed' ||
