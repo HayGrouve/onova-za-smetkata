@@ -14,7 +14,7 @@ vi.mock('convex/react', async () => {
     useMutation: (mutation: Parameters<typeof getFunctionName>[0]) => {
       const call = (args: Record<string, unknown>) => {
         sent.push([getFunctionName(mutation), args])
-        return Promise.resolve(null)
+        return Promise.resolve({ itemId: 'beer', unitIndex: 0 })
       }
       return Object.assign(call, { withOptimisticUpdate: () => call })
     },
@@ -102,12 +102,12 @@ function claimPage(
   pendingCover: Props['pendingCover'] = null,
 ) {
   cleanup()
-  render(
+  const page = (now: Props['data']) => (
     <GuestClaimView
       billId={'bill' as Props['billId']}
       shareToken="link"
       sessionToken="session"
-      data={bill}
+      data={now}
       participantId={'Ани' as Props['participantId']}
       mySeatIds={seatIds as Props['mySeatIds']}
       labels={{ host: 'Цвети', Ани: 'Ани', Мария: 'Мария' }}
@@ -116,8 +116,11 @@ function claimPage(
       activeSeats={[]}
       onSwitchIdentity={vi.fn()}
       transfers={{ intent: null, lost: [], ...transfers } as Props['transfers']}
-    />,
+    />
   )
+  const { rerender } = render(page(bill))
+  /** The same page after the Host changed the bill. */
+  return (now: Props['data']) => rerender(page(now))
 }
 
 const toPay = () => screen.queryByRole('button', { name: /^Към плащане/ })
@@ -255,6 +258,8 @@ it('a friend pays and the Guest took more after: says how much is left and when,
   const friend = { payerName: 'Боби', coveredAmountCents: 300, sent: true }
   claimPage({}, data, ['Ани'], friend)
   expect(screen.queryByText(/които не са в това плащане/)).toBeNull()
+  // All of it is the friend's: no sum on the button.
+  screen.getByRole('button', { name: 'Виж плащането' })
   const more = {
     ...data,
     participantBalances: data.participantBalances.map((seat) => ({
@@ -264,6 +269,8 @@ it('a friend pays and the Guest took more after: says how much is left and when,
     })),
   }
   claimPage({}, more, ['Ани'], friend)
+  // Only what is mine to pay, not the 6,20 € with the friend's part.
+  screen.getByRole('button', { name: /^Виж плащането · 3,20\s€$/ })
   const left = PAY_COPY.notInFriends('3,20\u00a0€', 'Цвети')
   expect(left).toContain('Имаш още 3,20\u00a0€, които не са в това плащане.')
   // On the slip, so it is on the screen wherever the receipt is scrolled.
@@ -397,4 +404,31 @@ it('„Делим“ on a line only others hold offers to join their Unit, and n
   expect(panel.textContent).toContain('При Цвети, ти ще платиш 1,50\u00a0€')
   fireEvent.click(screen.getByRole('button', { name: 'Споделихме я' }))
   expect(change()).toEqual(['joinUnit'])
+})
+
+it('the Host fixes the name and the price of the dish tapped last: „Махни“ and the open panel stay', async () => {
+  const update = claimPage(
+    {},
+    {
+      ...data,
+      items: [{ ...data.items[0], quantity: 2 }],
+    },
+  )
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Делим: Бира' }))
+  await act(() => Promise.resolve())
+  const line = document.activeElement
+  update({
+    ...data,
+    items: [
+      { ...data.items[0], name: 'Бира 0.5', unitPriceCents: 350, quantity: 2 },
+    ],
+  })
+  const dock = screen.getByTestId('claim-dock')
+  expect(
+    dock.contains(screen.getByRole('button', { name: 'Махни: Бира 0.5' })),
+  ).toBe(true)
+  expect(screen.getByRole('region', { name: 'Бира 0.5' })).toBeTruthy()
+  // The same line, not a new one: the focus is still on it.
+  expect(document.activeElement).toBe(line)
 })

@@ -29,6 +29,8 @@ export const CLAIM_COPY = {
   share: 'Делим',
   /** In the same place, with nothing tapped last. */
   more: 'Докосни ред, за да добавиш още.',
+  /** In the place for words, while nothing else is said there. */
+  giveBackHow: 'Махаш и делиш от ⋯.',
   /** A tap on a line with nothing free, where this seat has a Unit. */
   alreadyTaken: (units: number, name: string | null) => {
     if (units > 1) return 'Друга свободна бройка няма.'

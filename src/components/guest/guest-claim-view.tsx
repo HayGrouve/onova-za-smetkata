@@ -113,9 +113,17 @@ export function GuestClaimView(props: GuestClaimViewProps) {
   )
 }
 
+const isOneOf = (group: ClaimGroup, itemIds: string[]) =>
+  group.itemIds.some((id) => itemIds.includes(id))
+
+/** A long name would push the slip up over the receipt. */
+const onSlip = (name: string) =>
+  name.length > 20 ? `${name.slice(0, 19).trimEnd()}…` : name
+
 /** The line tapped last: what the tap did, and how to take it back. */
 interface LastTap {
-  key: string
+  /** Not the group's key: the Host may fix its name or price meanwhile. */
+  itemIds: string[]
   seatId: string
   /** Units this tap took; none when the line had no free one. */
   units: number
@@ -140,7 +148,8 @@ function GuestClaimTable({
   const fly = useFly()
   const seatOf = useSeatLookup()
   const [actorId, setActorId] = useClaimingFor(billId, participantId, mySeatIds)
-  const [openKey, setOpenKey] = useState<string | null>(null)
+  /** The lines of the group whose ⋯ panel is open. */
+  const [openIds, setOpenIds] = useState<string[]>([])
   const [lastTap, setLastTap] = useState<LastTap | null>(null)
   const [coveredOpen, setCoveredOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -166,6 +175,7 @@ function GuestClaimTable({
   const receipt = useGuestLiveReceipt(data, activeSeats)
   const { lines: groups, membersOf, freeUnits, freeCents } = receipt
   const viewFor = receipt.lineFor
+  const openGroup = groups.find((group) => isOneOf(group, openIds))
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const mine = mySeatIds.flatMap((id) => receipt.seat(id) ?? [])
   const owedCents = mine.reduce((sum, seat) => sum + seat.owedCents, 0)
@@ -194,6 +204,7 @@ function GuestClaimTable({
   const hostName = data.hostParticipantId
     ? (labels[data.hostParticipantId] ?? 'Домакинът')
     : 'Домакинът'
+  const slipHost = onSlip(hostName)
 
   useRememberSum({
     billId,
@@ -225,21 +236,28 @@ function GuestClaimTable({
     setLastTap(tap)
     // The server's reason is a toast; here only the way back goes.
     void tap.saved?.then((units) => {
-      if (units) return
-      setLastTap((now) => (now?.saved === tap.saved ? null : now))
+      setLastTap((now) => {
+        if (now?.saved !== tap.saved) return now
+        return units && { ...now, itemIds: units.map((unit) => unit.itemId) }
+      })
     })
   }
 
   function take(group: ClaimGroup) {
     if (readOnly) return
     if (viewFor(group, actorId).freeUnits.length === 0) {
-      setLastTap({ key: group.key, seatId: actorId, units: 0, saved: null })
+      setLastTap({
+        itemIds: group.itemIds,
+        seatId: actorId,
+        units: 0,
+        saved: null,
+      })
       return
     }
     // Shown right away; a refused tap is taken back and says so.
     const saved = actions.take(group.itemIds)
     fly(actorId, group.key)
-    remember({ key: group.key, seatId: actorId, units: 1, saved })
+    remember({ itemIds: group.itemIds, seatId: actorId, units: 1, saved })
   }
 
   /** „Махни“: what the last tap took, else one Unit this seat has here. */
@@ -256,13 +274,13 @@ function GuestClaimTable({
 
   /** „Делим“ on the slip: the line's own panel, which scrolls into view. */
   function openPanel(group: ClaimGroup) {
-    setOpenKey(group.key)
+    setOpenIds(group.itemIds)
     const line = `[data-line="${CSS.escape(group.key)}"]`
     document
       .querySelector<HTMLElement>(`${line} [aria-expanded]`)
       ?.focus({ preventScroll: true })
     // Open already: nothing grows, so nothing else brings it back in view.
-    if (openKey === group.key) {
+    if (openGroup === group) {
       document.querySelector(line)?.scrollIntoView({ block: 'nearest' })
     }
   }
@@ -289,7 +307,7 @@ function GuestClaimTable({
       takeAll: () => {
         const units = viewFor(group, actorId).freeUnits.length
         const saved = actions.takeAll(group.itemIds)
-        remember({ key: group.key, seatId: actorId, units, saved })
+        remember({ itemIds: group.itemIds, seatId: actorId, units, saved })
         return saved
       },
       release: ending(() => actions.release(group.itemIds)),
@@ -312,21 +330,21 @@ function GuestClaimTable({
     )
   const friendText =
     pendingCover && friend
-      ? `${formatCoveredGuestBanner(pendingCover.payerName, friend.paysCents)}. ${
+      ? `${formatCoveredGuestBanner(onSlip(pendingCover.payerName), friend.paysCents)}. ${
           friend.leftCents > 0
-            ? PAY_COPY.notInFriends(formatEur(friend.leftCents), hostName)
+            ? PAY_COPY.notInFriends(formatEur(friend.leftCents), slipHost)
             : COMBINED_PAYMENT_MESSAGES.coveredGuestHint
         }`
       : null
   let news: string | null = null
-  if (rejected) news = CLAIM_COPY.notSeen(hostName)
-  else if (unknown) news = CLAIM_COPY.notKnown(hostName)
+  if (rejected) news = CLAIM_COPY.notSeen(slipHost)
+  else if (unknown) news = CLAIM_COPY.notKnown(slipHost)
   else if (transfers.lost.length > 0) news = CLAIM_COPY.paymentNews
   /** What the slip says about the line tapped last. */
   const lastGroup =
     lastTap && !readOnly && lastTap.seatId === actorId
       ? groups.find((group) => {
-          if (group.key !== lastTap.key) return false
+          if (!isOneOf(group, lastTap.itemIds)) return false
           // Gone since, by another phone: then it says nothing.
           const view = viewFor(group, actorId)
           return (
@@ -457,24 +475,24 @@ function GuestClaimTable({
               <ul>
                 {groups.map((group) => (
                   <ClaimLine
-                    key={group.key}
+                    key={group.itemIds[0]}
                     group={group}
                     membersOf={membersOf}
                     mode={readOnly ? 'readonly' : 'claim'}
                     highlightIds={mySeatIds}
                     countIds={[actorId]}
                     countFor={claimingFor ?? undefined}
-                    open={openKey === group.key}
+                    open={openGroup === group}
                     tapLabel={claimingFor ? `За ${claimingFor}` : 'Мое'}
                     onTap={() => take(group)}
                     onMore={() =>
-                      setOpenKey(openKey === group.key ? null : group.key)
+                      setOpenIds(openGroup === group ? [] : group.itemIds)
                     }
                     after={
                       readOnly ? null : (
                         <>
                           <AnimatePresence initial={false}>
-                            {openKey === group.key ? (
+                            {openGroup === group ? (
                               <ClaimLineDrawer
                                 key={`drawer-${actorId}`}
                                 group={group}
@@ -489,7 +507,7 @@ function GuestClaimTable({
                                 participants={receipt.seatOrder}
                                 labels={labels}
                                 actions={lineActions(group)}
-                                onClose={() => setOpenKey(null)}
+                                onClose={() => setOpenIds([])}
                               />
                             ) : null}
                           </AnimatePresence>
@@ -565,6 +583,7 @@ function GuestClaimTable({
                     ]
               }
               friendText={friendText}
+              besideFriendCents={friend ? friend.leftCents : null}
               news={news}
               onNews={showNotices}
               last={
@@ -595,9 +614,9 @@ function GuestClaimTable({
               moneyBack={moneyBackText(
                 moneyBack.overpaid,
                 moneyBack.returnedCents,
-                hostName,
+                slipHost,
               )}
-              hostName={hostName}
+              hostName={slipHost}
               readOnly={readOnly}
               coverLabel={
                 canCover ? CLAIM_COPY.cover(coveredIds.length > 0) : null
@@ -752,6 +771,7 @@ function MySlip({
   cash,
   paidForIds,
   friendText,
+  besideFriendCents,
   news,
   onNews,
   quiet,
@@ -783,6 +803,8 @@ function MySlip({
   paidForIds: string[]
   /** A friend pays for this Guest, and what that leaves. */
   friendText: string | null
+  /** What is left for this phone to pay beside it; null without a friend. */
+  besideFriendCents: number | null
   /** A notice at the top of the page, which may be off the screen. */
   news: string | null
   onNews: () => void
@@ -819,7 +841,8 @@ function MySlip({
   const look = settled || quiet || readOnly
   const nothingYet = owed === 0 && !look
   const cents =
-    (!settled && waitingCents) || (settled || readOnly ? owed : remaining)
+    (!settled && waitingCents) ||
+    (settled || readOnly ? owed : (besideFriendCents ?? remaining))
 
   /** One place, so only what matters most now. */
   let words: string | null = null
@@ -836,6 +859,8 @@ function MySlip({
   } else if (remaining < owed) {
     words = CLAIM_COPY.partlyPaid(formatEur(owed - remaining), formatEur(owed))
   }
+  const moreHint =
+    owed > 0 && !settled && !readOnly ? CLAIM_COPY.giveBackHow : null
   /** No button yet: what there is stands in the middle of the slip. */
   const empty = nothingYet && !last && !news && !words
   const stamp = settled ? 'Платено' : waits ? 'Чака' : null
@@ -905,19 +930,21 @@ function MySlip({
           <button
             type="button"
             onClick={onNews}
-            className="min-h-11 min-w-0 flex-1 text-left text-[12px] leading-tight font-semibold"
+            className="min-h-11 min-w-0 flex-1 text-left text-[12px] leading-[14px] font-semibold"
           >
-            {news}{' '}
-            <span className="underline decoration-dotted decoration-2 underline-offset-4">
-              {CLAIM_COPY.see}
+            <span className="line-clamp-3">
+              {news}{' '}
+              <span className="underline decoration-dotted decoration-2 underline-offset-4">
+                {CLAIM_COPY.see}
+              </span>
             </span>
           </button>
         ) : (
           <p
             role="status"
-            className="min-w-0 flex-1 text-[11px] leading-[14px] text-ink"
+            className="line-clamp-3 min-w-0 flex-1 text-[11px] leading-[14px] text-ink"
           >
-            {words}
+            {words ?? moreHint}
           </p>
         )}
         {stamp ? (
@@ -955,9 +982,16 @@ function MySlip({
                 ? CLAIM_COPY.breakdown
                 : look
                   ? CLAIM_COPY.seePayment
-                  : CLAIM_COPY.toPay}{' '}
-              ·{' '}
-              <span data-testid="claim-pay-bar-amount">{formatEur(cents)}</span>
+                  : CLAIM_COPY.toPay}
+              {/* A friend pays for all of it: no sum is mine. */}
+              {cents === 0 && besideFriendCents === 0 ? null : (
+                <>
+                  {' · '}
+                  <span data-testid="claim-pay-bar-amount">
+                    {formatEur(cents)}
+                  </span>
+                </>
+              )}
             </span>
           </Button>
         )}
