@@ -12,12 +12,8 @@ import { buildParticipantInitials } from '#/lib/participant-initials.ts'
 import { buildPaymentReminder } from '#/lib/payment-reminder.ts'
 import { cn } from '#/lib/utils.ts'
 import { debtToRemind } from '../../../shared/bill-collection.ts'
+import { billNameAndDate } from '../../../shared/default-bill-name.ts'
 import type { Debtor, DebtorBill } from '../../../shared/bill-collection.ts'
-
-const shortDate = new Intl.DateTimeFormat('bg-BG', {
-  day: 'numeric',
-  month: 'short',
-})
 
 export const DEBTORS_COPY = {
   remind: 'Напомни',
@@ -136,8 +132,7 @@ export function DebtorsList({ debtors, owedCents }: DebtorsListProps) {
                           className="flex min-h-11 items-baseline gap-2 py-2 text-[12px] text-ink hover:underline"
                         >
                           <span className="min-w-0 truncate">
-                            {bill.restaurantName.trim() || 'Без име'},{' '}
-                            {shortDate.format(new Date(bill.date))}
+                            {billNameAndDate(bill)}
                           </span>
                           {bill.waitingCents ? (
                             <span className="shrink-0 text-ink-muted">

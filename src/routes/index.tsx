@@ -4,6 +4,8 @@ import { LandingPage } from '#/components/landing/landing-page.tsx'
 import { ReceiptLoading } from '#/components/receipt/receipt-states.tsx'
 import { useHomeView } from '#/hooks/use-home-view.ts'
 import { useFinishMoveToPhone } from '#/hooks/use-move-to-phone.ts'
+import { BILL_NOT_MADE } from '#/hooks/use-start-bill.ts'
+import { getConvexErrorData } from '#/lib/convex-error.ts'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { toast } from 'sonner'
@@ -159,7 +161,7 @@ function HomeNudges() {
     } catch (error) {
       // A guided bill counts against the monthly quota like any other.
       if (!handleMutationError(error)) {
-        toast.error('Неуспешно създаване на сметка')
+        toast.error(getConvexErrorData(error) ?? BILL_NOT_MADE)
       }
     } finally {
       setIsCreating(false)

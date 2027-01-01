@@ -2,6 +2,7 @@ import { CameraIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { PhotoInput } from '#/components/home/photo-input.tsx'
+import { SlowStart } from '#/components/home/slow-start.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import {
   Sheet,
@@ -39,7 +40,7 @@ export function WelcomeSheet({
   const hasExistingBills = billCount > 0
   const cameraRef = useRef<HTMLInputElement>(null)
   /** The first bill is the guided one, and made only once there is a photo. */
-  const { mayStart, start, starting } = useStartBill()
+  const { mayStart, start, starting, slowStart, giveUp } = useStartBill()
 
   async function navigateToGuidedBill(billId: Id<'bills'>) {
     await navigate({
@@ -108,11 +109,6 @@ export function WelcomeSheet({
                 {HOST_ONBOARDING_WELCOME.introBody}
               </SheetDescription>
             </SheetHeader>
-            {error ? (
-              <p className="px-4 text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
             <SheetFooter className="mt-6 flex-col gap-2 sm:flex-col">
               <PhotoInput
                 ref={cameraRef}
@@ -134,6 +130,7 @@ export function WelcomeSheet({
                   ? HOST_ONBOARDING_WELCOME.creating
                   : HOST_ONBOARDING_WELCOME.introPrimary}
               </Button>
+              <SlowStart slowStart={slowStart} giveUp={giveUp} />
               <Button
                 variant="outline"
                 className="h-11 w-full"

@@ -3,18 +3,13 @@ import type { FunctionReturnType } from 'convex/server'
 import { ChevronRightIcon } from 'lucide-react'
 import { formatEur } from '#/lib/format-currency.ts'
 import { cn } from '#/lib/utils.ts'
+import { billNameAndDate } from '../../../shared/default-bill-name.ts'
 import type { api } from '../../../convex/_generated/api'
 
 type OpenBill = FunctionReturnType<
   typeof api.bills.homeOverview
 >['openBills'][number]
 type OpenBillAction = OpenBill['nextAction']
-
-const shortDate = new Intl.DateTimeFormat('bg-BG', {
-  day: '2-digit',
-  month: 'short',
-  timeZone: 'Europe/Sofia',
-})
 
 /** Quickest wins first: bills ready to close, then collecting, then drafts. */
 const ORDER: Record<OpenBillAction, number> = {
@@ -100,7 +95,6 @@ function OpenBillRow({ bill }: { bill: OpenBill }) {
     bill.nextAction === 'finish' && !bill.waitingCents
       ? bill.firstIncompleteStep
       : 4
-  const name = bill.restaurantName.trim()
 
   return (
     <Link
@@ -113,10 +107,10 @@ function OpenBillRow({ bill }: { bill: OpenBill }) {
         <span
           className={cn(
             'block truncate font-medium',
-            !name && 'text-ink-muted italic',
+            !bill.restaurantName.trim() && 'text-ink-muted italic',
           )}
         >
-          {name || 'Без име'}, {shortDate.format(new Date(bill.date))}
+          {billNameAndDate(bill)}
         </span>
         <span className="mt-0.5 block text-[11px] leading-snug text-ink-muted">
           {phaseOf(bill)} · {stateOf(bill)}

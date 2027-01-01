@@ -74,7 +74,7 @@ describe('TipField', () => {
     fireEvent.change(screen.getByLabelText('Бакшиш'), {
       target: { value: '5' },
     })
-    expect(onValidCents).toHaveBeenCalledWith(500)
+    expect(onValidCents).toHaveBeenCalledWith(500, { tapped: false })
 
     // No priced lines and no tip: shows only the rule.
     cleanup()
@@ -97,7 +97,7 @@ describe('TipField', () => {
   it('applies a tapped percent once, shows drift when lines change, and clears drift on re-tap or manual edit', () => {
     const { onValidCents, rerender } = renderTip('0,00')
     fireEvent.click(chip(10))
-    expect(onValidCents).toHaveBeenLastCalledWith(200)
+    expect(onValidCents).toHaveBeenLastCalledWith(200, { tapped: true })
     rerender('2,00', 2000)
     expect(lit(10)).toBe('true')
     expect(screen.queryByTestId('tip-drift')).toBeNull()
@@ -112,7 +112,7 @@ describe('TipField', () => {
 
     // Re-tapping 10% updates to 3,00 € and clears drift.
     fireEvent.click(chip(10))
-    expect(onValidCents).toHaveBeenLastCalledWith(300)
+    expect(onValidCents).toHaveBeenLastCalledWith(300, { tapped: true })
     rerender('3,00', 3000)
     expect(screen.queryByTestId('tip-drift')).toBeNull()
 

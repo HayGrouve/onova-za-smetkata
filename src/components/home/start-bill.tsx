@@ -1,12 +1,13 @@
 import { CameraIcon, Loader2Icon } from 'lucide-react'
 import { useRef } from 'react'
 import { PhotoInput } from '#/components/home/photo-input.tsx'
+import { SlowStart } from '#/components/home/slow-start.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { useStartBill } from '#/hooks/use-start-bill.ts'
 
 /** Home's one way in: the receipt's photo, or the two quiet ways without it. */
 export function StartBill() {
-  const { mayStart, start, starting } = useStartBill()
+  const { mayStart, start, starting, slowStart, giveUp } = useStartBill()
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
   const startWithPhotos = (files: File[]) =>
@@ -55,6 +56,7 @@ export function StartBill() {
           Въведи на ръка
         </Button>
       </div>
+      <SlowStart slowStart={slowStart} giveUp={giveUp} />
     </section>
   )
 }

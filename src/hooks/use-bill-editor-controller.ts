@@ -225,6 +225,9 @@ export function useBillEditorController({
     receiptScan.completedScan,
   ])
 
+  // What was just edited is on the bill before another stage shows it.
+  useEffect(() => void flushSaveRef.current(), [step])
+
   // At the table by any way (the button, the phase, a link) a bill has a name:
   // the one just typed goes out first, and only without one it is „Сметка 31.12“.
   const needsDefaultName =
@@ -234,7 +237,6 @@ export function useBillEditorController({
     !bill.restaurantName.trim()
   useEffect(() => {
     if (!needsDefaultName) return
-    void flushSaveRef.current()
     // Nothing waits for it: closing fills the name in as well.
     void fillDefaultName({ billId }).catch(() => undefined)
   }, [needsDefaultName, billId, fillDefaultName])
@@ -366,8 +368,10 @@ export function useBillEditorController({
     })
   }, [onboardingActive, billId, relations, recordPreparedIfNeeded])
 
-  function handleTipValidCents(cents: number) {
+  function handleTipValidCents(cents: number, { tapped }: { tapped: boolean }) {
     scheduleSave({ tipCents: cents })
+    // „Общо“ follows a tapped percent at once.
+    if (tapped) void flushSave()
   }
 
   function handleExtraCents(kind: 'discount' | 'service', cents: number) {
