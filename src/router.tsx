@@ -1,7 +1,10 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router'
+import { installLayerHistory } from '#/lib/layer-history.ts'
 import { routeTree } from './routeTree.gen'
 
 export function getRouter() {
+  // First: the router's history then wraps the one that knows about layers.
+  installLayerHistory()
   const router = createTanStackRouter({
     routeTree,
     scrollRestoration: true,
