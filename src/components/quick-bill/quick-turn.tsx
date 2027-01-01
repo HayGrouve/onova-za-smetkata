@@ -86,7 +86,9 @@ export function QuickTurn({
     if (!result.ok) {
       flashError(
         group.key,
-        'Всичко от реда е взето. Дели ли с някого? Задръж реда.',
+        receipt.lineFor(group, seatId).myUnitCount > 0
+          ? 'Свободна бройка няма. Махаш своите от ⋯ вдясно.'
+          : 'Всичко от реда е взето. Дели ли с някого? Задръж реда.',
       )
       return
     }
@@ -201,7 +203,7 @@ export function QuickTurn({
 
         <Receipt className="mt-3">
           <p className="pt-3 text-[12px] leading-relaxed">
-            Докосни ред, за да вземеш бройка. Задръж го за делене и брой.
+            Докосни ред, за да вземеш бройка. Махаш и делиш от ⋯.
           </p>
           <Rule />
           {groups.length === 0 ? (
@@ -223,9 +225,6 @@ export function QuickTurn({
                   onTap={() => take(group)}
                   onMore={() =>
                     setOpenKey(openKey === group.key ? null : group.key)
-                  }
-                  onReleaseUnit={(unit, holderId) =>
-                    editLine((b) => leaveQuickBillUnit(b, unit, holderId))
                   }
                   after={
                     <AnimatePresence initial={false}>

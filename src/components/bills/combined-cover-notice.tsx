@@ -7,6 +7,8 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 export interface CombinedCoverNoticeProps {
   payerName: string
   coveredAmountCents: number
+  /** Instead of „Не е нужно да плащаш“, once that is not the whole truth. */
+  note?: string
 }
 
 function formatCoveredGuestBanner(
@@ -21,6 +23,7 @@ function formatCoveredGuestBanner(
 export function CombinedCoverNotice({
   payerName,
   coveredAmountCents,
+  note,
 }: CombinedCoverNoticeProps) {
   return (
     <Card className="border-accent-foreground/40 bg-accent/40">
@@ -32,8 +35,8 @@ export function CombinedCoverNotice({
           />
           <span>{formatCoveredGuestBanner(payerName, coveredAmountCents)}</span>
         </p>
-        <p className="text-xs text-muted-foreground">
-          {COMBINED_PAYMENT_MESSAGES.coveredGuestHint}
+        <p className={note ? 'text-xs' : 'text-xs text-muted-foreground'}>
+          {note ?? COMBINED_PAYMENT_MESSAGES.coveredGuestHint}
         </p>
       </CardContent>
     </Card>

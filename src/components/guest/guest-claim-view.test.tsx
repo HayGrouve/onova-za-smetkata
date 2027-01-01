@@ -6,19 +6,31 @@ import { CLAIM_COPY } from '#/lib/claim-copy.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { GuestClaimView } from './guest-claim-view.tsx'
 
-vi.mock('convex/react', () => ({
-  useMutation: () =>
-    Object.assign(vi.fn(), { withOptimisticUpdate: () => vi.fn() }),
-  useQuery: () => null,
-}))
+/** What the page asked the server to do, in order. */
+const sent = vi.hoisted(() => [] as Array<[string, Record<string, unknown>]>)
+vi.mock('convex/react', async () => {
+  const { getFunctionName } = await import('convex/server')
+  return {
+    useMutation: (mutation: Parameters<typeof getFunctionName>[0]) => {
+      const call = (args: Record<string, unknown>) => {
+        sent.push([getFunctionName(mutation), args])
+        return Promise.resolve(null)
+      }
+      return Object.assign(call, { withOptimisticUpdate: () => call })
+    },
+    useQuery: () => null,
+  }
+})
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 
 beforeEach(() => {
+  sent.length = 0
   Element.prototype.scrollIntoView = () => undefined
   // A phone that once folded the dock keeps the key; folding is gone.
   localStorage.clear()
   sessionStorage.clear()
   localStorage.setItem('onova-dock-collapsed', '1')
+  vi.stubGlobal('CSS', { escape: (text: string) => text })
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -87,6 +99,7 @@ function claimPage(
   transfers: Partial<Props['transfers']> = {},
   bill: Props['data'] = data,
   seatIds = ['Ани'],
+  pendingCover: Props['pendingCover'] = null,
 ) {
   cleanup()
   render(
@@ -99,7 +112,7 @@ function claimPage(
       mySeatIds={seatIds as Props['mySeatIds']}
       labels={{ host: 'Цвети', Ани: 'Ани', Мария: 'Мария' }}
       readOnly={false}
-      pendingCover={null}
+      pendingCover={pendingCover}
       activeSeats={[]}
       onSwitchIdentity={vi.fn()}
       transfers={{ intent: null, lost: [], ...transfers } as Props['transfers']}
@@ -220,4 +233,148 @@ it('a Covered seat picked for the next taps is still picked after a reload', () 
   // No longer covered from here: the taps are the Guest's own again.
   claimPage({}, table)
   expect(screen.getByRole('button', { name: /^Мое: Бира/ })).toBeTruthy()
+})
+
+const maria = {
+  ...data,
+  participants: [
+    ...data.participants,
+    { _id: 'Мария', name: 'Мария', sortOrder: 2 },
+  ],
+}
+const change = () => sent.map(([name]) => name.split(':')[1])
+
+it('a friend pays and the Guest took more after: says how much is left and when, without a red button', () => {
+  const friend = { payerName: 'Боби', coveredAmountCents: 300, sent: true }
+  claimPage({}, data, ['Ани'], friend)
+  expect(screen.queryByText(/които не са в това плащане/)).toBeNull()
+  const more = {
+    ...data,
+    participantBalances: data.participantBalances.map((seat) => ({
+      ...seat,
+      owedCents: 620,
+      remainingCents: 620,
+    })),
+  }
+  claimPage({}, more, ['Ани'], friend)
+  const left = PAY_COPY.notInFriends('3,20\u00a0€', 'Цвети')
+  expect(left).toContain('Имаш още 3,20\u00a0€, които не са в това плащане.')
+  // On the page and on the slip.
+  expect(document.body.textContent.split(left)).toHaveLength(3)
+  expect(screen.queryByText(/Не е нужно/)).toBeNull()
+  expect(
+    screen
+      .getAllByRole('button')
+      .filter((one) => one.dataset.variant === 'default'),
+  ).toEqual([])
+})
+
+it('whom the taps are for can be switched while a payment waits, as long as lines can be tapped', () => {
+  const waiting = { intent, delivered: true } as Partial<Props['transfers']>
+  const table = { ...maria, waitingTransferSeatIds: ['Ани'] } as Props['data']
+  claimPage(waiting, table, ['Ани', 'Мария'])
+  fireEvent.click(screen.getByRole('button', { name: 'Мария' }))
+  expect(screen.getByRole('button', { name: /^За Мария: Бира/ })).toBeTruthy()
+  // One seat: nobody to switch to.
+  claimPage(waiting, table)
+  expect(screen.queryByText('Отбелязваш за')).toBeNull()
+})
+
+it('a tap repeated on the same spot takes again, also when „Махни“ has come under the finger', () => {
+  const six = {
+    ...data,
+    items: [{ ...data.items[0], quantity: 6 }],
+    assignments: [],
+  } as Props['data']
+  claimPage({}, six)
+  const tap = (name: RegExp, clientY: number) =>
+    fireEvent.click(screen.getByRole('button', { name }), {
+      detail: 1,
+      clientX: 180,
+      clientY,
+    })
+  tap(/^Мое: Бира/, 300)
+  tap(/^Делим: Бира/, 304)
+  tap(/^Мое: Бира/, 300)
+  expect(change()).toEqual(['takeUnit', 'takeUnit', 'takeUnit'])
+  // Somewhere else it is a button of its own.
+  tap(/^Делим: Бира/, 360)
+  expect(screen.getByRole('region', { name: 'Бира' })).toBeTruthy()
+  expect(change()).toHaveLength(3)
+  // „Делим“ is gone: the focus is on what closes the panel.
+  expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true')
+})
+
+it('another line that has come under the finger: a double tap is still the first line, a later tap is its own', () => {
+  const two = {
+    ...data,
+    items: [
+      { ...data.items[0], quantity: 6 },
+      { ...data.items[0], _id: 'soup', name: 'Супа', sortOrder: 1 },
+    ],
+    assignments: [],
+  } as unknown as Props['data']
+  vi.useFakeTimers()
+  claimPage({}, two)
+  const tap = (name: RegExp) =>
+    fireEvent.click(screen.getByRole('button', { name }), {
+      detail: 1,
+      clientX: 180,
+      clientY: 300,
+    })
+  const items = () => sent.flatMap(([, args]) => args.itemIds)
+  tap(/^Мое: Бира/)
+  vi.advanceTimersByTime(300)
+  tap(/^Мое: Супа/)
+  expect(items()).toEqual(['beer', 'beer'])
+  vi.advanceTimersByTime(700)
+  tap(/^Мое: Супа/)
+  expect(items()).toEqual(['beer', 'beer', 'soup'])
+})
+
+it('„Махни“ on a Unit shared with a Covered seat gives back for the one marked for, and the panel names them', () => {
+  const shared = {
+    ...maria,
+    assignments: ['Ани', 'Мария'].map((participantId) => ({
+      _id: participantId,
+      itemId: 'beer',
+      participantId,
+      unitIndex: 0,
+    })),
+  } as unknown as Props['data']
+  const seats = ['Ани', 'Мария']
+  for (const who of seats) {
+    sent.length = 0
+    sessionStorage.clear()
+    claimPage({}, shared, seats)
+    fireEvent.click(
+      screen.getByRole('button', { name: who === 'Ани' ? 'теб' : who }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: /: Бира/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Махни: Бира' }))
+    expect(sent.map(([, args]) => args.participantId)).toEqual([who])
+  }
+  fireEvent.click(screen.getByRole('button', { name: /^Бройки на Бира/ }))
+  const panel = screen.getByRole('region', {
+    name: 'Бира, за Мария',
+  }).textContent
+  expect(panel).toContain('Мария дели с Ани, за Мария')
+  expect(panel).not.toMatch(/твои|Делиш|ти плащаш/)
+})
+
+it('„Делим“ on a line only others hold offers to join their Unit, and no button that cannot be used', () => {
+  const taken = {
+    ...data,
+    assignments: [
+      { _id: 'a1', itemId: 'beer', participantId: 'host', unitIndex: 0 },
+    ],
+  } as unknown as Props['data']
+  claimPage({}, taken)
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Делим: Бира' }))
+  const panel = screen.getByRole('region', { name: 'Бира' })
+  expect(panel.querySelector('button:disabled')).toBeNull()
+  expect(panel.textContent).toContain('При Цвети, ти ще платиш 1,50\u00a0€')
+  fireEvent.click(screen.getByRole('button', { name: 'Споделихме я' }))
+  expect(change()).toEqual(['joinUnit'])
 })

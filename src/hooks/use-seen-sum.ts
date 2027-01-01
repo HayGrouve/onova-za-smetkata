@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createKeptValue } from '#/lib/kept-value.ts'
-import { createSeenSums, sumBefore, unitsSeen } from '#/lib/seen-sum.ts'
-import type { SeenSum } from '#/lib/seen-sum.ts'
+import {
+  createSeenSums,
+  numberBefore,
+  seenParts,
+  sumBefore,
+  unitsSeen,
+} from '#/lib/seen-sum.ts'
+import type { SeenSum, SumParts } from '#/lib/seen-sum.ts'
 
 const seenSums = createSeenSums(createKeptValue('onova-guest-seen-sums'))
 
@@ -49,26 +55,50 @@ export function useRememberSum({
 }
 
 /**
- * On the Pay step: what the same Units came to when this Guest last saw them,
- * if that has changed since, also while they look at it. Otherwise null.
+ * On the Pay step: what the big number was before the Host (or anyone but this
+ * Guest) moved it. This phone's own seats count from when the Guest last saw
+ * them, also on an earlier visit; people picked here from when they were.
+ * Null when there is no news.
  */
-export function useSumBefore({
+export function useNumberBefore({
   billId,
   assignments,
   seatIds,
-  cents,
+  owedCents,
+  remainingCents,
+  others,
+  sentCents,
 }: {
   billId: string
   assignments: Parameters<typeof unitsSeen>[0]
   seatIds: readonly string[]
-  cents: number
+  owedCents: number
+  /** Of the same seats, what is still to pay. */
+  remainingCents: number
+  /** What each other person picked still owes. */
+  others: SumParts
+  /** Confirmed money this phone sent: after its own payment, count anew. */
+  sentCents: number
 }): number | null {
-  const now = useSumNow(assignments, seatIds, cents)
-  const [seen, setSeen] = useState(() => seenSums.read(billId) ?? now)
-  // Other Units: another sum is no news, and the next change counts from here.
-  if (seen.units !== now.units) setSeen(now)
+  const mine = useSumNow(assignments, seatIds, owedCents)
+  const now: SumParts = { ...others, mine: remainingCents }
+  const [seen, setSeen] = useState(() => {
+    const before = sumBefore(seenSums.read(billId), mine) ?? owedCents
+    const parts: SumParts = {
+      ...now,
+      mine: Math.max(0, remainingCents + before - owedCents),
+    }
+    return { sentCents, parts }
+  })
+  const parts = seen.sentCents === sentCents ? seenParts(seen.parts, now) : now
+  if (
+    seen.sentCents !== sentCents ||
+    Object.keys(parts).join() !== Object.keys(seen.parts).join()
+  ) {
+    setSeen({ sentCents, parts })
+  }
   useEffect(() => {
-    seenSums.write(billId, now)
-  }, [billId, now])
-  return sumBefore(seen, now)
+    seenSums.write(billId, mine)
+  }, [billId, mine])
+  return numberBefore(parts, now)
 }

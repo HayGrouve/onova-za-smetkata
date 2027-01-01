@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import type { ReactNode } from 'react'
-import { AlertTriangleIcon, MinusIcon, MoreHorizontalIcon } from 'lucide-react'
+import { AlertTriangleIcon, MoreHorizontalIcon } from 'lucide-react'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { useLongPress } from '#/hooks/use-long-press.ts'
 import { formatEur } from '#/lib/format-currency.ts'
@@ -37,7 +37,6 @@ export function ClaimLine({
   error,
   onTap,
   onMore,
-  onReleaseUnit,
   tapLabel,
   after,
 }: {
@@ -54,8 +53,6 @@ export function ClaimLine({
   error?: string | null
   onTap?: () => void
   onMore?: () => void
-  /** Guest: tapping your own avatar in a slot gives that Unit back. */
-  onReleaseUnit?: (unit: UnitRef, seatId: string) => void
   /** Accessible name of the tap action, e.g. „Мое“. */
   tapLabel?: string
   /** Rendered inside the line under it (the line's Units panel). */
@@ -112,7 +109,9 @@ export function ClaimLine({
         ) : (
           (countFor && whose) || 'твое'
         )}
-        {sharedWith.length > 0 ? `, делиш с ${fewNames(sharedWith, 2)}` : null}
+        {sharedWith.length > 0
+          ? `, ${countFor ? 'дели' : 'делиш'} с ${fewNames(sharedWith, 2)}`
+          : null}
       </>
     ) : untouched && mode !== 'readonly' ? (
       'никой още'
@@ -129,6 +128,7 @@ export function ClaimLine({
         <div className="relative min-w-0 flex-1">
           <button
             type="button"
+            data-take
             disabled={!tappable}
             onClick={() => {
               if (hold.endedHold()) return
@@ -189,7 +189,6 @@ export function ClaimLine({
                 group={group}
                 members={members}
                 highlightIds={highlightIds}
-                onReleaseUnit={mode === 'claim' ? onReleaseUnit : undefined}
               />
             </span>
           </div>
@@ -238,34 +237,24 @@ export function ClaimLine({
 
 /**
  * One slot per Unit: dashed when free, seat avatars when taken (stacked when
- * shared). On a guest phone your own slots are buttons with a minus badge,
- * a finger wide each; only where many Units share a line do they sit closer
- * (the line's panel has the big „−“ for those).
+ * shared). Only pictures: a tap anywhere on them is a tap on the line, so
+ * the same tap repeated never gives a Unit back.
  */
 function Slots({
   group,
   members,
   highlightIds,
-  onReleaseUnit,
 }: {
   group: ClaimGroup
   members: string[][]
   highlightIds: string[]
-  onReleaseUnit?: (unit: UnitRef, seatId: string) => void
 }) {
   const seatOf = useSeatLookup()
   const many = group.units.length > 6
-  const releasable =
-    !!onReleaseUnit &&
-    members.some((ids) => ids.some((id) => highlightIds.includes(id)))
   return (
     <span
       data-slots
-      className={cn(
-        'ml-auto flex min-w-0 flex-wrap items-center justify-end',
-        // The buttons' height goes into the line's own padding.
-        releasable ? '-my-[11px] gap-x-1' : 'gap-2',
-      )}
+      className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2"
     >
       {group.units.map((unit, unitIdx) => {
         const ids = members[unitIdx] ?? []
@@ -282,7 +271,6 @@ function Slots({
             />
           )
         }
-        const heldBy = ids.find((id) => highlightIds.includes(id))
         const avatars = (
           <AnimatePresence initial={false}>
             {ids.map((id, i) => {
@@ -316,7 +304,8 @@ function Slots({
         const slotClass = cn(
           'relative inline-flex items-center rounded-full',
           ids.length > 1 && 'bg-paper-2 p-px pr-1',
-          heldBy && 'outline-2 outline-offset-1 outline-ink outline-solid',
+          ids.some((id) => highlightIds.includes(id)) &&
+            'outline-2 outline-offset-1 outline-ink outline-solid',
         )
         const share =
           ids.length > 1 ? (
@@ -324,32 +313,6 @@ function Slots({
               1/{ids.length}
             </span>
           ) : null
-        if (heldBy && onReleaseUnit) {
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onReleaseUnit(unit, heldBy)}
-              aria-label={`Върни бройка ${unitIdx + 1} от ${group.name}${ids.length > 1 ? ', махни ме от споделената' : ''}`}
-              className={cn(
-                'pointer-events-auto grid h-11 place-items-center',
-                many ? 'min-w-8' : 'min-w-11',
-              )}
-            >
-              <span className={slotClass}>
-                {avatars}
-                {share}
-                <span className="absolute -right-1.5 -bottom-1.5 grid size-[14px] place-items-center rounded-full bg-ink text-paper ring-[1.5px] ring-paper">
-                  <MinusIcon
-                    className="size-2.5"
-                    strokeWidth={3.5}
-                    aria-hidden
-                  />
-                </span>
-              </span>
-            </button>
-          )
-        }
         return (
           <span key={key} className={slotClass}>
             {avatars}

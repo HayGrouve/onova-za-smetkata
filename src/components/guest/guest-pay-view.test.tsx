@@ -45,6 +45,9 @@ let paidCents: number
 let owedCents: number
 let settings: object
 let rejection: object | null
+/** Ани owes too, and nobody pays for her yet. */
+let aniCents: number | null
+let friend: Props['pendingCover']
 const send = vi.fn<() => Promise<Response>>()
 const answer = (body: object) => Response.json(body)
 
@@ -54,6 +57,8 @@ beforeEach(() => {
   owedCents = 300
   settings = { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
   rejection = null
+  aniCents = null
+  friend = null
   localStorage.clear()
   send
     .mockReset()
@@ -86,10 +91,10 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
     payerId: BOBI,
     mySeatIds: [BOBI],
     activeSeats: [],
-    labels: { host: 'Цвети', bobi: 'Боби' },
+    labels: { host: 'Цвети', bobi: 'Боби', ani: 'Ани' },
     readOnly: false,
     sessionCheck,
-    pendingCover: null,
+    pendingCover: friend,
     heldElsewhereIds: [],
     data: {
       bill: { restaurantName: 'Механа', status: 'draft' },
@@ -97,6 +102,9 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
       participants: [
         { _id: 'host', name: 'Цвети', sortOrder: 0 },
         { _id: BOBI, name: 'Боби', sortOrder: 1 },
+        ...(aniCents === null
+          ? []
+          : [{ _id: 'ani', name: 'Ани', sortOrder: 2 }]),
       ],
       items: [
         {
@@ -106,8 +114,24 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
           unitPriceCents: owedCents,
           sortOrder: 0,
         },
+        ...(aniCents === null
+          ? []
+          : [
+              {
+                _id: 'cake',
+                name: 'Торта',
+                quantity: 1,
+                unitPriceCents: aniCents,
+                sortOrder: 1,
+              },
+            ]),
       ],
-      assignments: [{ itemId: 'soup', participantId: BOBI, unitIndex: 0 }],
+      assignments: [
+        { itemId: 'soup', participantId: BOBI, unitIndex: 0 },
+        ...(aniCents === null
+          ? []
+          : [{ itemId: 'cake', participantId: 'ani', unitIndex: 0 }]),
+      ],
       participantBalances: [
         {
           participantId: BOBI,
@@ -121,6 +145,22 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
           returned: [],
           holdsMoney: false,
         },
+        ...(aniCents === null
+          ? []
+          : [
+              {
+                participantId: 'ani',
+                name: 'Ани',
+                owedCents: aniCents,
+                paidCents: 0,
+                remainingCents: aniCents,
+                sent: null,
+                overpaid: [],
+                overpaidCents: 0,
+                returned: [],
+                holdsMoney: false,
+              },
+            ]),
       ],
       waitingTransferSeatIds: [],
       sentByMeCents: paidCents,
@@ -322,4 +362,60 @@ it('says so when the sum is not the one this phone showed for the same Units', (
   expect(changed()?.textContent).toBe(
     PAY_COPY.sumChanged('3,00\u00a0€', '3,50\u00a0€'),
   )
+})
+
+it('a price changed for a picked person is said too; picking and dropping them is not news', () => {
+  aniCents = 200
+  const becomes = payPage('checked')
+  const changed = () => screen.queryByTestId('pay-sum-changed')?.textContent
+  /** The server keeps whom the Guest picked, before any money is sent. */
+  const picked = (ids: string[]) => {
+    pending = {
+      _id: 'request',
+      totalCents: 0,
+      coveredParticipantIds: ids,
+      payerParticipantId: BOBI,
+    }
+    becomes('checked')
+  }
+  picked(['ani'])
+  expect(amount()?.textContent).toBe('5,00\u00a0€')
+  expect(changed()).toBeUndefined()
+  aniCents = 250
+  becomes('checked')
+  expect(changed()).toBe(PAY_COPY.sumChanged('5,00\u00a0€', '5,50\u00a0€'))
+  picked([])
+  expect(amount()?.textContent).toBe('3,00\u00a0€')
+  expect(changed()).toBeUndefined()
+})
+
+it('a friend pays and the Guest took more after: what is left and when, not „Не е нужно“', () => {
+  friend = { payerName: 'Ани', coveredAmountCents: 300, sent: true }
+  owedCents = 620
+  payPage('checked')
+  expect(document.body.textContent).toContain(
+    PAY_COPY.notInFriends('3,20\u00a0€', 'Цвети'),
+  )
+  expect(document.body.textContent).not.toContain('Не е нужно')
+  expect(
+    screen
+      .getAllByRole('button')
+      .filter((one) => one.dataset.variant === 'default'),
+  ).toEqual([])
+})
+
+it('after paying and after cancelling the focus is on the sum, not lost', async () => {
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  payPage('checked')
+  const press = (name: string) => {
+    button(name)!.focus()
+    fireEvent.click(button(name)!)
+  }
+  const focused = () => document.activeElement?.getAttribute('aria-label')
+  press(PAY_COPY.cash)
+  await vi.waitFor(() => expect(undelivered()).not.toBeNull())
+  expect(focused()).toBe(`${PAY_COPY.cashLabel('Цвети')}: 3,00\u00a0€`)
+  press(PAY_COPY.cancelCash)
+  expect(undelivered()).toBeNull()
+  expect(focused()).toBe(`${PAY_COPY.toPay('Цвети')}: 3,00\u00a0€`)
 })

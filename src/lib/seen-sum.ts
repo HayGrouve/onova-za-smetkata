@@ -38,6 +38,31 @@ export function sumBefore(seen: SeenSum | null, now: SeenSum): number | null {
   return seen.cents
 }
 
+/**
+ * The Pay step's big number in parts: this phone's seats as one, and each
+ * other person the Guest picked.
+ */
+export type SumParts = Readonly<Record<string, number>>
+
+/**
+ * The parts to compare with from now on. Picking or dropping a person is the
+ * Guest's own tap, no news: a new part starts at what it is now.
+ */
+export function seenParts(seen: SumParts, now: SumParts): SumParts {
+  return Object.fromEntries(
+    Object.entries(now).map(([id, cents]) => [id, seen[id] ?? cents]),
+  )
+}
+
+const total = (parts: SumParts) =>
+  Object.values(parts).reduce((sum, cents) => sum + cents, 0)
+
+/** What the number was before somebody else moved it; null if nobody did. */
+export function numberBefore(seen: SumParts, now: SumParts): number | null {
+  const before = total(seenParts(seen, now))
+  return before === total(now) ? null : before
+}
+
 /** Per bill, on this phone; only the last few bills are kept. */
 export function createSeenSums(kept: KeptValue) {
   function all(): Array<[string, SeenSum]> {

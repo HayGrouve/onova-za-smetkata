@@ -37,6 +37,14 @@ export function LinePanel({
       behavior: reduceMotion ? 'auto' : 'smooth',
     })
   }
+  function close() {
+    // The button goes away under the focus: back to what opened the panel.
+    ref.current
+      ?.closest('[data-line]')
+      ?.querySelector<HTMLElement>('[aria-expanded]')
+      ?.focus({ preventScroll: true })
+    onClose()
+  }
   return (
     <motion.div
       ref={ref}
@@ -59,9 +67,9 @@ export function LinePanel({
           </h3>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label="Затвори"
-            className="-mr-2 grid size-11 place-items-center text-ink-muted hover:text-ink"
+            className="-mr-2 grid size-11 shrink-0 place-items-center text-ink-muted hover:text-ink"
           >
             <XIcon className="size-4" strokeWidth={1.75} aria-hidden />
           </button>
@@ -85,12 +93,14 @@ export interface LineActions {
 /**
  * Claiming one line for one seat: a quantity stepper, sharing a Unit with
  * chosen people (price preview), and joining a Unit someone already has.
+ * Only what can be done now is there: with no Unit to share, joining one is.
  */
 export function ClaimLineDrawer({
   group,
   view,
   actorId,
   title,
+  forName,
   participants,
   labels,
   actions,
@@ -100,6 +110,8 @@ export function ClaimLineDrawer({
   view: ClaimGroupSeatView
   actorId: string
   title: string
+  /** Marking for a Covered seat: their name, where it else says „ти“. */
+  forName?: string
   participants: Array<{ id: string; sortOrder: number }>
   labels: Record<string, string>
   actions: LineActions
@@ -120,6 +132,11 @@ export function ClaimLineDrawer({
           participants,
         ).find((portion) => portion.id === actorId)?.cents ?? 0)
       : 0
+  /** With nothing of theirs and nothing free there is no count to change. */
+  const canCount =
+    group.units.length > 1 &&
+    (view.myUnitCount > 0 || view.freeUnits.length > 0)
+  const whose = forName ? `за ${forName}` : 'твои'
   const names = (ids: string[]) =>
     joinLabels(ids.map((id) => labels[id] ?? 'Участник'))
 
@@ -135,7 +152,7 @@ export function ClaimLineDrawer({
 
   return (
     <LinePanel title={title} onClose={onClose}>
-      {group.units.length > 1 ? (
+      {canCount ? (
         <div className="flex flex-wrap items-center gap-3 pb-3">
           <div
             className="flex items-center rounded-full border-2 border-ink"
@@ -169,8 +186,10 @@ export function ClaimLineDrawer({
           </div>
           <span className="text-[11px] leading-snug text-ink-muted">
             {view.myUnitCount > 0
-              ? `твои ${formatEur(view.myShareCents)}`
-              : 'още нямаш'}
+              ? `${whose} ${formatEur(view.myShareCents)}`
+              : forName
+                ? `${forName} още няма`
+                : 'още нямаш'}
             <br />
             свободни {view.freeUnits.length} от {view.totalUnits}
           </span>
@@ -188,6 +207,23 @@ export function ClaimLineDrawer({
         </div>
       ) : null}
 
+      {group.units.length === 1 && view.mySoloUnits.length > 0 ? (
+        <div className="flex min-h-11 items-center gap-2 pb-2 text-[12px]">
+          <span className="min-w-0 flex-1">
+            {forName ? `За ${forName}` : 'Твое'}, {formatEur(view.myShareCents)}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`Махни: ${group.name}`}
+            onClick={() => void actions.release()}
+          >
+            Махни
+          </Button>
+        </div>
+      ) : null}
+
       {view.mySharedUnits.length > 0 ? (
         <ul className="mb-3 space-y-1">
           {view.mySharedUnits.map((shared) => (
@@ -201,7 +237,8 @@ export function ClaimLineDrawer({
                 aria-hidden
               />
               <span className="min-w-0 flex-1">
-                Делиш с {names(shared.coMemberIds)}, твои{' '}
+                {forName ? `${forName} дели` : 'Делиш'} с{' '}
+                {names(shared.coMemberIds)}, {whose}{' '}
                 {formatEur(shared.myShareCents)}
               </span>
               <button
@@ -219,78 +256,94 @@ export function ClaimLineDrawer({
                 className="min-h-11 px-1.5 text-[11px] font-semibold underline decoration-dotted decoration-2 underline-offset-4"
                 onClick={() => void actions.leave(shared.unit)}
               >
-                Махни ме
+                {forName ? `Махни ${forName}` : 'Махни ме'}
               </button>
             </li>
           ))}
         </ul>
       ) : null}
 
-      <div className="rule pt-2">
-        <p className="mb-1.5 text-[12px] font-semibold">
-          {editing ? 'С кого делиш тази бройка?' : 'Дели ли бройка? Сподели с:'}
-        </p>
-        <div className="scroll-x-quiet -mx-1 flex gap-1 overflow-x-auto px-1">
-          {others.map((seat) => {
-            const on = withIds.includes(seat.id)
-            return (
-              <button
-                key={seat.id}
-                type="button"
-                aria-pressed={on}
-                onClick={() =>
-                  setWithIds((ids) =>
-                    on ? ids.filter((id) => id !== seat.id) : [...ids, seat.id],
-                  )
-                }
-                className={cn(
-                  'flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border-2 py-1 pr-3 pl-1 text-[12px]',
-                  on
-                    ? 'border-ink bg-paper font-semibold'
-                    : 'border-transparent',
-                )}
-              >
-                <SeatAvatar seat={seat} size="sm" />
-                {seat.label}
-              </button>
-            )
-          })}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={withIds.length === 0 || !canShare}
-            onClick={() => void submitShare()}
-          >
-            {editing ? 'Запази' : 'Сподели 1 бройка'}
-          </Button>
-          {editing ? (
-            <button
+      {canShare ? (
+        <div className="rule pt-2">
+          <p className="mb-1.5 text-[12px] font-semibold">
+            {editing
+              ? forName
+                ? `С кого ${forName} дели тази бройка?`
+                : 'С кого делиш тази бройка?'
+              : forName
+                ? `${forName} дели ли бройка? Сподели с:`
+                : 'Дели ли бройка? Сподели с:'}
+          </p>
+          <div className="scroll-x-quiet -mx-1 flex gap-1 overflow-x-auto px-1">
+            {others.map((seat) => {
+              const on = withIds.includes(seat.id)
+              return (
+                <button
+                  key={seat.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    setWithIds((ids) =>
+                      on
+                        ? ids.filter((id) => id !== seat.id)
+                        : [...ids, seat.id],
+                    )
+                  }
+                  className={cn(
+                    'flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border-2 py-1 pr-3 pl-1 text-[12px]',
+                    on
+                      ? 'border-ink bg-paper font-semibold'
+                      : 'border-transparent',
+                  )}
+                >
+                  <SeatAvatar seat={seat} size="sm" />
+                  {seat.label}
+                </button>
+              )
+            })}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <Button
               type="button"
-              className="min-h-11 text-[11px] underline decoration-dotted decoration-2 underline-offset-4"
-              onClick={() => {
-                setEditing(null)
-                setWithIds([])
-              }}
+              variant="secondary"
+              disabled={withIds.length === 0}
+              onClick={() => void submitShare()}
             >
-              Откажи
-            </button>
-          ) : null}
-          <span className="text-[11px] text-ink-muted">
-            {!canShare
-              ? 'Няма свободна или твоя бройка за делене.'
-              : withIds.length > 0
-                ? `ти плащаш ${formatEur(preview)}`
+              {editing ? 'Запази' : 'Сподели 1 бройка'}
+            </Button>
+            {editing ? (
+              <button
+                type="button"
+                className="min-h-11 text-[11px] underline decoration-dotted decoration-2 underline-offset-4"
+                onClick={() => {
+                  setEditing(null)
+                  setWithIds([])
+                }}
+              >
+                Откажи
+              </button>
+            ) : null}
+            <span className="text-[11px] text-ink-muted">
+              {withIds.length > 0
+                ? `${forName ? `${forName} плаща` : 'ти плащаш'} ${formatEur(preview)}`
                 : 'Избери с кого.'}
-          </span>
+            </span>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {view.joinOptions.length > 0 ? (
-        <div className="rule mt-3 pt-2">
+        // Parted from what is above it, when there is something.
+        <div
+          className={cn(
+            (canCount || canShare || view.mySharedUnits.length > 0) &&
+              'rule mt-3 pt-2',
+          )}
+        >
           <p className="mb-1 text-[12px] font-semibold">
-            Дели ли чужда бройка?
+            {forName
+              ? `${forName} дели ли чужда бройка?`
+              : 'Дели ли чужда бройка?'}
           </p>
           {view.joinOptions.slice(0, 3).map((option) => (
             <div
@@ -298,7 +351,8 @@ export function ClaimLineDrawer({
               className="flex min-h-11 items-center gap-2 text-[12px]"
             >
               <span className="min-w-0 flex-1">
-                При {names(option.memberIds)}, ти ще платиш{' '}
+                При {names(option.memberIds)}, {forName ?? 'ти'} ще{' '}
+                {forName ? 'плати' : 'платиш'}{' '}
                 <b>{formatEur(option.joinedShareCents)}</b>
               </span>
               <Button

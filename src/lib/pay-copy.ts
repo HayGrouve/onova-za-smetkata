@@ -24,6 +24,9 @@ export const PAY_COPY = {
     cash
       ? `Имаш още ${amount}, които не са в тази сума. Плащаш ги след потвърждението.`
       : `Имаш още ${amount}, които не са в този превод. Плащаш ги след потвърждението.`,
+  /** Beside what a friend's payment has of this Guest's. */
+  notInFriends: (amount: string, host: string) =>
+    `Имаш още ${amount}, които не са в това плащане. Ще ги платиш, щом ${host} го потвърди.`,
   didNotGo: 'Преводът не тръгна?',
   reopenRevolut: 'Отвори Revolut пак',
   /** Somebody at the table pays this Guest's part. */
@@ -31,9 +34,6 @@ export const PAY_COPY = {
     `Ако ${payer} се откаже, тук пак ще можеш да платиш.`,
   sumChanged: (before: string, now: string) =>
     `Сумата се промени: беше ${before}, сега е ${now}.`,
-  /** The same when the big number is not this Share alone. */
-  shareChanged: (before: string, now: string) =>
-    `Дялът ти се промени: беше ${before}, сега е ${now}.`,
   freeUnits: (count: number) =>
     count === 1
       ? 'Още 1 бройка не е взета. Твоя ли е?'
@@ -70,7 +70,8 @@ export const PAY_COPY = {
   /** Someone else had paid for one of its people: the Host sees the rest. */
   arrivedForLess: (host: string, amount: string, arrived: string) =>
     `Отбеляза превод ${amount}, но ${host} вижда само ${arrived}. Ако прати ${amount}, кажи на ${host}.`,
-  retryNow: 'Опитай сега',
+  /** The news, not the money. */
+  retryNow: 'Прати съобщението пак',
   /** The phone cannot send it any more, its seat is gone: the Guest has to. */
   lost: (host: string, amount: string, cash: boolean) =>
     cash

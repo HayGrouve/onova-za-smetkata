@@ -189,3 +189,36 @@ export function notInRequestCents(
     0,
   )
 }
+
+/** Somebody else's payment for this phone's Guest, as the phone hears of it. */
+export interface FriendPays {
+  payerName: string
+  coveredAmountCents: number
+  /** Absent from a server that does not say it yet. */
+  sent?: boolean
+}
+
+/**
+ * What a friend pays for this phone's Guest, and what the phone still owes
+ * beside it. Until it is sent it is priced from the bill as it stands, so it
+ * has all of the Guest's Share; then it stays as it went. The phone's Covered
+ * seats are never in it, unless a payment of their own waits.
+ */
+export function besideFriendPays(
+  cover: FriendPays,
+  ownId: string,
+  seatIds: readonly string[],
+  waitingIds: readonly string[],
+  remainingOf: (seatId: string) => number,
+): { paysCents: number; leftCents: number } {
+  const own = remainingOf(ownId)
+  const paysCents =
+    cover.sent === false && own > 0 ? own : cover.coveredAmountCents
+  const others = seatIds
+    .filter((id) => id !== ownId && !waitingIds.includes(id))
+    .reduce((sum, id) => sum + remainingOf(id), 0)
+  return {
+    paysCents,
+    leftCents: (cover.sent ? Math.max(0, own - paysCents) : 0) + others,
+  }
+}

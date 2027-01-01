@@ -1,6 +1,6 @@
 import { useCanGoBack, useNavigate, useRouter } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   BanknoteIcon,
@@ -33,7 +33,7 @@ import { Button } from '#/components/ui/button.tsx'
 import { useGuestPayment } from '#/hooks/use-guest-payment.ts'
 import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
-import { useSumBefore } from '#/hooks/use-seen-sum.ts'
+import { useNumberBefore } from '#/hooks/use-seen-sum.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
@@ -42,6 +42,8 @@ import { useGuestLiveReceipt } from '#/hooks/use-guest-live-receipt.ts'
 import type { FunctionReturnType } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
+import { besideFriendPays } from '../../../shared/combined-payment.ts'
+import type { FriendPays } from '../../../shared/combined-payment.ts'
 import { formatIbanGroups } from '../../../shared/payment-settings-schema.ts'
 
 type GuestBillData = NonNullable<
@@ -64,7 +66,7 @@ export interface GuestPayViewProps {
   readOnly: boolean
   /** The server confirmed lately that this phone still holds its seat. */
   sessionCheck: SessionCheck
-  pendingCover: { payerName: string; coveredAmountCents: number } | null
+  pendingCover: FriendPays | null
   heldElsewhereIds: string[]
   transfers: GuestTransfers
 }
@@ -118,16 +120,32 @@ export function GuestPayView({
     (sum, id) => sum + (receipt.seat(id)?.owedCents ?? 0),
     0,
   )
-  const sumBefore = useSumBefore({
-    billId,
-    assignments: data.assignments,
-    seatIds: mySeatIds,
-    cents: owed,
-  })
   const remaining = mySeatIds.reduce(
     (sum, id) => sum + payment.remainingOf(id),
     0,
   )
+  const numberBefore = useNumberBefore({
+    billId,
+    assignments: data.assignments,
+    seatIds: mySeatIds,
+    owedCents: owed,
+    remainingCents: remaining,
+    others: Object.fromEntries(
+      payment.coveredIds
+        .filter((id) => !mySeatIds.some((mine) => mine === id))
+        .map((id) => [id, payment.remainingOf(id)]),
+    ),
+    sentCents: data.sentByMeCents,
+  })
+  const friend =
+    pendingCover &&
+    besideFriendPays(
+      pendingCover,
+      payerId,
+      mySeatIds,
+      data.waitingTransferSeatIds,
+      payment.remainingOf,
+    )
   // The server shows this phone only the overpay that goes back to it.
   const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
     receipt.seats,
@@ -193,6 +211,25 @@ export function GuestPayView({
       ? `${numberLabel}, за ${joinLabels(paidForIds.map(nameOf))}`
       : numberLabel
 
+  // Paying, cancelling and „Платено“ take away the button under the focus:
+  // it goes to the sum, which is what the page is about.
+  const sum = useRef<HTMLDivElement>(null)
+  const stage = settled
+    ? 'settled'
+    : pending
+      ? 'pending'
+      : undelivered
+        ? 'undelivered'
+        : 'choosing'
+  const stageBefore = useRef(stage)
+  useEffect(() => {
+    if (stageBefore.current === stage) return
+    stageBefore.current = stage
+    if (document.activeElement === document.body) {
+      sum.current?.focus({ preventScroll: true })
+    }
+  }, [stage])
+
   function backToReceipt() {
     // Step back to the receipt rather than stacking another claim entry, so
     // the phone's Back button then leaves the bill.
@@ -241,10 +278,15 @@ export function GuestPayView({
           {rejected ? (
             <TransferRejectedNotice rejected={rejected} hostName={hostName} />
           ) : null}
-          {pendingCover ? (
+          {pendingCover && friend ? (
             <CombinedCoverNotice
               payerName={pendingCover.payerName}
-              coveredAmountCents={pendingCover.coveredAmountCents}
+              coveredAmountCents={friend.paysCents}
+              note={
+                friend.leftCents > 0
+                  ? PAY_COPY.notInFriends(formatEur(friend.leftCents), hostName)
+                  : undefined
+              }
             />
           ) : null}
         </div>
@@ -274,56 +316,67 @@ export function GuestPayView({
               )
             ) : (
               <>
-                <p
-                  className="text-[12px] leading-snug break-words text-ink-muted"
-                  data-testid="pay-total-label"
+                <div
+                  ref={sum}
+                  tabIndex={-1}
+                  role="group"
+                  aria-label={`${label}: ${amount}`}
+                  className="outline-none"
                 >
-                  {label}
-                </p>
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <p
-                    className="font-display text-[40px] leading-none min-[390px]:text-[48px] font-extrabold tracking-[-0.03em] sm:text-[56px]"
-                    data-testid="pay-total"
+                    className="text-[12px] leading-snug break-words text-ink-muted"
+                    data-testid="pay-total-label"
                   >
-                    {amount}
+                    {label}
                   </p>
-                  {(choosing || undelivered) &&
-                  !cash &&
-                  payment.canCopyAmount ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="gap-1.5 px-3 text-[12px]"
-                      aria-label="Копирай сумата"
-                      onClick={() => void payment.copyAmount()}
-                    >
-                      <CopyIcon
-                        className="size-3.5"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
-                      Копирай
-                    </Button>
-                  ) : null}
-                  {stamped ? (
-                    <div
-                      className="pointer-events-none shrink-0 px-1 py-1"
-                      data-testid="pay-stamp"
-                    >
-                      {settled ? (
-                        <Stamp
-                          key="paid"
-                          className="text-[15px] min-[390px]:text-[18px]"
-                        >
-                          Платено
-                        </Stamp>
-                      ) : (
-                        <Stamp key="wait" kind="wait" className="text-[16px]">
-                          Чака
-                        </Stamp>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <p
+                      className={cn(
+                        'font-display leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]',
+                        numberSize(amount),
                       )}
-                    </div>
-                  ) : null}
+                      data-testid="pay-total"
+                    >
+                      {amount}
+                    </p>
+                    {(choosing || undelivered) &&
+                    !cash &&
+                    payment.canCopyAmount ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="gap-1.5 px-3 text-[12px]"
+                        aria-label="Копирай сумата"
+                        onClick={() => void payment.copyAmount()}
+                      >
+                        <CopyIcon
+                          className="size-3.5"
+                          strokeWidth={1.75}
+                          aria-hidden
+                        />
+                        Копирай
+                      </Button>
+                    ) : null}
+                    {stamped ? (
+                      <div
+                        className="pointer-events-none shrink-0 px-1 py-1"
+                        data-testid="pay-stamp"
+                      >
+                        {settled ? (
+                          <Stamp
+                            key="paid"
+                            className="text-[15px] min-[390px]:text-[18px]"
+                          >
+                            Платено
+                          </Stamp>
+                        ) : (
+                          <Stamp key="wait" kind="wait" className="text-[16px]">
+                            Чака
+                          </Stamp>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 {/* Before everything else: under bank details it would end up
@@ -339,18 +392,13 @@ export function GuestPayView({
                 {pending && !settled ? (
                   <Waiting payment={payment} hostName={hostName} />
                 ) : null}
-                {choosing && sumBefore !== null ? (
+                {choosing && numberBefore !== null ? (
                   <p
                     role="status"
                     className="mt-3 border-l-[3px] border-stamp bg-paper-2 px-3 py-2 text-[12px] leading-snug"
                     data-testid="pay-sum-changed"
                   >
-                    {(payment.amountCents === owed
-                      ? PAY_COPY.sumChanged
-                      : PAY_COPY.shareChanged)(
-                      formatEur(sumBefore),
-                      formatEur(owed),
-                    )}
+                    {PAY_COPY.sumChanged(formatEur(numberBefore), amount)}
                   </p>
                 ) : null}
 
@@ -454,6 +502,14 @@ export function GuestPayView({
   )
 }
 
+/** As big as leaves „Копирай“ on the same row of a phone. */
+function numberSize(amount: string): string {
+  // „3,00 €“, „12,34 €“ and „123,45 €“.
+  if (amount.length <= 6) return 'text-[40px] min-[390px]:text-[48px]'
+  if (amount.length === 7) return 'text-[36px] min-[390px]:text-[44px]'
+  return 'text-[30px] min-[390px]:text-[38px]'
+}
+
 /** In the header, so it is there however far down the page is. */
 function BackInHeader({ onBack }: { onBack: () => void }) {
   return (
@@ -551,7 +607,7 @@ function WaysToPay({
   } as const
   return (
     <>
-      <div className="sticky bottom-0 z-10 -mx-5 bg-linear-to-b from-transparent via-paper via-[6px_calc(100%-6px)] to-transparent px-5 pt-1 pb-3">
+      <div className="sticky bottom-0 z-10 -mx-5 bg-linear-to-b from-transparent to-paper to-[6px] px-5 pt-1 pb-3">
         {payment.revolutBlocked && payment.revolutUrl ? (
           <RevolutLink
             payment={payment}
@@ -794,8 +850,8 @@ function Undelivered({
       </p>
       <Button
         type="button"
-        // Refused again as long as the reason holds: nothing to push for.
-        variant={refused ? 'outline' : 'default'}
+        // Never red: it sends the news again, not the money.
+        variant="outline"
         className="w-full"
         onClick={onRetry}
       >

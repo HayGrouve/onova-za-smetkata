@@ -98,12 +98,12 @@ export function useClaimActions({
     return { itemId: unit.itemId as Id<'items'>, unitIndex: unit.unitIndex }
   }
 
-  function leave(units: UnitRef[], fromSeatId: string) {
+  function leave(units: UnitRef[]) {
     return run(() =>
       leaveUnits({
         billId,
         units: units.map(asUnit),
-        participantId: fromSeatId as Id<'participants'>,
+        participantId: seatId,
         sessionToken,
       }),
     )
@@ -129,7 +129,7 @@ export function useClaimActions({
      */
     undoTake: async (take: SavedTake) => {
       const units = await take
-      if (units) await leave(units, seatId)
+      if (units) await leave(units)
     },
     release: (itemIds: string[]) => run(() => releaseUnit(group(itemIds))),
     /** True once saved: a refused share keeps the people picked. */
@@ -145,8 +145,6 @@ export function useClaimActions({
       run(() =>
         joinUnit({ ...asUnit(unit), participantId: seatId, sessionToken }),
       ),
-    /** `fromSeatId`: another of this phone's seats gives the Unit back. */
-    leave: (unit: UnitRef, fromSeatId: string = seatId) =>
-      leave([unit], fromSeatId),
+    leave: (unit: UnitRef) => leave([unit]),
   }
 }

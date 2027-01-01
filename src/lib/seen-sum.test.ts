@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createSeenSums, sumBefore, unitsSeen } from './seen-sum.ts'
+import {
+  createSeenSums,
+  numberBefore,
+  seenParts,
+  sumBefore,
+  unitsSeen,
+} from './seen-sum.ts'
 
 const row = (itemId: string, unitIndex: number, participantId: string) => ({
   itemId,
@@ -49,4 +55,23 @@ it('remembers the last few bills and survives junk in storage', () => {
   }
   expect(sums.read('b0')).toBeNull()
   expect(sums.read('b7')).toEqual({ units: 'u', cents: 7 })
+})
+
+describe('the big number with other people in it', () => {
+  it('a price moved on a picked person is news; picking or dropping one is not', () => {
+    const alone = { mine: 300 }
+    const withAni = { mine: 300, ani: 200 }
+    let seen = seenParts(alone, withAni)
+    expect(numberBefore(seen, withAni)).toBeNull()
+    expect(numberBefore(seen, { mine: 300, ani: 250 })).toBe(500)
+    // Dropped with her new price, and picked again: back to no news.
+    seen = seenParts(seen, alone)
+    expect(numberBefore(seen, alone)).toBeNull()
+    expect(
+      numberBefore(seenParts(seen, { mine: 300, ani: 250 }), {
+        mine: 300,
+        ani: 250,
+      }),
+    ).toBeNull()
+  })
 })

@@ -205,27 +205,27 @@ function MoneyNotice({
   return (
     <div
       role={role}
-      className="flow-root rounded-[18px] border-2 border-stamp bg-paper px-3 py-2.5 text-ink"
+      className="rounded-[18px] border-2 border-stamp bg-paper px-3 py-2.5 text-ink"
       data-testid={testId}
     >
-      {/* Floats let the text run under the icon and the close button, so
-          the notice stays at three lines for a usual Host name. */}
-      {onClose ? (
-        <button
-          type="button"
-          onClick={onClose}
-          className="float-right -my-3.5 -mr-3 ml-1 grid size-11 place-items-center rounded-full"
-          aria-label="Разбрах, скрий"
-        >
-          <XIcon className="size-4" strokeWidth={2} aria-hidden />
-        </button>
-      ) : null}
-      <AlertTriangleIcon
-        className="float-left mt-px mr-1.5 size-4 text-stamp"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <p className="text-xs leading-snug">{children}</p>
+      <div className="flex items-start gap-1.5">
+        <AlertTriangleIcon
+          className="mt-px size-4 shrink-0 text-stamp"
+          strokeWidth={2}
+          aria-hidden
+        />
+        <p className="min-w-0 flex-1 text-xs leading-snug">{children}</p>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className="-my-3.5 -mr-3 -ml-1 grid size-11 shrink-0 place-items-center rounded-full"
+            aria-label="Разбрах, скрий"
+          >
+            <XIcon className="size-4" strokeWidth={2} aria-hidden />
+          </button>
+        ) : null}
+      </div>
       {action}
     </div>
   )
