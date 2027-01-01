@@ -1110,6 +1110,26 @@ describe('a read the phone asked to go in by itself', () => {
         billId: bill.billId,
       }),
     ).toBeNull()
+
+    // A phone that was away takes them off again, the discount with them.
+    const linesByItself =
+      (await receiptState(bill, receiptId))?.linesByItself ?? []
+    expect(linesByItself.map((line) => line.name)).toEqual([
+      'Шопска',
+      'Бира',
+      'Вода',
+    ])
+    await bill.host.mutation(api.receiptScan.undoImport, {
+      billId: bill.billId,
+      receiptId,
+      lines: linesByItself,
+    })
+    const undone = await bill.host.query(api.bills.get, { billId: bill.billId })
+    expect(undone.items).toEqual([])
+    expect(undone.bill.discountCents ?? 0).toBe(0)
+    expect(await receiptState(bill, receiptId)).not.toHaveProperty(
+      'linesByItself',
+    )
   })
 
   it('keeps the name the Host typed', async () => {

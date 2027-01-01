@@ -14,9 +14,43 @@ import {
 import type { SeededBill, TestConvex } from './test.setup'
 
 async function contentOf(bill: SeededBill) {
-  const data = await bill.host.query(api.bills.get, { billId: bill.billId })
-  return movedContentKey(data)
+  const { billId, host } = bill
+  return movedContentKey({
+    ...(await host.query(api.bills.get, { billId })),
+    receipts: await host.query(api.billReceipts.listReceipts, { billId }),
+  })
 }
+
+async function addPhoto(t: TestConvex, bill: SeededBill) {
+  const storageId = await uploadFile(
+    t,
+    new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
+  )
+  await bill.host.mutation(api.billReceipts.addReceipt, {
+    billId: bill.billId,
+    storageId,
+  })
+  return storageId
+}
+
+/** Refused, for that reason, and the draft is still there. */
+async function expectStays(
+  t: TestConvex,
+  bill: SeededBill,
+  reason: 'joined' | 'changed',
+  content?: string,
+) {
+  expect(
+    await bill.host.mutation(api.moveToPhone.finish, {
+      billId: bill.billId,
+      content: content ?? (await contentOf(bill)),
+    }),
+  ).toEqual({ ok: false, reason })
+  expect(await stillThere(t, bill)).toBe(true)
+}
+
+const mayMove = (bill: SeededBill) =>
+  bill.host.query(api.moveToPhone.possible, { billId: bill.billId })
 
 async function billsThisMonth(t: TestConvex) {
   const rows = await t.run((ctx) => ctx.db.query('rateLimitBuckets').collect())
@@ -38,14 +72,7 @@ describe('moveToPhone', () => {
     const t = setupConvex()
     const other = await seedBill(t)
     const bill = await seedBill(t, { tipCents: 100 })
-    const storageId = await uploadFile(
-      t,
-      new Blob([new Uint8Array(4096)], { type: 'image/jpeg' }),
-    )
-    await bill.host.mutation(api.billReceipts.addReceipt, {
-      billId: bill.billId,
-      storageId,
-    })
+    const storageId = await addPhoto(t, bill)
     expect(await billsThisMonth(t)).toEqual([2])
     const args = { billId: bill.billId, content: await contentOf(bill) }
 
@@ -64,17 +91,60 @@ describe('moveToPhone', () => {
     ).toBeNull()
   })
 
-  it('keeps a draft someone joined, with money on it, closed or changed meanwhile, and another Host’s', async () => {
+  it('keeps a draft a phone joined, however it did, once that phone is long gone', async () => {
     const t = setupConvex()
+    const newcomer = (bill: SeededBill, sessionToken: string) =>
+      t.mutation(api.guestSessions.joinAsNew, {
+        billId: bill.billId,
+        shareToken: bill.shareToken,
+        name: 'Гост',
+        sessionToken,
+      })
+    const joins: Array<(bill: SeededBill) => Promise<unknown>> = [
+      (bill) => joinAsGuest(t, bill, bill.seats['Ани']),
+      (bill) => newcomer(bill, `session-${crypto.randomUUID()}`),
+      // Back on the seat it made, on a bill joined before the mark existed.
+      async (bill) => {
+        const token = `session-${crypto.randomUUID()}`
+        await newcomer(bill, token)
+        await t.run((ctx) =>
+          ctx.db.patch(bill.billId, { joinedFromLink: undefined }),
+        )
+        await newcomer(bill, token)
+      },
+    ]
+    for (const join of joins) {
+      const bill = await seedBill(t)
+      expect(await mayMove(bill)).toBe(true)
+      await join(bill)
+      // As after the sweep, and with no trace on the seats themselves.
+      await t.run(async (ctx) => {
+        for (const session of await ctx.db.query('guestSessions').collect()) {
+          await ctx.db.delete(session._id)
+        }
+        for (const seat of await ctx.db.query('participants').collect()) {
+          await ctx.db.patch(seat._id, { addedByGuest: undefined })
+        }
+      })
+      expect(await mayMove(bill)).toBe(false)
+      await expectStays(t, bill, 'joined')
+    }
+  })
 
-    const joined = await seedBill(t)
-    await joinAsGuest(t, joined, joined.seats['Ани'])
+  it('keeps a draft where somebody but the Host holds a Unit or money is written down', async () => {
+    const t = setupConvex()
+    const held = await seedBill(t)
+    await held.host.mutation(api.assignments.takeUnit, {
+      itemIds: [held.itemIds[0]],
+      participantId: held.hostSeat,
+    })
+    expect(await mayMove(held)).toBe(true)
+    await held.host.mutation(api.assignments.takeUnit, {
+      itemIds: [held.itemIds[0]],
+      participantId: held.seats['Ани'],
+    })
 
     const paid = await seedBill(t)
-    await paid.host.mutation(api.assignments.takeUnit, {
-      itemIds: [paid.itemIds[0]],
-      participantId: paid.seats['Ани'],
-    })
     await t.run((ctx) =>
       ctx.db.insert('payments', {
         billId: paid.billId,
@@ -83,23 +153,23 @@ describe('moveToPhone', () => {
         paidAt: Date.now(),
       }),
     )
+    for (const bill of [held, paid]) {
+      expect(await mayMove(bill)).toBe(false)
+      await expectStays(t, bill, 'joined')
+    }
+  })
+
+  it('keeps a draft closed or changed meanwhile, a photo added included, and another Host’s', async () => {
+    const t = setupConvex()
     const closed = await seedBill(t)
     await setBillStatus(t, closed.billId, 'final')
+    expect(await mayMove(closed)).toBe(false)
+    await expectStays(t, closed, 'changed')
 
-    for (const bill of [joined, paid, closed]) {
-      expect(
-        await bill.host.query(api.moveToPhone.possible, {
-          billId: bill.billId,
-        }),
-      ).toBe(false)
-      expect(
-        await bill.host.mutation(api.moveToPhone.finish, {
-          billId: bill.billId,
-          content: await contentOf(bill),
-        }),
-      ).toEqual({ ok: false, reason: 'joined' })
-      expect(await stillThere(t, bill)).toBe(true)
-    }
+    const photographed = await seedBill(t)
+    const before = await contentOf(photographed)
+    await addPhoto(t, photographed)
+    await expectStays(t, photographed, 'changed', before)
 
     const changed = await seedBill(t)
     const content = await contentOf(changed)
@@ -109,20 +179,12 @@ describe('moveToPhone', () => {
       unitPriceCents: 150,
       quantity: 1,
     })
-    const args = { billId: changed.billId, content }
-    expect(
-      await changed.host.query(api.moveToPhone.possible, {
-        billId: changed.billId,
-      }),
-    ).toBe(true)
-    expect(await changed.host.mutation(api.moveToPhone.finish, args)).toEqual({
-      ok: false,
-      reason: 'changed',
-    })
+    expect(await mayMove(changed)).toBe(true)
+    await expectStays(t, changed, 'changed', content)
     await expect(
       t
         .withIdentity({ subject: 'user_stranger' })
-        .mutation(api.moveToPhone.finish, args),
+        .mutation(api.moveToPhone.finish, { billId: changed.billId, content }),
     ).rejects.toThrow()
     expect(await stillThere(t, changed)).toBe(true)
   })

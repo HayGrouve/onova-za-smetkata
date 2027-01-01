@@ -147,6 +147,7 @@ export function AssembleLines({
       receiptScan={receiptScan}
       hasItems={hasItems}
       guidanceFocus={guidanceFocus}
+      onType={() => addLine({ receiptLine: true })}
       statusRef={statusOnTop ? statusRef : undefined}
       onUndo={() => {
         // What it did is said at the top, where the button's focus goes.
@@ -370,12 +371,15 @@ function ReceiptReadStatus({
   receiptScan,
   hasItems,
   guidanceFocus,
+  onType,
   statusRef,
   onUndo,
 }: {
   receiptScan: ReturnType<typeof useReceiptScan>
   hasItems: boolean
   guidanceFocus: GuidanceFocusHandle
+  /** Opens the sheet for a line typed by hand. */
+  onType: () => void
   statusRef?: RefObject<HTMLParagraphElement | null>
   onUndo: () => void
 }) {
@@ -501,6 +505,31 @@ function ReceiptReadStatus({
           >
             <CameraIcon className="size-4" strokeWidth={1.75} aria-hidden />
             Снимай пак
+          </Button>
+        )
+      case 'typeMeanwhile':
+        return (
+          <Button
+            key="typeMeanwhile"
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onType}
+          >
+            <PlusIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            Добави ред на ръка
+          </Button>
+        )
+      case 'cancelUpload':
+        return (
+          <Button
+            key="cancelUpload"
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={receiptScan.cancelUpload}
+          >
+            Откажи качването
           </Button>
         )
       case 'readUnread':

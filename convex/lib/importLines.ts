@@ -41,6 +41,7 @@ export async function importLines(
     items,
     printed,
     total,
+    byItself = false,
   }: {
     bill: Doc<'bills'>
     scan: Doc<'receiptScans'>
@@ -49,6 +50,8 @@ export async function importLines(
     items: readonly ItemAddData[]
     printed: { discount: number | undefined; service: number | undefined }
     total: Pick<Doc<'billReceipts'>, 'receiptTotalCents' | 'foreign'>
+    /** Nobody checked the read: the receipt keeps what it put in. */
+    byItself?: boolean
   },
 ): Promise<ImportedLine[]> {
   const existing = await linesOfBill(ctx, bill._id)
@@ -118,6 +121,7 @@ export async function importLines(
       ...total,
       ...part,
       dismissedAt: undefined,
+      linesByItself: byItself ? lines : undefined,
     })
   }
 

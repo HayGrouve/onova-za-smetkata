@@ -5,6 +5,7 @@ import { ConvexError } from 'convex/values'
 import type { FunctionReference } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReceiptScan } from './use-receipt-scan.ts'
+import type { ImportedLine } from './use-receipt-scan.ts'
 import { RECEIPT_IMAGE_MESSAGES } from '../../shared/receipt-image.ts'
 import { waitingReadOf } from '../../shared/receipt-scan-status.ts'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -17,6 +18,7 @@ type Receipt = {
   importedAt?: number
   receiptTotalCents?: number
   dismissedAt?: number
+  linesByItself?: ImportedLine[]
 }
 
 type Scan = {
@@ -237,8 +239,20 @@ async function goesIn(
   n = 1,
   receipts = [receipt(n, { importedAt: 2, receiptTotalCents: 1300 })],
 ) {
-  billLines = [...billLines, ...linesOfPhoto(n)]
-  await serve(hook, { latestScan: null, receipts })
+  const lines = linesOfPhoto(n)
+  billLines = [...billLines, ...lines]
+  const linesByItself = lines.map((line) => ({
+    itemId: line._id,
+    name: line.name,
+    unitPriceCents: line.unitPriceCents,
+    quantity: line.quantity,
+  }))
+  await serve(hook, {
+    latestScan: null,
+    receipts: receipts.map((r) =>
+      r._id === rid(n) ? { ...r, linesByItself } : r,
+    ),
+  })
 }
 
 async function readInARow(hook: Hook, count: number) {
@@ -326,6 +340,23 @@ describe('useReceiptScan', () => {
     expect(reloaded.result.current.reviewSheetOpen).toBe(false)
     reloaded.unmount()
 
+    // Went in with the page closed: still said, and still taken off in a tap.
+    const back = renderScan(billLines)
+    expect(back.result.current.status).toMatchObject({
+      message: '2 реда добавени.',
+      showUndo: true,
+    })
+    await act(async () => {
+      back.result.current.undoLastImport?.()
+      await Promise.resolve()
+    })
+    expect(undoneReceipts()).toEqual(['r1'])
+    back.unmount()
+    // A line changed or deleted by hand since: nothing to take back whole.
+    const changed = renderScan([{ ...billLines[0], unitPriceCents: 1 }])
+    expect(changed.result.current.status.showUndo).toBe(false)
+    changed.unmount()
+
     // Untrusted read opens review instead of auto-importing.
     resetStore()
     const untrusted = renderScan()
@@ -352,6 +383,80 @@ describe('useReceiptScan', () => {
     await serve(stale, { latestScan: doneScan(5, 1) })
     expect(stale.result.current.reviewSheetOpen).toBe(false)
     expect(stale.result.current.unreviewedScan).toBeUndefined()
+  })
+
+  it('says a slow upload, lets the Host type or cancel it, and takes off a photo that lands late', async () => {
+    vi.useFakeTimers()
+    try {
+      const hook = renderScan()
+      let land = (_id: string) => {}
+      mutations['billReceipts:addReceipt'].mockReturnValue(
+        new Promise((resolve) => {
+          land = resolve
+        }),
+      )
+      let done: Promise<void> | undefined
+      await act(async () => {
+        done = hook.result.current.handleReceiptChange({
+          target: { files: [new File(['x'], 'a.jpg')], value: 'x' },
+        } as unknown as React.ChangeEvent<HTMLInputElement>)
+        await vi.advanceTimersByTimeAsync(5000)
+      })
+      expect(hook.result.current.status.actions).toEqual([])
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(hook.result.current.status.actions.map((a) => a.kind)).toEqual([
+        'typeMeanwhile',
+        'cancelUpload',
+      ])
+      await act(async () => {
+        hook.result.current.cancelUpload()
+        await done
+      })
+      expect(hook.result.current.status.state).toBe('none')
+      expect(toast.error).not.toHaveBeenCalled()
+      await act(async () => {
+        land('r1')
+        await Promise.resolve()
+      })
+      expect(mutations['billReceipts:removeReceipt']).toHaveBeenCalledWith({
+        receiptId: 'r1',
+      })
+      expect(startedFor()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads the photos that went up after the Host left, once they are back', async () => {
+    const hook = renderScan()
+    let next = 1
+    mutations['billReceipts:addReceipt'].mockImplementation(() =>
+      Promise.resolve(rid(next++)),
+    )
+    const going = hook.result.current.handleReceiptChange({
+      target: {
+        files: ['a.jpg', 'b.jpg', 'c.jpg'].map((n) => new File(['x'], n)),
+        value: 'x',
+      },
+    } as unknown as React.ChangeEvent<HTMLInputElement>)
+    hook.unmount()
+    await going
+    expect(startedFor()).toEqual(['r1'])
+
+    store.receipts = [
+      receipt(1, { importedAt: 2, receiptTotalCents: 1300 }),
+      receipt(2),
+      receipt(3),
+    ]
+    const back = renderScan(linesOfPhoto(1))
+    await serve(back, {})
+    expect(startedFor()).toEqual(['r1', 'r2'])
+    await goesIn(back, 2, [
+      receipt(1, { importedAt: 2, receiptTotalCents: 1300 }),
+      receipt(2, { importedAt: 3, receiptTotalCents: 1300 }),
+      receipt(3),
+    ])
+    expect(startedFor()).toEqual(['r1', 'r2', 'r3'])
   })
 
   it('reads multi-photo uploads sequentially, skips already-read or removed photos, and stops if active read vanishes', async () => {
@@ -656,7 +761,16 @@ describe('useReceiptScan', () => {
       },
     ] as unknown as Items
     await serve(editHook, {
-      receipts: [receipt(1, { importedAt: 1, receiptTotalCents: 1300 })],
+      receipts: [
+        receipt(1, {
+          importedAt: 1,
+          receiptTotalCents: 1300,
+          linesByItself: importedLines.map(({ _id: itemId, ...line }) => ({
+            itemId,
+            ...line,
+          })) as unknown as ImportedLine[],
+        }),
+      ],
     })
     expect(editHook.result.current.undoLastImport).not.toBeNull()
 

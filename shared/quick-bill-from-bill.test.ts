@@ -32,6 +32,7 @@ function draft(overrides: Partial<MovableBill['bill']> = {}): MovableBill {
         receiptId: 'r1',
       },
     ],
+    receipts: [],
   }
 }
 
@@ -71,14 +72,14 @@ describe('quickBillFromBill', () => {
   })
 
   it('seats the people already on the draft, and four unnamed when there is only the Host', () => {
-    const alone = quickBillFromBill({ ...draft(), receipts: [], now: NOW })
+    const alone = quickBillFromBill({ ...draft(), now: NOW })
     expect(alone.seats.map((seat) => seat.name)).toEqual(['', '', '', ''])
     const people = Array.from({ length: 22 }, (_, i) => ({
       _id: `p${i}`,
       name: `Гост ${i}`,
       sortOrder: i,
     }))
-    const many = { ...draft(), participants: people, receipts: [] }
+    const many = { ...draft(), participants: people }
     expect(quickBillFromBill({ ...many, now: NOW }).seats).toHaveLength(20)
     expect(leftBehindByMove({ ...many, assignments: [] }).seats).toBe(2)
   })
@@ -118,6 +119,7 @@ describe('movedContentKey', () => {
       draft({ tipCents: 101 }),
       draft({ tipCents: 100, restaurantName: 'Друга' }),
       { ...from, items: from.items.slice(1) },
+      { ...from, receipts: [{ _id: 'r2' }] },
       {
         ...from,
         participants: [{ _id: 'p1', name: 'Ани', sortOrder: 0 }],

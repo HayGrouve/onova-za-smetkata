@@ -24,6 +24,7 @@ export const UNREAD_RECEIPT = {
   discountTyped: undefined,
   serviceTyped: undefined,
   foreign: undefined,
+  linesByItself: undefined,
 } as const
 
 function partOf(

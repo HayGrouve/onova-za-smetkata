@@ -23,7 +23,8 @@ export interface TipFieldProps {
   linesCents: number
   value: string
   onValueChange: (value: string) => void
-  onValidCents: (cents: number) => void
+  /** `tapped`: a percent, done in one go; a typed amount may still change. */
+  onValidCents: (cents: number, options: { tapped: boolean }) => void
   error?: string
   onClearError?: () => void
   /** At the end of the „Бакшиш“ line („Отстъпка или такса“). */
@@ -99,7 +100,7 @@ export function TipField({
     writeTipPreference({ mode: 'percent', percent })
     onValueChange(formatEurInputValue(cents))
     onClearError?.()
-    onValidCents(cents)
+    onValidCents(cents, { tapped: true })
   }
 
   function handleCustomChange(next: string) {
@@ -110,7 +111,7 @@ export function TipField({
     const parsed = parseExtraInputToCents(next)
     if (parsed.ok) {
       writeTipPreference({ mode: 'custom', customCents: parsed.cents })
-      onValidCents(parsed.cents)
+      onValidCents(parsed.cents, { tapped: false })
     }
   }
 

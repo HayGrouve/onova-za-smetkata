@@ -530,6 +530,9 @@ export type StatusAction =
   | { kind: 'readUnread'; othersImported: boolean }
   /** Take a new photo (the old one went, the new one did not go up). */
   | { kind: 'camera' }
+  /** The photo takes long to go up: type meanwhile, or let it go. */
+  | { kind: 'typeMeanwhile' }
+  | { kind: 'cancelUpload' }
 
 export type ReadStatusState =
   | 'reading'
@@ -587,6 +590,8 @@ export interface ReadStatusInput {
   /** The bill's discount and service charge. */
   extras: PrintedExtras
   uploading: boolean
+  /** The photo going up takes longer than it should. */
+  uploadSlow: boolean
   /** Uploading, reading, or about to read the next photo. */
   reading: boolean
   readingReceiptId: string | null
@@ -630,8 +635,8 @@ export function undoNoteCopy(
 /**
  * What the status under the photos says and offers. One state wins, in this
  * order: reading, „Махни редовете“ at work, a read waiting for its check, a failed
- * read or retake, what „Махни редовете“ just did, the lines reads just put in, a
- * photo not read yet, then how the lines compare with the printed totals.
+ * read or retake, what „Махни редовете“ just did, a photo not read yet, the
+ * lines reads just put in, then how the lines compare with the printed totals.
  * „Махни редовете“ shows in every state but reading (and while it works), and the
  * add-missing buttons follow the short receipts alone (as the tiles' badges
  * do), whatever the state.
@@ -723,6 +728,20 @@ function readStatusOnly(
     manualLine: lines.length === 0 && !input.reading,
   }
 
+  if (input.uploading && input.uploadSlow) {
+    return {
+      ...base,
+      state: 'reading',
+      tone: 'busy',
+      message: 'Снимката се качва бавно. Връзката е слаба.',
+      hint: 'Изчакай тук или продължи с редовете на ръка.',
+      actions: [
+        // With lines on the bill „Добави ред“ is right under them.
+        ...(lines.length === 0 ? [{ kind: 'typeMeanwhile' as const }] : []),
+        { kind: 'cancelUpload' },
+      ],
+    }
+  }
   if (input.reading) {
     const number = numberOf(input.readingReceiptId)
     return {
@@ -806,17 +825,6 @@ function readStatusOnly(
       actions: receipt ? [{ kind: 'readAgain', receiptId: receipt._id }] : [],
     }
   }
-  if (input.importNote) {
-    const check = totalsCheck(receipts, lines, extras)
-    return {
-      ...base,
-      state: 'imported',
-      tone: 'muted',
-      message: importNoteCopy(input.importNote, undoNumber),
-      // How they compare with the paper, when it is off.
-      hint: check?.tone === 'warn' ? check.message : null,
-    }
-  }
   const next = nextReceiptToScan(receipts)
   if (next) {
     const unread = receipts.filter(isWaitingToRead).length
@@ -830,6 +838,17 @@ function readStatusOnly(
           : `Още ${unread} бележки не са прочетени.`
         : 'Бележката още не е прочетена.',
       actions: [{ kind: 'readUnread', othersImported: next.othersImported }],
+    }
+  }
+  if (input.importNote) {
+    const check = totalsCheck(receipts, lines, extras)
+    return {
+      ...base,
+      state: 'imported',
+      tone: 'muted',
+      message: importNoteCopy(input.importNote, undoNumber),
+      // How they compare with the paper, when it is off.
+      hint: check?.tone === 'warn' ? check.message : null,
     }
   }
   if (receipts.length === 0 || lines.length === 0) {

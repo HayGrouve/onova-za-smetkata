@@ -11,6 +11,7 @@ export async function uploadReceiptPhoto(
   uploadUrl: string,
   blob: Blob,
   contentType: string,
+  signal?: AbortSignal,
 ): Promise<Id<'_storage'>> {
   let response: Response
   try {
@@ -18,6 +19,7 @@ export async function uploadReceiptPhoto(
       method: 'POST',
       headers: { 'Content-Type': contentType },
       body: blob,
+      signal,
     })
   } catch {
     throw new Error(UPLOAD_FAILED)

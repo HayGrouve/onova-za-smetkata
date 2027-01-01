@@ -60,6 +60,27 @@ describe('„Без линк“ on the phone', () => {
     expect(nameOnPhone()).toBe('Стара')
   })
 
+  it('puts it back just the same after a reload between the two halves', async () => {
+    writeQuickBill(running())
+    copyDraftToPhone('b1', draft())
+    await expect(
+      finishMove(() => Promise.reject(new Error('offline'))),
+    ).rejects.toThrow('offline')
+
+    // A new page load: nothing but the phone's storage is left.
+    vi.resetModules()
+    const reloaded = await import('./move-to-phone.ts')
+    const refused = await reloaded.finishMove(() =>
+      Promise.resolve({ ok: false, reason: 'joined' }),
+    )
+    expect(refused).toEqual({ billId: 'b1', reason: 'joined', kept: false })
+    const storage = await import('./quick-bill-storage.ts')
+    expect(storage.readQuickBill()?.bill.restaurantName).toBe('Стара')
+    expect(localStorage.getItem(QUICK_BILL_STORAGE_KEY)).not.toContain(
+      'movedFrom',
+    )
+  })
+
   it('never throws away a copy people already marked on', async () => {
     copyDraftToPhone('b1', draft())
     editQuickBill((bill) => ({ ...bill, restaurantName: 'Сменена' }))

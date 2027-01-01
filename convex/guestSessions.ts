@@ -246,13 +246,15 @@ async function seatHeldByAnotherPhone(
 async function openGuestSession(
   ctx: MutationCtx,
   args: {
-    billId: Id<'bills'>
+    bill: Doc<'bills'>
     participantId: Id<'participants'>
     coveredParticipantIds: Id<'participants'>[] | undefined
     sessionToken: string
     now: number
   },
 ) {
+  const billId = args.bill._id
+  await markJoinedFromLink(ctx, args.bill)
   const existingTokenSession = await ctx.db
     .query('guestSessions')
     .withIndex('by_sessionToken', (q) =>
@@ -265,7 +267,7 @@ async function openGuestSession(
 
   const covered = args.coveredParticipantIds ?? []
   const sessionId = await ctx.db.insert('guestSessions', {
-    billId: args.billId,
+    billId,
     participantId: args.participantId,
     ...(covered.length > 0 ? { coveredParticipantIds: covered } : {}),
     sessionToken: args.sessionToken,
@@ -273,18 +275,24 @@ async function openGuestSession(
     createdAt: args.now,
     hasPresence: true,
   })
-  await touchGuestPresence(
-    ctx,
-    { _id: sessionId, billId: args.billId },
-    args.now,
-  )
+  await touchGuestPresence(ctx, { _id: sessionId, billId }, args.now)
   const session = await ctx.db.get(sessionId)
   if (session) {
     await onSeatClaimed(ctx, {
-      billId: args.billId,
+      billId,
       participantId: args.participantId,
       session,
     })
+  }
+}
+
+/** From now on the bill is not the Host's alone (`joinedFromLink`). */
+async function markJoinedFromLink(
+  ctx: MutationCtx,
+  bill: Doc<'bills'>,
+): Promise<void> {
+  if (!bill.joinedFromLink) {
+    await ctx.db.patch(bill._id, { joinedFromLink: true })
   }
 }
 
@@ -406,6 +414,7 @@ export const claim = mutation({
       const changeCovered =
         coveredParticipantIds !== undefined &&
         !(await hasSentPayRequest(ctx, holder))
+      await markJoinedFromLink(ctx, bill)
       await touchGuestPresence(ctx, holder, now)
       // The session row changes only when the seats do.
       if (
@@ -423,7 +432,7 @@ export const claim = mutation({
     }
 
     await openGuestSession(ctx, {
-      billId: args.billId,
+      bill,
       participantId: args.participantId,
       coveredParticipantIds,
       sessionToken: args.sessionToken,
@@ -490,6 +499,7 @@ export const joinAsNew = mutation({
           now,
         ))
       ) {
+        await markJoinedFromLink(ctx, bill)
         await touchGuestPresence(ctx, retried.session, now)
         return { participantId: seat._id }
       }
@@ -523,7 +533,7 @@ export const joinAsNew = mutation({
         ))
       ) {
         await openGuestSession(ctx, {
-          billId: args.billId,
+          bill,
           participantId: sameName._id,
           coveredParticipantIds: undefined,
           sessionToken: args.sessionToken,
@@ -553,7 +563,7 @@ export const joinAsNew = mutation({
     })
     await endExpiredGuestSessions(ctx, args.billId, now)
     await openGuestSession(ctx, {
-      billId: args.billId,
+      bill,
       participantId,
       coveredParticipantIds: undefined,
       sessionToken: args.sessionToken,
