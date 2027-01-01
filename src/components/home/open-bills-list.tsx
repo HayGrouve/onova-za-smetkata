@@ -1,7 +1,8 @@
 import { Link } from '@tanstack/react-router'
 import type { FunctionReturnType } from 'convex/server'
-import { ArrowRightIcon } from 'lucide-react'
+import { ChevronRightIcon } from 'lucide-react'
 import { formatEur } from '#/lib/format-currency.ts'
+import { cn } from '#/lib/utils.ts'
 import type { api } from '../../../convex/_generated/api'
 
 type OpenBill = FunctionReturnType<
@@ -44,23 +45,45 @@ export interface OpenBillsListProps {
   truncated: boolean
 }
 
-/** „На масата“: the live receipts, each a stub with its next step. */
+/** What the bill waits for, after its phase. */
+function stateOf(bill: OpenBill): string {
+  if (bill.waitingCents) return `чакат ${formatEur(bill.waitingCents)}`
+  switch (bill.nextAction) {
+    case 'finish':
+      return lowerFirst(bill.missing ?? 'Провери сметката')
+    case 'collect':
+      return `дължат ${formatEur(bill.outstandingCents)}`
+    case 'close':
+      return 'всички платиха'
+  }
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1)
+}
+
+/** „Отворени сметки“: each a row with its phase and what it waits for. */
 export function OpenBillsList({ bills, truncated }: OpenBillsListProps) {
   if (bills.length === 0) return null
   const sorted = [...bills].sort((a, b) => orderOf(a) - orderOf(b))
 
   return (
-    <section aria-labelledby="home-open-title" className="flex flex-col gap-4">
+    <section aria-labelledby="home-open-title" className="flex flex-col gap-2">
       <h2 id="home-open-title" className="text-[15px] font-bold">
-        На масата
+        Отворени сметки
       </h2>
-      <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-        {sorted.map((bill, index) => (
-          <li key={bill.billId} className="list-none">
-            <OpenBillStub bill={bill} tilt={index % 2 === 0 ? -0.7 : 0.6} />
-          </li>
-        ))}
-      </ul>
+      <div className="paper-shadow">
+        <ul className="paper paper-edge thermal px-3">
+          {sorted.map((bill) => (
+            <li
+              key={bill.billId}
+              className="list-none [&+&]:border-t-2 [&+&]:border-dashed [&+&]:border-rule"
+            >
+              <OpenBillRow bill={bill} />
+            </li>
+          ))}
+        </ul>
+      </div>
       {truncated ? (
         <p className="text-[11px] text-on-table-muted">
           Показани са последните 50 чернови. По-старите намери чрез търсене
@@ -71,11 +94,10 @@ export function OpenBillsList({ bills, truncated }: OpenBillsListProps) {
   )
 }
 
-function OpenBillStub({ bill, tilt }: { bill: OpenBill; tilt: number }) {
-  const waitingCents = bill.waitingCents ?? 0
+function OpenBillRow({ bill }: { bill: OpenBill }) {
   // Payments are confirmed from the dock, there on step 4 whatever is missing.
   const step =
-    bill.nextAction === 'finish' && waitingCents === 0
+    bill.nextAction === 'finish' && !bill.waitingCents
       ? bill.firstIncompleteStep
       : 4
   const name = bill.restaurantName.trim()
@@ -85,67 +107,29 @@ function OpenBillStub({ bill, tilt }: { bill: OpenBill; tilt: number }) {
       to="/bills/$billId"
       params={{ billId: bill.billId }}
       search={{ step }}
-      className="block text-ink transition-transform hover:-translate-y-0.5 active:scale-[0.99] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100"
-      style={{ rotate: `${tilt}deg` }}
+      className="-mx-2 flex min-h-16 items-center gap-3 px-2 py-2.5 text-ink! hover:bg-paper-2"
     >
-      <div className="paper-lift">
-        <div className="paper stub thermal px-4 py-4">
-          <div className="flex items-baseline justify-between gap-2 text-[11px] text-ink-muted">
-            <span>{shortDate.format(new Date(bill.date))}</span>
-            <span className="tabular-nums">
-              {formatEur(bill.billTotalCents)}
-            </span>
-          </div>
-          <p
-            className={
-              name
-                ? 'mt-1 truncate font-display text-[15px] font-bold uppercase'
-                : 'mt-1 truncate font-display text-[15px] font-bold text-ink-muted uppercase italic'
-            }
-          >
-            {name || 'Без име'}
-          </p>
-          <div className="mt-2 flex items-center gap-2">
-            <span className="rounded-full bg-ink px-2.5 py-1 font-display text-[10px] font-bold text-paper">
-              {phaseOf(bill)}
-            </span>
-          </div>
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <p className="min-w-0 text-[11px] leading-snug text-ink-muted">
-              {bill.nextAction === 'finish'
-                ? (bill.missing ?? 'Провери сметката')
-                : bill.owingGuestCount > 0
-                  ? `${bill.paidGuestCount} от ${bill.owingGuestCount} платили`
-                  : 'Никой не дължи'}
-            </p>
-            {waitingCents > 0 ? (
-              <span className="stamp stamp-wait shrink-0 text-[10px] tabular-nums">
-                Чакат {formatEur(waitingCents)}
-              </span>
-            ) : bill.nextAction === 'collect' ? (
-              <span className="stamp stamp-wait shrink-0 text-[10px] tabular-nums">
-                Дължат {formatEur(bill.outstandingCents)}
-              </span>
-            ) : bill.nextAction === 'close' ? (
-              <span className="stamp shrink-0 text-[11px]">Всички платиха</span>
-            ) : (
-              <span className="stamp stamp-wait shrink-0 text-[10px]">
-                Чернова
-              </span>
-            )}
-          </div>
-          <p className="mt-3 flex items-center justify-end gap-1 text-[12px] font-semibold">
-            {waitingCents > 0
-              ? 'Потвърди'
-              : bill.nextAction === 'close'
-                ? 'Приключи'
-                : bill.nextAction === 'collect'
-                  ? 'Плащания'
-                  : 'Продължи'}
-            <ArrowRightIcon className="size-4" strokeWidth={1.75} aria-hidden />
-          </p>
-        </div>
-      </div>
+      <span className="min-w-0 flex-1">
+        <span
+          className={cn(
+            'block truncate font-medium',
+            !name && 'text-ink-muted italic',
+          )}
+        >
+          {name || 'Без име'}, {shortDate.format(new Date(bill.date))}
+        </span>
+        <span className="mt-0.5 block text-[11px] leading-snug text-ink-muted">
+          {phaseOf(bill)} · {stateOf(bill)}
+        </span>
+      </span>
+      <span className="shrink-0 font-display text-[14px] font-bold">
+        {formatEur(bill.billTotalCents)}
+      </span>
+      <ChevronRightIcon
+        className="size-4 shrink-0 text-ink-muted"
+        strokeWidth={2}
+        aria-hidden
+      />
     </Link>
   )
 }

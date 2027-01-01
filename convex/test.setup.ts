@@ -25,7 +25,7 @@ export type TestConvex = ReturnType<typeof setupConvex>
 
 type SignedIn = ReturnType<TestConvex['withIdentity']>
 
-/** A bill the Host has begun, so the next „Нова сметка“ is another one. */
+/** A bill the Host has begun, so the next one made is another. */
 export async function startBill(host: SignedIn, restaurantName = 'Механа') {
   const billId = await host.mutation(api.bills.create, {})
   await host.mutation(api.bills.update, { billId, restaurantName })

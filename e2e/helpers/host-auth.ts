@@ -27,14 +27,14 @@ export async function openHostContext(
   }
 
   try {
-    const newBill = page.getByRole('button', { name: 'Нова сметка' })
+    const start = page.getByRole('button', { name: 'Снимай бележката' })
     // A fresh test user gets the first-run welcome sheet; skip Напътствия.
     const skipWelcome = page.getByRole('button', { name: 'Не сега' })
-    await expect(newBill.or(skipWelcome)).toBeVisible({ timeout: 45_000 })
+    await expect(start.or(skipWelcome).first()).toBeVisible({ timeout: 45_000 })
     if (await skipWelcome.isVisible()) {
       await skipWelcome.click()
     }
-    await expect(newBill).toBeVisible({ timeout: 15_000 })
+    await expect(start).toBeVisible({ timeout: 15_000 })
   } catch {
     await context.close()
     throw new Error(E2E_HOST_AUTH_MESSAGE)

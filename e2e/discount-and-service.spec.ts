@@ -3,6 +3,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -16,14 +17,16 @@ test('a discount in percent and a service charge reach the receipt, the slip and
 
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await hostPage.waitForURL(/\/bills\//)
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [ani])
   await addBillItem(hostPage, { name: 'Стек', price: '30.00' })
   await addBillItem(hostPage, { name: 'Салата', price: '10.00' })
 
   // 10% off the lines, then 1,80 € service: 40,00 - 4,00 + 1,80 = 37,80.
-  await hostPage.getByRole('button', { name: EXTRA_LABELS.discount }).click()
+  await hostPage.getByRole('button', { name: 'Отстъпка или такса' }).click()
+  await hostPage
+    .getByRole('button', { name: EXTRA_LABELS.discount, exact: true })
+    .click()
   await hostPage
     .getByRole('group', { name: new RegExp(EXTRA_LABELS.discount) })
     .getByRole('button', { name: 'В проценти' })
@@ -31,7 +34,9 @@ test('a discount in percent and a service charge reach the receipt, the slip and
   await hostPage
     .getByRole('textbox', { name: EXTRA_LABELS.discount, exact: true })
     .fill('10')
-  await hostPage.getByRole('button', { name: EXTRA_LABELS.service }).click()
+  await hostPage
+    .getByRole('button', { name: EXTRA_LABELS.service, exact: true })
+    .click()
   await hostPage
     .getByRole('textbox', { name: EXTRA_LABELS.service, exact: true })
     .fill('1,80')

@@ -3,6 +3,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import {
   initiateRevolutPayment,
@@ -11,6 +12,7 @@ import {
   takeUnit,
 } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
+import { cutName } from '../src/lib/table-dock-copy'
 import { configureRevolut } from './helpers/payment-settings'
 
 test('after everybody paid the Host takes the leftovers and closes without leaving „Маса“', async ({
@@ -20,8 +22,7 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
   const ani = `Ани ${stamp}`
   const { context: hostContext, page: host } = await openHostContext(browser)
   await configureRevolut(host)
-  await host.getByRole('button', { name: 'Нова сметка' }).click()
-  await host.waitForURL(/\/bills\//)
+  await startEmptyBill(host)
   await addBillParticipants(host, [ani])
   await addBillItem(host, { name: 'Бира', price: '4.00', quantity: 3 })
   const joinUrl = await getJoinUrl(host)
@@ -49,7 +50,7 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
   await host.getByRole('button', { name: 'Потвърди' }).click()
   const dock = host.getByTestId('dock-text')
   await expect(dock).toHaveText(
-    new RegExp(`${ani} плати. Остават 2 бройки за 8,00.+2 × Бира`),
+    new RegExp(`^${cutName(ani)} плати. Остават 2 бройки за 8,00.+2 × Бира`),
     { timeout: 15_000 },
   )
   await host.getByRole('button', { name: 'Те са мои' }).click()

@@ -82,6 +82,11 @@ export interface QuickBill {
   seats: QuickBillSeat[]
   claims: AssignmentInput[]
   tipPercent: TipPercent
+  /**
+   * A tip that is no preset percent, from the draft this quick bill was
+   * („Без линк“). It stands until a percent is picked.
+   */
+  tipCents?: number
   roundForCash: boolean
   /** Next line id suffix; ids are never reused within one quick bill. */
   lineSeq: number
@@ -435,6 +440,14 @@ export function removeQuickBillLine(
   }
 }
 
+/** A percent replaces an amount brought from a draft. */
+export function setQuickBillTipPercent(
+  bill: QuickBill,
+  tipPercent: TipPercent,
+): QuickBill {
+  return { ...bill, tipPercent, tipCents: undefined }
+}
+
 /** „За всички“ on: what was taken from the line no longer matters. */
 export function setQuickBillLineForEveryone(
   bill: QuickBill,
@@ -652,10 +665,12 @@ export function summarizeQuickBill(bill: QuickBill): QuickBillSummary {
   }
   const extras = countedExtras(linesCents, {
     ...printed,
-    tipCents: centsFromPercent(
-      percentBaseCents('tip', linesCents, printed),
-      bill.tipPercent,
-    ),
+    tipCents:
+      bill.tipCents ??
+      centsFromPercent(
+        percentBaseCents('tip', linesCents, printed),
+        bill.tipPercent,
+      ),
   })
   const totals = calculateBillTotals({
     participants: participantsOf(bill),
@@ -781,6 +796,7 @@ const quickBillSchema = z.object({
     .refine((value): value is TipPercent =>
       (TIP_PRESETS as readonly number[]).includes(value),
     ),
+  tipCents: centsSchema.optional(),
   roundForCash: z.boolean(),
   lineSeq: z.number().int().min(1),
 })

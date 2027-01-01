@@ -4,6 +4,7 @@ import {
   HOST_ONBOARDING_WELCOME,
 } from '../shared/host-onboarding-messages'
 import { expect, openHostContext, test } from './helpers/host-auth'
+import { startEmptyBill } from './helpers/bill-editor'
 
 async function openHostMenu(page: Page) {
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
@@ -16,7 +17,7 @@ test('replay shows one line on a new bill, and the menu stops it', async ({
 
   await openHostMenu(page)
   await page.getByRole('menuitem', { name: 'Помощ и напътствия' }).click()
-  await page.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(page)
 
   const hint = page.getByText(HOST_ONBOARDING_HINTS.content)
   await expect(hint).toBeVisible({ timeout: 30_000 })

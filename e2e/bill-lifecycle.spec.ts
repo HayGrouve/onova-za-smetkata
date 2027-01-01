@@ -3,6 +3,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import {
   goToPayStep,
@@ -12,7 +13,7 @@ import {
 } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
 import { HOST_SLIP_COPY } from '../src/lib/money-back-copy'
-import { TABLE_DOCK_COPY } from '../src/lib/table-dock-copy'
+import { TABLE_DOCK_COPY, cutName } from '../src/lib/table-dock-copy'
 import { configureRevolut } from './helpers/payment-settings'
 
 test('a bill from the first line to finalized: guest pays by Revolut, host paints and marks the rest received', async ({
@@ -26,8 +27,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
   await configureRevolut(hostPage)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await hostPage.waitForURL(/\/bills\//)
+  await startEmptyBill(hostPage)
   const restaurant = hostPage.locator('#restaurantName')
   await restaurant.fill(`Механа ${stamp}`)
   await restaurant.blur()
@@ -64,7 +64,7 @@ test('a bill from the first line to finalized: guest pays by Revolut, host paint
   await hostPage.getByRole('button', { name: 'Потвърди' }).first().click()
   await expect(banner).toBeHidden({ timeout: 15_000 })
   await expect(hostPage.getByTestId('dock-text')).toHaveText(
-    new RegExp(`Чакаме ${bobi}, 4,00`),
+    new RegExp(`Чакаме ${cutName(bobi)}, 4,00`),
   )
 
   // „Плащане“: mark Боби's cash as received, and close right there.

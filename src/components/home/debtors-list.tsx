@@ -30,10 +30,12 @@ export const DEBTORS_COPY = {
 
 export interface DebtorsListProps {
   debtors: Debtor[]
+  /** What they owe together. */
+  owedCents: number
 }
 
 /** „Кой дължи“: Guests with Outstanding, merged by name across open bills. */
-export function DebtorsList({ debtors }: DebtorsListProps) {
+export function DebtorsList({ debtors, owedCents }: DebtorsListProps) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const initials = useMemo(
     () =>
@@ -51,9 +53,14 @@ export function DebtorsList({ debtors }: DebtorsListProps) {
       aria-labelledby="home-debtors-title"
       className="flex flex-col gap-2"
     >
-      <h2 id="home-debtors-title" className="text-[15px] font-bold">
-        Кой дължи
-      </h2>
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="home-debtors-title" className="text-[15px] font-bold">
+          Кой дължи
+        </h2>
+        <p className="money text-[14px] font-semibold">
+          {formatEur(owedCents)}
+        </p>
+      </div>
       <div className="paper-shadow">
         <ul className="paper paper-edge thermal px-3">
           {debtors.map((debtor, index) => {

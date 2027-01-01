@@ -10,7 +10,7 @@ import {
 import { hostCounterKey } from './hostCounters'
 import { assertRateLimit } from './rateLimit'
 
-const OCR_SCANS_PER_HOST_PER_HOUR = 20
+export const OCR_SCANS_PER_HOST_PER_HOUR = 20
 
 /**
  * Receipt scans all Hosts together may start in a day (UTC): the one limit
@@ -32,7 +32,7 @@ export const OCR_SCANS_PER_HOST_PER_DAY = 60
 export const HOST_OCR_DAY_LIMIT_MESSAGE =
   'Стигна дневния лимит за четене на бележки. Добави редовете ръчно или опитай пак утре.'
 
-function dayKey(nowMs: number): string {
+export function dayKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10)
 }
 
@@ -40,7 +40,7 @@ function dayKey(nowMs: number): string {
  * The shared day counter. It starts with `usage:` so the cleanup cron keeps it
  * past the two hours other buckets live, and drops it after two months.
  */
-function ocrDayKey(nowMs: number): string {
+export function ocrDayKey(nowMs: number): string {
   return `usage:all-hosts:ocr:${dayKey(nowMs)}`
 }
 

@@ -1,18 +1,11 @@
-import { ChevronDownIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '#/components/ui/collapsible.tsx'
+import { Fold } from '#/components/host/fold.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
-import { ICON } from '#/lib/app-icons.ts'
 import {
   readBillAdvancedSettingsOpen,
   writeBillAdvancedSettingsOpen,
 } from '#/lib/bill-advanced-settings-storage.ts'
-import { cn } from '#/lib/utils.ts'
 
 export function BillAdvancedSettings({
   note,
@@ -41,25 +34,8 @@ export function BillAdvancedSettings({
   }
 
   return (
-    <Collapsible open={open} onOpenChange={handleOpenChange}>
-      <CollapsibleTrigger
-        className={cn(
-          'tap-feedback flex h-11 w-full items-center justify-between gap-2 rounded-md border px-3 text-sm font-medium',
-          'text-muted-foreground hover:bg-muted/50',
-        )}
-        aria-expanded={open}
-      >
-        <span>Разширени настройки</span>
-        <ChevronDownIcon
-          className={cn(
-            ICON.button,
-            'shrink-0 transition-transform duration-200',
-            open && 'rotate-180',
-          )}
-          aria-hidden
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-3 pt-3 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0">
+    <Fold title="Дата и бележка" open={open} onOpenChange={handleOpenChange}>
+      <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="note">Бележка</Label>
           <Input
@@ -94,7 +70,7 @@ export function BillAdvancedSettings({
             </p>
           ) : null}
         </div>
-      </CollapsibleContent>
-    </Collapsible>
+      </div>
+    </Fold>
   )
 }

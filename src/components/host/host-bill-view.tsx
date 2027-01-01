@@ -98,7 +98,7 @@ export type HostBillData = NonNullable<FunctionReturnType<typeof api.bills.get>>
 export interface AssembleSlots {
   /** Restaurant name field (replaces the printed title). */
   title: ReactNode
-  /** Lines, tip and the people at the table. */
+  /** The sum and its check, tip, lines and the folded rest. */
   body: ReactNode
   /** The phase's main action („Покажи QR кода“). */
   primary: {
@@ -109,6 +109,8 @@ export interface AssembleSlots {
     quiet?: boolean
   }
   blockers: string[]
+  /** Under the red button („Без линк, подаваме си телефона“). */
+  below?: ReactNode
   /** Increments to replay the onboarding "next" pop on the primary button. */
   popToken?: number
   onPopEnd?: () => void
@@ -508,9 +510,6 @@ function HostBillTable({
     ? labels[bill.hostParticipantId]
     : undefined
 
-  // On „Бележка“ a waiting payment takes the seats' place: the people are on
-  // the page too. On „Маса“ they are over the lines.
-  const railInDock = activePhase === 'assemble' && !paymentsWait
   // While the table waits, the dock's red button is „Сподели линка“.
   const dockShares =
     waitingForGuests || (qrOpen && nobodyJoined && freeUnits > 0)
@@ -635,7 +634,7 @@ function HostBillTable({
         <div className="paper-shadow">
           <div className="paper paper-top thermal relative px-4 pb-4 sm:px-6">
             <ReceiptHeader
-              date={bill.date}
+              date={assembling ? undefined : bill.date}
               right={hostName ? `Маса на ${hostName}` : undefined}
               title={
                 assembling ? (
@@ -655,7 +654,7 @@ function HostBillTable({
             {freeUnitsRow && !assembling ? (
               <div className="mt-1 -mb-3">{freeUnitsRow}</div>
             ) : null}
-            <Rule />
+            {assembling ? null : <Rule />}
             {guidanceFocus && activePhase === 'table' ? (
               // Watching people claim, then giving out the leftovers: both on the lines.
               <GuidanceTarget stepId="claims" focus={guidanceFocus}>
@@ -666,11 +665,16 @@ function HostBillTable({
             ) : (
               lines
             )}
-            <Rule />
-            <ReceiptTotals
-              subtotalCents={receipt.subtotalCents}
-              extras={receipt.extras}
-            />
+            {/* „Бележка“ has its sum on top. */}
+            {assembling ? null : (
+              <>
+                <Rule />
+                <ReceiptTotals
+                  subtotalCents={receipt.subtotalCents}
+                  extras={receipt.extras}
+                />
+              </>
+            )}
             {final ? (
               // On its own strip of paper: it must not lie over „Покажи“. It lands
               // bigger than the phone is wide, and a page that grows wider pushes
@@ -921,26 +925,6 @@ function HostBillTable({
             className="fixed inset-x-0 bottom-0 z-40 max-md:mb-0! after:absolute after:inset-x-0 after:top-full after:h-16 after:bg-table-2 md:static md:z-auto md:after:hidden"
           >
             <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
-              {railInDock ? (
-                <div className="-mt-1.5 min-h-0 overflow-y-auto overscroll-contain pt-1.5 md:hidden">
-                  <SeatsRail
-                    seats={railSeats}
-                    meId={bill.hostParticipantId}
-                    liveIds={liveIds}
-                    onSeat={seatTap}
-                    seatAction="open"
-                    markSelfAdded={markSelfAdded}
-                    onAdd={() =>
-                      document.getElementById('bill-people')?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                      })
-                    }
-                    addNote="(по желание)"
-                    label="Хората на масата"
-                  />
-                </div>
-              ) : null}
               {final ? null : <CombinedPaymentBanner billId={billId} />}
               <div className="shrink-0">{actions}</div>
             </div>
@@ -1347,6 +1331,7 @@ function PhaseActions({
             {assemble.primary.label}
           </Button>
         </div>
+        {assemble.below}
       </DockBox>
     )
   }

@@ -150,22 +150,46 @@ export function useBillEditorController({
     }
   }, [bill])
 
-  function sendSave(toBill: Id<'bills'>, patch: BillMetadataPatchInput) {
-    void updateBill({ billId: toBill, ...patch }).catch((error: unknown) => {
+  // The server names the bill from a receipt it read by itself (also while
+  // this phone was away). What the Host is typing stays.
+  const savedName = bill.restaurantNameIsDefault ? '' : bill.restaurantName
+  const seenNameRef = useRef(savedName)
+  useEffect(() => {
+    const before = seenNameRef.current
+    if (before === savedName) return
+    seenNameRef.current = savedName
+    if (pendingSaveRef.current?.patch.restaurantName !== undefined) return
+    setMetadata((prev) =>
+      prev.restaurantName === before
+        ? { ...prev, restaurantName: savedName }
+        : prev,
+    )
+  }, [savedName])
+
+  async function sendSave(
+    toBill: Id<'bills'>,
+    patch: BillMetadataPatchInput,
+  ): Promise<boolean> {
+    try {
+      await updateBill({ billId: toBill, ...patch })
+      return true
+    } catch (error) {
       toast.error(getConvexErrorMessage(error))
-    })
+      return false
+    }
   }
 
   /**
    * Send every field edited since the last save in one update. An amount that
    * moves the sum of somebody who already paid is asked about first, once the
-   * Host is done typing it, or at once when `leaving` the fields.
+   * Host is done typing it, or at once when `leaving` the fields. False when
+   * it did not go through (it says so, or the Host said „Назад“).
    */
-  function flushSave({ leaving = false } = {}) {
+  async function flushSave({ leaving = false } = {}): Promise<boolean> {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     saveTimeoutRef.current = null
     const pending = pendingSaveRef.current
-    if (!pending) return
+    if (!pending) return true
     const money = moneyPartOf(pending.patch)
     const asks = money !== null && moneyGuard.moves(changeExtras(money))
     const field = asks && !leaving ? amountFieldInUse() : null
@@ -174,46 +198,44 @@ export function useBillEditorController({
       // the question comes over what it opened and does not swallow it.
       field.addEventListener(
         'blur',
-        () => setTimeout(() => flushSaveRef.current(), TAP_MS),
+        () => setTimeout(() => void flushSaveRef.current(), TAP_MS),
         { once: true },
       )
-      return
+      return false
     }
     pendingSaveRef.current = null
     if (!asks) {
-      sendSave(pending.billId, pending.patch)
-      return
+      return await sendSave(pending.billId, pending.patch)
     }
     const rest = Object.fromEntries(
       Object.entries(pending.patch).filter(([key]) => !(key in money)),
     ) as BillMetadataPatchInput
-    if (Object.keys(rest).length > 0) sendSave(pending.billId, rest)
-    void moneyGuard.allows(changeExtras(money)).then((allowed) => {
-      if (allowed) {
-        sendSave(pending.billId, money)
-        return
-      }
-      const { tip } = createInitialBillEditorMetadata(
-        billRef.current,
-        formatEurInputValue,
-      )
-      setMetadata((prev) => ({ ...prev, tip }))
-      setAmountsKey((key) => key + 1)
-    })
+    const restSaved =
+      Object.keys(rest).length === 0 || (await sendSave(pending.billId, rest))
+    if (await moneyGuard.allows(changeExtras(money))) {
+      return (await sendSave(pending.billId, money)) && restSaved
+    }
+    const { tip } = createInitialBillEditorMetadata(
+      billRef.current,
+      formatEurInputValue,
+    )
+    setMetadata((prev) => ({ ...prev, tip }))
+    setAmountsKey((key) => key + 1)
+    return false
   }
 
   function scheduleSave(patch: BillMetadataPatchInput) {
     // Edits to different fields within the debounce window are merged, never
     // dropped; a pending save for another bill goes out first.
     if (pendingSaveRef.current && pendingSaveRef.current.billId !== billId) {
-      flushSave()
+      void flushSave()
     }
     pendingSaveRef.current = {
       billId,
       patch: { ...pendingSaveRef.current?.patch, ...patch },
     }
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(() => flushSaveRef.current(), 500)
+    saveTimeoutRef.current = setTimeout(() => void flushSaveRef.current(), 500)
   }
 
   function clearFieldError(field: keyof typeof fieldErrors) {
@@ -243,12 +265,12 @@ export function useBillEditorController({
   const flushSaveRef = useRef(flushSave)
   flushSaveRef.current = flushSave
   useEffect(() => {
-    return () => flushSaveRef.current({ leaving: true })
+    return () => void flushSaveRef.current({ leaving: true })
   }, [])
   // On „Маса“ the amount fields are gone, without always saying so.
   const amountsOnScreen = step < 3
   useEffect(() => {
-    if (!amountsOnScreen) flushSaveRef.current({ leaving: true })
+    if (!amountsOnScreen) void flushSaveRef.current({ leaving: true })
   }, [amountsOnScreen])
 
   useEffect(() => {
@@ -286,7 +308,7 @@ export function useBillEditorController({
     !bill.restaurantName.trim()
   useEffect(() => {
     if (!needsDefaultName) return
-    flushSaveRef.current()
+    void flushSaveRef.current()
     // Nothing waits for it: closing fills the name in as well.
     void fillDefaultName({ billId }).catch(() => undefined)
   }, [needsDefaultName, billId, fillDefaultName])
@@ -450,6 +472,8 @@ export function useBillEditorController({
     handleExtraCents,
     setMetadata,
     setFieldErrors,
+    /** Send what is still waiting to be saved now. */
+    saveEdits: () => flushSave({ leaving: true }),
     goToStep,
   }
 }

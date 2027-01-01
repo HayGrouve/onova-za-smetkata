@@ -40,6 +40,7 @@ function renderTip(
 
 const chip = (percent: number) =>
   screen.getByRole('button', { name: new RegExp(`^${percent}%`) })
+const otherPill = () => screen.getByRole('button', { name: 'Друг' })
 const lit = (percent: number) => chip(percent).getAttribute('aria-pressed')
 
 describe('TipField', () => {
@@ -51,14 +52,16 @@ describe('TipField', () => {
     expect(onValueChange).not.toHaveBeenCalled()
     expect(lit(0)).toBe('true')
     for (const percent of [10, 15, 20]) expect(lit(percent)).toBe('false')
-    expect(chip(10).textContent).toContain('обичайно за теб')
-    expect(chip(15).textContent).not.toContain('обичайно')
+    expect(screen.getByText('10% е обичайно за теб.')).toBeTruthy()
 
-    // Reopened bill whose tip happens to equal 15% does not light 15% or emit drift.
+    // Reopened bill whose tip happens to equal 15% does not light 15% or emit
+    // drift: it is an amount, under „Друг“.
     cleanup()
     const reopened = renderTip('3,00', 2000)
     expect(reopened.onValidCents).not.toHaveBeenCalled()
     expect(lit(15)).toBe('false')
+    expect(otherPill().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText('Бакшиш')).toHaveProperty('value', '3,00')
     expect(screen.queryByTestId('tip-drift')).toBeNull()
   })
 
@@ -116,6 +119,7 @@ describe('TipField', () => {
     // Drift also clears as soon as the Host types a manual amount.
     rerender('3,00', 4000)
     expect(screen.getByTestId('tip-drift')).toBeTruthy()
+    fireEvent.click(otherPill())
     fireEvent.change(screen.getByLabelText('Бакшиш'), {
       target: { value: '3,50' },
     })

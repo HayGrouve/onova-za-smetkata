@@ -1,5 +1,5 @@
 import type { Doc, Id } from '../_generated/dataModel'
-import type { MutationCtx } from '../_generated/server'
+import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { planHostParticipantOnBillCreate } from '../../shared/host-bill-participant'
 import { createShareToken } from './shareToken'
 import { isDevModeEnabled } from './devMode'
@@ -17,16 +17,25 @@ const BILLS_PER_HOST_PER_HOUR = 60
 /** On the dev deployment all browser test runs share one Host. */
 const DEV_BILLS_PER_HOST_PER_HOUR = 1000
 
-/** How many of the Host's newest drafts „Нова сметка“ looks through. */
+export function billsPerHostPerHour(): number {
+  return isDevModeEnabled()
+    ? DEV_BILLS_PER_HOST_PER_HOUR
+    : BILLS_PER_HOST_PER_HOUR
+}
+
+export const BILLS_HOUR_LIMIT_MESSAGE =
+  'Твърде много нови сметки за един час. Опитай по-късно.'
+
+/** How many of the Host's newest drafts a new bill looks through. */
 const DRAFTS_TO_CHECK = 20
 
 /**
  * The newest draft nobody has touched: no restaurant, note, lines, photos or
- * Guests. „Нова сметка“ opens it again instead of leaving a „Без име“ behind
- * with every tap.
+ * Guests. A new bill opens it again instead of leaving a „Без име“ behind
+ * each time.
  */
 export async function findUntouchedDraft(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   owner: Doc<'users'>,
 ): Promise<Id<'bills'> | null> {
   const drafts = await ctx.db
@@ -69,7 +78,7 @@ export async function findUntouchedDraft(
 /**
  * The one way a bill comes to exist: an empty draft with a share link and the
  * Host's seat, counted against the Host's monthly bill quota. Every entry point
- * (home „Нова сметка“, Напътствия first bill, guided bills) goes through here.
+ * (Home's photo or „Въведи на ръка“, Напътствия first bill, guided bills) goes through here.
  */
 export async function createBillForOwner(
   ctx: MutationCtx,
@@ -80,9 +89,9 @@ export async function createBillForOwner(
   await assertRateLimit(
     ctx,
     hostCounterKey.newBill(owner),
-    isDevModeEnabled() ? DEV_BILLS_PER_HOST_PER_HOUR : BILLS_PER_HOST_PER_HOUR,
+    billsPerHostPerHour(),
     3_600_000,
-    'Твърде много нови сметки за един час. Опитай по-късно.',
+    BILLS_HOUR_LIMIT_MESSAGE,
   )
 
   const billId = await ctx.db.insert('bills', {

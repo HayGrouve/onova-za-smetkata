@@ -118,6 +118,20 @@ export async function incrementUsageCount(
   return 1
 }
 
+/** Give one back (the count never goes below none). */
+export async function decrementUsageCount(
+  ctx: MutationCtx,
+  key: string,
+): Promise<void> {
+  const existing = await ctx.db
+    .query('rateLimitBuckets')
+    .withIndex('by_key', (q) => q.eq('key', key))
+    .first()
+  if (existing && existing.count > 0) {
+    await ctx.db.patch(existing._id, { count: existing.count - 1 })
+  }
+}
+
 export function throwQuotaError(code: QuotaErrorCode): never {
   throw new ConvexError({
     code,

@@ -15,6 +15,7 @@ import {
   getScanReplaceAllCopy,
 } from '#/lib/destructive-action-copy.ts'
 import { prepareReceiptImage } from '#/lib/prepare-receipt-image.ts'
+import { startWaitsFor, takePhotosFor } from '#/lib/photo-start.ts'
 import { uploadReceiptPhoto } from '#/lib/upload-receipt-photo.ts'
 import {
   BILL_RECEIPT_MESSAGES,
@@ -117,7 +118,6 @@ export function useReceiptScan({
   const addReceipt = useMutation(api.billReceipts.addReceipt)
   const removeReceipt = useMutation(api.billReceipts.removeReceipt)
   const startScan = useMutation(api.receiptScan.startScan)
-  const importScannedItems = useMutation(api.receiptScan.importScannedItems)
   const undoImport = useMutation(api.receiptScan.undoImport)
   const dismissScan = useMutation(api.receiptScan.dismissScan)
   const { handleMutationError } = useSubscriptionPaywall()
@@ -128,7 +128,17 @@ export function useReceiptScan({
   const latestScan = useQuery(api.receiptScan.getLatestScan, { billId })
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
-  const [isUploading, setIsUploading] = useState(false)
+  // Photos picked on Home count as going up from the first paint.
+  const [isUploading, setIsUploading] = useState(() =>
+    startWaitsFor(billId, 'photos'),
+  )
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const [scanRequested, setScanRequested] = useState(false)
   const [requestedReceiptId, setRequestedReceiptId] =
     useState<Id<'billReceipts'> | null>(null)
@@ -207,8 +217,8 @@ export function useReceiptScan({
   /** Set while the add/replace choice is being acted on (double taps). */
   const choosingRef = useRef(false)
   /**
-   * The receipt and mode this phone asked to read, until its scan lands (and,
-   * when it goes onto the bill by itself, until its lines are in).
+   * The receipt and mode this phone asked to read, until its scan lands (or
+   * its lines are in, when it goes onto the bill by itself).
    */
   const requestRef = useRef<
     | (NonNullable<ScanRequest> & {
@@ -218,8 +228,8 @@ export function useReceiptScan({
       })
     | null
   >(null)
-  const latestScanRef = useRef(latestScan)
-  latestScanRef.current = latestScan
+  /** The photo whose read goes onto the bill by itself, until it has. */
+  const goingInRef = useRef<Id<'billReceipts'> | null>(null)
   const listedReceiptsRef = useRef(listedReceipts)
   listedReceiptsRef.current = listedReceipts
   /**
@@ -372,31 +382,46 @@ export function useReceiptScan({
     )
   }
 
-  /** A scan to trust goes straight onto the bill, with „Махни редовете“ at hand. */
-  async function importByItself(scan: Scan) {
-    const read = scan.extractedItems ?? []
-    if (!(await allowsImport(scan.receiptId, 'add', read, scan))) {
-      // Not now: the read waits to be checked, as any other.
-      clearRequest()
+  // A read the server put on the bill by itself (`startScan`'s `byItself`):
+  // the status says so, with „Махни редовете“ at hand. Also after a reload,
+  // when the scan in flight says it was asked for that way.
+  useEffect(() => {
+    if (listedReceipts === undefined) return
+    if (
+      latestScan?.receiptId !== undefined &&
+      latestScan.importIfUnchanged !== undefined &&
+      (latestScan.status === 'pending' || latestScan.status === 'processing')
+    ) {
+      goingInRef.current = latestScan.receiptId
+    }
+    const goingIn = goingInRef.current
+    if (goingIn === null) return
+    const receipt = listedReceipts.find((r) => r._id === goingIn)
+    if (receipt?.importedAt !== undefined) {
+      const lines = items.filter((item) => item.receiptId === goingIn)
+      // The lines come with the next update.
+      if (lines.length === 0) return
+      goingInRef.current = null
+      if (requestRef.current?.receiptId === goingIn) clearRequest()
+      announceImport(
+        lines.map((line) => ({
+          itemId: line._id,
+          name: line.name,
+          unitPriceCents: line.unitPriceCents,
+          quantity: line.quantity,
+        })),
+        'add',
+        goingIn,
+      )
       return
     }
-    try {
-      const { lines } = await importScannedItems({
-        scanId: scan._id,
-        mode: 'add',
-        selectedIndexes: read.map((_, index) => index),
-        updateRestaurantName: false,
-        discountCents: scan.discountCents ?? 0,
-        serviceCents: scan.serviceCents ?? 0,
-      })
-      clearRequest()
-      announceImport(lines, 'add', scan.receiptId)
-    } catch {
-      clearRequest()
-      // The Host can still take the lines in by hand.
-      if (latestScanRef.current?._id === scan._id) openReview(scan, 'add')
-    }
-  }
+    const gone = !receipt && listedIdsRef.current.has(goingIn)
+    const landed =
+      latestScan?.receiptId === goingIn &&
+      (latestScan.status === 'done' || latestScan.status === 'failed')
+    // Landed without going in: the review, or the failure, takes it from here.
+    if (gone || landed) goingInRef.current = null
+  }, [latestScan, listedReceipts, items])
 
   useEffect(() => {
     if (!latestScan) return
@@ -432,10 +457,6 @@ export function useReceiptScan({
           next.delete(read)
           return next
         })
-      }
-      if (decision.action === 'import') {
-        void importByItself(latestScan)
-        return
       }
       const notInEuro =
         requestRef.current?.receiptId === latestScan.receiptId &&
@@ -572,18 +593,20 @@ export function useReceiptScan({
       holdForCheck(receiptId)
       return
     }
-    const request = {
-      receiptId,
-      mode,
-      notInEuro,
-      receiptWasUnread:
-        receipts.find((r) => r._id === receiptId)?.importedAt === undefined,
-    }
+    const request = { receiptId, mode, notInEuro }
+    // Only a photo unread now: one read before lines remembered their receipt
+    // can be read again to add, and its lines may already be on the bill.
+    const byItself =
+      mode === 'add' &&
+      !notInEuro &&
+      receipts.some((r) => r._id === receiptId && r.importedAt === undefined)
     requestRef.current = request
     setRequestedReceiptId(receiptId)
     setScanRequested(true)
-    void startScan({ billId, receiptId }).catch((error: unknown) => {
+    goingInRef.current = byItself ? receiptId : null
+    void startScan({ billId, receiptId, byItself }).catch((error: unknown) => {
       if (requestRef.current === request) clearRequest()
+      if (goingInRef.current === receiptId) goingInRef.current = null
       if (isCheckFirstRefusal(getConvexErrorData(error))) {
         // The status says so once the list shows that read: the queue
         // pauses with this photo first, and goes on after the check.
@@ -807,11 +830,23 @@ export function useReceiptScan({
 
   async function handleReceiptChange(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target
-    const files = Array.from(input.files ?? [])
+    try {
+      await addPhotos(Array.from(input.files ?? []), {
+        fromCamera: input === cameraInputRef.current,
+      })
+    } finally {
+      input.value = ''
+    }
+  }
+
+  async function addPhotos(
+    files: File[],
+    { fromCamera }: { fromCamera: boolean },
+  ) {
     // Any pick settles a pending „Снимай пак“.
     const { replace: retake, removeFirst } = planRetake({
       retakeId: retakeRef.current,
-      fromCamera: input === cameraInputRef.current,
+      fromCamera,
       receipts,
       lines: items,
     })
@@ -824,7 +859,6 @@ export function useReceiptScan({
     )
     if (plan.upload === 0) {
       toast.error(BILL_RECEIPT_MESSAGES.tooMany)
-      input.value = ''
       return
     }
     setIsUploading(true)
@@ -880,16 +914,34 @@ export function useReceiptScan({
       else toast.error(getConvexErrorMessage(error))
     } finally {
       setIsUploading(false)
-      input.value = ''
     }
     // No „uploaded“ toast: reading starts right away and says so in place.
     if (uploaded > 0) onReceiptUploaded?.()
     if (tooSmall.size > 0) {
       setUnreadable((prev) => new Map([...prev, ...tooSmall]))
     }
+    if (!mountedRef.current) {
+      // The Host left while it went up: on a bill with nothing else to ask
+      // about, the read still starts, and a clean one goes in by itself.
+      const first = toRead.at(0)
+      if (first && receipts.length === 0 && items.length === 0) {
+        void startScan({ billId, receiptId: first, byItself: true }).catch(
+          () => undefined,
+        )
+      }
+      return
+    }
     if (toRead.length > 0) setAutoReadQueue((queue) => [...queue, ...toRead])
     if (!failed && plan.overflow > 0) toast.error(overflowCopy(plan.overflow))
   }
+
+  // The photos picked on Home, which made this bill for them.
+  const listLoaded = listedReceipts !== undefined
+  useEffect(() => {
+    if (!listLoaded) return
+    const files = takePhotosFor(billId)
+    if (files) void addPhotos(files, { fromCamera: false })
+  }, [listLoaded, billId])
 
   const activeReceipt = receipts.find((r) => r._id === activeReceiptId)
   const isReading = isOcrBusy || readingNext

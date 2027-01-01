@@ -40,16 +40,10 @@ export interface ImportedLineState {
   quantity: number
 }
 
-/**
- * The read this phone asked for, until it lands. Only a photo unread when it
- * was asked for may go in by itself: a read photo from before lines
- * remembered their receipt can be read again to add, and its lines may
- * already be on the bill.
- */
+/** The read this phone asked for, until it lands. */
 export type ScanRequest = {
   receiptId: string
   mode: ScanImportMode
-  receiptWasUnread: boolean
 } | null
 
 // ---------------------------------------------------------------------------
@@ -96,18 +90,61 @@ export function undoStillFits<TId extends string>({
 // ---------------------------------------------------------------------------
 // A finished or failed read
 
+/** A finished read, as its scan holds it. */
+interface FinishedRead extends PrintedExtras {
+  receiptId?: string
+  items: readonly ScannedLine[]
+  receiptTotalCents?: number
+  foreign?: object
+}
+
+type ReceiptLine = {
+  receiptId?: string
+  unitPriceCents: number
+  quantity: number
+}
+
+/**
+ * Whether a finished read may go onto the bill with nobody checking it: its
+ * photo is still unread, it repeats no receipt already in, and it can be
+ * trusted (`isScanTrustworthy`). The server decides, so it holds with the
+ * phone locked or away.
+ */
+export function readNeedsNoCheck({
+  scan,
+  receipts,
+  lines,
+}: {
+  scan: FinishedRead
+  receipts: readonly ReceiptState[]
+  lines: readonly ReceiptLine[]
+}): boolean {
+  const receipt = receipts.find((r) => r._id === scan.receiptId)
+  return (
+    receipt !== undefined &&
+    receipt.importedAt === undefined &&
+    sameReceiptAlreadyAdded(
+      {
+        ...scan,
+        receiptId: receipt._id,
+        receiptTotalCents: scan.receiptTotalCents,
+      },
+      receipts,
+      lines,
+    ) === null &&
+    isScanTrustworthy(scan)
+  )
+}
+
 export type FinishedScanDecision =
   /** Read before its receipt's last import, and not asked for: old news. */
   | { action: 'ignore' }
-  /** This phone asked for it and it can be trusted: straight onto the bill. */
-  | { action: 'import' }
   /** The Host checks it first. */
   | { action: 'review'; mode: ScanImportMode; duplicateOf: string | null }
 
 /**
- * What a finished read does. Only a read this phone asked for, adding lines,
- * not looking like a receipt already in and trustworthy goes in by itself; a
- * read another phone started is always checked here.
+ * What a finished read left for the Host does on this phone. One that needs
+ * no check never gets here: the server puts it on the bill.
  */
 export function decideFinishedScan({
   scan,
@@ -115,22 +152,10 @@ export function decideFinishedScan({
   receipts,
   lines,
 }: {
-  scan: {
-    receiptId?: string
-    createdAt: number
-    items: readonly ScannedLine[]
-    receiptTotalCents?: number
-    discountCents?: number
-    serviceCents?: number
-    foreign?: object
-  }
+  scan: FinishedRead & { createdAt: number }
   request: ScanRequest
   receipts: readonly ReceiptState[]
-  lines: ReadonlyArray<{
-    receiptId?: string
-    unitPriceCents: number
-    quantity: number
-  }>
+  lines: readonly ReceiptLine[]
 }): FinishedScanDecision {
   const receipt = receipts.find((r) => r._id === scan.receiptId)
   if (
@@ -140,10 +165,10 @@ export function decideFinishedScan({
   ) {
     return { action: 'ignore' }
   }
-  const mine = request !== null && request.receiptId === scan.receiptId
-  const mode = mine
-    ? request.mode
-    : importModeForUnrequestedScan(receipts, scan.receiptId)
+  const mode =
+    request !== null && request.receiptId === scan.receiptId
+      ? request.mode
+      : importModeForUnrequestedScan(receipts, scan.receiptId)
   const duplicateOf =
     mode === 'add'
       ? sameReceiptAlreadyAdded(
@@ -156,15 +181,6 @@ export function decideFinishedScan({
           lines,
         )
       : null
-  if (
-    mine &&
-    request.receiptWasUnread &&
-    mode === 'add' &&
-    duplicateOf === null &&
-    isScanTrustworthy(scan)
-  ) {
-    return { action: 'import' }
-  }
   return { action: 'review', mode, duplicateOf }
 }
 
@@ -544,6 +560,10 @@ export interface ReadStatus {
   actions: StatusAction[]
   /** One „+ Добави ред“ per receipt whose lines miss its total. */
   addMissing: AddMissing[]
+  /** The lines against the printed totals, whatever the state; null when they cannot be compared. */
+  check: { tone: 'ok' | 'warn'; message: string } | null
+  /** The state needs the Host's eyes now; the rest stays folded with the photos. */
+  onTop: boolean
   /** „Махни редовете“ for the last trusted import. */
   showUndo: boolean
   /**
@@ -620,6 +640,8 @@ export function readStatus(input: ReadStatusInput): ReadStatus {
   const status = readStatusOnly(input)
   return {
     ...status,
+    check: totalsCheck(input.receipts, input.lines, input.extras),
+    onTop: !['imported', 'check', 'added', 'none'].includes(status.state),
     quietDock:
       status.state === 'reading' ||
       status.state === 'unreviewed' ||
@@ -668,14 +690,16 @@ function totalsCheck(
     tone: diff === 0 ? 'ok' : 'warn',
     message:
       diff === 0
-        ? `${hasExtras ? 'Сметката дава' : 'Редовете дават'} ${formatEur(checkTotal.totalCents)}, колкото е и ${onPaper}.`
+        ? `Колкото ${onPaper}`
         : diff < 0
           ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред или ${hasService ? 'по-голяма такса' : 'такса'}?`
           : `${hasExtras ? 'Сметката е' : 'Редовете са'} с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред или ${hasDiscount ? 'по-голяма отстъпка' : 'отстъпка'}?`,
   }
 }
 
-function readStatusOnly(input: ReadStatusInput): Omit<ReadStatus, 'quietDock'> {
+function readStatusOnly(
+  input: ReadStatusInput,
+): Omit<ReadStatus, 'quietDock' | 'check' | 'onTop'> {
   const { receipts, lines, extras } = input
   const numberOf = (receiptId: string | null | undefined) => {
     const index = receipts.findIndex((r) => r._id === receiptId)
