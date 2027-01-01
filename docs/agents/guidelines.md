@@ -80,6 +80,8 @@ See `.cursor/rules/convex.mdc` for backend conventions; schema validators and sy
   - `src/lib/destructive-action-copy.ts` (confirm dialogs)
 - Use domain vocabulary from `GLOSSARY.md` in UI labels, issue titles, and test names.
 
+**Back closes what is open first.** The roots in `src/components/ui/{sheet,dialog,alert-dialog,dropdown-menu}.tsx` call `useBackCloses` (`src/hooks/use-back-closes.ts`), so the phone's Back does what the layer's X does and the page stays. Call sites do nothing for it. Keep that call when re-adding one of these from shadcn, and add it to the root of any new kind of layer that covers the page. In code, `router.history.back()` still means „the page before“, whatever is open. How it stays out of the router's way: `src/lib/layer-history.ts`.
+
 Install new shadcn components with:
 
 ```bash
