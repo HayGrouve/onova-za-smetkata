@@ -5,6 +5,7 @@ import {
   billIdFromUrl,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -34,8 +35,7 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
   await rememberFoldedDock(hostPage)
 
   // Another bill of the Host's, to be on when a payment lands.
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await hostPage.waitForURL(/\/bills\//)
+  await startEmptyBill(hostPage)
   const restaurant = hostPage.locator('#restaurantName')
   await restaurant.fill(`Друга ${stamp}`)
   await restaurant.blur()
@@ -43,7 +43,7 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
   const otherBill = billIdFromUrl(hostPage.url())!
 
   await hostPage.goto('/')
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await hostPage.waitForURL((url) => {
     const id = billIdFromUrl(url.href)
     return id !== undefined && id !== otherBill
@@ -88,7 +88,7 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
   // On Home: the notice comes without a reload, one tap from „Потвърди“.
   await hostPage.goto('/')
   await expect(
-    hostPage.getByRole('button', { name: 'Нова сметка' }),
+    hostPage.getByRole('button', { name: 'Снимай бележката' }),
   ).toBeVisible({ timeout: 30_000 })
   await expect(notice).toHaveCount(0)
   await promiseCash(phones[1].page)

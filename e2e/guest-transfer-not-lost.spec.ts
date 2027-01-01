@@ -4,6 +4,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import {
   expectOnClaimPage,
@@ -78,7 +79,7 @@ async function phoneAtPayStep(browser: Browser, joinUrl: string, name: string) {
 async function hostBill(browser: Browser, names: string[]) {
   const { context, page } = await openHostContext(browser)
   await configureRevolut(page)
-  await page.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(page)
   await addBillParticipants(page, names)
   await addBillItem(page, {
     name: 'Бира',

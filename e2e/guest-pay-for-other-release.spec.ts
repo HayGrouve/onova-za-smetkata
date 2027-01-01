@@ -3,6 +3,7 @@ import {
   addBillItem,
   addBillParticipants,
   getJoinUrl,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -19,7 +20,7 @@ test('a pay-for-others pick is freed when that phone leaves', async ({
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
   await configureRevolut(hostPage)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [ani, bobi])
   await addBillItem(hostPage, { name: 'Бира', price: '4.00', quantity: 2 })
   const joinUrl = await getJoinUrl(hostPage)

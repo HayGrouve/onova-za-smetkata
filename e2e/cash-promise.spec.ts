@@ -2,6 +2,7 @@ import {
   addBillItem,
   addBillParticipants,
   getJoinUrl,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -17,8 +18,7 @@ test('a Guest says they will pay in cash, takes it back, says it again; Home sen
 
   const { context: hostContext, page: hostPage } =
     await openHostContext(browser)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
-  await hostPage.waitForURL(/\/bills\//)
+  await startEmptyBill(hostPage)
   const restaurant = hostPage.locator('#restaurantName')
   await restaurant.fill(`Бистро ${stamp}`)
   await restaurant.blur()

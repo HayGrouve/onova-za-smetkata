@@ -3,6 +3,7 @@ import {
   addBillParticipants,
   getJoinUrl,
   goToBillStep,
+  startEmptyBill,
 } from './helpers/bill-editor'
 import {
   claimGroup,
@@ -24,7 +25,7 @@ test('one phone claims and pays for two seats', async ({ browser }) => {
     await openHostContext(browser)
   // Payment settings live in the home-page menu.
   await configureRevolut(hostPage)
-  await hostPage.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(hostPage)
   await addBillParticipants(hostPage, [ani, bobi, viki])
   await addBillItem(hostPage, { name: 'Пица', price: '10.00', quantity: 3 })
   const joinUrl = await getJoinUrl(hostPage)

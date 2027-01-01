@@ -1,4 +1,4 @@
-import { billIdFromUrl } from './helpers/bill-editor'
+import { billIdFromUrl, startEmptyBill } from './helpers/bill-editor'
 import {
   avatarTrigger,
   expect,
@@ -14,7 +14,7 @@ test('Изтрий данните: typed ИЗТРИЙ wipes the bills and the Ho
 }) => {
   const { context, page } = await openHostContext(browser)
 
-  await page.getByRole('button', { name: 'Нова сметка' }).click()
+  await startEmptyBill(page)
   await expect(page).toHaveURL(/\/bills\/[^/?]+/, { timeout: 30_000 })
   const billId = billIdFromUrl(page.url())
   expect(billId).toBeTruthy()
@@ -53,11 +53,11 @@ test('Изтрий данните: typed ИЗТРИЙ wipes the bills and the Ho
   await expect(page).toHaveURL(/\/$/)
 
   // Still signed in, as a brand new Host: the first-run welcome or Home.
-  const newBill = page.getByRole('button', { name: 'Нова сметка' })
+  const start = page.getByRole('button', { name: 'Снимай бележката' })
   const skipWelcome = page.getByRole('button', { name: 'Не сега' })
-  await expect(newBill.or(skipWelcome)).toBeVisible({ timeout: 30_000 })
+  await expect(start.or(skipWelcome).first()).toBeVisible({ timeout: 30_000 })
   if (await skipWelcome.isVisible()) await skipWelcome.click()
-  await expect(newBill).toBeVisible()
+  await expect(start).toBeVisible()
   await expect(avatarTrigger(page)).toBeVisible()
 
   await page.goto(`/bills/${billId}`)
@@ -69,9 +69,10 @@ test('Изтрий данните: typed ИЗТРИЙ wipes the bills and the Ho
   // with a bill, so later specs don't race the first-run welcome sheet.
   // The welcome sheet may still slide in over Home; dismiss it and retry.
   await page.goto('/')
+  const byHand = page.getByRole('button', { name: 'Въведи на ръка' })
   await expect(async () => {
     if (await skipWelcome.isVisible()) await skipWelcome.click()
-    await newBill.click({ timeout: 3_000 })
+    await byHand.click({ timeout: 3_000 })
     await expect(page).toHaveURL(/\/bills\/[^/?]+/, { timeout: 5_000 })
   }).toPass({ timeout: 45_000 })
   expect(billIdFromUrl(page.url())).not.toBe(billId)
