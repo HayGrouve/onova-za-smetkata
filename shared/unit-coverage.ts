@@ -1,4 +1,6 @@
 import type { AssignmentInput, ItemInput } from './bill-calculations'
+import { unitKey } from './claim-groups'
+import type { UnitRef } from './claim-groups'
 
 export function itemHasEmptyUnit(
   item: ItemInput,
@@ -24,23 +26,40 @@ export function freeUnitsText(count: number): string {
   return `${count} ${freeUnitsWord(count).toLowerCase()}`
 }
 
-/** Units nobody has taken, over all lines. */
+/** The Units nobody has taken, line by line. */
+export function freeUnits<TItemId extends string>(
+  items: ReadonlyArray<{ id: TItemId; quantity: number }>,
+  assignments: readonly UnitRef[],
+): Array<{ itemId: TItemId; unitIndex: number }> {
+  const taken = new Set(assignments.map(unitKey))
+  return items.flatMap((item) =>
+    Array.from({ length: item.quantity }, (_, unitIndex) => ({
+      itemId: item.id,
+      unitIndex,
+    })).filter((unit) => !taken.has(unitKey(unit))),
+  )
+}
+
+/** The same Units, in any order and each named once. */
+export function isSameUnitSet(
+  a: readonly UnitRef[],
+  b: readonly UnitRef[],
+): boolean {
+  const left = new Set(a.map(unitKey))
+  return (
+    a.length === b.length &&
+    left.size === a.length &&
+    new Set(b.map(unitKey)).size === b.length &&
+    b.every((unit) => left.has(unitKey(unit)))
+  )
+}
+
+/** How many Units nobody has taken, over all lines. */
 export function countFreeUnits(
   items: ItemInput[],
   assignments: AssignmentInput[],
 ): number {
-  let free = 0
-  for (const item of items) {
-    const taken = new Set(
-      assignments
-        .filter(
-          (row) => row.itemId === item.id && row.unitIndex < item.quantity,
-        )
-        .map((row) => row.unitIndex),
-    )
-    free += item.quantity - taken.size
-  }
-  return free
+  return freeUnits(items, assignments).length
 }
 
 export function itemHasFullUnitCoverage(
