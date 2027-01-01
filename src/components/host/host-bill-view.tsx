@@ -249,7 +249,11 @@ function HostBillTable({
   )
   const { membersOf, freeUnits, freeCents } = receipt
   const paymentsWait = (pendingRequests ?? []).length > 0
-  const tableQr = useTableQr(billId, paymentsWait || payments.length > 0)
+  const tableQr = useTableQr(
+    billId,
+    payments.length > 0 ||
+      (pendingRequests === undefined ? undefined : paymentsWait),
+  )
   const railSeats: RailSeat[] = toRailSeats(receipt.seats, seatOf)
   const guestSeats = participants.filter(
     (p) => p._id !== bill.hostParticipantId,
@@ -633,7 +637,7 @@ function HostBillTable({
                 assembling ? (
                   assemble.title
                 ) : (
-                  <RestaurantTitle name={bill.restaurantName} />
+                  <RestaurantTitle name={shownBillName(bill)} />
                 )
               }
             >
@@ -661,17 +665,21 @@ function HostBillTable({
               extras={receipt.extras}
             />
             {final ? (
-              // On its own strip of paper: it must not lie over „Покажи“.
-              <motion.div
-                initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
-                animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 18 }}
-                className="pointer-events-none mt-6 mb-3 flex justify-center"
-              >
-                <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
-                  Приключена
-                </span>
-              </motion.div>
+              // On its own strip of paper: it must not lie over „Покажи“. It lands
+              // bigger than the phone is wide, and a page that grows wider pushes
+              // the pinned dock off the screen: hence the clip.
+              <div className="overflow-x-clip">
+                <motion.div
+                  initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
+                  animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
+                  transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+                  className="pointer-events-none mt-6 mb-3 flex justify-center"
+                >
+                  <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
+                    Приключена
+                  </span>
+                </motion.div>
+              </div>
             ) : null}
           </div>
           {/* Slips continue the paper on phones; wider screens give them a column. */}

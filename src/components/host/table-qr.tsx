@@ -60,8 +60,9 @@ export function TableQr({
           <div className="[&>h2]:line-clamp-2 [&>h2]:text-[18px]">
             <RestaurantTitle name={restaurantName} />
           </div>
-          {/* Above the code, so that on a short phone it is in sight. */}
-          <div className="-my-1 flex items-center justify-between gap-2 text-[13px] short:-my-2">
+          {/* Above the code, so that on a short phone it is in sight; the box
+              of the code must not cover the button. */}
+          <div className="relative z-10 -my-1 flex items-center justify-between gap-2 text-[13px] short:-my-2">
             <span className="money">
               {linesCopy(lineCount)} · {formatEur(totalCents)}
             </span>
