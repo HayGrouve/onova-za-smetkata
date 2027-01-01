@@ -12,7 +12,10 @@ import {
   useRejectedTransfer,
   useUndelivered,
 } from '#/components/guest/guest-money-notes.tsx'
-import { moneyBackForPhone } from '#/lib/guest-money-back.ts'
+import {
+  moneyBackForPhone,
+  paysForOthersStill,
+} from '#/lib/guest-money-back.ts'
 import { CoveredSeatsSheet } from '#/components/bills/covered-seats-sheet.tsx'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
@@ -181,6 +184,11 @@ function GuestClaimTable({
   const owedCents = mine.reduce((sum, seat) => sum + seat.owedCents, 0)
   const transferSent =
     mine.some((seat) => seat.sent) || transfers.intent?.delivered === true
+  const forOthersStill = paysForOthersStill(
+    receipt.seats,
+    mySeatIds,
+    transfers.intent,
+  )
   const ownRequest = useQuery(api.combinedPayments.getPendingForGuest, {
     billId,
     sessionToken,
@@ -194,7 +202,9 @@ function GuestClaimTable({
   })
   // Then what stopped a payment is over, and the slip says „Платено“.
   const nothingLeft =
-    owedCents > 0 && mine.every((seat) => seat.remainingCents <= 0)
+    !forOthersStill &&
+    owedCents > 0 &&
+    mine.every((seat) => seat.remainingCents <= 0)
   const undelivered = useUndelivered(transfers.intent)
   const unknown = transferSent || nothingLeft ? null : undelivered
   const notices = useRef<HTMLDivElement>(null)
@@ -562,6 +572,7 @@ function GuestClaimTable({
               activeId={actorId}
               onActive={setActorId}
               waits={transferSent}
+              forOthersStill={forOthersStill}
               waitingCents={
                 sentRequest?.totalCents ?? transfers.intent?.amountCents ?? null
               }
@@ -766,6 +777,7 @@ function MySlip({
   onActive,
   last,
   waits,
+  forOthersStill,
   waitingCents,
   notInTransferCents,
   cash,
@@ -794,6 +806,8 @@ function MySlip({
   last: ReactNode
   /** The payment waits for the Host. */
   waits: boolean
+  /** It is for somebody else too, and the Host does not have it yet. */
+  forOthersStill: boolean
   /** The payment this phone marked, once it has marked one. */
   waitingCents: number | null
   /** Taken after it was sent. */
@@ -837,7 +851,8 @@ function MySlip({
   const remaining = seats.reduce((sum, seat) => sum + seat.remainingCents, 0)
   const nameOf = (id: string) =>
     id === participantId ? 'теб' : (seatOf(id)?.label ?? 'друг')
-  const settled = remaining === 0 && (owed > 0 || moneyBack !== '')
+  const settled =
+    remaining === 0 && (owed > 0 || moneyBack !== '') && !forOthersStill
   const look = settled || quiet || readOnly
   const nothingYet = owed === 0 && !look
   const cents =

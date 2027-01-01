@@ -44,6 +44,7 @@ async function setup() {
         method?: 'cash'
         withdrawnIntentIds?: string[]
         markedCents?: number | Record<Id<'participants'>, number>
+        markedMsAgo?: number
       } = {},
     ) =>
       t.mutation(api.combinedPayments.deliverTransfer, {
@@ -640,6 +641,184 @@ describe('a tap for less than the seats owe when it arrives', () => {
     await deliver(LATER_TAP, [], { markedCents: { [ani]: 300 } })
     expect(await waiting()).toEqual([])
     expect(await arrival(LATER_TAP)).toEqual({ sentCents: 0 })
+  })
+
+  /** „Получих“, so long before the tap arrives. */
+  const received = async (
+    { t, bill }: Table,
+    participantId: Id<'participants'>,
+    amountCents: number,
+    msAgo: number,
+  ) => {
+    const id = await bill.host.mutation(api.payments.add, {
+      billId: bill.billId,
+      participantId,
+      amountCents,
+    })
+    await t.run((ctx) => ctx.db.patch(id, { paidAt: Date.now() - msAgo }))
+  }
+  /** Marked a minute ago; the Host's hand came before it, or after. */
+  const A_MINUTE = { markedMsAgo: 60_000 }
+  const BEFORE = 90_000
+  const AFTER = 30_000
+
+  it('money the Host marked by hand after the tap is the same money: only the rest waits', async () => {
+    const table = await setup()
+    const { ani, deliver, waiting, arrival, oweAgain } = table
+    await received(table, ani, 100, AFTER)
+    await oweAgain()
+    await deliver(TAP, [], { ...A_MINUTE, markedCents: { [ani]: 300 } })
+    expect(await waiting()).toEqual([
+      expect.objectContaining({ totalCents: 200 }),
+    ])
+    expect(await arrival()).toEqual({ sentCents: 300 })
+  })
+
+  it('names nobody who paid earlier when the Host has all of it by hand', async () => {
+    const table = await setup()
+    const { t, bill, ani, deliver, arrival, oweAgain } = table
+    const { sessionToken } = await joinAsGuest(t, bill, bill.seats['Боби'])
+    await t.mutation(api.combinedPayments.recordTransfer, {
+      billId: bill.billId,
+      sessionToken,
+      otherParticipantIds: [ani],
+    })
+    await confirmed(table)
+    await oweAgain()
+    await received(table, ani, 300, AFTER)
+    await deliver(TAP, [], { ...A_MINUTE, markedCents: { [ani]: 300 } })
+    expect(await arrival()).toEqual({ sentCents: 300 })
+  })
+
+  it('money by hand from before the tap hides nothing of it', async () => {
+    const table = await setup()
+    const { ani, deliver, waiting, arrival } = table
+    await received(table, ani, 300, BEFORE)
+    await deliver(TAP, [], { ...A_MINUTE, markedCents: { [ani]: 300 } })
+    expect(await waiting()).toEqual([])
+    expect(await arrival()).toEqual({ sentCents: 0 })
+  })
+
+  it('money given back, or for a seat covered since, counts for nothing', async () => {
+    for (const age of [A_MINUTE, {}]) {
+      const table = await setup()
+      const { bill, ani, deliver, arrival } = table
+      await received(table, ani, 300, AFTER)
+      await beerMoves(table, ani, null)
+      await bill.host.mutation(api.payments.refund, {
+        billId: bill.billId,
+        toParticipantId: ani,
+        amountCents: 300,
+      })
+      await deliver(TAP, [], { ...age, markedCents: { [ani]: 300 } })
+      expect(await arrival()).toEqual({ sentCents: 0 })
+    }
+
+    for (const age of [A_MINUTE, {}]) {
+      const table = await setup()
+      const { t, bill, ani, phone, deliver, arrival } = table
+      const viki = bill.seats['Вики']
+      await t.mutation(api.guestSessions.updateCoveredSeats, {
+        ...phone,
+        coveredParticipantIds: [viki],
+      })
+      await received(table, viki, 300, AFTER)
+      await beerMoves(table, ani, null)
+      await deliver(TAP, [], { ...age, markedCents: { [ani]: 300 } })
+      expect(await arrival()).toEqual({ sentCents: 0 })
+    }
+  })
+
+  it('money given back before the tap does not hide what the Host marked after it', async () => {
+    const table = await setup()
+    const { t, bill, ani, deliver, waiting, arrival, oweAgain } = table
+    await received(table, ani, 300, BEFORE)
+    await beerMoves(table, ani, null)
+    await bill.host.mutation(api.payments.refund, {
+      billId: bill.billId,
+      toParticipantId: ani,
+      amountCents: 300,
+    })
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query('payments').collect()) {
+        if (row.refundToParticipantId)
+          await ctx.db.patch(row._id, { paidAt: Date.now() - BEFORE + 1 })
+      }
+    })
+    await oweAgain()
+    await received(table, ani, 300, AFTER)
+    await deliver(TAP, [], { ...A_MINUTE, markedCents: { [ani]: 300 } })
+    expect(await waiting()).toEqual([])
+    expect(await arrival()).toEqual({ sentCents: 300 })
+  })
+
+  it('what one of its people needs no more goes to the phone’s own seat first', async () => {
+    const table = await setup()
+    const { t, bill, ani } = table
+    const { Боби: bobi, Вики: viki } = bill.seats
+    const { sessionToken } = await joinAsGuest(t, bill, bobi)
+    await beerMoves(table, viki, null)
+    await hostTakesUnits(bill, bill.itemIds[0], [ani, bobi])
+    await t.mutation(api.combinedPayments.deliverTransfer, {
+      billId: bill.billId,
+      sessionToken,
+      intentId: TAP,
+      otherParticipantIds: [ani, viki],
+      markedCents: { [ani]: 300, [bobi]: 300, [viki]: 300 },
+    })
+    await confirmed(table)
+    expect(await balanceOf(table, bobi)).toBe(0)
+    expect(await balanceOf(table, ani)).toBe(300)
+  })
+
+  it('a line that came back after the Host marked it by hand where it was is not asked for again', async () => {
+    const table = await setup()
+    const { t, bill, ani, phone, deliver, waiting, arrival } = table
+    const { Боби: bobi, Вики: viki } = bill.seats
+    const beers = await t.run((ctx) =>
+      ctx.db.query('itemAssignments').collect(),
+    )
+    const hers = beers.find((row) => row.participantId === ani)!
+    const beerTo = (participantId: Id<'participants'>) =>
+      t.run((ctx) => ctx.db.patch(hers._id, { participantId }))
+    await beerTo(bobi)
+    await received(table, bobi, 600, AFTER)
+    await beerTo(ani)
+    await reserve(t, { ...phone, otherParticipantIds: [viki] })
+    await deliver(TAP, [bobi], {
+      ...A_MINUTE,
+      markedCents: { [ani]: 300, [bobi]: 300 },
+    })
+    expect(await waiting()).toEqual([])
+    expect(await arrival()).toEqual({ sentCents: 600 })
+    // The tap is over: what it was picked for holds nobody's seat any more.
+    expect(
+      await t.query(api.combinedPayments.getPendingForGuest, phone),
+    ).toBeNull()
+  })
+
+  it('an age no phone can have is as good as none', async () => {
+    const DAY = 24 * 60 * 60_000
+    const sent = async (owes: boolean, markedMsAgo?: number) => {
+      const table = await setup()
+      const { ani, deliver, waiting, arrival, oweAgain } = table
+      await received(table, ani, 300, BEFORE)
+      if (owes) await oweAgain()
+      await deliver(TAP, [], { markedMsAgo, markedCents: { [ani]: 300 } })
+      return [(await waiting()).map((one) => one.totalCents), await arrival()]
+    }
+    for (const age of [undefined, NaN, Infinity, 1e300, DAY + 1, -1]) {
+      // Too old would hide the one, too young would warn about the other.
+      expect(await sent(true, age), String(age)).toEqual([
+        [300],
+        { sentCents: 300 },
+      ])
+      expect(await sent(false, age), String(age)).toEqual([
+        [],
+        { sentCents: 300 },
+      ])
+    }
+    expect(await sent(true, DAY)).toEqual([[], { sentCents: 300 }])
   })
 
   it('a sum for a seat the tap does not pay for counts for nobody', async () => {

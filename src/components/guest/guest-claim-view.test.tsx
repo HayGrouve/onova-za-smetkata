@@ -432,3 +432,36 @@ it('the Host fixes the name and the price of the dish tapped last: „Махни
   // The same line, not a new one: the focus is still on it.
   expect(document.activeElement).toBe(line)
 })
+
+it('own seat paid by hand, the payment also for somebody else: not „Платено“ until the Host has all of it', () => {
+  vi.useFakeTimers()
+  const [own] = data.participantBalances
+  const bill = (waiting: object | null): Props['data'] =>
+    ({
+      ...data,
+      participants: [
+        ...data.participants,
+        { _id: 'Боби', name: 'Боби', sortOrder: 2 },
+      ],
+      participantBalances: [
+        { ...own, remainingCents: 0, sent: waiting },
+        { ...own, participantId: 'Боби', name: 'Боби', sent: waiting },
+      ],
+    }) as Props['data']
+
+  claimPage(
+    { intent: { ...intent, otherIds: ['Боби'], late: true } },
+    bill(null),
+  )
+  act(() => vi.advanceTimersByTime(2_000))
+  expect(screen.queryByTestId('undelivered-notice')).not.toBeNull()
+  expect(screen.queryByText('Платено')).toBeNull()
+  screen.getByRole('button', { name: /^Виж плащането · 3,00\s€$/ })
+
+  claimPage({}, bill({ requestId: 'request', payerId: 'Ани', totalCents: 300 }))
+  expect(screen.queryByText('Платено')).toBeNull()
+  expect(screen.queryByText('Чака')).not.toBeNull()
+
+  claimPage({}, bill(null))
+  expect(screen.queryByText('Платено')).not.toBeNull()
+})

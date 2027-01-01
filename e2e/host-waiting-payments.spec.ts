@@ -7,7 +7,7 @@ import {
   goToBillStep,
   startEmptyBill,
 } from './helpers/bill-editor'
-import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
+import { claimGroup, goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
 import { COMBINED_PAYMENT_MESSAGES } from '../shared/combined-payment-messages'
 
@@ -59,6 +59,10 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
   ]
   const pay = phones[0].page.getByRole('button', { name: /^Към плащане/ })
   for (const { page } of phones) await takeUnit(page, 'Супа')
+  // Ани's take is saved once Боби's phone sees it; a reload sooner can cut it off.
+  await expect(
+    claimGroup(phones[1].page, 'Супа').locator('[data-free]'),
+  ).toHaveCount(0, { timeout: 15_000 })
   await rememberFoldedDock(phones[0].page)
   await phones[0].page.reload()
   await expect(phones[0].page.getByTestId('claim-pay-bar-amount')).toBeVisible({

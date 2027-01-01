@@ -19,7 +19,11 @@ import {
   TransferWaitingNote,
   useRejectedTransfer,
 } from '#/components/guest/guest-money-notes.tsx'
-import { moneyBackForPhone, settledBigNumber } from '#/lib/guest-money-back.ts'
+import {
+  moneyBackForPhone,
+  paysForOthersStill,
+  settledBigNumber,
+} from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { LeaderRow, Perforation } from '#/components/receipt/paper.tsx'
 import {
@@ -152,8 +156,17 @@ export function GuestPayView({
   )
   const moneyMoved = overpaidCents > 0 || returnedCents > 0
   const nothingClaimed = owed === 0 && !moneyMoved && payment.amountCents <= 0
-  const settled = remaining === 0 && (owed > 0 || moneyMoved)
+  const settled =
+    remaining === 0 &&
+    (owed > 0 || moneyMoved) &&
+    !paysForOthersStill(receipt.seats, mySeatIds, transfers.intent)
   const pending = payment.transferInitiated
+  /** One the Host may not know of, has to confirm or did not see: not settled. */
+  const unheard =
+    transfers.lost.length > 0 ||
+    transfers.intent !== null ||
+    pending ||
+    rejected !== null
   const cash = payment.cashPromised
   const undelivered = readOnly || settled ? null : payment.undelivered
   const stamped = settled || pending
@@ -446,8 +459,7 @@ export function GuestPayView({
                   <div className="space-y-3 text-[12px]">
                     <p className="leading-relaxed">
                       {hostName} потвърди плащането.
-                      {/* Not while a notice above says to talk to the Host. */}
-                      {moneyMoved || transfers.lost.length > 0
+                      {moneyMoved || unheard
                         ? null
                         : ' Сметката ти е чиста, можеш да затвориш страницата.'}
                     </p>
@@ -458,7 +470,7 @@ export function GuestPayView({
                       <ReturnedNote
                         cents={returnedCents}
                         sentCents={data.sentByMeCents}
-                        settled={overpaidCents === 0}
+                        settled={overpaidCents === 0 && !unheard}
                         hostName={hostName}
                       />
                     ) : null}

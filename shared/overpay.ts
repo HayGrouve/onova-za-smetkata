@@ -57,7 +57,8 @@ export function senderOf(payment: PaymentRecord): string {
   return payment.paidByParticipantId ?? payment.participantId
 }
 
-function newestFirst(a: PaymentRecord, b: PaymentRecord): number {
+/** Of two rows of one moment, the one written later is the newer. */
+export function newestFirst(a: PaymentRecord, b: PaymentRecord): number {
   return (
     (b.paidAt ?? 0) - (a.paidAt ?? 0) ||
     (b._creationTime ?? 0) - (a._creationTime ?? 0)
