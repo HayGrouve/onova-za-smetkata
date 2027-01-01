@@ -27,13 +27,20 @@ export function useBackCloses({
     onOpenChange?.(next)
   }
 
-  const closeRef = useRef(() => {})
+  const closeRef = useRef((_refused: () => void) => {})
+  const [refused, setRefused] = useState<() => void>()
   useEffect(() => {
-    closeRef.current = () => changeOpen(false)
+    closeRef.current = (onRefused) => {
+      setRefused(() => onRefused)
+      changeOpen(false)
+    }
   })
   useEffect(() => {
-    if (open) return openLayer(() => closeRef.current())
+    if (open) return openLayer((onRefused) => closeRef.current(onRefused))
   }, [open])
+  // Comes with the render that answers Back. If the layer closed, the effect
+  // above has already said so and this changes nothing.
+  useEffect(() => refused?.(), [refused])
 
   return { open, onOpenChange: changeOpen }
 }
