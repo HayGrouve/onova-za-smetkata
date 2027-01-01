@@ -1,6 +1,7 @@
 import { getConvexErrorData } from '#/lib/convex-error.ts'
 import { isSessionOver } from '#/lib/guest-flow-session/guest-flow-session.ts'
 import type { KeptValue } from '#/lib/kept-value.ts'
+import { INTENT_LIFETIME_MS } from '../../shared/combined-payment.ts'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
 
 /**
@@ -61,6 +62,8 @@ export interface TransferServer {
       withdrawnIntentIds?: string[]
       /** By seat, or the total alone when the phone knows no more. */
       markedCents?: number | Record<string, number>
+      /** The age of the tap, so that no two clocks are compared. */
+      markedMsAgo?: number
     },
     signal: AbortSignal,
   ) => Promise<unknown>
@@ -70,8 +73,6 @@ export interface TransferServer {
   ) => Promise<unknown>
 }
 
-/** Longer than any table takes to settle; after it nobody waits for this. */
-export const INTENT_LIFETIME_MS = 24 * 60 * 60_000
 /** No answer for this long: the Guest is told the Host does not know yet. */
 export const SLOW_ANSWER_MS = 2_500
 /** Two crashes this far apart are no passing hiccup. */
@@ -222,7 +223,12 @@ export function createTransferOutbox(deps: {
     const marked =
       intent.method === 'cash'
         ? {}
-        : { markedCents: intent.seatCents ?? intent.amountCents }
+        : {
+            markedCents: intent.seatCents ?? intent.amountCents,
+            // A clock set back does not know it, and „just now“ would hide
+            // what the Host marked by hand since.
+            ...(now() >= intent.at ? { markedMsAgo: now() - intent.at } : {}),
+          }
     const answer = withdrawn
       ? server.withdraw({ billId, sessionToken, intentId }, signal)
       : server
@@ -235,7 +241,8 @@ export function createTransferOutbox(deps: {
               isServerCrash(error) &&
               'markedCents' in marked &&
               intent.crashedAt !== undefined &&
-              now() - intent.crashedAt >= CRASHES_APART_MS
+              // Also when the clock was set back meanwhile.
+              Math.abs(now() - intent.crashedAt) >= CRASHES_APART_MS
             if (!sure) throw error
             return server.deliver(tap, signal)
           })
@@ -248,20 +255,23 @@ export function createTransferOutbox(deps: {
         },
         (error: unknown) => {
           if (!isCurrent()) return
-          patch(intentId, {
-            crashedAt: isServerCrash(error)
-              ? (intent.crashedAt ?? now())
-              : undefined,
-          })
           const failure = classifyFailure(error)
-          if (failure === 'passing') patch(intentId, { late: true })
           // A withdrawal the server refuses has nothing left to take back.
-          else if (failure === 'refused' && withdrawn) drop(intentId)
-          else if (failure === 'refused') {
-            patch(intentId, {
-              refused: getConvexErrorData(error) ?? undefined,
-            })
-          }
+          if (failure === 'refused' && withdrawn) return drop(intentId)
+          patch(intentId, {
+            ...(failure === 'passing' ? { late: true } : {}),
+            ...(failure === 'refused'
+              ? { refused: getConvexErrorData(error) ?? undefined }
+              : {}),
+            // An attempt given up says nothing about the server.
+            ...(signal.aborted
+              ? {}
+              : {
+                  crashedAt: isServerCrash(error)
+                    ? (intent.crashedAt ?? now())
+                    : undefined,
+                }),
+          })
         },
       )
       .finally(() => {

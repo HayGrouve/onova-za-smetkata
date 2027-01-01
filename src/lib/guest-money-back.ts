@@ -73,6 +73,24 @@ export function moneyBackForPhone(
 }
 
 /**
+ * The payment this phone marked is also for somebody not on it, and has not
+ * arrived yet or waits for the Host. Then its own seats may be paid (by hand),
+ * but its slip is not: „Чака“ and „Отмени“ stay until that is over.
+ */
+export function paysForOthersStill(
+  /** The whole bill's; `sent` is only ever this phone's own request. */
+  seats: ReadonlyArray<{ id: string; sent: unknown }>,
+  mySeatIds: readonly string[],
+  /** Marked here, and not known to have arrived. */
+  intent: { otherIds: readonly string[] } | null,
+): boolean {
+  return (
+    (intent !== null && intent.otherIds.length > 0) ||
+    seats.some((seat) => seat.sent && !mySeatIds.includes(seat.id))
+  )
+}
+
+/**
  * The Pay step's big number once settled. Once this phone has sent money it
  * is what the phone gave, net of what came back, so it always adds up with
  * the note under it: labelled „Ти даде“, or „Платено за теб и Мария“ only

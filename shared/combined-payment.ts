@@ -1,6 +1,12 @@
 import type { BillTotals } from './bill-calculations'
 import { COMBINED_PAYMENT_MESSAGES } from './combined-payment-messages'
 
+/**
+ * A phone keeps a marked payment this long: longer than any table takes to
+ * settle; after it nobody waits for it, and no tap can be older.
+ */
+export const INTENT_LIFETIME_MS = 24 * 60 * 60_000
+
 export type CoveredPaymentRequest = {
   coveredParticipantIds?: string[]
   coveredParticipantId?: string
@@ -66,12 +72,12 @@ export function participantRemainingCents(
   return Math.max(0, totals.byParticipant[participantId].balanceCents)
 }
 
-/** What a phone marked for each seat; a seat not in it was not marked. */
+/** What a marked tap asks for each seat (`tapOnArrival`); nothing for others. */
 export type MarkedCents = ReadonlyMap<string, number>
 
 /**
  * What a Pay request takes for a seat: all it owes now, but never more than
- * the phone marked for it, when it said.
+ * the phone's tap asks for it, when it said what it marked.
  */
 export function payableCents(
   totals: BillTotals,
@@ -82,32 +88,6 @@ export function payableCents(
   return marked
     ? Math.min(remaining, marked.get(participantId) ?? 0)
     : remaining
-}
-
-/**
- * A line may move between the people of one tap after it: what they need no
- * more of the marked total goes to the rest of their debt, `ownId` first.
- * `knownCents` of it the Host has by hand, so that is not told again.
- */
-export function spreadMarked(
-  totals: BillTotals,
-  ownId: string,
-  marked: MarkedCents,
-  knownCents: number,
-): MarkedCents {
-  const spread = new Map<string, number>()
-  for (const id of [ownId, ...marked.keys()]) {
-    spread.set(id, payableCents(totals, id, marked))
-  }
-  const sum = (sums: MarkedCents) =>
-    [...sums.values()].reduce((a, b) => a + b, 0)
-  let left = Math.max(0, sum(marked) - sum(spread) - knownCents)
-  for (const [id, cents] of spread) {
-    const more = Math.min(left, participantRemainingCents(totals, id) - cents)
-    spread.set(id, cents + more)
-    left -= more
-  }
-  return spread
 }
 
 function validateCoveredParticipantIds(

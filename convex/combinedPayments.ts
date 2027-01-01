@@ -217,6 +217,8 @@ export const deliverTransfer = mutation({
     markedCents: v.optional(
       v.union(v.number(), v.record(v.id('participants'), v.number())),
     ),
+    /** How long ago that was, by the phone's own clock. */
+    markedMsAgo: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -227,6 +229,7 @@ export const deliverTransfer = mutation({
       method: args.method,
       withdrawnIds: args.withdrawnIntentIds,
       markedCents: args.markedCents,
+      markedMsAgo: args.markedMsAgo,
     })
     return null
   },

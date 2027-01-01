@@ -1,10 +1,10 @@
 import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { INTENT_LIFETIME_MS } from '../../shared/combined-payment.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../shared/combined-payment-messages.ts'
 import { GUEST_FLOW_MESSAGES } from '../../shared/guest-flow-messages.ts'
 import {
   ATTEMPT_MS,
-  INTENT_LIFETIME_MS,
   SLOW_ANSWER_MS,
   createTransferOutbox,
 } from './transfer-outbox.ts'
@@ -247,6 +247,60 @@ describe('the sum marked for each seat', () => {
       expect(withSums(deliver)).toEqual([...failures.map(() => true), true])
       expect(page.list()[0].delivered).toBe(true)
     }
+  })
+
+  it('is not held back for ever by a clock set back, nor by a retry that got no answer', async () => {
+    const oldServer = (args: unknown, signal: AbortSignal) =>
+      'markedCents' in (args as object)
+        ? Promise.reject(crash())
+        : swallowed(args, signal)
+    // An hour back after the first crash.
+    {
+      const { open, deliver } = phone()
+      deliver.mockImplementation(oldServer)
+      const page = open()
+      page.send(page.keep(FOR_TWO), 'token')
+      await settle()
+      vi.setSystemTime(Date.now() - 60 * 60_000)
+      page.resend(page.list(), 'token')
+      await settle()
+      expect(withSums(deliver)).toEqual([true, true, false])
+    }
+
+    // The attempt without the sums is given up unanswered: still two crashes.
+    {
+      const { open, deliver } = phone()
+      deliver.mockImplementation(oldServer)
+      const page = open()
+      page.send(page.keep(FOR_TWO), 'token')
+      for (const _ of ['second', 'third']) {
+        await vi.advanceTimersByTimeAsync(ATTEMPT_MS)
+        page.resend(page.list(), 'token')
+        await settle()
+      }
+      expect(withSums(deliver)).toEqual([true, true, false, true, false])
+    }
+  })
+
+  it('goes with its age, but not by a clock set back; a failed attempt is saved once', async () => {
+    const { open, deliver } = phone()
+    deliver.mockRejectedValue(new TypeError('Failed to fetch'))
+    const page = open()
+    const id = page.keep(FOR_TWO)
+    const age = () =>
+      (deliver.mock.lastCall?.[0] as { markedMsAgo?: number }).markedMsAgo
+    await vi.advanceTimersByTimeAsync(7_000)
+    page.send(id, 'token')
+    expect(age()).toBe(7_000)
+    const saved = vi.fn()
+    page.subscribe(saved)
+    await settle()
+    expect(saved).toHaveBeenCalledOnce()
+    vi.setSystemTime(Date.now() - 60 * 60_000)
+    page.resend(page.list(), 'token')
+    // „Just now“ would be a lie: then the server does not know it.
+    expect(withSums(deliver).at(-1)).toBe(true)
+    expect(deliver.mock.lastCall?.[0]).not.toHaveProperty('markedMsAgo')
   })
 
   it('cash goes without it', async () => {

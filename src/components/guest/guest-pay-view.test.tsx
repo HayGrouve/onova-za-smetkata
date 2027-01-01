@@ -155,7 +155,9 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
                 owedCents: aniCents,
                 paidCents: 0,
                 remainingCents: aniCents,
-                sent: null,
+                sent: pending?.transferInitiatedAt
+                  ? { requestId: 'request', payerId: BOBI }
+                  : null,
                 overpaid: [],
                 overpaidCents: 0,
                 returned: [],
@@ -205,6 +207,7 @@ function payPage(sessionCheck: SessionCheck) {
 const amount = () => screen.queryByTestId('pay-total')
 const button = (name: string) => screen.queryByRole('button', { name })
 const waits = () => screen.queryByText(PAY_COPY.waitsForConnection)
+const ALL_SETTLED = /Сметката ти е чиста/
 const undelivered = () => screen.queryByTestId('payment-undelivered')
 
 it('gates payment controls on check-in freshness, while keeping marked transfers and paid slips visible offline', () => {
@@ -348,13 +351,35 @@ it('a marked payment goes out with the sum on the slip, seat by seat', () => {
 it('a marked payment the Host sees nothing of is never dropped in silence', async () => {
   vi.stubGlobal('open', () => ({}))
   arrived = { sentCents: 0 }
-  payPage('checked')
+  const becomes = payPage('checked')
   fireEvent.click(button(PAY_COPY.payRevolut('3,00\u00a0€'))!)
   const notice = await screen.findByTestId('lost-payment')
   expect(notice.textContent).toMatch(
     /^Отбеляза превод 3,00\s€, но Цвети не го вижда/,
   )
   expect(notice.textContent).not.toContain(' 0,00')
+  paidCents = 300
+  becomes('checked')
+  expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Платено')
+  expect(screen.queryByText(ALL_SETTLED)).toBeNull()
+})
+
+it('a paid slip does not say that all is settled while a payment is undelivered', async () => {
+  paidCents = 300
+  payPage('checked')
+  expect(screen.queryByText(ALL_SETTLED)).not.toBeNull()
+
+  paidCents = 0
+  vi.stubGlobal('open', () => ({}))
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  const becomes = payPage('checked')
+  fireEvent.click(button(PAY_COPY.payRevolut('3,00\u00a0€'))!)
+  await vi.waitFor(() => expect(undelivered()).not.toBeNull())
+  // The Host marked it by hand before the message got there.
+  paidCents = 300
+  becomes('checked')
+  expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Платено')
+  expect(screen.queryByText(ALL_SETTLED)).toBeNull()
 })
 
 it('the first way the Host gave is the red one with the sum; a notice about sent money makes it quiet', () => {
@@ -450,4 +475,61 @@ it('a friend’s payment the Host confirmed is not a changed sum', () => {
   becomes('checked')
   expect(amount()?.textContent).toBe('1,90\u00a0€')
   expect(screen.queryByTestId('pay-sum-changed')).toBeNull()
+})
+
+it('a slip is not paid while the payment for somebody else is undelivered or waits for the Host', async () => {
+  vi.stubGlobal('open', () => ({}))
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  aniCents = 300
+  // Ани is picked: the server keeps the pick, not sent yet.
+  pending = { _id: 'pick', coveredParticipantIds: ['ani'], totalCents: 600 }
+  const becomes = payPage('checked')
+  expect(amount()?.textContent).toContain('6,00')
+  fireEvent.click(button(PAY_COPY.payRevolut('6,00\u00a0€'))!)
+  await vi.waitFor(() => expect(undelivered()).not.toBeNull())
+
+  // The Host marks his own 3,00 by hand: hers are on nobody's list yet.
+  paidCents = 300
+  becomes('checked')
+  expect(undelivered()).not.toBeNull()
+  expect(amount()?.textContent).toContain('6,00')
+  expect(button(PAY_COPY.retryNow)).not.toBeNull()
+  expect(button(PAY_COPY.cancelTransfer)).not.toBeNull()
+  expect(screen.queryByTestId('pay-stamp')).toBeNull()
+
+  // It arrives, for her alone.
+  localStorage.clear()
+  pending = {
+    _id: 'request',
+    transferInitiatedAt: 1,
+    coveredParticipantIds: ['ani'],
+    totalCents: 300,
+  }
+  payPage('checked')
+  expect(amount()?.textContent).toContain('3,00')
+  expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Чака')
+  expect(button(PAY_COPY.cancelTransfer)).not.toBeNull()
+  expect(screen.queryByText(ALL_SETTLED)).toBeNull()
+
+  // One for himself alone: the Host marked it by hand and still has it waiting.
+  aniCents = null
+  pending = { _id: 'request', transferInitiatedAt: 1, totalCents: 300 }
+  payPage('checked')
+  expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Платено')
+  expect(screen.queryByText(ALL_SETTLED)).toBeNull()
+
+  // The Host does not see it: a notice above says so.
+  pending = null
+  rejection = { requestId: 'request', totalCents: 300 }
+  payPage('checked')
+  expect(screen.queryByTestId('transfer-rejected')).not.toBeNull()
+  expect(screen.queryByText(ALL_SETTLED)).toBeNull()
+  rejection = null
+
+  // The Host confirms it.
+  aniCents = 300
+  pending = null
+  payPage('checked')
+  expect(screen.queryByTestId('pay-stamp')?.textContent).toBe('Платено')
+  expect(screen.queryByText(ALL_SETTLED)).not.toBeNull()
 })

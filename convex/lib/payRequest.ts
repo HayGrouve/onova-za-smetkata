@@ -23,6 +23,7 @@ import {
   toBillCalculationSnapshot,
 } from '../../shared/bill-calculation-snapshot'
 import {
+  INTENT_LIFETIME_MS,
   getCoveredAmountsFromRequest,
   getCoveredParticipantIds,
   holdsCoveredSeats,
@@ -30,7 +31,6 @@ import {
   participantRemainingCents,
   payableCents,
   pricePayRequest,
-  spreadMarked,
 } from '../../shared/combined-payment'
 import type { MarkedCents } from '../../shared/combined-payment'
 import { COMBINED_PAYMENT_MESSAGES } from '../../shared/combined-payment-messages'
@@ -45,6 +45,8 @@ import {
   openRejections,
 } from './rejectionNotice'
 import { byHandCents, payerInstead } from '../../shared/covering-payment'
+import { tapOnArrival } from '../../shared/marked-tap'
+import type { TapNow } from '../../shared/marked-tap'
 import { mergeChain } from '../../shared/seat-merges'
 import { BILL_PARTICIPANTS_MAX } from '../../shared/validation/constants'
 import { isValidSessionToken } from '../../shared/guest-claim-schema'
@@ -280,9 +282,8 @@ async function assertGuestIntentAllowed(
  * Who this phone pays for, priced now: its own seat, its Covered seats that
  * still owe something, and the other Guests it picked. `paidOthers` decides
  * whether a picked Guest with nothing left is refused or quietly left out.
- * With `tap`, the seats together count for no more than the phone marked; the
- * rest stays owed (`spreadMarked`). `ok: false` when there is nothing to pay
- * for.
+ * `marked` is what a tap may still ask for each seat; the rest stays owed.
+ * `ok: false` when there is nothing to pay for.
  */
 async function priceForPhone(
   ctx: MutationCtx,
@@ -290,7 +291,7 @@ async function priceForPhone(
   existing: PayRequest | null,
   otherSeatIds: Id<'participants'>[],
   paidOthers: 'refuse' | 'skip',
-  tap?: MarkedTap,
+  marked?: MarkedCents,
 ) {
   const { bill, session } = guest
   for (const seatId of otherSeatIds) {
@@ -303,9 +304,6 @@ async function priceForPhone(
   }
 
   const totals = await loadBillTotals(ctx, bill)
-  const marked =
-    tap &&
-    spreadMarked(totals, session.participantId, tap.marked, tap.byHandCents)
   const now = Date.now()
   const holding = await loadSeatHoldingRequests(ctx, bill._id, (other) =>
     isGuestSessionLive(ctx, other, now),
@@ -502,7 +500,7 @@ async function trySend(
   ctx: MutationCtx,
   guest: GuestActor,
   otherSeatIds: Id<'participants'>[],
-  { method, tap }: { method: PayMethod; tap?: MarkedTap },
+  { method, marked }: { method: PayMethod; marked?: MarkedCents },
 ): Promise<PayRequest | null> {
   const existing = await pendingPayRequestOf(ctx, guest.session)
   if (existing && isAwaitingHostConfirmation(existing)) return existing
@@ -512,9 +510,13 @@ async function trySend(
     existing,
     otherSeatIds,
     'skip',
-    tap,
+    marked,
   )
-  if (!priced.ok) return null
+  if (!priced.ok) {
+    // Nothing will be sent for the people it was picked for: let them go.
+    if (existing) await resolve(ctx, existing, 'cancelled')
+    return null
+  }
   const request = await writePending(ctx, guest, existing, priced, { method })
   // Home stops nagging these seats at once.
   await touchBill(ctx, guest.bill._id)
@@ -571,10 +573,11 @@ async function rememberPayIntent(
  *
  * `markedCents` is what the phone showed at the tap. The bill may have moved
  * since (a line taken, a price or the tip raised) while the money that left is
- * that sum, so the Host is told no more than it. Cash is handed over later,
- * for what the slip says then.
+ * that sum, so the Host is told no more than it. `markedMsAgo` is how long ago
+ * that was: what the Host marked by hand since is the same money
+ * (`tapOnArrival`). Cash is handed over later, for what the slip says then.
  *
- * When nothing is owed any more, no request is made, and the phone hears who
+ * When there is nothing to ask for, no request is made, and the phone hears who
  * paid instead or how much the Host has by hand: it must be able to say that
  * its money is on nobody's list.
  */
@@ -587,9 +590,10 @@ export async function deliverPayIntent(
     method?: PayMethod
     withdrawnIds?: string[]
     markedCents?: TapCents
+    markedMsAgo?: number
   },
 ): Promise<void> {
-  const { intentId, method, markedCents } = intent
+  const { intentId, method, markedCents, markedMsAgo } = intent
   await assertGuestIntentAllowed(ctx, guest)
   assertIntentId(intentId)
   assertTapCents(markedCents)
@@ -607,21 +611,39 @@ export async function deliverPayIntent(
     .query('payments')
     .withIndex('by_billId', (q) => q.eq('billId', guest.bill._id))
     .collect()
-  const byHand = byHandCents(payments, seatIds)
+  const since = tapTime(markedMsAgo)
+  const byHand = (seatId: string) => byHandCents(payments, seatId, since)
   const marked =
     method === 'cash' ? undefined : markedNow(guest, seatIds, markedCents)
+  let tap: TapNow | undefined
+  if (marked) {
+    const { byParticipant } = await loadBillTotals(ctx, guest.bill)
+    const seats = [...marked].map(([id, cents]) => ({
+      id,
+      marked: cents,
+      byHand: byHand(id),
+      balance: id in byParticipant ? byParticipant[id].balanceCents : 0,
+    }))
+    tap = tapOnArrival(seats, since !== undefined)
+  }
   const sent = await trySend(ctx, guest, otherSeatIds, {
     method,
-    tap: marked && { marked, byHandCents: byHand },
+    marked: tap?.ask,
   })
-  const coveredById = sent
-    ? undefined
-    : paidInsteadBy(payments, seatIds, guest.seatIds)
+  const coveredById =
+    sent || tap?.whole
+      ? undefined
+      : paidInsteadBy(payments, seatIds, guest.seatIds)
+  const knownCents = tap
+    ? tap.knownCents
+    : sent
+      ? 0
+      : [...new Set(seatIds)].reduce((sum, id) => sum + byHand(id), 0)
   await rememberPayIntent(ctx, {
     billId: guest.bill._id,
     intentId,
     ...(sent ? { requestId: sent._id } : {}),
-    sentCents: sent ? sent.totalCents : byHand,
+    sentCents: (sent?.totalCents ?? 0) + knownCents,
     ...(method ? { method } : {}),
     ...(coveredById ? { coveredById } : {}),
   })
@@ -650,8 +672,14 @@ function paidInsteadBy(
  */
 type TapCents = number | Record<Id<'participants'>, number>
 
-/** What was marked, and how much of it the Host may have by hand already. */
-type MarkedTap = { marked: MarkedCents; byHandCents: number }
+/** When a tap was; unknown without an age, or with one no phone can have. */
+function tapTime(markedMsAgo: number | undefined): number | undefined {
+  return markedMsAgo !== undefined &&
+    markedMsAgo >= 0 &&
+    markedMsAgo <= INTENT_LIFETIME_MS
+    ? Date.now() - markedMsAgo
+    : undefined
+}
 
 /** Too large a sum needs no limit: a seat never counts for more than it owes. */
 function assertTapCents(marked: TapCents | undefined): void {
@@ -669,22 +697,22 @@ function assertTapCents(marked: TapCents | undefined): void {
  * The marked sums by the seats the bill has on arrival: what was marked for a
  * merged seat goes with it. A sum for a seat the tap does not pay for is
  * ignored, not refused: the seat may have left the phone since (a Covered one
- * the Host removed), and that must not stop the payment. A total says something
- * only when the tap pays for one seat; otherwise undefined, and the bill
- * decides alone.
+ * the Host removed), and that must not stop the payment. The Guest's own seat
+ * comes first (`tapOnArrival`). A total says something only when the tap pays
+ * for one seat; otherwise undefined, and the bill decides alone.
  */
 function markedNow(
   { bill, session }: GuestActor,
   seatIds: Id<'participants'>[],
   marked: TapCents | undefined,
-): MarkedCents | undefined {
+): Map<string, number> | undefined {
   if (marked === undefined) return undefined
   if (typeof marked === 'number') {
     return new Set(seatIds).size === 1
       ? new Map([[session.participantId, marked]])
       : undefined
   }
-  const now = new Map<string, number>()
+  const now = new Map<string, number>([[session.participantId, 0]])
   for (const [id, cents] of Object.entries(marked)) {
     const seatId = seatNow(bill, id as Id<'participants'>)
     if (!seatIds.includes(seatId)) continue
