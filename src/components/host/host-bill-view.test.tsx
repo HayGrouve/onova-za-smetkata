@@ -9,7 +9,7 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /** What `combinedPayments.listPendingForBill` answers. */
-let waiting: unknown[] = []
+let waiting: unknown[] | undefined = []
 let paymentDetails: 'loading' | 'configured' | 'unconfigured' = 'configured'
 vi.mock('convex/react', () => ({
   useMutation: () => vi.fn(),
@@ -23,7 +23,10 @@ vi.mock('#/components/bills/payment-settings-provider.tsx', () => ({
   usePaymentSettingsSheet: () => ({ openPaymentSettings: vi.fn() }),
 }))
 vi.mock('#/components/host-onboarding/host-onboarding-provider.tsx', () => ({
-  useHostOnboarding: () => ({ shareJoinLink: vi.fn() }),
+  useHostOnboarding: () => ({
+    shareJoinLink: vi.fn(),
+    noteNoWayToPayShown: () => () => {},
+  }),
 }))
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
   useConfirmAction: () => ({ confirm: vi.fn() }),
@@ -42,6 +45,7 @@ beforeEach(() => {
       disconnect() {}
     },
   )
+  vi.stubGlobal('scrollTo', () => {})
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -153,6 +157,65 @@ it('across assemble, table, and settle a waiting payment and the next step alway
       expect(hiddenOnPhone(buttons[0])).toBe(false)
     }
   }
+})
+
+it('„Маса“ goes on loading until it is known whether a payment waits, so the QR never gives way to the lines', () => {
+  waiting = undefined
+  const page = render(view('table'))
+  const qr = () => screen.queryByRole('region', { name: 'QR код' })
+  expect(screen.getByText('Зареждане.')).toBeTruthy()
+  expect(qr()).toBeNull()
+
+  waiting = [aniPays]
+  page.rerender(view('table'))
+  expect(qr()).toBeNull()
+  expect(lineName()).toContain('Ани')
+})
+
+it('„Покажи QR кода“, „Виж редовете“ and „QR“ each take the keyboard to what they open', () => {
+  const page = (phase: Props['phase']) => (
+    <HostBillView
+      billId={'bill' as Id<'bills'>}
+      data={data}
+      phase={phase}
+      assemble={assemble}
+    />
+  )
+  const { rerender } = render(page('assemble'))
+  const tap = (name: string) =>
+    fireEvent.click(screen.getAllByRole('button', { name })[0])
+  const focused = () => document.activeElement?.getAttribute('aria-label')
+  tap('Покажи QR кода')
+  rerender(page('table'))
+  expect(focused()).toBe('QR код')
+  tap('Виж редовете')
+  expect(focused()).toBe('Бележка')
+  tap('Покажи QR кода')
+  expect(focused()).toBe('QR код')
+})
+
+it('with adding off and nobody on the bill the next step is adding people, not the link', () => {
+  const onAddPeople = vi.fn()
+  render(
+    <HostBillView
+      billId={'bill' as Id<'bills'>}
+      data={{
+        ...data,
+        bill: { ...data.bill, guestsMayAdd: false },
+        participants: data.participants.slice(0, 1),
+        assignments: [],
+      }}
+      phase="table"
+      onAddPeople={onAddPeople}
+    />,
+  )
+  expect(screen.queryByText(/избери име/)).toBeNull()
+  const variant = (name: string) =>
+    screen.getByRole('button', { name }).getAttribute('data-variant')
+  expect(variant('Сподели линка')).toBe('outline')
+  expect(variant('Добави хората')).toBe('default')
+  fireEvent.click(screen.getByRole('button', { name: 'Добави хората' }))
+  expect(onAddPeople).toHaveBeenCalledTimes(1)
 })
 
 it('says Guests cannot transfer money only once it is known that there is neither Revolut nor IBAN', () => {

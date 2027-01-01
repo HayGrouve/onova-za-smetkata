@@ -6,12 +6,20 @@ import {
   subscribeTableQr,
 } from '#/lib/table-qr.ts'
 
-export function useTableQr(billId: string, anyPayment: boolean) {
-  const choice = useSyncExternalStore(
+const useChoice = (billId: string) =>
+  useSyncExternalStore(
     subscribeTableQr,
     () => readTableQrChoice(billId),
     () => null,
   )
+
+/** The Host picked the QR or the lines, or a payment did it for them. */
+export function useTableQrDecided(billId: string): boolean {
+  return useChoice(billId) !== null
+}
+
+export function useTableQr(billId: string, anyPayment: boolean) {
+  const choice = useChoice(billId)
 
   // Folded by the first payment, it stays so even if that one is rejected.
   useEffect(() => {

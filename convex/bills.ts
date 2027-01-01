@@ -371,6 +371,7 @@ export const fillDefaultName = mutation({
     const bill = await requireBillOwner(ctx, args.billId)
     if (bill.status === 'final' || bill.restaurantName.trim()) return
     await ctx.db.patch(args.billId, defaultNameFor(bill))
+    await touchBill(ctx, args.billId)
   },
 })
 

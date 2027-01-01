@@ -121,11 +121,11 @@ function BillEditorContent({
   // Step 2 is the people section of the same receipt: bring it into view.
   useEffect(() => {
     if (step !== 2) return
-    const frame = window.requestAnimationFrame(() =>
-      document
-        .getElementById('bill-people')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-    )
+    const frame = window.requestAnimationFrame(() => {
+      const people = document.getElementById('bill-people')
+      people?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      people?.focus({ preventScroll: true })
+    })
     return () => window.cancelAnimationFrame(frame)
   }, [step])
 
@@ -241,7 +241,8 @@ function BillEditorContent({
       <section
         id="bill-people"
         aria-labelledby="bill-people-title"
-        className="scroll-mt-24"
+        tabIndex={-1}
+        className="scroll-mt-24 outline-none"
       >
         <h2
           id="bill-people-title"
@@ -288,6 +289,7 @@ function BillEditorContent({
         data={data}
         phase={phase}
         onPhase={(next) => goToStep(stepForPhase(next))}
+        onAddPeople={() => goToStep(2)}
         guidance={guidanceBar ? <GuidanceBar {...guidanceBar} /> : null}
         guidanceFocus={onboardingActive ? guidanceFocus : undefined}
         assemble={{

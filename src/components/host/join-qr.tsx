@@ -14,6 +14,9 @@ export function preloadJoinQr() {
  */
 const QUIET_ZONE = 2
 
+/** Header, title, the lines' row, the instruction and who came in. */
+const BESIDES_PX = 248
+
 interface Code {
   size: number
   /** Dark modules, a run per row. */
@@ -39,7 +42,14 @@ function toPath(modules: { size: number; data: ArrayLike<number | boolean> }) {
  * least error correction: a clean screen needs none, and fewer modules are
  * bigger ones, which is what a phone across the table sees.
  */
-export function JoinQr({ url }: { url: string }) {
+export function JoinQr({
+  url,
+  besidesPx = 0,
+}: {
+  url: string
+  /** What else, past the usual, stands on the page with it. */
+  besidesPx?: number
+}) {
   const [code, setCode] = useState<Code | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -65,11 +75,10 @@ export function JoinQr({ url }: { url: string }) {
   return (
     <div
       className="mx-auto flex aspect-square items-center justify-center bg-white text-black"
-      // As big as leaves the lines' row and the people who came in above the
-      // dock; on the shortest phones those give way, not the code.
+      // As big as leaves the rest of the paper and the people who came in above
+      // the dock; on the shortest phones those give way, not the code.
       style={{
-        width:
-          'min(100%, 340px, max(240px, 100dvh - 384px - var(--notice-height, 0px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)))',
+        width: `min(100%, 340px, max(240px, 100dvh - var(--dock-height, 120px) - ${BESIDES_PX + besidesPx}px - var(--notice-height, 0px) - env(safe-area-inset-top)))`,
       }}
     >
       {code ? (

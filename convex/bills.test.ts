@@ -659,6 +659,47 @@ describe('editing details and bookkeeping', () => {
     })
   })
 
+  it('a bill left nameless before names were optional is ready on Home, as stored and after it gets a name', async () => {
+    const t = setupConvex()
+    const bill = await seedBill(t, { restaurantName: '', guests: ['Ани'] })
+    await hostTakesUnits(bill, bill.itemIds[0], [
+      bill.seats['Ани'],
+      bill.seats['Ани'],
+    ])
+    // What `touchBill` wrote while a bill without a name was not Prepared.
+    await t.run((ctx) =>
+      ctx.db.patch(bill.billId, {
+        listPrepared: false,
+        listFirstIncompleteStep: 1,
+      }),
+    )
+    const home = async () =>
+      (await bill.host.query(api.bills.homeOverview, {})).openBills[0]
+    const ready = { nextAction: 'collect', firstIncompleteStep: 4 }
+    expect(await home()).toMatchObject(ready)
+
+    await bill.host.mutation(api.bills.fillDefaultName, { billId: bill.billId })
+    expect(await home()).toMatchObject(ready)
+    expect(await t.run((ctx) => ctx.db.get(bill.billId))).toMatchObject({
+      listPrepared: true,
+      listFirstIncompleteStep: 4,
+    })
+  })
+
+  it('a Guest reads „Сметка 31.12“ while the name is empty, and the Host still sees it empty', async () => {
+    const t = setupConvex()
+    const { host, billId, shareToken } = await seedBill(t, { guests: ['Ани'] })
+    await host.mutation(api.bills.update, {
+      billId,
+      restaurantName: '',
+      date: Date.UTC(2026, 11, 31, 21, 30),
+    })
+    const guest = await t.query(api.bills.getForGuest, { billId, shareToken })
+    expect(guest.bill.restaurantName).toBe('Сметка 31.12')
+    const mine = await host.query(api.bills.get, { billId })
+    expect(mine.bill.restaurantName).toBe('')
+  })
+
   it('keeps sortOrder unique after removals and toggles guestsMayAdd for Guests', async () => {
     const t = setupConvex()
     const bill = await seedBill(t, {
