@@ -9,6 +9,8 @@ import {
   expectOnClaimPage,
   goToPayStep,
   joinAsGuest,
+  payAlsoFor,
+  payRevolutButton,
   takeUnit,
 } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
@@ -111,25 +113,23 @@ test('a transfer marked without a connection reaches the Host: after a reload, a
   )
   for (const phone of [ani, bobi, viki]) {
     await phone.cut()
-    await phone.page.getByRole('button', { name: 'Плати с Revolut' }).click()
+    await payRevolutButton(phone.page).click()
     // Nobody was told, and the slip says so.
     await expect(phone.page.getByTestId('payment-undelivered')).toBeVisible({
       timeout: 15_000,
     })
   }
   await viki.page.getByRole('button', { name: PAY_COPY.cancelTransfer }).click()
-  await expect(
-    viki.page.getByRole('button', { name: 'Плати с Revolut' }),
-  ).toBeVisible()
+  await expect(payRevolutButton(viki.page)).toBeVisible()
 
   await bobi.lapse()
 
   for (const phone of [ani, bobi, viki]) phone.restore()
   // Ани's phone threw the page away behind the bank app.
   await ani.page.reload()
-  await expect(
-    ani.page.getByText(COMBINED_PAYMENT_MESSAGES.statusPending),
-  ).toBeVisible({ timeout: 30_000 })
+  await expect(ani.page.getByTestId('pay-stamp')).toHaveText('Чака', {
+    timeout: 30_000,
+  })
 
   // One transfer in the banner, the other behind „Още 1 чака“.
   await hostPage
@@ -161,7 +161,7 @@ test('a transfer that arrived unheard, taken back and marked again as cash, wait
   const { page } = phone
 
   await phone.cut({ answersOnly: true })
-  await page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await payRevolutButton(page).click()
   await expect(
     hostPage.getByText(new RegExp(`${name} отбеляза превод 3,00`)).first(),
   ).toBeVisible({ timeout: 30_000 })
@@ -203,7 +203,7 @@ test('a transfer for a seat another phone has taken: the Guest reads on every pa
   const phone = await phoneAtPayStep(browser, joinUrl, mine)
   const { page } = phone
   await phone.cut()
-  await page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await payRevolutButton(page).click()
   await expect(page.getByTestId('payment-undelivered')).toBeVisible({
     timeout: 15_000,
   })
@@ -228,9 +228,7 @@ test('a transfer for a seat another phone has taken: the Guest reads on every pa
   await notice.getByRole('button', { name: 'Разбрах, скрий' }).click()
   await expect(notice).toHaveCount(0)
   await page.reload()
-  await expect(
-    page.getByRole('button', { name: 'Плати с Revolut' }),
-  ).toBeVisible()
+  await expect(payRevolutButton(page)).toBeVisible()
   await expect(notice).toHaveCount(0)
 
   await taker.context.close()
@@ -250,7 +248,7 @@ test('someone else pays for a Guest whose own transfer is stuck on the phone: th
   const phone = await phoneAtPayStep(browser, joinUrl, stuck)
   const { page } = phone
   await phone.cut()
-  await page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await payRevolutButton(page).click()
   await expect(page.getByTestId('payment-undelivered')).toBeVisible({
     timeout: 15_000,
   })
@@ -258,11 +256,9 @@ test('someone else pays for a Guest whose own transfer is stuck on the phone: th
   const other = await joinAsGuest(browser, joinUrl, pays)
   await takeUnit(other.page, 'Бира')
   await goToPayStep(other.page)
-  const extra = other.page.getByRole('button', { name: new RegExp(stuck) })
-  await extra.click()
-  await expect(extra).toHaveAttribute('aria-pressed', 'true')
+  await payAlsoFor(other.page, stuck)
   await expect(other.page.getByTestId('pay-total')).toHaveText(/6,00/)
-  await other.page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await payRevolutButton(other.page).click()
   await expect(other.page.getByTestId('pay-stamp')).toBeVisible()
 
   // Refused while that one waits.
@@ -288,10 +284,7 @@ test('someone else pays for a Guest whose own transfer is stuck on the phone: th
 
   await page.reload()
   await expect(notice).toBeVisible()
-  await page
-    .getByRole('button', { name: 'Обратно към бележката' })
-    .first()
-    .click()
+  await page.getByRole('button', { name: PAY_COPY.back }).click()
   await expectOnClaimPage(page)
   await expect(notice).toBeVisible()
   await expect(page.getByTestId('undelivered-notice')).toHaveCount(0)

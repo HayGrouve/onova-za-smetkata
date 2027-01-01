@@ -24,6 +24,7 @@ export interface CoveredSeatsSheetProps {
   sessionToken: string
   candidates: CoveredSeatCandidate[]
   coveredIds: string[]
+  onSaved: (coveredIds: string[]) => void
 }
 
 /** Change which other seats this phone claims and pays for. */
@@ -34,6 +35,7 @@ export function CoveredSeatsSheet({
   sessionToken,
   candidates,
   coveredIds,
+  onSaved,
 }: CoveredSeatsSheetProps) {
   const updateCoveredSeats = useMutation(api.guestSessions.updateCoveredSeats)
   const flow = useGuestFlowSession(billId)
@@ -54,6 +56,7 @@ export function CoveredSeatsSheet({
         coveredParticipantIds: selected as Id<'participants'>[],
       })
       flow.rememberCoveredSeats(result.coveredParticipantIds)
+      onSaved(result.coveredParticipantIds)
       onOpenChange(false)
     } catch (error) {
       toast.error(getConvexErrorMessage(error))

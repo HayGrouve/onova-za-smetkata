@@ -5,13 +5,47 @@ export const PAY_COPY = {
   waitsForConnectionWhy:
     'Сумата ще се покаже, щом се свържем. Опитваме сами. Ако се бави, провери интернета.',
   cash: 'Ще дам в брой',
-  /** Under the big number while the Host has not confirmed yet. */
-  cashLabel: 'Ще дадеш в брой',
-  transferLabel: 'За превод',
-  next: (host: string) =>
-    `Тук ще се появи печат „Платено“, щом ${host} потвърди.`,
-  cashNext: (host: string) =>
-    `Дай парите на ${host}. После тук ще се появи печат „Платено“.`,
+  /** The first way to pay is the red one and says the sum. */
+  payRevolut: (amount: string) => `Плати ${amount} в Revolut`,
+  copyIban: 'Копирай IBAN',
+  copyIbanFor: (amount: string) => `Копирай IBAN за ${amount}`,
+  cashFor: (amount: string) => `Ще дам ${amount} в брой`,
+  /** Above the big number. */
+  toPay: (host: string) => `За плащане на ${host}`,
+  cashLabel: (host: string) => `Ще дадеш в брой на ${host}`,
+  transferLabel: (host: string) => `За превод на ${host}`,
+  /** It waits for the Host. */
+  waiting: (host: string) => `Чакаме ${host} да потвърди.`,
+  cashWaiting: (host: string) => `Дай парите на ${host}.`,
+  next: 'После тук ще пише „Платено“.',
+  cashNext: (host: string) => `Щом ${host} потвърди, тук ще пише „Платено“.`,
+  /** Units taken after the payment went. */
+  notInIt: (amount: string, cash: boolean) =>
+    cash
+      ? `Имаш още ${amount}, които не са в тази сума. Плащаш ги след потвърждението.`
+      : `Имаш още ${amount}, които не са в този превод. Плащаш ги след потвърждението.`,
+  didNotGo: 'Преводът не тръгна?',
+  reopenRevolut: 'Отвори Revolut пак',
+  /** Somebody at the table pays this Guest's part. */
+  ifTheyStop: (payer: string) =>
+    `Ако ${payer} се откаже, тук пак ще можеш да платиш.`,
+  sumChanged: (before: string, now: string) =>
+    `Сумата се промени: беше ${before}, сега е ${now}.`,
+  /** The same when the big number is not this Share alone. */
+  shareChanged: (before: string, now: string) =>
+    `Дялът ти се промени: беше ${before}, сега е ${now}.`,
+  freeUnits: (count: number) =>
+    count === 1
+      ? 'Още 1 бройка не е взета. Твоя ли е?'
+      : `Още ${count} бройки не са взети. Има ли твоя?`,
+  payOthers: 'Плати и за още хора',
+  owing: (count: number) => (count === 1 ? '1 дължи' : `${count} дължат`),
+  payingFor: (names: string) => `и за ${names}`,
+  nothingTaken: 'Още нищо не е отбелязано за теб.',
+  takeYours: 'Отбележи своето',
+  back: 'Обратно към бележката',
+  amount: 'Сума',
+  amountCopied: 'Сумата е копирана',
   cancelCash: 'Отмени, ще платя по друг начин',
   cancelTransfer: 'Отмени, няма превод',
   /**

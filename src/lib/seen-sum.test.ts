@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import { createSeenSums, sumBefore, unitsSeen } from './seen-sum.ts'
+
+const row = (itemId: string, unitIndex: number, participantId: string) => ({
+  itemId,
+  unitIndex,
+  participantId,
+})
+
+describe('sumBefore', () => {
+  const beer = [row('beer', 0, 'ani'), row('beer', 1, 'bobi')]
+  const seen = { units: unitsSeen(beer, ['ani']), cents: 350 }
+  const now = (rows: typeof beer, cents: number) => ({
+    units: unitsSeen(rows, ['ani']),
+    cents,
+  })
+
+  it('tells the old sum when the same Units cost something else', () => {
+    expect(sumBefore(seen, now(beer, 410))).toBe(350)
+    // What the others take moves nothing of this phone's.
+    expect(sumBefore(seen, now([row('beer', 2, 'viki'), ...beer], 410))).toBe(
+      350,
+    )
+    expect(sumBefore(seen, now(beer, 350))).toBeNull()
+    expect(sumBefore(null, now(beer, 410))).toBeNull()
+  })
+
+  it('says nothing when a Unit was taken, given back or shared', () => {
+    expect(
+      sumBefore(seen, now([...beer, row('soup', 0, 'ani')], 700)),
+    ).toBeNull()
+    expect(
+      sumBefore(seen, now([...beer, row('beer', 0, 'viki')], 175)),
+    ).toBeNull()
+  })
+})
+
+it('remembers the last few bills and survives junk in storage', () => {
+  let raw: string | null = '{"broken'
+  const sums = createSeenSums({
+    read: () => raw,
+    write: (next) => {
+      raw = next
+    },
+  })
+  expect(sums.read('b0')).toBeNull()
+  for (let bill = 0; bill < 8; bill++) {
+    sums.write(`b${bill}`, { units: 'u', cents: bill })
+  }
+  expect(sums.read('b0')).toBeNull()
+  expect(sums.read('b7')).toEqual({ units: 'u', cents: 7 })
+})

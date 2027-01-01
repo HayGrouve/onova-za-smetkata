@@ -25,16 +25,10 @@ export async function joinAsGuest(
   })
   await page.getByRole('button', { name, exact: true }).click()
 
-  // The claim page is the receipt with this phone's slip pinned to it.
-  await expect(page.getByTestId('claim-pay-bar-amount').first()).toBeVisible({
-    timeout: 30_000,
-  })
+  await expectOnClaimPage(page)
 
   if (coveredNames.length > 0) {
-    await page
-      .getByRole('button', { name: 'Плащам и за някого' })
-      .first()
-      .click()
+    await page.getByRole('button', { name: 'Плащам и за още някого' }).click()
     const sheet = page.getByRole('dialog', { name: 'За кого още отбелязваш?' })
     for (const covered of coveredNames) {
       await sheet.getByRole('button', { name: covered, exact: true }).click()
@@ -51,30 +45,41 @@ export function claimGroup(page: Page, itemName: string) {
   return page.locator('li[data-line]').filter({ hasText: itemName })
 }
 
-/** Tap the line: take one Unit for the seat being marked for. */
-export async function takeUnit(page: Page, itemName: string) {
+/** Tap the line: take one Unit for this phone's Guest, or for `forName`. */
+export async function takeUnit(page: Page, itemName: string, forName?: string) {
+  const whose = forName ? `За ${forName}` : 'Мое'
   await claimGroup(page, itemName)
-    .getByRole('button', { name: new RegExp(`^Мое: ${itemName},`) })
+    .getByRole('button', { name: new RegExp(`^${whose}: ${itemName},`) })
     .click()
 }
 
-/** Tear the slip off: the pay slip with the amount first. */
+/** On to the Pay step: the amount first. */
 export async function goToPayStep(page: Page) {
   await page
-    .getByRole('button', { name: /Откъсни и плати|Виж плащането/ })
-    .first()
+    .getByRole('button', { name: /^Към плащане|^Виж плащането$/ })
     .click()
   await expect(page.getByTestId('pay-total')).toBeVisible()
 }
 
+/** „Плати 3,50 € в Revolut“: the red button, with the sum in it. */
+export function payRevolutButton(page: Page) {
+  return page.getByRole('button', { name: /^Плати .+ в Revolut$/ })
+}
+
+/** Open „Плати и за още хора“ and tap one of them. */
+export async function payAlsoFor(page: Page, name: string) {
+  await page.getByRole('button', { name: /^Плати и за още хора/ }).click()
+  const other = page.getByRole('button', { name: new RegExp(`^${name}`) })
+  await other.click()
+  await expect(other).toHaveAttribute('aria-pressed', 'true')
+}
+
 /** Open Revolut and wait until the pending-transfer state is shown. */
 export async function initiateRevolutPayment(page: Page) {
-  await expect(async () => {
-    await page.getByRole('button', { name: 'Плати с Revolut' }).click()
-    await expect(page.getByText('Чака потвърждение от домакина')).toBeVisible({
-      timeout: 2_000,
-    })
-  }).toPass({ timeout: 20_000 })
+  await payRevolutButton(page).click()
+  await expect(page.getByTestId('pay-stamp')).toHaveText('Чака', {
+    timeout: 20_000,
+  })
 }
 
 /** Open the join link in a fresh guest browser, before picking or typing a name. */
@@ -103,7 +108,5 @@ export async function typeOwnName(page: Page, name: string) {
 }
 
 export async function expectOnClaimPage(page: Page) {
-  await expect(page.getByTestId('claim-pay-bar-amount').first()).toBeVisible({
-    timeout: 30_000,
-  })
+  await expect(page.getByTestId('claim-dock')).toBeVisible({ timeout: 30_000 })
 }

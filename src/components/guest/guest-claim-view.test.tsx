@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { CLAIM_COPY } from '#/lib/claim-copy.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { GuestClaimView } from './guest-claim-view.tsx'
 
@@ -13,11 +14,11 @@ vi.mock('convex/react', () => ({
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = () => undefined
   // A phone that once folded the dock keeps the key; folding is gone.
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => (key === 'onova-dock-collapsed' ? '1' : null),
-    setItem() {},
-  })
+  localStorage.clear()
+  sessionStorage.clear()
+  localStorage.setItem('onova-dock-collapsed', '1')
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -56,6 +57,7 @@ const data = {
     { _id: 'a0', itemId: 'beer', participantId: 'Ани', unitIndex: 0 },
   ],
   myPayments: [],
+  waitingTransferSeatIds: [],
   mySeatIds: ['Ани'],
   participantBalances: [
     {
@@ -84,6 +86,7 @@ const intent = {
 function claimPage(
   transfers: Partial<Props['transfers']> = {},
   bill: Props['data'] = data,
+  seatIds = ['Ани'],
 ) {
   cleanup()
   render(
@@ -93,8 +96,8 @@ function claimPage(
       sessionToken="session"
       data={bill}
       participantId={'Ани' as Props['participantId']}
-      mySeatIds={['Ани'] as Props['mySeatIds']}
-      labels={{ host: 'Цвети', Ани: 'Ани' }}
+      mySeatIds={seatIds as Props['mySeatIds']}
+      labels={{ host: 'Цвети', Ани: 'Ани', Мария: 'Мария' }}
       readOnly={false}
       pendingCover={null}
       activeSeats={[]}
@@ -104,11 +107,13 @@ function claimPage(
   )
 }
 
-it('the total and „Откъсни и плати“ show also on a phone that once folded the dock', () => {
+const toPay = () => screen.queryByRole('button', { name: /^Към плащане/ })
+
+it('the total and „Към плащане“ show also on a phone that once folded the dock', () => {
   claimPage()
   for (const element of [
     screen.getByTestId('claim-pay-bar-amount'),
-    screen.getByRole('button', { name: 'Откъсни и плати' }),
+    screen.getByRole('button', { name: /^Към плащане/ }),
   ]) {
     expect(element.closest('[class~="max-md:hidden"]')).toBeNull()
   }
@@ -118,7 +123,7 @@ it('a payment the Host does not know of: says so in the page and asks for no oth
   vi.useFakeTimers()
   const retry = vi.fn()
   claimPage({ intent: { ...intent, late: true }, retry })
-  expect(screen.queryByRole('button', { name: 'Откъсни и плати' })).toBeNull()
+  expect(toPay()).toBeNull()
   screen.getByRole('button', { name: 'Виж плащането' })
   expect(screen.queryByText('Чака')).toBeNull()
   // The page has just opened and is sending it: usually nothing to say.
@@ -132,9 +137,10 @@ it('a payment the Host does not know of: says so in the page and asks for no oth
 })
 
 it('shows dismissible lost-payment, partial-seen, and covered-by warnings (suppressing refusal once settled)', () => {
-  // Lost seat payment stays in view until dismissed.
+  // Lost seat payment stays in view until dismissed; nothing red meanwhile.
   const dismiss = vi.fn()
   claimPage({ lost: [intent], dismiss })
+  expect(toPay()?.dataset.variant).toBe('outline')
   expect(screen.getByTestId('lost-payment').textContent).toBe(
     PAY_COPY.lost('Цвети', '3,00\u00a0€', false),
   )
@@ -168,4 +174,50 @@ it('shows dismissible lost-payment, partial-seen, and covered-by warnings (suppr
   expect(screen.getByTestId('lost-payment').textContent).toBe(
     'Боби вече плати вместо теб. Ако и ти прати 3,00\u00a0€, кажи на Цвети.',
   )
+})
+
+it('a tap on a line with nothing free says what can be done, and the slip never has a dead button', () => {
+  claimPage()
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  // Mine already: the way back and „Делим“, no scolding.
+  expect(screen.getByText(CLAIM_COPY.alreadyTaken(1, null))).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Махни: Бира' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Делим: Бира' })).toBeTruthy()
+
+  // Nothing taken: the slip says what to do instead of offering to pay.
+  const empty = {
+    ...data,
+    assignments: [
+      { _id: 'a1', itemId: 'beer', participantId: 'host', unitIndex: 0 },
+    ],
+    participantBalances: data.participantBalances.map((seat) => ({
+      ...seat,
+      owedCents: 0,
+      remainingCents: 0,
+    })),
+  } as Props['data']
+  claimPage({}, empty)
+  expect(screen.getByText(CLAIM_COPY.empty)).toBeTruthy()
+  expect(toPay()).toBeNull()
+  // Somebody else's: whose it is, and „Делим“, but nothing to take back.
+  fireEvent.click(screen.getByRole('button', { name: /^Мое: Бира/ }))
+  expect(screen.getByText(CLAIM_COPY.takenBy('Цвети'))).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Махни: Бира' })).toBeNull()
+})
+
+it('a Covered seat picked for the next taps is still picked after a reload', () => {
+  const table = {
+    ...data,
+    participants: [
+      ...data.participants,
+      { _id: 'Мария', name: 'Мария', sortOrder: 2 },
+    ],
+  } as Props['data']
+  claimPage({}, table, ['Ани', 'Мария'])
+  fireEvent.click(screen.getByRole('button', { name: 'Мария' }))
+  claimPage({}, table, ['Ани', 'Мария'])
+  expect(screen.getByRole('button', { name: /^За Мария: Бира/ })).toBeTruthy()
+  // No longer covered from here: the taps are the Guest's own again.
+  claimPage({}, table)
+  expect(screen.getByRole('button', { name: /^Мое: Бира/ })).toBeTruthy()
 })

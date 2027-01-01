@@ -17,7 +17,6 @@ export const COMBINED_PAYMENT_MESSAGES = {
   /** The Host's „Парите не са при мен“ confirm. */
   hostRejectCashHint:
     'На телефона си {payer} ще види, че парите не са при теб. Пак ще дължи {amount}.',
-  statusPending: 'Чака потвърждение от домакина',
   payForLabel: 'Плати и за',
   combinedTotalLabel: 'Общо за плащане',
   cancelPending: 'Отмени',

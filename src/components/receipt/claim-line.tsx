@@ -32,6 +32,7 @@ export function ClaimLine({
   mode,
   highlightIds = [],
   countIds = highlightIds,
+  countFor,
   open = false,
   error,
   onTap,
@@ -47,6 +48,8 @@ export function ClaimLine({
   highlightIds?: string[]
   /** Seats counted in „твои N“ (the seat being marked for). */
   countIds?: string[]
+  /** Guest phone marking for someone else: their name, instead of „твои“. */
+  countFor?: string
   open?: boolean
   error?: string | null
   onTap?: () => void
@@ -78,7 +81,13 @@ export function ClaimLine({
   )
   // The Host's brush is somebody else: their Units are not „твои“.
   const whose =
-    mode === 'paint' ? `за ${seatOf(countIds[0])?.label ?? 'друг'}` : 'твои'
+    mode === 'paint'
+      ? `за ${seatOf(countIds[0])?.label ?? 'друг'}`
+      : countFor
+        ? `за ${countFor}`
+        : 'твои'
+  /** Who taps here takes one Unit, so its price is what the line says. */
+  const perUnit = mode === 'claim'
   // The avatars are hidden from screen readers: the name says who they are.
   const heldBy = [
     mine > 0 ? `, ${whose} ${mine}` : '',
@@ -94,7 +103,15 @@ export function ClaimLine({
   const hint =
     mode === 'claim' && mine > 0 ? (
       <>
-        твои <span data-testid={`claim-count-${group.itemIds[0]}`}>{mine}</span>
+        {count > 1 ? (
+          <>
+            {whose}:{' '}
+            <span data-testid={`claim-count-${group.itemIds[0]}`}>{mine}</span>
+            <span className="font-normal text-ink-muted"> от {count}</span>
+          </>
+        ) : (
+          (countFor && whose) || 'твое'
+        )}
         {sharedWith.length > 0 ? `, делиш с ${fewNames(sharedWith, 2)}` : null}
       </>
     ) : untouched && mode !== 'readonly' ? (
@@ -128,30 +145,40 @@ export function ClaimLine({
             <span
               className={cn(
                 'flex items-baseline',
-                untouched && mode !== 'readonly' && 'text-ink-muted',
+                untouched &&
+                  mode !== 'readonly' &&
+                  !perUnit &&
+                  'text-ink-muted',
               )}
             >
               <span
                 className={cn(
                   'min-w-0 font-medium',
-                  untouched && mode !== 'readonly' && 'italic',
+                  untouched && mode !== 'readonly' && !perUnit && 'italic',
                 )}
               >
                 {group.name}
               </span>
               <span className="leader" aria-hidden />
-              <span className="shrink-0 font-semibold">
-                {formatEur(group.unitPriceCents * count)}
+              <span
+                className={cn(
+                  'shrink-0',
+                  perUnit ? 'text-[14px] font-bold' : 'font-semibold',
+                )}
+              >
+                {formatEur(group.unitPriceCents * (perUnit ? 1 : count))}
               </span>
             </span>
             <span className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
               <span className="min-w-0 text-[11px] text-ink-muted">
-                {count > 1
-                  ? `${count} × ${formatEur(group.unitPriceCents)}`
-                  : '1 бр.'}
+                {perUnit && mine > 0
+                  ? null
+                  : count > 1 && !perUnit
+                    ? `${count} × ${formatEur(group.unitPriceCents)}`
+                    : `${count} бр.`}
                 {hint ? (
                   <>
-                    <span aria-hidden> / </span>
+                    {perUnit && mine > 0 ? null : <span aria-hidden> / </span>}
                     <span className={cn(mine > 0 && 'font-semibold text-ink')}>
                       {hint}
                     </span>

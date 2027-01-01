@@ -128,22 +128,22 @@ export function TransferWaitingNote({
 }
 
 /**
- * „<Host> не вижда превода ти“: the Host rejected this phone's last transfer.
- * Shown on the claim and pay pages until the Guest closes it, once.
+ * The Host rejected this phone's last transfer and the Guest has not closed
+ * the news yet. The page asks, so it can keep its red button quiet meanwhile.
  */
-export function TransferRejectedNotice({
+export function useRejectedTransfer({
   billId,
   sessionToken,
-  hostName,
+  closed,
 }: {
   billId: Id<'bills'>
   sessionToken: string
-  hostName: string
+  closed: boolean
 }) {
-  const rejected = useQuery(api.combinedPayments.getRejectedForGuest, {
-    billId,
-    sessionToken,
-  })
+  const rejected = useQuery(
+    api.combinedPayments.getRejectedForGuest,
+    closed ? 'skip' : { billId, sessionToken },
+  )
   const dismiss = useMutation(api.combinedPayments.dismissRejection)
   const [hiddenId, setHiddenId] = useState<string | null>(null)
   if (!rejected || rejected.requestId === hiddenId) return null
@@ -157,8 +157,26 @@ export function TransferRejectedNotice({
     )
   }
 
+  return { ...rejected, close }
+}
+
+/**
+ * „<Host> не вижда превода ти“, on the claim and pay pages until the Guest
+ * closes it, once.
+ */
+export function TransferRejectedNotice({
+  rejected,
+  hostName,
+}: {
+  rejected: NonNullable<ReturnType<typeof useRejectedTransfer>>
+  hostName: string
+}) {
   return (
-    <MoneyNotice role="alert" testId="transfer-rejected" onClose={close}>
+    <MoneyNotice
+      role="alert"
+      testId="transfer-rejected"
+      onClose={rejected.close}
+    >
       {(rejected.method === 'cash'
         ? COMBINED_PAYMENT_MESSAGES.cashRejected
         : COMBINED_PAYMENT_MESSAGES.transferRejected

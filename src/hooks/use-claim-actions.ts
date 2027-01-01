@@ -111,6 +111,8 @@ export function useClaimActions({
 
   return {
     slow,
+    /** A tap is on its way to the server. */
+    saving: waiting,
     take: async (itemIds: string[]): SavedTake => {
       const answer = await run(() => takeUnit(group(itemIds)))
       return answer && [answer.saved]
