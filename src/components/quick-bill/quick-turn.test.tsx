@@ -83,12 +83,8 @@ describe('QuickTurn', () => {
     expect(taken()).toEqual(['l1'])
   })
 
-  it('clears „Отмени“ after any non-tap change (line unit release, panel „−“, or panel „+“)', () => {
-    for (const other of [
-      /^Върни бройка 1 от Бира/,
-      /^Една Бира по-малко/,
-      /^Още една Бира/,
-    ]) {
+  it('clears „Отмени“ after any non-tap change (panel „−“ or „+“)', () => {
+    for (const other of [/^Една Бира по-малко/, /^Още една Бира/]) {
       render(<Turn />)
       press(/^Мое: Бира/)
       press(/^Бройки на Бира/)
@@ -99,5 +95,12 @@ describe('QuickTurn', () => {
       cleanup()
       seedQuickBill()
     }
+  })
+
+  it('tapping a line over and over only takes; at the end it says where to give back', () => {
+    render(<Turn />)
+    for (let tap = 0; tap < 4; tap += 1) press(/^Мое: Бира/)
+    expect(taken()).toEqual(['l1', 'l1', 'l1'])
+    expect(screen.getByRole('alert').textContent).toContain('⋯')
   })
 })

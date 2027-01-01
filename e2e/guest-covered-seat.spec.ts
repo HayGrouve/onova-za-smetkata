@@ -43,19 +43,19 @@ test('one phone claims and pays for two seats', async ({ browser }) => {
   await other.close()
 
   const pizza = () => claimGroup(payer.page, 'Пица')
-  await takeUnit(payer.page, 'Пица')
+  // Just added: the next tap is for Боби, and every line says so.
+  await takeUnit(payer.page, 'Пица', bobi)
   await expect(pizza().locator('[data-testid^="claim-count-"]')).toHaveText('1')
 
-  // Mark for Боби from the same phone: the count follows the active seat.
+  // Back to the Guest's own: the count follows the active seat.
   await payer.page
     .getByRole('group', { name: 'Отбелязваш за' })
-    .getByRole('button', { name: bobi })
+    .getByRole('button', { name: 'теб' })
     .click()
   await takeUnit(payer.page, 'Пица')
   await expect(pizza().locator('[data-testid^="claim-count-"]')).toHaveText('1')
   await expect(pizza().locator('[data-free]')).toHaveCount(1)
 
-  await expect(payer.page.getByText(`Общо за ${ani} и ${bobi}`)).toBeVisible()
   await expect(payer.page.getByTestId('claim-pay-bar-amount')).toHaveText(
     /20,00/,
   )

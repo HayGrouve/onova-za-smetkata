@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import type { ReactNode } from 'react'
-import { AlertTriangleIcon, MinusIcon, MoreHorizontalIcon } from 'lucide-react'
+import { AlertTriangleIcon, MoreHorizontalIcon } from 'lucide-react'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { useLongPress } from '#/hooks/use-long-press.ts'
 import { formatEur } from '#/lib/format-currency.ts'
@@ -32,11 +32,11 @@ export function ClaimLine({
   mode,
   highlightIds = [],
   countIds = highlightIds,
+  countFor,
   open = false,
   error,
   onTap,
   onMore,
-  onReleaseUnit,
   tapLabel,
   after,
 }: {
@@ -47,12 +47,12 @@ export function ClaimLine({
   highlightIds?: string[]
   /** Seats counted in „твои N“ (the seat being marked for). */
   countIds?: string[]
+  /** Guest phone marking for someone else: their name, instead of „твои“. */
+  countFor?: string
   open?: boolean
   error?: string | null
   onTap?: () => void
   onMore?: () => void
-  /** Guest: tapping your own avatar in a slot gives that Unit back. */
-  onReleaseUnit?: (unit: UnitRef, seatId: string) => void
   /** Accessible name of the tap action, e.g. „Мое“. */
   tapLabel?: string
   /** Rendered inside the line under it (the line's Units panel). */
@@ -78,7 +78,13 @@ export function ClaimLine({
   )
   // The Host's brush is somebody else: their Units are not „твои“.
   const whose =
-    mode === 'paint' ? `за ${seatOf(countIds[0])?.label ?? 'друг'}` : 'твои'
+    mode === 'paint'
+      ? `за ${seatOf(countIds[0])?.label ?? 'друг'}`
+      : countFor
+        ? `за ${countFor}`
+        : 'твои'
+  /** Who taps here takes one Unit, so its price is what the line says. */
+  const perUnit = mode === 'claim'
   // The avatars are hidden from screen readers: the name says who they are.
   const heldBy = [
     mine > 0 ? `, ${whose} ${mine}` : '',
@@ -86,6 +92,8 @@ export function ClaimLine({
       ? `, взето ${mine > 0 ? 'и ' : ''}от ${fewNames(others, 3)}`
       : '',
   ].join('')
+  /** On a row of their own: beside the words they would wrap as they fill. */
+  const slotsBelow = perUnit && count > 4
   const tappable = mode !== 'readonly' && !!onTap
   const hold = useLongPress(
     onMore && mode !== 'readonly' ? () => onMore() : undefined,
@@ -94,12 +102,36 @@ export function ClaimLine({
   const hint =
     mode === 'claim' && mine > 0 ? (
       <>
-        твои <span data-testid={`claim-count-${group.itemIds[0]}`}>{mine}</span>
-        {sharedWith.length > 0 ? `, делиш с ${fewNames(sharedWith, 2)}` : null}
+        <span className={cn(countFor ? 'truncate' : 'shrink-0')}>
+          {count > 1 || countFor ? whose : 'твое'}
+        </span>
+        {count > 1 ? (
+          <span className="shrink-0 whitespace-pre">
+            :{' '}
+            <span data-testid={`claim-count-${group.itemIds[0]}`}>{mine}</span>
+            <span className="font-normal text-ink-muted"> от {count}</span>
+          </span>
+        ) : null}
+        {sharedWith.length > 0 ? (
+          <span className="truncate whitespace-pre">
+            {`, ${countFor ? 'дели' : 'делиш'} с ${fewNames(sharedWith, 2)}`}
+          </span>
+        ) : null}
       </>
     ) : untouched && mode !== 'readonly' ? (
       'никой още'
     ) : null
+
+  const errorText = (
+    <>
+      <AlertTriangleIcon
+        className="size-3.5 shrink-0 text-stamp"
+        strokeWidth={2}
+        aria-hidden
+      />
+      {error}
+    </>
+  )
 
   return (
     <motion.li
@@ -128,31 +160,58 @@ export function ClaimLine({
             <span
               className={cn(
                 'flex items-baseline',
-                untouched && mode !== 'readonly' && 'text-ink-muted',
+                untouched &&
+                  mode !== 'readonly' &&
+                  !perUnit &&
+                  'text-ink-muted',
               )}
             >
               <span
                 className={cn(
                   'min-w-0 font-medium',
-                  untouched && mode !== 'readonly' && 'italic',
+                  untouched && mode !== 'readonly' && !perUnit && 'italic',
                 )}
               >
                 {group.name}
               </span>
               <span className="leader" aria-hidden />
-              <span className="shrink-0 font-semibold">
-                {formatEur(group.unitPriceCents * count)}
+              <span
+                className={cn(
+                  'shrink-0',
+                  perUnit ? 'text-[14px] font-bold' : 'font-semibold',
+                )}
+              >
+                {formatEur(group.unitPriceCents * (perUnit ? 1 : count))}
               </span>
             </span>
-            <span className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-              <span className="min-w-0 text-[11px] text-ink-muted">
-                {count > 1
-                  ? `${count} × ${formatEur(group.unitPriceCents)}`
-                  : '1 бр.'}
+            {/* Who takes a line here taps several in a row: none of them may
+                grow when one is taken, so the words keep to one row. */}
+            <span
+              className={cn(
+                'mt-1.5 flex items-center justify-between gap-x-2 gap-y-1.5',
+                (!perUnit || slotsBelow) && 'flex-wrap',
+              )}
+            >
+              <span
+                className={cn(
+                  'text-[11px] text-ink-muted',
+                  perUnit
+                    ? 'min-w-16 flex-1 truncate leading-[22px]'
+                    : 'min-w-0',
+                  slotsBelow && 'basis-full',
+                )}
+              >
+                {perUnit && mine > 0
+                  ? null
+                  : count > 1 && !perUnit
+                    ? `${count} × ${formatEur(group.unitPriceCents)}`
+                    : `${count} бр.`}
                 {hint ? (
                   <>
-                    <span aria-hidden> / </span>
-                    <span className={cn(mine > 0 && 'font-semibold text-ink')}>
+                    {perUnit && mine > 0 ? null : <span aria-hidden> / </span>}
+                    <span
+                      className={cn(mine > 0 && 'flex font-semibold text-ink')}
+                    >
                       {hint}
                     </span>
                   </>
@@ -162,9 +221,25 @@ export function ClaimLine({
                 group={group}
                 members={members}
                 highlightIds={highlightIds}
-                onReleaseUnit={mode === 'claim' ? onReleaseUnit : undefined}
+                steady={perUnit}
               />
             </span>
+            {perUnit ? (
+              <AnimatePresence initial={false}>
+                {error ? (
+                  // Over the line's own words, so the lines below stay put.
+                  <motion.span
+                    role="alert"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="absolute inset-x-0 bottom-0 flex min-h-9 items-center gap-1.5 bg-paper px-2 text-[11px] leading-tight font-semibold"
+                  >
+                    {errorText}
+                  </motion.span>
+                ) : null}
+              </AnimatePresence>
+            ) : null}
           </div>
         </div>
         {onMore && mode !== 'readonly' ? (
@@ -187,7 +262,7 @@ export function ClaimLine({
         ) : null}
       </div>
       <AnimatePresence initial={false}>
-        {error ? (
+        {error && !perUnit ? (
           <motion.p
             role="alert"
             initial={{ opacity: 0, height: 0 }}
@@ -195,12 +270,7 @@ export function ClaimLine({
             exit={{ opacity: 0, height: 0 }}
             className="flex items-center gap-1.5 overflow-hidden px-2 pb-2 text-[11px] font-semibold text-ink"
           >
-            <AlertTriangleIcon
-              className="size-3.5 shrink-0 text-stamp"
-              strokeWidth={2}
-              aria-hidden
-            />
-            {error}
+            {errorText}
           </motion.p>
         ) : null}
       </AnimatePresence>
@@ -211,34 +281,26 @@ export function ClaimLine({
 
 /**
  * One slot per Unit: dashed when free, seat avatars when taken (stacked when
- * shared). On a guest phone your own slots are buttons with a minus badge,
- * a finger wide each; only where many Units share a line do they sit closer
- * (the line's panel has the big „−“ for those).
+ * shared). Only pictures: a tap anywhere on them is a tap on the line.
  */
 function Slots({
   group,
   members,
   highlightIds,
-  onReleaseUnit,
+  steady,
 }: {
   group: ClaimGroup
   members: string[][]
   highlightIds: string[]
-  onReleaseUnit?: (unit: UnitRef, seatId: string) => void
+  /** A free Unit is as big as a taken one: taking it moves nothing. */
+  steady: boolean
 }) {
   const seatOf = useSeatLookup()
-  const many = group.units.length > 6
-  const releasable =
-    !!onReleaseUnit &&
-    members.some((ids) => ids.some((id) => highlightIds.includes(id)))
+  const small = !steady && group.units.length > 6
   return (
     <span
       data-slots
-      className={cn(
-        'ml-auto flex min-w-0 flex-wrap items-center justify-end',
-        // The buttons' height goes into the line's own padding.
-        releasable ? '-my-[11px] gap-x-1' : 'gap-2',
-      )}
+      className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2"
     >
       {group.units.map((unit, unitIdx) => {
         const ids = members[unitIdx] ?? []
@@ -250,12 +312,11 @@ function Slots({
               data-free
               className={cn(
                 'inline-block rounded-full border-[1.5px] border-dashed border-ink-muted',
-                many ? 'size-4' : 'size-[22px]',
+                small ? 'size-4' : 'size-[22px]',
               )}
             />
           )
         }
-        const heldBy = ids.find((id) => highlightIds.includes(id))
         const avatars = (
           <AnimatePresence initial={false}>
             {ids.map((id, i) => {
@@ -289,7 +350,8 @@ function Slots({
         const slotClass = cn(
           'relative inline-flex items-center rounded-full',
           ids.length > 1 && 'bg-paper-2 p-px pr-1',
-          heldBy && 'outline-2 outline-offset-1 outline-ink outline-solid',
+          ids.some((id) => highlightIds.includes(id)) &&
+            'outline-2 outline-offset-1 outline-ink outline-solid',
         )
         const share =
           ids.length > 1 ? (
@@ -297,32 +359,6 @@ function Slots({
               1/{ids.length}
             </span>
           ) : null
-        if (heldBy && onReleaseUnit) {
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onReleaseUnit(unit, heldBy)}
-              aria-label={`Върни бройка ${unitIdx + 1} от ${group.name}${ids.length > 1 ? ', махни ме от споделената' : ''}`}
-              className={cn(
-                'pointer-events-auto grid h-11 place-items-center',
-                many ? 'min-w-8' : 'min-w-11',
-              )}
-            >
-              <span className={slotClass}>
-                {avatars}
-                {share}
-                <span className="absolute -right-1.5 -bottom-1.5 grid size-[14px] place-items-center rounded-full bg-ink text-paper ring-[1.5px] ring-paper">
-                  <MinusIcon
-                    className="size-2.5"
-                    strokeWidth={3.5}
-                    aria-hidden
-                  />
-                </span>
-              </span>
-            </button>
-          )
-        }
         return (
           <span key={key} className={slotClass}>
             {avatars}

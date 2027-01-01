@@ -7,20 +7,27 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 export interface CombinedCoverNoticeProps {
   payerName: string
   coveredAmountCents: number
+  /** Instead of „Не е нужно да плащаш“, once that is not the whole truth. */
+  note?: string
 }
 
-function formatCoveredGuestBanner(
+/** „Петър ще плати и за теб (3,50 €)“; the sum only when there is one. */
+export function formatCoveredGuestBanner(
   payerName: string,
   coveredAmountCents: number,
 ): string {
   return COMBINED_PAYMENT_MESSAGES.coveredGuestBanner
     .replace('{payer}', payerName)
-    .replace('{amount}', formatEur(coveredAmountCents))
+    .replace(
+      ' ({amount})',
+      coveredAmountCents > 0 ? ` (${formatEur(coveredAmountCents)})` : '',
+    )
 }
 
 export function CombinedCoverNotice({
   payerName,
   coveredAmountCents,
+  note,
 }: CombinedCoverNoticeProps) {
   return (
     <Card className="border-accent-foreground/40 bg-accent/40">
@@ -32,8 +39,8 @@ export function CombinedCoverNotice({
           />
           <span>{formatCoveredGuestBanner(payerName, coveredAmountCents)}</span>
         </p>
-        <p className="text-xs text-muted-foreground">
-          {COMBINED_PAYMENT_MESSAGES.coveredGuestHint}
+        <p className={note ? 'text-xs' : 'text-xs text-muted-foreground'}>
+          {note ?? COMBINED_PAYMENT_MESSAGES.coveredGuestHint}
         </p>
       </CardContent>
     </Card>

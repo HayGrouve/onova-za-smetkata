@@ -244,6 +244,27 @@ describe('double-pay locks and IBAN / Revolut / cash flows', () => {
     act(() => waiting.current.promiseCash())
     expect(call).not.toHaveBeenCalled()
   })
+
+  it('opens Revolut again for what was sent, and records nothing', () => {
+    // Ани took something since: owed 300 more than the payment that waits.
+    pending = {
+      transferInitiatedAt: 1,
+      totalCents: 600,
+      allocations: [
+        { participantId: 'bobi', amountCents: 300 },
+        { participantId: 'ani', amountCents: 300 },
+      ],
+      payerParticipantId: 'bobi',
+      amountBySeat: { bobi: 300, ani: 300 },
+    }
+    const payment = payStep([], 600)
+    expect(payment.current.revolutUrl).toContain('amount=600')
+    expect(payment.current.notInTransferCents).toBe(300)
+    act(() => payment.current.reopenRevolut())
+    expect(copy).toHaveBeenCalledWith('6,00')
+    expect(call).not.toHaveBeenCalled()
+    expect(openWindow).not.toHaveBeenCalled()
+  })
 })
 
 describe('a payment the Host may not know of', () => {

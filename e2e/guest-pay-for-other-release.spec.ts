@@ -5,7 +5,13 @@ import {
   getJoinUrl,
   startEmptyBill,
 } from './helpers/bill-editor'
-import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
+import {
+  goToPayStep,
+  joinAsGuest,
+  payAlsoFor,
+  payRevolutButton,
+  takeUnit,
+} from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
 import { configureRevolut } from './helpers/payment-settings'
 
@@ -32,27 +38,20 @@ test('a pay-for-others pick is freed when that phone leaves', async ({
   const guestA = await joinAsGuest(browser, joinUrl, ani)
   await takeUnit(guestA.page, 'Бира')
   await goToPayStep(guestA.page)
-  await guestA.page.getByRole('button', { name: new RegExp(bobi) }).click()
+  await payAlsoFor(guestA.page, bobi)
 
   await goToPayStep(guestB.page)
   await expect(guestB.page.getByText(coveredHint)).toBeVisible()
 
   // Ани closes the bill on her phone without paying.
   await guestA.page.goBack()
-  // A long name: the header says „Това не съм аз“ rather than wrap.
-  await guestA.page
-    .getByRole('button', {
-      name: new RegExp(`^(Не съм ${ani}|Това не съм аз)$`),
-    })
-    .click()
+  await guestA.page.getByRole('button', { name: 'Не съм аз' }).click()
 
   // Боби can pay for himself again.
   await expect(guestB.page.getByText(coveredHint)).toBeHidden({
     timeout: 15_000,
   })
-  await expect(
-    guestB.page.getByRole('button', { name: 'Плати с Revolut' }),
-  ).toBeEnabled()
+  await expect(payRevolutButton(guestB.page)).toBeEnabled()
 
   await guestA.context.close()
   await guestB.context.close()

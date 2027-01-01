@@ -21,6 +21,7 @@ import {
 } from './lib/payRequest'
 import {
   getCoveredAmountsFromRequest,
+  isAwaitingHostConfirmation,
   getCoveredParticipantIds,
 } from '../shared/combined-payment'
 
@@ -57,12 +58,26 @@ export const getPendingForGuest = query({
     billId: v.id('bills'),
     sessionToken: v.string(),
   },
-  returns: v.union(shownRequest, v.null()),
+  returns: v.union(
+    shownRequest.extend({
+      /** What it pays for each of its seats, the sender's own included. */
+      amountBySeat: v.record(v.string(), v.number()),
+    }),
+    v.null(),
+  ),
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
     if (!guest) return null
     const pending = await pendingPayRequestOf(ctx, guest.session)
-    return pending && toShownRequest(pending)
+    return (
+      pending && {
+        ...toShownRequest(pending),
+        amountBySeat: {
+          ...getCoveredAmountsFromRequest(pending),
+          [pending.payerParticipantId]: pending.payerAmountCents,
+        },
+      }
+    )
   },
 })
 
@@ -129,7 +144,12 @@ export const getPendingCoverForGuest = query({
     sessionToken: v.string(),
   },
   returns: v.union(
-    v.object({ payerName: v.string(), coveredAmountCents: v.number() }),
+    v.object({
+      payerName: v.string(),
+      coveredAmountCents: v.number(),
+      /** Sent: what this Guest takes from now on is not in it. */
+      sent: v.boolean(),
+    }),
     v.null(),
   ),
   handler: async (ctx, args) => {
@@ -145,6 +165,7 @@ export const getPendingCoverForGuest = query({
       payerName: payer?.name ?? 'Участник',
       coveredAmountCents:
         coveredAmounts[participantId] ?? cover.coveredAmountCents,
+      sent: isAwaitingHostConfirmation(cover),
     }
   },
 })

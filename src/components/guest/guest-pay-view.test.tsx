@@ -8,6 +8,10 @@ import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
+import {
+  BillHeaderTitleProvider,
+  useBillHeaderSlot,
+} from '#/components/layout/bill-header-title.tsx'
 import { useGuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
@@ -33,10 +37,17 @@ vi.mock('@tanstack/react-router', () => ({
 
 type Props = ComponentProps<typeof GuestPayView>
 
+const REVOLUT = PAY_COPY.payRevolut('3,00\u00a0€')
 const BOBI = 'bobi' as Id<'participants'>
 /** This phone's own request, as the server has it. */
 let pending: Record<string, unknown> | null
 let paidCents: number
+let owedCents: number
+let settings: object
+let rejection: object | null
+/** Ани owes too, and nobody pays for her yet. */
+let aniCents: number | null
+let friend: Props['pendingCover']
 const send = vi.fn<() => Promise<Response>>()
 const answer = (body: object) => Response.json(body)
 
@@ -44,6 +55,11 @@ beforeEach(() => {
   pending = null
   paidCents = 0
   arrived = null
+  owedCents = 300
+  settings = { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
+  rejection = null
+  aniCents = null
+  friend = null
   localStorage.clear()
   send
     .mockReset()
@@ -56,8 +72,9 @@ beforeEach(() => {
   ) => {
     const name = getFunctionName(query)
     if (name === 'paymentSettings:getForGuest') {
-      return { revolutUsername: 'tsveti', iban: 'BG80BNBG96611020345678' }
+      return settings
     }
+    if (name === 'combinedPayments:getRejectedForGuest') return rejection
     return name === 'combinedPayments:getPendingForGuest' ? pending : null
   }) as typeof useQuery)
 })
@@ -75,10 +92,10 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
     payerId: BOBI,
     mySeatIds: [BOBI],
     activeSeats: [],
-    labels: { host: 'Цвети', bobi: 'Боби' },
+    labels: { host: 'Цвети', bobi: 'Боби', ani: 'Ани' },
     readOnly: false,
     sessionCheck,
-    pendingCover: null,
+    pendingCover: friend,
     heldElsewhereIds: [],
     data: {
       bill: { restaurantName: 'Механа', status: 'draft' },
@@ -86,30 +103,65 @@ function props(sessionCheck: SessionCheck): Omit<Props, 'transfers'> {
       participants: [
         { _id: 'host', name: 'Цвети', sortOrder: 0 },
         { _id: BOBI, name: 'Боби', sortOrder: 1 },
+        ...(aniCents === null
+          ? []
+          : [{ _id: 'ani', name: 'Ани', sortOrder: 2 }]),
       ],
       items: [
         {
           _id: 'soup',
           name: 'Супа',
           quantity: 1,
-          unitPriceCents: 300,
+          unitPriceCents: owedCents,
           sortOrder: 0,
         },
+        ...(aniCents === null
+          ? []
+          : [
+              {
+                _id: 'cake',
+                name: 'Торта',
+                quantity: 1,
+                unitPriceCents: aniCents,
+                sortOrder: 1,
+              },
+            ]),
       ],
-      assignments: [{ itemId: 'soup', participantId: BOBI, unitIndex: 0 }],
+      assignments: [
+        { itemId: 'soup', participantId: BOBI, unitIndex: 0 },
+        ...(aniCents === null
+          ? []
+          : [{ itemId: 'cake', participantId: 'ani', unitIndex: 0 }]),
+      ],
       participantBalances: [
         {
           participantId: BOBI,
           name: 'Боби',
-          owedCents: 300,
+          owedCents,
           paidCents,
-          remainingCents: 300 - paidCents,
+          remainingCents: owedCents - paidCents,
           sent: null,
           overpaid: [],
           overpaidCents: 0,
           returned: [],
           holdsMoney: false,
         },
+        ...(aniCents === null
+          ? []
+          : [
+              {
+                participantId: 'ani',
+                name: 'Ани',
+                owedCents: aniCents,
+                paidCents: 0,
+                remainingCents: aniCents,
+                sent: null,
+                overpaid: [],
+                overpaidCents: 0,
+                returned: [],
+                holdsMoney: false,
+              },
+            ]),
       ],
       waitingTransferSeatIds: [],
       sentByMeCents: paidCents,
@@ -124,6 +176,11 @@ const PHONE = {
   shareToken: 'link',
 }
 
+/** Where the page puts its way back. */
+function Header() {
+  return <header ref={useBillHeaderSlot().ref} />
+}
+
 function Page(page: Omit<Props, 'transfers'>) {
   const transfers = useGuestTransfers({
     billId: page.billId,
@@ -131,7 +188,12 @@ function Page(page: Omit<Props, 'transfers'>) {
     bill: { ...page.data, seatMerges: [] },
     closed: false,
   })
-  return <GuestPayView {...page} transfers={transfers} />
+  return (
+    <BillHeaderTitleProvider>
+      <Header />
+      <GuestPayView {...page} transfers={transfers} />
+    </BillHeaderTitleProvider>
+  )
 }
 
 function payPage(sessionCheck: SessionCheck) {
@@ -151,15 +213,15 @@ it('gates payment controls on check-in freshness, while keeping marked transfers
   expect(waits()).toBeNull()
   becomes('unconfirmed')
   expect(amount()).toBeNull()
-  expect(button('Плати с Revolut')).toBeNull()
+  expect(button(REVOLUT)).toBeNull()
   expect(button(PAY_COPY.cash)).toBeNull()
   // Calm, and never a dead end.
   expect(waits()).not.toBeNull()
-  expect(button('Обратно към бележката')).not.toBeNull()
+  expect(button(PAY_COPY.back)).not.toBeNull()
   expect(button('Презареди')).not.toBeNull()
   becomes('checked')
   expect(amount()?.textContent).toContain('3,00')
-  expect(button('Плати с Revolut')).not.toBeNull()
+  expect(button(REVOLUT)).not.toBeNull()
 
   // Marked transfer keeps amount and bank details visible when offline.
   pending = {
@@ -195,7 +257,7 @@ it('a payment on its way when the connection goes stays locked against double-pa
   becomes('checked')
   // Not offered a second time while the first one is being sent.
   expect(button(PAY_COPY.cash)).toHaveProperty('disabled', true)
-  expect(button('Плати с Revolut')).toHaveProperty('disabled', true)
+  expect(button(REVOLUT)).toHaveProperty('disabled', true)
   expect(send).toHaveBeenCalledOnce()
   // The server has it: „Чака“, also before the page's live queries say so.
   await act(async () => {
@@ -213,7 +275,7 @@ it('keeps undelivered and server-refused cash warnings visible (including offlin
   fireEvent.click(button(PAY_COPY.cash)!)
   await vi.waitFor(() => expect(undelivered()).not.toBeNull())
   // Neither the ways to pay (it may be paid) nor „Чака“ (nobody was told).
-  expect(button('Плати с Revolut')).toBeNull()
+  expect(button(REVOLUT)).toBeNull()
   expect(screen.queryByTestId('pay-stamp')).toBeNull()
   becomes('unconfirmed')
   expect(waits()).toBeNull()
@@ -222,7 +284,7 @@ it('keeps undelivered and server-refused cash warnings visible (including offlin
   fireEvent.click(button(PAY_COPY.cancelCash)!)
   becomes('checked')
   expect(undelivered()).toBeNull()
-  expect(button('Плати с Revolut')).not.toBeNull()
+  expect(button(REVOLUT)).not.toBeNull()
 
   // Server refusal keeps the reason and tells the Guest to talk to the Host.
   localStorage.clear()
@@ -244,19 +306,31 @@ it('keeps undelivered and server-refused cash warnings visible (including offlin
   expect(send).toHaveBeenCalledOnce()
 })
 
-it('for an undelivered Revolut transfer, suppresses success toast and places actions before bank details', async () => {
+it('an undelivered transfer: no success toast, actions before bank details, and those only for the bank', async () => {
   vi.stubGlobal('open', () => ({}))
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    clipboard: { writeText: () => Promise.resolve() },
+  })
   send.mockRejectedValue(new TypeError('Failed to fetch'))
   payPage('checked')
-  fireEvent.click(button('Плати с Revolut')!)
+  fireEvent.click(button(REVOLUT)!)
   await vi.waitFor(() => expect(undelivered()).not.toBeNull())
   // A toast over the top of the page would hide the warning on the way back.
   expect(toast.success).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('bank-details')).toBeNull()
+
+  fireEvent.click(button(PAY_COPY.cancelTransfer)!)
+  fireEvent.click(button(PAY_COPY.copyIban)!)
+  const details = await screen.findByTestId(
+    'bank-details',
+    {},
+    { timeout: 4_000 },
+  )
   for (const name of [PAY_COPY.retryNow, PAY_COPY.cancelTransfer]) {
     expect(
-      button(name)!.compareDocumentPosition(
-        screen.getByTestId('bank-details'),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      button(name)!.compareDocumentPosition(details) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   }
 })
@@ -264,7 +338,7 @@ it('for an undelivered Revolut transfer, suppresses success toast and places act
 it('a marked payment goes out with the sum on the slip, seat by seat', () => {
   vi.stubGlobal('open', () => ({}))
   payPage('checked')
-  fireEvent.click(button('Плати с Revolut')!)
+  fireEvent.click(button(PAY_COPY.payRevolut('3,00\u00a0€'))!)
   const [, init] = send.mock.calls[0] as unknown as [string, { body: string }]
   expect(JSON.parse(init.body)).toMatchObject({
     args: [{ markedCents: { [BOBI]: 300 } }],
@@ -275,10 +349,105 @@ it('a marked payment the Host sees nothing of is never dropped in silence', asyn
   vi.stubGlobal('open', () => ({}))
   arrived = { sentCents: 0 }
   payPage('checked')
-  fireEvent.click(button('Плати с Revolut')!)
+  fireEvent.click(button(PAY_COPY.payRevolut('3,00\u00a0€'))!)
   const notice = await screen.findByTestId('lost-payment')
   expect(notice.textContent).toMatch(
     /^Отбеляза превод 3,00\s€, но Цвети не го вижда/,
   )
   expect(notice.textContent).not.toContain(' 0,00')
+})
+
+it('the first way the Host gave is the red one with the sum; a notice about sent money makes it quiet', () => {
+  const red = () =>
+    screen
+      .getAllByRole('button')
+      .filter((one) => one.dataset.variant === 'default')
+      .map((one) => one.textContent)
+  settings = { iban: 'BG80BNBG96611020345678' }
+  payPage('checked')
+  expect(red()).toEqual([PAY_COPY.copyIbanFor('3,00\u00a0€')])
+  settings = {}
+  payPage('checked')
+  expect(screen.queryByText(PAY_COPY.noDetails('Цвети'))).not.toBeNull()
+  expect(red()).toEqual([PAY_COPY.cashFor('3,00\u00a0€')])
+  rejection = { requestId: 'old', totalCents: 300 }
+  payPage('checked')
+  expect(screen.queryByTestId('transfer-rejected')).not.toBeNull()
+  expect(red()).toEqual([])
+})
+
+it('says so when the sum is not the one this phone showed for the same Units', () => {
+  payPage('checked')
+  const changed = () => screen.queryByTestId('pay-sum-changed')
+  expect(changed()).toBeNull()
+  owedCents = 350
+  payPage('checked')
+  expect(changed()?.textContent).toBe(
+    PAY_COPY.sumChanged('3,00\u00a0€', '3,50\u00a0€'),
+  )
+})
+
+it('a price changed for a picked person is said too; picking and dropping them is not news', () => {
+  aniCents = 200
+  const becomes = payPage('checked')
+  const changed = () => screen.queryByTestId('pay-sum-changed')?.textContent
+  /** The server keeps whom the Guest picked, before any money is sent. */
+  const picked = (ids: string[]) => {
+    pending = {
+      _id: 'request',
+      totalCents: 0,
+      coveredParticipantIds: ids,
+      payerParticipantId: BOBI,
+    }
+    becomes('checked')
+  }
+  picked(['ani'])
+  expect(amount()?.textContent).toBe('5,00\u00a0€')
+  expect(changed()).toBeUndefined()
+  aniCents = 250
+  becomes('checked')
+  expect(changed()).toBe(PAY_COPY.sumChanged('5,00\u00a0€', '5,50\u00a0€'))
+  picked([])
+  expect(amount()?.textContent).toBe('3,00\u00a0€')
+  expect(changed()).toBeUndefined()
+})
+
+it('a friend pays and the Guest took more after: what is left and when, not „Не е нужно“', () => {
+  friend = { payerName: 'Ани', coveredAmountCents: 300, sent: true }
+  owedCents = 620
+  payPage('checked')
+  expect(document.body.textContent).toContain(
+    PAY_COPY.notInFriends('3,20\u00a0€', 'Цвети'),
+  )
+  expect(document.body.textContent).not.toContain('Не е нужно')
+  expect(
+    screen
+      .getAllByRole('button')
+      .filter((one) => one.dataset.variant === 'default'),
+  ).toEqual([])
+})
+
+it('after paying and after cancelling the focus is on the sum, not lost', async () => {
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  payPage('checked')
+  const press = (name: string) => {
+    button(name)!.focus()
+    fireEvent.click(button(name)!)
+  }
+  const focused = () => document.activeElement?.getAttribute('aria-label')
+  press(PAY_COPY.cash)
+  await vi.waitFor(() => expect(undelivered()).not.toBeNull())
+  expect(focused()).toBe(`${PAY_COPY.cashLabel('Цвети')}: 3,00\u00a0€`)
+  press(PAY_COPY.cancelCash)
+  expect(undelivered()).toBeNull()
+  expect(focused()).toBe(`${PAY_COPY.toPay('Цвети')}: 3,00\u00a0€`)
+})
+
+it('a friend’s payment the Host confirmed is not a changed sum', () => {
+  owedCents = 1921
+  const becomes = payPage('checked')
+  paidCents = 1731
+  becomes('checked')
+  expect(amount()?.textContent).toBe('1,90\u00a0€')
+  expect(screen.queryByTestId('pay-sum-changed')).toBeNull()
 })

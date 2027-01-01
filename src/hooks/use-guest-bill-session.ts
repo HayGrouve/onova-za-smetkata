@@ -200,7 +200,7 @@ export function useGuestBillSession(
   )
 
   /**
-   * „Не съм Иван“. When that takes the seat off the bill, the page asks
+   * „Не съм аз“. When that takes the seat off the bill, the page asks
    * first; otherwise the phone just lets go.
    */
   async function handleSwitchIdentity() {

@@ -71,12 +71,12 @@ function addTo(list: MoneyBack[], toId: string, cents: number) {
 }
 
 /**
- * One seat's overpay, split by who sent the money. Refunds first take back
- * the newest money of the person they went to; what the seat still has above
- * its Share then goes back newest payment first. So if X paid 5 € in cash,
- * then B covered X for 15 € and X's Units moved away, B gets 15 € back and X
- * gets 5 € — not 20 € to B. Rounding and shortfalls are not taken out here:
- * they count per sender across the bill (`settleBySender`).
+ * One seat's overpay, split by who sent the money. Each refund took back the
+ * newest money its recipient had on the seat when it was given; what the seat
+ * still has above its Share goes back newest payment first. So if X paid 5 €
+ * in cash, then B covered X for 15 € and X's Units moved away, B gets 15 €
+ * back and X gets 5 €, not 20 € to B. Rounding and shortfalls are not taken
+ * out here: they count per sender across the bill (`settleBySender`).
  */
 export function seatOverpay(input: {
   seatId: string
@@ -116,28 +116,34 @@ function rowsOf(
 }
 
 /**
- * The money still on a seat, one entry per payment, newest first. Each
- * refund takes back its recipient's newest money on the seat first, so
- * money already given back is never counted again.
+ * The money still on a seat, one entry per payment, newest first. Refunds
+ * are replayed in time order: each takes its recipient's newest money that
+ * was on the seat by then, never what came later. Should a refund be larger
+ * than that (no „Върнах ги“ writes one), the rest comes off the recipient's
+ * next money, then off the newest of anyone's, so the entries always add up
+ * to the seat's rows.
  */
 function moneyOnSeat(rows: readonly PaymentRecord[]): MoneyBack[] {
-  const refundLeft = new Map<string, number>()
-  for (const refund of rows.filter(isRefund)) {
-    const toId = refund.refundToParticipantId!
-    refundLeft.set(toId, (refundLeft.get(toId) ?? 0) - refund.amountCents)
-  }
-  const money: MoneyBack[] = []
-  const received = rows
-    .filter((payment) => !isRefund(payment) && payment.amountCents > 0)
-    .sort(newestFirst)
-  for (const payment of received) {
-    const sender = senderOf(payment)
-    const refunded = Math.min(refundLeft.get(sender) ?? 0, payment.amountCents)
-    refundLeft.set(sender, (refundLeft.get(sender) ?? 0) - refunded)
-    const left = payment.amountCents - refunded
-    if (left > 0) money.push({ toId: sender, cents: left })
+  const sorted = [...rows].sort(newestFirst)
+  const money = sorted
+    .filter((row) => !isRefund(row) && row.amountCents > 0)
+    .map((row) => ({ row, toId: senderOf(row), cents: row.amountCents }))
+  for (const refund of sorted.filter(isRefund).reverse()) {
+    const own = money.filter(
+      (part) => part.toId === refund.refundToParticipantId,
+    )
+    const before = own.filter((part) => newestFirst(part.row, refund) >= 0)
+    const after = own.filter((part) => newestFirst(part.row, refund) < 0)
+    let left = -refund.amountCents
+    for (const part of [...before, ...after.reverse(), ...money]) {
+      const taken = Math.min(left, part.cents)
+      part.cents -= taken
+      left -= taken
+    }
   }
   return money
+    .filter((part) => part.cents > 0)
+    .map(({ toId, cents }) => ({ toId, cents }))
 }
 
 /**

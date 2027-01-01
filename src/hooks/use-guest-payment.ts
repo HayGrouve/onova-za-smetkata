@@ -10,10 +10,14 @@ import {
 } from '#/lib/payment-settings.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
+import { payWays } from '#/lib/pay-way.ts'
+import type { PayWay } from '#/lib/pay-way.ts'
 import { launchRevolut } from '#/lib/revolut-launch.ts'
-import { getCoveredParticipantIds } from '../../shared/combined-payment'
+import {
+  getCoveredParticipantIds,
+  notInRequestCents,
+} from '../../shared/combined-payment'
 import { formatEurInput } from '../../shared/validation/eur'
-import { COMBINED_PAYMENT_MESSAGES } from '../../shared/combined-payment-messages'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
 
@@ -78,6 +82,8 @@ export function useGuestPayment({
   const [working, setBusy] = useState(false)
   const [revolutBlocked, setRevolutBlocked] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
+  /** How this phone last paid here; the server knows only „transfer“. */
+  const [way, setWay] = useState(() => payWays.read(billId))
 
   const remainingOf = (id: string) =>
     balances.find((balance) => balance.participantId === id)?.remainingCents ??
@@ -103,12 +109,15 @@ export function useGuestPayment({
     (pending ? getCoveredParticipantIds(pending) : []).filter(
       (id) => !coveredSeatIds.includes(id as Id<'participants'>),
     )
-  const coveredIds: string[] = [
-    ...new Set<string>([
-      ...coveredSeatIds.filter((id) => remainingOf(id) > 0),
-      ...otherIds,
-    ]),
-  ]
+  const coveredIds: string[] = sent
+    ? // What was sent stays as it went, whatever its people take next.
+      getCoveredParticipantIds(sent)
+    : [
+        ...new Set<string>([
+          ...coveredSeatIds.filter((id) => remainingOf(id) > 0),
+          ...otherIds,
+        ]),
+      ]
 
   const payerRemainingCents = remainingOf(payerId)
   // Revolut opens before the server is asked, so a Share whose transfer is
@@ -177,18 +186,22 @@ export function useGuestPayment({
    * there (`use-guest-transfers`), with what it marked for each seat: the bill
    * may move before it arrives.
    */
-  function keepTransfer(method?: 'cash'): string {
+  function keepTransfer(by: PayWay | 'cash'): string {
+    if (by !== 'cash') {
+      payWays.write(billId, by)
+      setWay(by)
+    }
     return transfers.keep({
       seatId: payerId,
       otherIds,
       amountCents,
       seatCents,
-      ...(method ? { method } : {}),
+      ...(by === 'cash' ? { method: by } : {}),
     })
   }
 
-  function markSent(method?: 'cash') {
-    if (canPay) transfers.send(keepTransfer(method))
+  function markSent(by: PayWay | 'cash') {
+    if (canPay) transfers.send(keepTransfer(by))
   }
 
   const canPay =
@@ -221,7 +234,7 @@ export function useGuestPayment({
       url: revolutUrl,
       openWindow: (targetUrl) => window.open(targetUrl),
       keep: () => {
-        intentId = keepTransfer()
+        intentId = keepTransfer('revolut')
       },
       drop: () => transfers.drop(intentId),
       send: () => transfers.send(intentId),
@@ -235,7 +248,7 @@ export function useGuestPayment({
   /** The plain link was tapped: the browser follows it, so it is on its way. */
   function followRevolutLink() {
     if (!canPay || busy) return
-    markSent()
+    markSent('revolut')
     void copyToClipboard(formatEurInput(amountCents))
   }
 
@@ -245,7 +258,7 @@ export function useGuestPayment({
     const copying = copyToClipboard(revolutUrl)
     setBusy(true)
     if (await copying) {
-      markSent()
+      markSent('revolut')
       toast.success(PAY_COPY.revolutLinkCopied)
     } else {
       toast.error('Неуспешно копиране')
@@ -273,7 +286,7 @@ export function useGuestPayment({
     const copied = await copying
     setCopyFailed(!copied)
     if (copied) {
-      markSent()
+      markSent('iban')
       toast.success('IBAN е копиран')
     }
     setBusy(false)
@@ -282,8 +295,13 @@ export function useGuestPayment({
   /** The IBAN did not copy and the Guest took it by hand: they say it is sent. */
   function markTransfer() {
     if (!canPay || busy) return
-    markSent()
+    markSent('iban')
     setCopyFailed(false)
+  }
+
+  /** Revolut opened again for the payment that waits: records nothing. */
+  function reopenRevolut() {
+    void copyToClipboard(formatEurInput(amountCents))
   }
 
   /** Copies just the amount for the bank's amount field; records nothing. */
@@ -334,6 +352,15 @@ export function useGuestPayment({
       undelivered && !justSent
         ? { refused: undelivered.refused, retry: transfers.retry }
         : null,
+    /** Null when this phone does not remember (or paid in cash). */
+    way: cashPromised ? null : way,
+    /** For this phone's seats, and not in the payment that waits. */
+    notInTransferCents: notInRequestCents(
+      sent,
+      [payerId, ...coveredSeatIds],
+      remainingOf,
+    ),
+    reopenRevolut,
     /** What waits for the Host is cash this phone promised. */
     cashPromised,
     waitingIds,
@@ -362,6 +389,5 @@ export function useGuestPayment({
     canCopyAmount,
     canCopyIban,
     cancelPending,
-    pendingStatusLabel: COMBINED_PAYMENT_MESSAGES.statusPending,
   }
 }

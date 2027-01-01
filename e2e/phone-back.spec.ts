@@ -102,6 +102,7 @@ test('Back gets past a closed bill', async ({ browser }) => {
   const { context, page } = await openHostContext(browser)
   await openNewBill(page)
   await goToBillStep(page, 3)
+  await page.getByRole('button', { name: 'Виж редовете' }).click()
   await page
     .getByRole('button', { name: /^Бира,/ })
     .first()
