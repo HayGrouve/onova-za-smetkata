@@ -51,7 +51,7 @@ function lineSays(
 }
 
 const guest = { tapLabel: 'Мое', highlightIds: ['Ани'], countIds: ['Ани'] }
-const START = 'Бира, 3,00 € за бройка, свободни'
+const START = 'Бира, 3,00 € за бройка, ничии'
 
 afterEach(cleanup)
 

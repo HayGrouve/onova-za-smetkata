@@ -63,7 +63,7 @@ A participant’s calculated amount on the bill: their food − their part of th
 _Avoid_: owed (when talking about the host’s collection status — the host has a share but is not outstanding)
 
 **Unit**:
-One countable piece of a line item (`quantity` stacks units). Each unit can be claimed independently with its own participant set and even split. A Unit nobody has taken is free; product copy on the Host's phone and in the quick bill's summary calls it „ничия“ and nothing else („Ничии: 5 бр., 22,15 € с бакшиша“ in the quiet row over the lines, „1 ничия бройка“, „3 ничии бройки“), with singular forms for one („Ничията бройка остава за теб?“ / „Вземи я“).
+One countable piece of a line item (`quantity` stacks units). Each unit can be claimed independently with its own participant set and even split. A Unit nobody has taken is free; product copy calls it „ничия“ on every phone and nothing else („Ничии: 5 бр., 22,15 € с бакшиша“ in the quiet row over the lines, „1 ничия бройка“, „3 ничии бройки“), with singular forms for one („Ничията бройка остава за теб?“ / „Вземи я“).
 _Avoid_: treating quantity > 1 as a single indivisible claim pool
 
 **Unit membership**:

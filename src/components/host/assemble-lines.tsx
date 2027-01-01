@@ -291,7 +291,9 @@ export function AssembleLines({
                     >
                       {item.unitPriceCents <= 0
                         ? 'Без цена. Докосни, за да я въведеш.'
-                        : `${item.quantity} × ${formatEur(item.unitPriceCents)}`}
+                        : item.quantity > 1
+                          ? `${item.quantity} × ${formatEur(item.unitPriceCents)}`
+                          : '1 бр.'}
                     </span>
                   </button>
                 </motion.li>

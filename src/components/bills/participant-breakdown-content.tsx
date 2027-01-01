@@ -144,7 +144,7 @@ export function ParticipantBreakdownContent({
                 </p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground">Остатък</p>
+                <p className="text-xs text-muted-foreground">Остават</p>
                 <p className="money font-medium">
                   {formatEur(shareView.remainingCents)}
                 </p>

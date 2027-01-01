@@ -16,7 +16,7 @@ export function itemHasEmptyUnit(
   return false
 }
 
-/** The one word for free Units on every Host screen: „Ничия“ / „Ничии“. */
+/** The one word for free Units on every screen: „Ничия“ / „Ничии“. */
 export function freeUnitsWord(count: number): string {
   return count === 1 ? 'Ничия' : 'Ничии'
 }

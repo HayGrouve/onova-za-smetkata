@@ -18,6 +18,7 @@ import {
   billExtraRows,
 } from './bill-extras'
 import type { ExtraKind } from './bill-extras'
+import { freeUnitsWord } from './unit-coverage'
 
 /** The Host seat evening out the Guests' rounded parts. */
 const ROUNDING_LABELS: Record<ExtraKind, string> = {
@@ -207,7 +208,9 @@ function formatItemAssigneesText(
   const itemAssignments = breakdown.assignments.filter(
     (assignment) => assignment.itemId === item.id,
   )
-  if (itemAssignments.length === 0) return 'неразпределено'
+  if (itemAssignments.length === 0) {
+    return freeUnitsWord(item.quantity).toLowerCase()
+  }
 
   const byParticipant = new Map<string, number>()
   for (const assignment of itemAssignments) {
@@ -290,7 +293,7 @@ export function formatParticipantShareSectionText(
 
   const { owedCents, paidCents } = view.totals
   lines.push(
-    `  Дължи ${formatAmount(owedCents)} · Платено ${formatAmount(paidCents)} · Остатък ${formatAmount(view.remainingCents)} · ${view.statusLabel}`,
+    `  Дължи ${formatAmount(owedCents)} · Платено ${formatAmount(paidCents)} · Остават ${formatAmount(view.remainingCents)} · ${view.statusLabel}`,
   )
 
   return lines

@@ -151,7 +151,7 @@ export function validateBillMetadataField(
         return {
           ok: false,
           message:
-            formatBillMetadataErrors(result.error).note ?? 'Невалидна бележка',
+            formatBillMetadataErrors(result.error).note ?? 'Невалиден коментар',
         }
       }
       return { ok: true, patch: { note: value } }

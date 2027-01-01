@@ -123,17 +123,17 @@ const lineName = () =>
   screen
     .getByLabelText(/^Бира, /)
     .getAttribute('aria-label')
-    ?.replace(/^.*свободни/, 'свободни')
+    ?.replace(/^.*ничии/, 'ничии')
 
 it('the seat picked on „Маса“ is one of the holders on „Плащане“, never „твои“', () => {
   const page = render(view('table'))
   fireEvent.click(screen.getByText('Виж редовете'))
   fireEvent.click(screen.getAllByLabelText(/^Избери Ани/)[0])
-  expect(lineName()).toBe('свободни 0 от 3, за Ани 2, взето и от Боби')
+  expect(lineName()).toBe('ничии 0 от 3, за Ани 2, взето и от Боби')
 
   page.rerender(view('settle'))
   fireEvent.click(screen.getByText('Редове и суми'))
-  expect(lineName()).toBe('свободни 0 от 3, взето от Ани, Боби')
+  expect(lineName()).toBe('ничии 0 от 3, взето от Ани, Боби')
 })
 
 const assemble: Props['assemble'] = {
