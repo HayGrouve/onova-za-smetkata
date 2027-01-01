@@ -221,8 +221,8 @@ export const withdrawTransfer = mutation({
 /**
  * Whether a tap arrived, for a phone still waiting to hear; null when not.
  * `coveredByName` when it made no request because that Guest had already paid
- * for the seat; `sentCents` is what the Host was told, less than the phone
- * marked when one of its people was paid for meanwhile. The id is a random UUID
+ * for the seat; `sentCents` is what the Host knows of, less than the phone
+ * marked when the bill changed meanwhile, 0 when they know of nothing. The id is a random UUID
  * only that phone has.
  */
 export const getTransferArrival = query({

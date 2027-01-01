@@ -30,6 +30,7 @@ import {
   participantRemainingCents,
   payableCents,
   pricePayRequest,
+  spreadMarked,
 } from '../../shared/combined-payment'
 import type { MarkedCents } from '../../shared/combined-payment'
 import { COMBINED_PAYMENT_MESSAGES } from '../../shared/combined-payment-messages'
@@ -43,7 +44,7 @@ import {
   isRejectionSettled,
   openRejections,
 } from './rejectionNotice'
-import { payerInstead } from '../../shared/covering-payment'
+import { byHandCents, payerInstead } from '../../shared/covering-payment'
 import { mergeChain } from '../../shared/seat-merges'
 import { BILL_PARTICIPANTS_MAX } from '../../shared/validation/constants'
 import { isValidSessionToken } from '../../shared/guest-claim-schema'
@@ -279,8 +280,9 @@ async function assertGuestIntentAllowed(
  * Who this phone pays for, priced now: its own seat, its Covered seats that
  * still owe something, and the other Guests it picked. `paidOthers` decides
  * whether a picked Guest with nothing left is refused or quietly left out.
- * With `marked`, no seat counts for more than the phone marked for it; the
- * rest stays owed. `ok: false` when there is nothing to pay for.
+ * With `tap`, the seats together count for no more than the phone marked; the
+ * rest stays owed (`spreadMarked`). `ok: false` when there is nothing to pay
+ * for.
  */
 async function priceForPhone(
   ctx: MutationCtx,
@@ -288,7 +290,7 @@ async function priceForPhone(
   existing: PayRequest | null,
   otherSeatIds: Id<'participants'>[],
   paidOthers: 'refuse' | 'skip',
-  marked?: MarkedCents,
+  tap?: MarkedTap,
 ) {
   const { bill, session } = guest
   for (const seatId of otherSeatIds) {
@@ -301,6 +303,9 @@ async function priceForPhone(
   }
 
   const totals = await loadBillTotals(ctx, bill)
+  const marked =
+    tap &&
+    spreadMarked(totals, session.participantId, tap.marked, tap.byHandCents)
   const now = Date.now()
   const holding = await loadSeatHoldingRequests(ctx, bill._id, (other) =>
     isGuestSessionLive(ctx, other, now),
@@ -497,7 +502,7 @@ async function trySend(
   ctx: MutationCtx,
   guest: GuestActor,
   otherSeatIds: Id<'participants'>[],
-  { method, marked }: { method: PayMethod; marked?: MarkedCents },
+  { method, tap }: { method: PayMethod; tap?: MarkedTap },
 ): Promise<PayRequest | null> {
   const existing = await pendingPayRequestOf(ctx, guest.session)
   if (existing && isAwaitingHostConfirmation(existing)) return existing
@@ -507,7 +512,7 @@ async function trySend(
     existing,
     otherSeatIds,
     'skip',
-    marked,
+    tap,
   )
   if (!priced.ok) return null
   const request = await writePending(ctx, guest, existing, priced, { method })
@@ -568,6 +573,10 @@ async function rememberPayIntent(
  * since (a line taken, a price or the tip raised) while the money that left is
  * that sum, so the Host is told no more than it. Cash is handed over later,
  * for what the slip says then.
+ *
+ * When nothing is owed any more, no request is made, and the phone hears who
+ * paid instead or how much the Host has by hand: it must be able to say that
+ * its money is on nobody's list.
  */
 export async function deliverPayIntent(
   ctx: MutationCtx,
@@ -593,16 +602,26 @@ export async function deliverPayIntent(
   }
   if (await findPayIntent(ctx, guest.bill._id, intentId)) return
   const otherSeatIds = seatsNow(guest, intent.otherSeatIds)
+  const seatIds = [...guest.seatIds, ...otherSeatIds]
+  const payments = await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', guest.bill._id))
+    .collect()
+  const byHand = byHandCents(payments, seatIds)
   const marked =
-    method === 'cash' ? undefined : markedNow(guest, otherSeatIds, markedCents)
-  const sent = await trySend(ctx, guest, otherSeatIds, { method, marked })
+    method === 'cash' ? undefined : markedNow(guest, seatIds, markedCents)
+  const sent = await trySend(ctx, guest, otherSeatIds, {
+    method,
+    tap: marked && { marked, byHandCents: byHand },
+  })
   const coveredById = sent
     ? undefined
-    : await paidInsteadBy(ctx, guest, otherSeatIds)
+    : paidInsteadBy(payments, seatIds, guest.seatIds)
   await rememberPayIntent(ctx, {
     billId: guest.bill._id,
     intentId,
-    ...(sent ? { requestId: sent._id, sentCents: sent.totalCents } : {}),
+    ...(sent ? { requestId: sent._id } : {}),
+    sentCents: sent ? sent.totalCents : byHand,
     ...(method ? { method } : {}),
     ...(coveredById ? { coveredById } : {}),
   })
@@ -613,17 +632,13 @@ export async function deliverPayIntent(
  * the phone's own first. Then the phone's money, if it was sent, is on nobody's
  * list, and only its Guest can tell the Host.
  */
-async function paidInsteadBy(
-  ctx: MutationCtx,
-  guest: GuestActor,
-  otherSeatIds: Id<'participants'>[],
-): Promise<Id<'participants'> | undefined> {
-  const payments = await ctx.db
-    .query('payments')
-    .withIndex('by_billId', (q) => q.eq('billId', guest.bill._id))
-    .collect()
-  for (const seatId of [...guest.seatIds, ...otherSeatIds]) {
-    const payerId = payerInstead(payments, seatId, guest.seatIds)
+function paidInsteadBy(
+  payments: Doc<'payments'>[],
+  seatIds: Id<'participants'>[],
+  phoneSeatIds: Id<'participants'>[],
+): Id<'participants'> | undefined {
+  for (const seatId of seatIds) {
+    const payerId = payerInstead(payments, seatId, phoneSeatIds)
     if (payerId) return payerId
   }
   return undefined
@@ -634,6 +649,9 @@ async function paidInsteadBy(
  * that, only the total.
  */
 type TapCents = number | Record<Id<'participants'>, number>
+
+/** What was marked, and how much of it the Host may have by hand already. */
+type MarkedTap = { marked: MarkedCents; byHandCents: number }
 
 /** Too large a sum needs no limit: a seat never counts for more than it owes. */
 function assertTapCents(marked: TapCents | undefined): void {
@@ -649,23 +667,27 @@ function assertTapCents(marked: TapCents | undefined): void {
 
 /**
  * The marked sums by the seats the bill has on arrival: what was marked for a
- * merged seat goes with it. A total says something only when the tap pays for
- * one seat; otherwise undefined, and the bill decides alone.
+ * merged seat goes with it. A sum for a seat the tap does not pay for is
+ * ignored, not refused: the seat may have left the phone since (a Covered one
+ * the Host removed), and that must not stop the payment. A total says something
+ * only when the tap pays for one seat; otherwise undefined, and the bill
+ * decides alone.
  */
 function markedNow(
-  { bill, session, seatIds }: GuestActor,
-  otherSeatIds: Id<'participants'>[],
+  { bill, session }: GuestActor,
+  seatIds: Id<'participants'>[],
   marked: TapCents | undefined,
 ): MarkedCents | undefined {
   if (marked === undefined) return undefined
   if (typeof marked === 'number') {
-    return new Set([...seatIds, ...otherSeatIds]).size === 1
+    return new Set(seatIds).size === 1
       ? new Map([[session.participantId, marked]])
       : undefined
   }
   const now = new Map<string, number>()
   for (const [id, cents] of Object.entries(marked)) {
     const seatId = seatNow(bill, id as Id<'participants'>)
+    if (!seatIds.includes(seatId)) continue
     now.set(seatId, (now.get(seatId) ?? 0) + cents)
   }
   return now
