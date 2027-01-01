@@ -6,27 +6,39 @@ const DONE: Record<MoneyMove['how'], (name: string) => string> = {
   paid: (name) => `${name} вече плати.`,
   sent: (name) => `${name} вече отбеляза плащане.`,
   covered: (name) => `За ${name} вече е платено.`,
+  coveredSent: (name) => `За ${name} вече е отбелязано плащане.`,
 }
 
-const THEN: Record<MoneyMove['kind'], (amount: string) => string> = {
-  owesMore: (amount) => `Ще дължи още ${amount}.`,
-  owesLess: (amount) => `Ще дължи ${amount} по-малко.`,
-  getsBack: (amount) => `Ще получи обратно ${amount}.`,
-  getsBackLess: (amount) => `Ще получи обратно ${amount} по-малко.`,
+function thenText(move: MoneyMove): string {
+  const { owesCents, backCents, hadBackCents } = move
+  const parts = [
+    ...(backCents > 0
+      ? [`ще получи обратно ${formatEur(backCents)}`]
+      : hadBackCents > 0
+        ? [`няма да получи обратно ${formatEur(hadBackCents)}`]
+        : []),
+    ...(owesCents > 0
+      ? [`ще дължи ${hadBackCents > 0 ? '' : 'още '}${formatEur(owesCents)}`]
+      : []),
+  ]
+  return parts.length > 0 ? parts.join(', ') : 'няма да дължи нищо повече'
 }
 
-/** „Мария вече плати. Ще дължи още 2,84 €.“, one line per person. */
+/**
+ * „Мария вече плати. Ще дължи още 2,84 €.“, one line per person; with money
+ * already to give back just what comes of it: „Мария ще получи обратно
+ * 8,77 €.“
+ */
 export function moneyMoveLines(
   moves: readonly MoneyMove[],
   nameOf: (seatId: string) => string,
 ): string[] {
-  const seatIds = [...new Set(moves.map((move) => move.seatId))]
-  return seatIds.map((seatId) => {
-    const own = moves.filter((move) => move.seatId === seatId)
-    return [
-      DONE[own[0].how](nameOf(seatId)),
-      ...own.map((move) => THEN[move.kind](formatEur(move.cents))),
-    ].join(' ')
+  return moves.map((move) => {
+    const name = nameOf(move.seatId)
+    const then = thenText(move)
+    return move.hadBackCents > 0
+      ? `${name} ${then}.`
+      : `${DONE[move.how](name)} ${then[0].toUpperCase()}${then.slice(1)}.`
   })
 }
 

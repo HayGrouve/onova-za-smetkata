@@ -8,7 +8,12 @@ import {
   removeLine,
   takeReceiptOff,
 } from './money-moves'
-import type { MoneyBill, MoneyChange, SentPayment } from './money-moves'
+import type {
+  MoneyBill,
+  MoneyChange,
+  MoneyMove,
+  SentPayment,
+} from './money-moves'
 
 /** Мария has the steak (20 €), Петър the salad (10 €), the Host a beer (10 €). */
 function bill(overrides: Partial<MoneyBill> = {}): MoneyBill {
@@ -41,18 +46,33 @@ const moves = (
   sent: SentPayment[] = [],
 ) => moneyMoves({ bill: data, change, sent })
 
+const move = (
+  seatId: string,
+  how: MoneyMove['how'],
+  rest: Partial<MoneyMove>,
+): MoneyMove => ({
+  seatId,
+  how,
+  owesCents: 0,
+  backCents: 0,
+  hadBackCents: 0,
+  ...rest,
+})
+
 describe('whose sum a change moves after they paid', () => {
   it('names only who paid, with what they still owe or get back', () => {
     // The tip doubles: Мария's part of it goes from 2 € to 4 €.
     expect(moves(changeExtras({ tipCents: 800 }))).toEqual([
-      { seatId: 'maria', how: 'paid', kind: 'owesMore', cents: 200 },
+      move('maria', 'paid', { owesCents: 200 }),
     ])
     expect(moves(changeExtras({ discountCents: 1000 }))).toEqual([
-      { seatId: 'maria', how: 'paid', kind: 'getsBack', cents: 500 },
+      move('maria', 'paid', { backCents: 500 }),
     ])
-    expect(moves(changeLine('steak', { unitPriceCents: 2500 }))).toMatchObject([
-      { seatId: 'maria', kind: 'owesMore' },
-    ])
+    expect(
+      moves(changeLine('steak', { unitPriceCents: 2500 })).map(
+        ({ seatId }) => seatId,
+      ),
+    ).toEqual(['maria'])
   })
 
   it('counts a payment that waits for the Host, and who covered whom', () => {
@@ -68,8 +88,8 @@ describe('whose sum a change moves after they paid', () => {
     expect(
       moves(changeExtras({ tipCents: 800 }), bill({ payments: [] }), sent),
     ).toEqual([
-      { seatId: 'maria', how: 'sent', kind: 'owesMore', cents: 200 },
-      { seatId: 'petar', how: 'covered', kind: 'owesMore', cents: 100 },
+      move('maria', 'sent', { owesCents: 200 }),
+      move('petar', 'coveredSent', { owesCents: 100 }),
     ])
     // Петър's line goes: the money for it goes back to Мария, who sent it.
     expect(
@@ -86,7 +106,7 @@ describe('whose sum a change moves after they paid', () => {
           },
         ],
       ),
-    ).toEqual([{ seatId: 'maria', how: 'sent', kind: 'getsBack', cents: 1000 }])
+    ).toEqual([move('maria', 'sent', { backCents: 1000 })])
   })
 
   it('is silent when nobody who paid is touched', () => {
@@ -113,7 +133,7 @@ describe('whose sum a change moves after they paid', () => {
       payments: [{ participantId: 'maria', amountCents: 500, paidAt: 1 }],
     })
     expect(moves(changeLine('beer', { quantity: 1 }), data)).toEqual([
-      { seatId: 'maria', how: 'paid', kind: 'getsBack', cents: 500 },
+      move('maria', 'paid', { backCents: 500 }),
     ])
   })
 
@@ -127,10 +147,10 @@ describe('whose sum a change moves after they paid', () => {
     // 8 € of service over 80 € of food: 2 € of it is Мария's.
     expect(
       moves(importReceipt({ lines, printed, mode: 'add' }), noTip),
-    ).toEqual([{ seatId: 'maria', how: 'paid', kind: 'owesMore', cents: 200 }])
+    ).toEqual([move('maria', 'paid', { owesCents: 200 })])
     expect(
       moves(importReceipt({ lines, printed, mode: 'replace' }), noTip),
-    ).toEqual([{ seatId: 'maria', how: 'paid', kind: 'getsBack', cents: 2000 }])
+    ).toEqual([move('maria', 'paid', { backCents: 2000 })])
 
     const withSecond = bill({
       bill: { hostParticipantId: 'host', serviceCents: 800 },
@@ -149,10 +169,52 @@ describe('whose sum a change moves after they paid', () => {
     const receipt = { _id: 'r2', serviceCents: 800 }
     expect(
       moves(takeReceiptOff({ itemIds: ['fish'], receipt }), withSecond),
-    ).toEqual([{ seatId: 'maria', how: 'paid', kind: 'getsBack', cents: 200 }])
+    ).toEqual([move('maria', 'paid', { backCents: 200 })])
     // Only the photo goes: its lines, and so its service charge, stay.
     expect(moves(takeReceiptOff({ itemIds: [], receipt }), withSecond)).toEqual(
       [],
     )
+  })
+
+  it('leaves out somebody who got all their money back', () => {
+    const returned = bill({
+      payments: [
+        { participantId: 'maria', amountCents: 2200, paidAt: 1 },
+        {
+          participantId: 'maria',
+          amountCents: -2200,
+          paidAt: 2,
+          refundToParticipantId: 'maria',
+        },
+      ],
+    })
+    expect(moves(changeExtras({ tipCents: 800 }), returned)).toEqual([])
+  })
+
+  it('says the whole sum when money is already to go back', () => {
+    // Мария's Share is 22 €; she gave 27 €.
+    const over = bill({
+      payments: [{ participantId: 'maria', amountCents: 2700, paidAt: 1 }],
+    })
+    expect(moves(changeExtras({ tipCents: 200 }), over)).toEqual([
+      move('maria', 'paid', { hadBackCents: 500, backCents: 600 }),
+    ])
+    expect(moves(changeExtras({ tipCents: 1600 }), over)).toEqual([
+      move('maria', 'paid', { hadBackCents: 500, owesCents: 100 }),
+    ])
+  })
+
+  it('never counts a Sent payment an older server does not split by seat', () => {
+    const sent: SentPayment[] = [{ payerParticipantId: 'petar' }]
+    expect(
+      moves(changeExtras({ tipCents: 800 }), bill({ payments: [] }), sent),
+    ).toEqual([])
+  })
+
+  it('does not ask over a few cents', () => {
+    const data = bill({
+      payments: [{ participantId: 'maria', amountCents: 1000, paidAt: 1 }],
+    })
+    expect(moves(changeExtras({ tipCents: 406 }), data)).toEqual([])
   })
 })

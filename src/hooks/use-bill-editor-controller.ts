@@ -50,6 +50,9 @@ function mapBillRelations(data: BillData): BillEditorRelations {
   }
 }
 
+/** From the finger down, which ends the typing, to the tap itself. */
+const TAP_MS = 300
+
 /** The part of a save that changes what people owe; null when there is none. */
 function moneyPartOf(patch: BillMetadataPatchInput) {
   const { tipCents, discountCents, serviceCents } = patch
@@ -167,9 +170,13 @@ export function useBillEditorController({
     const asks = money !== null && moneyGuard.moves(changeExtras(money))
     const field = asks && !leaving ? amountFieldInUse() : null
     if (field) {
-      field.addEventListener('blur', () => flushSaveRef.current(), {
-        once: true,
-      })
+      // The tap that ends the typing („Покажи QR кода“, a stage) goes first:
+      // the question comes over what it opened and does not swallow it.
+      field.addEventListener(
+        'blur',
+        () => setTimeout(() => flushSaveRef.current(), TAP_MS),
+        { once: true },
+      )
       return
     }
     pendingSaveRef.current = null

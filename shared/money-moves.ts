@@ -8,7 +8,11 @@ import type {
   LoadedBillRelations,
 } from './bill-calculation-snapshot'
 import type { WaitingSeat } from './bill-collection'
-import { coveringSenderOf, moneyStillToGiveBack, senderOf } from './overpay'
+import {
+  coveringSenderOf,
+  moneyStillToGiveBack,
+  netSentBySeat,
+} from './overpay'
 import type { PaymentRecord } from './overpay'
 import { extraAfterImport, extraAfterUndo } from './receipt-extras'
 
@@ -24,16 +28,24 @@ export type MoneyChange = (bill: MoneyBill) => MoneyBill
 /** A Sent payment, as the Host would confirm it. */
 export interface SentPayment {
   payerParticipantId: string
-  seats: readonly WaitingSeat[]
+  /** Absent from an older server: then it is not counted at all. */
+  seats?: readonly WaitingSeat[]
 }
 
+/** How one person stands after the change. Sums are whole, not differences. */
 export interface MoneyMove {
   seatId: string
-  /** Their money is in, marked as sent, or somebody else paid for them. */
-  how: 'paid' | 'sent' | 'covered'
-  kind: 'owesMore' | 'owesLess' | 'getsBack' | 'getsBackLess'
-  cents: number
+  /** Their own money, or somebody else's for them; in, or only marked. */
+  how: 'paid' | 'sent' | 'covered' | 'coveredSent'
+  /** Still to pay, besides what they gave. */
+  owesCents: number
+  backCents: number
+  /** What was already to go back before the change. */
+  hadBackCents: number
 }
+
+/** Under this a person's sum only rounds another way: not worth a question. */
+const ASK_FROM_CENTS = 5
 
 /** The payments there will be once the Host confirms every Sent one. */
 function withSent(
@@ -43,7 +55,7 @@ function withSent(
   return [
     ...payments,
     ...sent.flatMap((request) =>
-      request.seats.map((seat) => ({
+      (request.seats ?? []).map((seat) => ({
         participantId: seat.participantId,
         amountCents: seat.cents,
         // Confirmed after everything that is in now.
@@ -86,53 +98,58 @@ export function moneyMoves(input: {
 }): MoneyMove[] {
   const { bill } = input
   const payments = withSent(bill.payments, input.sent)
-  const hostId = bill.bill.hostParticipantId
-  const holdsMoney = new Set<string>()
-  for (const payment of payments) {
-    if (payment.amountCents <= 0) continue
-    holdsMoney.add(payment.participantId)
-    holdsMoney.add(senderOf(payment))
-  }
-  if (holdsMoney.size === 0) return []
+  const holders = peopleWithMoney(bill.participants, payments)
+  holders.delete(bill.bill.hostParticipantId ?? '')
+  if (holders.size === 0) return []
 
   const before = positions(bill, payments)
   const after = positions(input.change(bill), payments)
-  const confirmed = new Set(
-    bill.payments
-      .filter((payment) => payment.amountCents > 0)
-      .flatMap((payment) => [payment.participantId, senderOf(payment)]),
-  )
+  const confirmed = peopleWithMoney(bill.participants, bill.payments)
   return [...bill.participants]
     .sort((a, b) => a.sortOrder - b.sortOrder)
-    .filter((seat) => seat._id !== hostId && holdsMoney.has(seat._id))
+    .filter(({ _id: id }) => holders.has(id))
     .flatMap(({ _id: seatId }) => {
-      const how =
-        coveringSenderOf(payments, seatId) !== null
+      const net = (at: typeof before) => at.back(seatId) - at.owes(seatId)
+      if (Math.abs(net(after) - net(before)) < ASK_FROM_CENTS) return []
+      const coveredBy = (rows: typeof payments) =>
+        coveringSenderOf(rows, seatId) !== null
+      const how: MoneyMove['how'] = confirmed.has(seatId)
+        ? coveredBy(bill.payments)
           ? 'covered'
-          : confirmed.has(seatId)
-            ? 'paid'
-            : 'sent'
-      const owes = after.owes(seatId) - before.owes(seatId)
-      const back = after.back(seatId) - before.back(seatId)
-      const moves: MoneyMove[] = []
-      if (owes !== 0) {
-        moves.push({
+          : 'paid'
+        : coveredBy(payments)
+          ? 'coveredSent'
+          : 'sent'
+      return [
+        {
           seatId,
           how,
-          kind: owes > 0 ? 'owesMore' : 'owesLess',
-          cents: Math.abs(owes),
-        })
-      }
-      if (back !== 0) {
-        moves.push({
-          seatId,
-          how,
-          kind: back > 0 ? 'getsBack' : 'getsBackLess',
-          cents: Math.abs(back),
-        })
-      }
-      return moves
+          owesCents: after.owes(seatId),
+          backCents: after.back(seatId),
+          hadBackCents: before.back(seatId),
+        },
+      ]
     })
+}
+
+/**
+ * Who has money on the bill, less what went back to them: on their own seat,
+ * or sent for somebody else's.
+ */
+function peopleWithMoney(
+  participants: MoneyBill['participants'],
+  payments: readonly PaymentRecord[],
+): Set<string> {
+  return new Set(
+    participants
+      .map((seat) => seat._id)
+      .filter((id) => {
+        const onSeat = payments
+          .filter((payment) => payment.participantId === id)
+          .reduce((sum, payment) => sum + payment.amountCents, 0)
+        return onSeat > 0 || netSentBySeat(payments, id) > 0
+      }),
+  )
 }
 
 // ── The changes a Host can make ──────────────────────────────────────────
