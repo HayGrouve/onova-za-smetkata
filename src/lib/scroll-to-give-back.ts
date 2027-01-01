@@ -40,8 +40,17 @@ function leadTo(attribute: string, until = Date.now() + WAIT_MS): void {
     block: 'center',
     behavior: reduceMotion ? 'auto' : 'smooth',
   })
-  button.focus({ preventScroll: true })
   outline(button)
+  focusAfterDialog(button, until)
+}
+
+/** The dialog that led here gives focus back to its opener as it goes. */
+function focusAfterDialog(button: HTMLElement, until: number): void {
+  if (document.querySelector('[role="alertdialog"]') && Date.now() < until) {
+    window.requestAnimationFrame(() => focusAfterDialog(button, until))
+    return
+  }
+  window.setTimeout(() => button.focus({ preventScroll: true }))
 }
 
 /** After „Покажи“: the first slip with „Върнах ги“. */

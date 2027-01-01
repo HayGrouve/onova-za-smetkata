@@ -11,6 +11,8 @@ const LINES_MAX = 3
 const NAME_CHARS = 14
 /** About two lines of the narrowest phone. */
 const WHO_CHARS = 76
+/** Two such lines for sure, however the words break. */
+const SURE_CHARS = 64
 
 /** „Александрина…“; the „(2)“ that tells two people apart stays. */
 export function cutName(name: string): string {
@@ -25,10 +27,10 @@ export function cutName(name: string): string {
 }
 
 /** „Мария“, „Мария и Петър“, „Мария, Петър и още 4“. */
-function shortList(names: string[]): string {
-  const shown = names.slice(0, NAMED_MAX).map(cutName)
-  return names.length > NAMED_MAX
-    ? `${shown.join(', ')} и още ${names.length - NAMED_MAX}`
+function shortList(names: string[], max = NAMED_MAX): string {
+  const shown = names.slice(0, max).map(cutName)
+  return names.length > max
+    ? `${shown.join(', ')} и още ${names.length - max}`
     : joinLabels(shown)
 }
 
@@ -62,9 +64,14 @@ export const TABLE_DOCK_COPY = {
         ? // „… и още 2 още нищо не взеха“ trips over itself.
           `Още нищо не взеха: ${shortList(empty)}.`
         : many(empty, 'още нищо не взе', 'още нищо не взеха')
-    const both = `${took} ${nothing}`
-    return both.length > WHO_CHARS && paid.length > 1
-      ? `${paid.length} души платиха. ${nothing}`
+    const paidText =
+      `${took} ${nothing}`.length > WHO_CHARS && paid.length > 1
+        ? `${paid.length} души платиха.`
+        : took
+    const both = `${paidText} ${nothing}`
+    // How many took nothing matters more than a second name.
+    return empty.length > NAMED_MAX && both.length > SURE_CHARS
+      ? `${paidText} Още нищо не взеха: ${shortList(empty, 1)}.`
       : both
   },
   /** „Остават 5 бройки за 22,15 €: Снежанка, 2 × Бира и още 3 реда“ */

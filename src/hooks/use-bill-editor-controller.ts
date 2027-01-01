@@ -222,6 +222,7 @@ export function useBillEditorController({
       formatEurInputValue,
     )
     setMetadata((prev) => ({ ...prev, tip }))
+    clearFieldError('tip')
     setAmountsKey((key) => key + 1)
     return false
   }
