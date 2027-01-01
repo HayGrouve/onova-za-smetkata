@@ -312,7 +312,7 @@ test('a line taken before the marked transfer arrives: the Host sees the sum tha
   const { page } = phone
 
   await phone.cut()
-  await page.getByRole('button', { name: 'Плати с Revolut' }).click()
+  await payRevolutButton(page).click()
   await expect(page.getByTestId('payment-undelivered')).toBeVisible({
     timeout: 15_000,
   })
@@ -344,9 +344,7 @@ test('a line taken before the marked transfer arrives: the Host sees the sum tha
   await expect(page.getByTestId('pay-total')).toHaveText(/^6,90/, {
     timeout: 30_000,
   })
-  await expect(
-    page.getByRole('button', { name: 'Плати с Revolut' }),
-  ).toBeVisible()
+  await expect(payRevolutButton(page)).toBeVisible()
 
   await phone.context.close()
   await hostContext.close()
