@@ -2,7 +2,6 @@ import { PlusIcon, XIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { LostPaymentNotices } from '#/components/guest/guest-money-notes.tsx'
-import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
 import {
   Receipt,
@@ -16,7 +15,6 @@ import {
   SeatsProvider,
   useSeatLookup,
 } from '#/components/receipt/seats.tsx'
-import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { useGuestJoinFlow } from '#/hooks/use-guest-join-flow.ts'
@@ -128,9 +126,6 @@ export function GuestJoinView({
       participants={participants}
       hostParticipantId={hostParticipantId}
     >
-      <BillHeaderSlot>
-        <Timeline phase={isFinal ? 'settle' : 'table'} final={isFinal} />
-      </BillHeaderSlot>
       <div className="mx-auto w-full max-w-[480px] px-3 pt-4 pb-24 sm:pt-10">
         <Receipt>
           <ReceiptHeader

@@ -10,7 +10,6 @@ import {
 import { goToPayStep, joinAsGuest, takeUnit } from './helpers/guest'
 import { expect, openHostContext, test } from './helpers/host-auth'
 import { COMBINED_PAYMENT_MESSAGES } from '../shared/combined-payment-messages'
-import { PAY_COPY } from '../src/lib/pay-copy'
 
 /** What a phone that folded the dock in an older version still remembers. */
 const rememberFoldedDock = (page: Page) =>
@@ -18,8 +17,8 @@ const rememberFoldedDock = (page: Page) =>
 
 async function promiseCash(page: Page) {
   await goToPayStep(page)
-  await page.getByRole('button', { name: PAY_COPY.cash }).click()
-  await expect(page.getByText(PAY_COPY.cashLabel)).toBeVisible()
+  await page.getByRole('button', { name: /^Ще дам (.+ )?в брой$/ }).click()
+  await expect(page.getByTestId('pay-stamp')).toHaveText('Чака')
 }
 
 test('a payment that lands while the Host is elsewhere is seen at once and answered in one tap', async ({
@@ -58,7 +57,7 @@ test('a payment that lands while the Host is elsewhere is seen at once and answe
     await joinAsGuest(browser, joinUrl, ani),
     await joinAsGuest(browser, joinUrl, bobi),
   ]
-  const pay = phones[0].page.getByRole('button', { name: 'Откъсни и плати' })
+  const pay = phones[0].page.getByRole('button', { name: /^Към плащане/ })
   for (const { page } of phones) await takeUnit(page, 'Супа')
   await rememberFoldedDock(phones[0].page)
   await phones[0].page.reload()

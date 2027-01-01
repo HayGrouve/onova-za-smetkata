@@ -16,6 +16,7 @@ import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
 import { UndoButton, useUndo } from '#/components/receipt/table.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
+import { CLAIM_COPY } from '#/lib/claim-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { editQuickBill } from '#/lib/quick-bill-storage.ts'
 import { withExtrasText } from '../../../shared/bill-extras.ts'
@@ -86,7 +87,9 @@ export function QuickTurn({
     if (!result.ok) {
       flashError(
         group.key,
-        'Всичко от реда е взето. Дели ли с някого? Задръж реда.',
+        receipt.lineFor(group, seatId).myUnitCount > 0
+          ? 'Свободна бройка няма. Махаш своите от ⋯ вдясно.'
+          : 'Всичко от реда е взето. Делиш от ⋯ вдясно.',
       )
       return
     }
@@ -201,7 +204,7 @@ export function QuickTurn({
 
         <Receipt className="mt-3">
           <p className="pt-3 text-[12px] leading-relaxed">
-            Докосни ред, за да вземеш бройка. Задръж го за делене и брой.
+            Докосни ред, за да вземеш бройка. Махаш и делиш от ⋯.
           </p>
           <Rule />
           {groups.length === 0 ? (
@@ -223,9 +226,6 @@ export function QuickTurn({
                   onTap={() => take(group)}
                   onMore={() =>
                     setOpenKey(openKey === group.key ? null : group.key)
-                  }
-                  onReleaseUnit={(unit, holderId) =>
-                    editLine((b) => leaveQuickBillUnit(b, unit, holderId))
                   }
                   after={
                     <AnimatePresence initial={false}>
@@ -288,13 +288,22 @@ export function QuickTurn({
             subtotalCents={summary.linesCents}
             extras={summary.extras}
           >
-            {summary.unassignedCents > 0 ? (
-              <LeaderRow
-                className="text-ink-muted"
-                label="Неотбелязани от никого"
-                value={`${summary.unassignedUnits} бр., ${formatEur(summary.unassignedCents)}`}
-              />
-            ) : null}
+            {/* Always a row: the page must not get shorter under a tap. */}
+            <LeaderRow
+              className="text-ink-muted"
+              label={
+                <span className="block truncate">
+                  {summary.unassignedUnits > 0
+                    ? 'Неотбелязани от никого'
+                    : CLAIM_COPY.allTaken}
+                </span>
+              }
+              value={
+                summary.unassignedUnits > 0
+                  ? `${summary.unassignedUnits} бр., ${formatEur(summary.unassignedCents)}`
+                  : null
+              }
+            />
           </ReceiptTotals>
         </Receipt>
       </div>
@@ -303,34 +312,39 @@ export function QuickTurn({
         <div className="paper-shadow">
           <div className="paper slip px-4 pb-4">
             <div className="perf -mx-4 mb-2" aria-hidden />
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-[360px]:gap-x-3">
+            {/* „Отмени“ comes and goes with every tap, so it has its place
+                beside the sum: the slip never grows over the lines. */}
+            <div className="flex items-center gap-x-2 min-[360px]:gap-x-3">
               {avatar ? (
                 <span data-seat-src={seatId} className="inline-flex">
                   <SeatAvatar seat={avatar} size="md" />
                 </span>
               ) : null}
-              <div className="min-w-min flex-1 leading-tight">
-                <span className="block text-[11px] text-ink-muted">
-                  {label}, {myUnits} бр.
-                  {withExtras ? `, ${withExtras}` : ''}
-                </span>
-                <motion.span
-                  key={mine?.shareCents}
-                  initial={{ y: -6, opacity: 0.4 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  className="block font-display text-[26px] font-bold"
-                  data-testid="quick-turn-total"
-                >
-                  {formatEur(mine?.shareCents ?? 0)}
-                </motion.span>
+              <div className="min-w-0 flex-1 text-[11px] leading-tight text-ink-muted">
+                <p className="flex">
+                  <span className="truncate">{label}</span>
+                  <span className="shrink-0">, {myUnits} бр.</span>
+                </p>
+                {withExtras ? <p className="truncate">{withExtras}</p> : null}
+                <div className="flex h-11 items-center gap-x-2 text-ink">
+                  <motion.span
+                    key={mine?.shareCents}
+                    initial={{ y: -6, opacity: 0.4 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    className="shrink-0 font-display text-[20px] font-bold min-[360px]:text-[26px]"
+                    data-testid="quick-turn-total"
+                  >
+                    {formatEur(mine?.shareCents ?? 0)}
+                  </motion.span>
+                  {undo ? (
+                    <UndoButton
+                      entry={undo}
+                      onDone={clearUndo}
+                      className="ml-auto"
+                    />
+                  ) : null}
+                </div>
               </div>
-              {undo ? (
-                <UndoButton
-                  entry={undo}
-                  onDone={clearUndo}
-                  className="ml-auto max-w-fit grow basis-24"
-                />
-              ) : null}
             </div>
             <Button
               type="button"

@@ -1,12 +1,16 @@
 import type { Page } from '@playwright/test'
 import { DELETE_MY_DATA_COPY } from '../src/lib/destructive-action-copy'
-import { addBillItem, goToBillStep } from './helpers/bill-editor'
+import {
+  addBillItem,
+  goToBillStep,
+  startEmptyBill,
+} from './helpers/bill-editor'
 import { expect, openHostContext, test } from './helpers/host-auth'
 
 const menuButton = (page: Page) =>
   page.getByRole('button', { name: 'Настройки', exact: true })
 const newBill = (page: Page) =>
-  page.getByRole('button', { name: 'Нова сметка' })
+  page.getByRole('main').getByRole('button', { name: 'Снимай бележката' })
 
 /**
  * Asks Chromium to close what is on top, as Android's Back does there: Escape
@@ -29,8 +33,7 @@ async function requestClose(page: Page) {
 }
 
 async function openNewBill(page: Page) {
-  await newBill(page).click()
-  await page.waitForURL(/\/bills\//)
+  await startEmptyBill(page)
   await page.locator('#restaurantName').fill('Механа')
   await page.locator('#restaurantName').blur()
   await addBillItem(page, { name: 'Бира', price: '4.00' })
@@ -102,6 +105,7 @@ test('Back gets past a closed bill', async ({ browser }) => {
   const { context, page } = await openHostContext(browser)
   await openNewBill(page)
   await goToBillStep(page, 3)
+  await page.getByRole('button', { name: 'Виж редовете' }).click()
   await page
     .getByRole('button', { name: /^Бира,/ })
     .first()

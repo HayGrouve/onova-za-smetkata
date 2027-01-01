@@ -1,12 +1,12 @@
 import { useCanGoBack, useNavigate, useRouter } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
-  AlertTriangleIcon,
-  ArrowLeftIcon,
   BanknoteIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   CopyIcon,
   SendIcon,
 } from 'lucide-react'
@@ -17,10 +17,11 @@ import {
   ReturnedNote,
   TransferRejectedNotice,
   TransferWaitingNote,
+  useRejectedTransfer,
 } from '#/components/guest/guest-money-notes.tsx'
 import { moneyBackForPhone, settledBigNumber } from '#/lib/guest-money-back.ts'
 import { BillHeaderSlot } from '#/components/layout/bill-header-title.tsx'
-import { Perforation } from '#/components/receipt/paper.tsx'
+import { LeaderRow, Perforation } from '#/components/receipt/paper.tsx'
 import {
   ReceiptLoading,
   ReceiptMessage,
@@ -28,11 +29,11 @@ import {
 import { SeatsProvider } from '#/components/receipt/seats.tsx'
 import { ShareLines } from '#/components/receipt/share-lines.tsx'
 import { Stamp } from '#/components/receipt/stamp.tsx'
-import { Timeline } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { useGuestPayment } from '#/hooks/use-guest-payment.ts'
 import type { GuestTransfers } from '#/hooks/use-guest-transfers.ts'
 import type { SessionCheck } from '#/hooks/use-guest-session-heartbeat.ts'
+import { useNumberBefore } from '#/hooks/use-seen-sum.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { PAY_COPY } from '#/lib/pay-copy.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
@@ -41,6 +42,8 @@ import { useGuestLiveReceipt } from '#/hooks/use-guest-live-receipt.ts'
 import type { FunctionReturnType } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
+import { besideFriendPays } from '../../../shared/combined-payment.ts'
+import type { FriendPays } from '../../../shared/combined-payment.ts'
 import { formatIbanGroups } from '../../../shared/payment-settings-schema.ts'
 
 type GuestBillData = NonNullable<
@@ -63,15 +66,15 @@ export interface GuestPayViewProps {
   readOnly: boolean
   /** The server confirmed lately that this phone still holds its seat. */
   sessionCheck: SessionCheck
-  pendingCover: { payerName: string; coveredAmountCents: number } | null
+  pendingCover: FriendPays | null
   heldElsewhereIds: string[]
   transfers: GuestTransfers
 }
 
 /**
- * The slip the guest tore off the receipt: the amount first, then Revolut,
- * IBAN or cash. Opening Revolut, copying the IBAN or „Ще дам в брой“ records
- * the payment; the Host confirms it and the slip gets its „Платено“ stamp.
+ * The Guest's payment: the sum, then one way to pay in red and the others
+ * under it. Opening Revolut, copying the IBAN or „Ще дам в брой“ records the
+ * payment; the Host confirms it and the slip gets its „Платено“ stamp.
  */
 export function GuestPayView({
   billId,
@@ -91,7 +94,6 @@ export function GuestPayView({
   const navigate = useNavigate()
   const router = useRouter()
   const canGoBack = useCanGoBack()
-  const [showLines, setShowLines] = useState(false)
   const payment = useGuestPayment({
     billId,
     shareToken,
@@ -106,6 +108,11 @@ export function GuestPayView({
     waitingSeatIds: data.waitingTransferSeatIds,
     transfers,
   })
+  const rejected = useRejectedTransfer({
+    billId,
+    sessionToken,
+    closed: readOnly,
+  })
 
   const receipt = useGuestLiveReceipt(data, activeSeats)
   const { freeUnits } = receipt
@@ -117,35 +124,57 @@ export function GuestPayView({
     (sum, id) => sum + payment.remainingOf(id),
     0,
   )
+  const numberBefore = useNumberBefore({
+    billId,
+    assignments: data.assignments,
+    seatIds: mySeatIds,
+    owedCents: owed,
+    others: Object.fromEntries(
+      payment.coveredIds
+        .filter((id) => !mySeatIds.some((mine) => mine === id))
+        .map((id) => [id, receipt.seat(id)?.owedCents ?? 0]),
+    ),
+    numberCents: payment.amountCents,
+  })
+  const friend =
+    pendingCover &&
+    besideFriendPays(
+      pendingCover,
+      payerId,
+      mySeatIds,
+      data.waitingTransferSeatIds,
+      payment.remainingOf,
+    )
   // The server shows this phone only the overpay that goes back to it.
   const { overpaidCents, returnedCents, overpaid } = moneyBackForPhone(
     receipt.seats,
     payerId,
   )
   const moneyMoved = overpaidCents > 0 || returnedCents > 0
-  const nothingClaimed = owed === 0 && !moneyMoved
+  const nothingClaimed = owed === 0 && !moneyMoved && payment.amountCents <= 0
   const settled = remaining === 0 && (owed > 0 || moneyMoved)
   const pending = payment.transferInitiated
   const cash = payment.cashPromised
   const undelivered = readOnly || settled ? null : payment.undelivered
-  /** Marked as a transfer: the bank app may still need its details again. */
-  const bankAppMayAsk = !cash && payment.hasIban
   const stamped = settled || pending
-  const waiting = !readOnly && !settled && payment.waitingIds.length > 0
-  const seatNames = mySeatIds.map((id) =>
-    id === payerId ? 'теб' : (labels[id] ?? 'Участник'),
-  )
-  // Another seat stays in the header only while it owes something or still
-  // holds this phone's money; once that went back it is just „за теб“.
-  const headerNames = seatNames.filter((_, index) => {
-    const id = mySeatIds[index]
-    const seat = receipt.seat(id)
-    return (
-      id === payerId ||
-      (seat?.owedCents ?? 0) > 0 ||
-      (seat?.overpaidCents ?? 0) > 0
-    )
-  })
+  const waiting = payment.waitingIds.length > 0
+  /** The Guest may pay from here now. */
+  const choosing =
+    !readOnly &&
+    !settled &&
+    !pending &&
+    !undelivered &&
+    !pendingCover &&
+    !waiting &&
+    !nothingClaimed
+  // A notice above says the money may have gone already: still possible to
+  // pay, but nothing red pushes for it.
+  const quiet = transfers.lost.length > 0 || rejected !== null
+
+  const nameOf = (id: string) =>
+    id === payerId ? 'теб' : (labels[id] ?? 'Участник')
+  /** Everyone the sum is for. */
+  const paidForIds: string[] = [payerId, ...payment.coveredIds]
   const hostName = data.hostParticipantId
     ? (labels[data.hostParticipantId] ?? 'Домакинът')
     : 'Домакинът'
@@ -153,27 +182,56 @@ export function GuestPayView({
     ? settledBigNumber({
         sentByMeCents: data.sentByMeCents,
         returnedCents,
-        seats: mySeatIds.map((id, index) => ({
-          name: seatNames[index],
+        seats: mySeatIds.map((id) => ({
+          name: nameOf(id),
           owedCents: receipt.seat(id)?.owedCents ?? 0,
         })),
       })
     : null
-  const bigLabel = settledNumber
-    ? settledNumber.label
-    : pending || undelivered
+  const cents = settledNumber
+    ? settledNumber.cents
+    : readOnly
+      ? owed
+      : payment.amountCents
+  const amount = formatEur(cents)
+  const numberLabel =
+    pending || undelivered
       ? cash
-        ? PAY_COPY.cashLabel
-        : PAY_COPY.transferLabel
-      : readOnly
+        ? PAY_COPY.cashLabel(hostName)
+        : PAY_COPY.transferLabel(hostName)
+      : readOnly || pendingCover
         ? 'Твоят дял'
         : waiting
           ? 'Още не е потвърдено'
-          : 'За плащане'
+          : PAY_COPY.toPay(hostName)
+  const label = settledNumber
+    ? settledNumber.label
+    : paidForIds.length > 1
+      ? `${numberLabel}, за ${joinLabels(paidForIds.map(nameOf))}`
+      : numberLabel
+
+  // Paying, cancelling and „Платено“ take away the button under the focus:
+  // it goes to the sum, which is what the page is about.
+  const sum = useRef<HTMLDivElement>(null)
+  const stage = settled
+    ? 'settled'
+    : pending
+      ? 'pending'
+      : undelivered
+        ? 'undelivered'
+        : 'choosing'
+  const stageBefore = useRef(stage)
+  useEffect(() => {
+    if (stageBefore.current === stage) return
+    stageBefore.current = stage
+    if (document.activeElement === document.body) {
+      sum.current?.focus({ preventScroll: true })
+    }
+  }, [stage])
 
   function backToReceipt() {
-    // The slip was torn off the receipt: step back to it rather than stacking
-    // another claim entry, so the phone's Back button then leaves the bill.
+    // Step back to the receipt rather than stacking another claim entry, so
+    // the phone's Back button then leaves the bill.
     if (canGoBack && router.state.location.state.fromReceipt) {
       router.history.back()
       return
@@ -194,7 +252,11 @@ export function GuestPayView({
     if (sessionCheck === 'unconfirmed') {
       return <PayWaitsForConnection onBack={backToReceipt} />
     }
-    if (sessionCheck === 'checking' || !payment.pendingLoaded) {
+    if (
+      sessionCheck === 'checking' ||
+      !payment.pendingLoaded ||
+      !payment.settingsLoaded
+    ) {
       return <ReceiptLoading />
     }
   }
@@ -204,180 +266,151 @@ export function GuestPayView({
       participants={data.participants}
       hostParticipantId={data.hostParticipantId}
     >
-      <BillHeaderSlot>
-        <Timeline phase="settle" final={readOnly} />
-      </BillHeaderSlot>
-      <div className="mx-auto w-full max-w-[460px] px-3 pt-3 pb-24 max-sm:overflow-x-clip sm:pt-8">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="mb-3"
-          onClick={backToReceipt}
-        >
-          <ArrowLeftIcon className="size-4" strokeWidth={1.75} aria-hidden />
-          Обратно към бележката
-        </Button>
-
-        <div className="mb-4 space-y-2 empty:hidden">
+      <BackInHeader onBack={backToReceipt} />
+      <div className="mx-auto w-full max-w-[460px] px-3 pt-3 pb-16 sm:pt-8">
+        <div className="mb-3 space-y-2 empty:hidden">
           <LostPaymentNotices
             payments={transfers}
             closed={readOnly}
             hostName={hostName}
           />
-        </div>
-        {!readOnly ? (
-          <div className="mb-4 empty:hidden">
-            <TransferRejectedNotice
-              billId={billId}
-              sessionToken={sessionToken}
-              hostName={hostName}
-            />
-          </div>
-        ) : null}
-        {pendingCover ? (
-          <div className="mb-4">
+          {rejected ? (
+            <TransferRejectedNotice rejected={rejected} hostName={hostName} />
+          ) : null}
+          {pendingCover && friend ? (
             <CombinedCoverNotice
               payerName={pendingCover.payerName}
-              coveredAmountCents={pendingCover.coveredAmountCents}
+              coveredAmountCents={friend.paysCents}
+              note={
+                friend.leftCents > 0
+                  ? PAY_COPY.notInFriends(formatEur(friend.leftCents), hostName)
+                  : undefined
+              }
             />
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
         <motion.div
-          initial={{ y: 70, rotate: 4, opacity: 0 }}
-          animate={{ y: 0, rotate: -1, opacity: 1 }}
-          transition={{ type: 'spring', stiffness: 160, damping: 20 }}
+          initial={{ y: 24, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 220, damping: 26 }}
           className="paper-shadow"
         >
-          <div className="paper stub thermal relative px-5 pt-5 pb-6">
-            <div className="flex items-baseline justify-between gap-3 text-[11px] text-ink-muted">
-              <span className="min-w-0 truncate">
-                {data.bill.restaurantName.trim() || 'Сметка'}
-              </span>
-              <span className="shrink-0">за {joinLabels(headerNames)}</span>
-            </div>
-            <Perforation className="-mx-5 my-2" />
-
-            {/* With a stamp, the label goes under the number and the stamp
-                sits in the row beside them (wrapping under when there is no
-                room), so it never covers the number or the label. */}
-            {stamped ? null : (
-              <p className="text-[12px] text-ink-muted">{bigLabel}</p>
-            )}
-            <div
-              className={cn(
-                'flex flex-wrap items-center justify-between gap-x-3 gap-y-1',
-                stamped ? 'mt-3' : 'mt-1',
-              )}
-            >
-              <div className="min-w-0">
-                <p
-                  className="font-display text-[48px] leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]"
-                  data-testid="pay-total"
-                >
-                  {formatEur(
-                    settledNumber
-                      ? settledNumber.cents
-                      : readOnly
-                        ? owed
-                        : payment.amountCents,
-                  )}
-                </p>
-                {stamped ? (
-                  <p
-                    className="mt-1.5 text-[12px] text-ink-muted"
-                    data-testid="pay-total-label"
-                  >
-                    {bigLabel}
-                  </p>
-                ) : null}
-              </div>
-              {!readOnly &&
-              !settled &&
-              !nothingClaimed &&
-              !cash &&
-              payment.hasIban &&
-              payment.canCopyAmount ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="px-3 text-[12px]"
-                  onClick={() => void payment.copyAmount()}
-                >
-                  <CopyIcon
-                    className="size-3.5"
-                    strokeWidth={1.75}
-                    aria-hidden
-                  />
-                  Копирай сумата
-                </Button>
-              ) : null}
-              {stamped ? (
-                <div
-                  className="pointer-events-none shrink-0 px-1 py-1"
-                  data-testid="pay-stamp"
-                >
-                  {settled ? (
-                    <Stamp key="paid" className="text-[18px]">
-                      Платено
-                    </Stamp>
-                  ) : (
-                    <Stamp key="wait" kind="wait" className="text-[16px]">
-                      Чака
-                    </Stamp>
-                  )}
-                </div>
-              ) : null}
-            </div>
-
-            {/* Before everything else on the slip: with more people to pay for,
-                or bank details, it would end up below the screen. */}
-            {undelivered ? (
-              <Undelivered
-                payment={payment}
-                hostName={hostName}
-                refused={undelivered.refused}
-                onRetry={undelivered.retry}
-              />
-            ) : null}
-
+          <div className="paper stub thermal relative px-5 pt-5 pb-5">
             {nothingClaimed ? (
-              <div className="mt-4 space-y-3 text-[12px]">
-                <p>Още нищо не е отбелязано.</p>
-                <Button type="button" variant="outline" onClick={backToReceipt}>
-                  Отбележи своето
-                </Button>
-              </div>
+              readOnly ? (
+                <p className="text-[13px]">Сметката е приключена.</p>
+              ) : (
+                <div className="space-y-4">
+                  <p className="text-[14px]">{PAY_COPY.nothingTaken}</p>
+                  <Button
+                    type="button"
+                    size="lg"
+                    className="w-full text-[15px]"
+                    onClick={backToReceipt}
+                  >
+                    {PAY_COPY.takeYours}
+                  </Button>
+                </div>
+              )
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowLines((open) => !open)}
-                  aria-expanded={showLines}
-                  className="mt-3 flex min-h-11 items-center gap-1 text-[12px] font-semibold"
+                <div
+                  ref={sum}
+                  tabIndex={-1}
+                  role="group"
+                  aria-label={`${label}: ${amount}`}
+                  className="outline-none"
                 >
-                  Какво плащаш
-                  <ChevronDownIcon
-                    className={cn(
-                      'size-4 transition-transform',
-                      showLines && 'rotate-180',
-                    )}
-                    strokeWidth={1.75}
-                    aria-hidden
-                  />
-                </button>
-                <AnimatePresence initial={false}>
-                  {showLines ? (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden"
+                  <p
+                    className="text-[12px] leading-snug break-words text-ink-muted"
+                    data-testid="pay-total-label"
+                  >
+                    {label}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <p
+                      className={cn(
+                        'font-display leading-none font-extrabold tracking-[-0.03em] sm:text-[56px]',
+                        numberSize(amount),
+                      )}
+                      data-testid="pay-total"
                     >
-                      {mySeatIds.map((seatId) => (
+                      {amount}
+                    </p>
+                    {(choosing || undelivered) &&
+                    !cash &&
+                    payment.canCopyAmount ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="gap-1.5 px-3 text-[12px]"
+                        aria-label="Копирай сумата"
+                        onClick={() => void payment.copyAmount()}
+                      >
+                        <CopyIcon
+                          className="size-3.5"
+                          strokeWidth={1.75}
+                          aria-hidden
+                        />
+                        Копирай
+                      </Button>
+                    ) : null}
+                    {stamped ? (
+                      <div
+                        className="pointer-events-none shrink-0 px-1 py-1"
+                        data-testid="pay-stamp"
+                      >
+                        {settled ? (
+                          <Stamp
+                            key="paid"
+                            className="text-[15px] min-[390px]:text-[18px]"
+                          >
+                            Платено
+                          </Stamp>
+                        ) : (
+                          <Stamp key="wait" kind="wait" className="text-[16px]">
+                            Чака
+                          </Stamp>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Before everything else: under bank details it would end up
+                    below the screen. */}
+                {undelivered ? (
+                  <Undelivered
+                    payment={payment}
+                    hostName={hostName}
+                    refused={undelivered.refused}
+                    onRetry={undelivered.retry}
+                  />
+                ) : null}
+                {pending && !settled ? (
+                  <Waiting payment={payment} hostName={hostName} />
+                ) : null}
+                {choosing && numberBefore !== null ? (
+                  <p
+                    role="status"
+                    className="mt-3 border-l-[3px] border-stamp bg-paper-2 px-3 py-2 text-[12px] leading-snug"
+                    data-testid="pay-sum-changed"
+                  >
+                    {PAY_COPY.sumChanged(formatEur(numberBefore), amount)}
+                  </p>
+                ) : null}
+
+                <Fold title="Какво плащаш">
+                  {(settled || readOnly ? mySeatIds : paidForIds).map(
+                    (seatId, _, all) => {
+                      const seat = receipt.seat(seatId)
+                      const paid = seat
+                        ? seat.owedCents - seat.remainingCents
+                        : 0
+                      return (
                         <div key={seatId} className="pb-3">
-                          {mySeatIds.length > 1 ? (
+                          {all.length > 1 ? (
                             <p className="pt-1 pb-0.5 text-[12px] font-semibold">
                               {labels[seatId] ?? 'Участник'}
                             </p>
@@ -387,58 +420,36 @@ export function GuestPayView({
                             participantId={seatId}
                             labels={labels}
                           />
+                          {choosing && paid > 0 ? (
+                            <LeaderRow
+                              className="text-[12px]"
+                              label="Вече платени"
+                              value={`−${formatEur(paid)}`}
+                            />
+                          ) : null}
                         </div>
-                      ))}
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
-              </>
-            )}
+                      )
+                    },
+                  )}
+                </Fold>
 
-            {!readOnly &&
-            freeUnits > 0 &&
-            !settled &&
-            !pending &&
-            !undelivered ? (
-              <p
-                className="mt-2 flex items-start gap-2 text-[11px] leading-snug"
-                data-testid="pay-free-units-warning"
-              >
-                <AlertTriangleIcon
-                  className="mt-px size-3.5 shrink-0 text-stamp"
-                  strokeWidth={2}
-                  aria-hidden
-                />
-                {freeUnits}{' '}
-                {freeUnits === 1
-                  ? 'бройка още не е отбелязана'
-                  : 'бройки още не са отбелязани'}{' '}
-                от никого. Ако някоя е твоя, отбележи я преди да платиш.
-              </p>
-            ) : null}
+                {choosing && freeUnits > 0 ? (
+                  <p
+                    className="pb-2 text-[12px] leading-snug"
+                    data-testid="pay-free-units-warning"
+                  >
+                    {PAY_COPY.freeUnits(freeUnits)}
+                  </p>
+                ) : null}
 
-            {!readOnly && !settled && !nothingClaimed ? (
-              <>
-                <Perforation className="-mx-5 my-3" />
-                <PayFor
-                  payment={payment}
-                  payerId={payerId}
-                  mySeatIds={mySeatIds}
-                  labels={labels}
-                />
-              </>
-            ) : null}
-
-            {undelivered && !bankAppMayAsk ? null : (
-              <Perforation className="-mx-5 my-3" />
-            )}
-
-            {settled ? (
-              <div className="space-y-3 text-[12px]">
-                {moneyMoved ? (
-                  <>
+                {settled ? (
+                  <div className="space-y-3 text-[12px]">
                     <p className="leading-relaxed">
                       {hostName} потвърди плащането.
+                      {/* Not while a notice above says to talk to the Host. */}
+                      {moneyMoved || transfers.lost.length > 0
+                        ? null
+                        : ' Сметката ти е чиста, можеш да затвориш страницата.'}
                     </p>
                     {overpaidCents > 0 ? (
                       <OverpaidNote items={overpaid} hostName={hostName} />
@@ -451,123 +462,307 @@ export function GuestPayView({
                         hostName={hostName}
                       />
                     ) : null}
-                  </>
-                ) : (
-                  <p className="leading-relaxed">
-                    {hostName} потвърди плащането.
-                    {/* Not while a notice above says to talk to the Host. */}
-                    {transfers.lost.length > 0
-                      ? null
-                      : ' Сметката ти е чиста, можеш да затвориш страницата.'}
-                  </p>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  onClick={backToReceipt}
-                >
-                  Обратно към бележката
-                </Button>
-              </div>
-            ) : readOnly ? (
-              <p className="text-[12px] leading-relaxed">
-                Сметката е приключена. Ако дължиш нещо, {hostName} ще ти пише.
-              </p>
-            ) : pending ? (
-              <div className="space-y-4 text-[12px]">
-                {bankAppMayAsk ? <BankDetails payment={payment} /> : null}
-                <p className="leading-relaxed">
-                  {payment.pendingStatusLabel}.{' '}
-                  {cash ? PAY_COPY.cashNext(hostName) : PAY_COPY.next(hostName)}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full text-[12px]"
-                  onClick={() => void payment.cancelPending()}
-                >
-                  {cash ? PAY_COPY.cancelCash : PAY_COPY.cancelTransfer}
-                </Button>
-              </div>
-            ) : undelivered ? (
-              bankAppMayAsk ? (
-                <BankDetails payment={payment} />
-              ) : null
-            ) : waiting ? (
-              <TransferWaitingNote
-                own={payment.waitingIds.includes(payerId)}
-                names={payment.waitingIds.map((id) => labels[id] ?? 'Участник')}
-                hostName={hostName}
-              />
-            ) : (
-              <div className="space-y-4">
-                {payment.revolutBlocked && payment.revolutUrl ? (
-                  <RevolutLink payment={payment} url={payment.revolutUrl} />
-                ) : payment.hasRevolut ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    className="min-h-14 w-full text-[15px]"
-                    disabled={!payment.canPay || payment.busy}
-                    onClick={payment.payWithRevolut}
-                  >
-                    <SendIcon
-                      className="size-4"
-                      strokeWidth={1.75}
-                      aria-hidden
-                    />
-                    Плати с Revolut
-                  </Button>
-                ) : null}
-                {payment.hasIban ? (
-                  <div>
-                    <p className="text-[11px] text-ink-muted">
-                      {payment.hasRevolut
-                        ? 'или по банков път'
-                        : 'По банков път'}
-                    </p>
-                    <BankDetails payment={payment} />
                   </div>
-                ) : null}
-                {payment.settingsLoaded &&
-                !payment.hasRevolut &&
-                !payment.hasIban ? (
+                ) : readOnly ? (
                   <p className="text-[12px] leading-relaxed">
-                    {PAY_COPY.noDetails(hostName)}
+                    Сметката е приключена. Ако дължиш нещо, {hostName} ще ти
+                    пише.
                   </p>
-                ) : payment.amountCents <= 0 ? (
-                  <p className="text-[11px] text-ink-muted">
-                    Няма оставащо за плащане.
+                ) : pending || undelivered ? null : pendingCover ? (
+                  <p className="text-[12px] leading-relaxed">
+                    {PAY_COPY.ifTheyStop(pendingCover.payerName)}
                   </p>
+                ) : waiting ? (
+                  <TransferWaitingNote
+                    own={payment.waitingIds.includes(payerId)}
+                    names={payment.waitingIds.map(
+                      (id) => labels[id] ?? 'Участник',
+                    )}
+                    hostName={hostName}
+                  />
+                ) : (
+                  <WaysToPay
+                    payment={payment}
+                    amount={amount}
+                    hostName={hostName}
+                    quiet={quiet}
+                  />
+                )}
+
+                {choosing && payment.extraCandidates.length > 0 ? (
+                  <PayForOthers payment={payment} labels={labels} />
                 ) : null}
-                {payment.settingsLoaded && payment.canPay ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    disabled={payment.busy}
-                    onClick={payment.promiseCash}
-                  >
-                    <BanknoteIcon
-                      className="size-4"
-                      strokeWidth={1.75}
-                      aria-hidden
-                    />
-                    {PAY_COPY.cash}
-                  </Button>
-                ) : null}
-                {payment.amountCents > 0 ? (
-                  <p className="text-[11px] leading-relaxed text-ink-muted">
-                    После {hostName} потвърждава плащането.
-                  </p>
-                ) : null}
-              </div>
+              </>
             )}
           </div>
         </motion.div>
       </div>
     </SeatsProvider>
+  )
+}
+
+/** As big as leaves „Копирай“ on the same row of a phone. */
+function numberSize(amount: string): string {
+  // „3,00 €“, „12,34 €“ and „123,45 €“.
+  if (amount.length <= 6) return 'text-[40px] min-[390px]:text-[48px]'
+  if (amount.length === 7) return 'text-[36px] min-[390px]:text-[44px]'
+  return 'text-[30px] min-[390px]:text-[38px]'
+}
+
+/** In the header, so it is there however far down the page is. */
+function BackInHeader({ onBack }: { onBack: () => void }) {
+  return (
+    <BillHeaderSlot>
+      <button
+        type="button"
+        onClick={onBack}
+        className="-ml-1 flex min-h-11 items-center gap-1 pr-2 text-[13px] font-semibold"
+      >
+        <ChevronLeftIcon
+          className="size-5 shrink-0"
+          strokeWidth={1.75}
+          aria-hidden
+        />
+        {PAY_COPY.back}
+      </button>
+    </BillHeaderSlot>
+  )
+}
+
+/** A closed part of the slip that opens in place. */
+function Fold({
+  title,
+  hint,
+  children,
+}: {
+  title: string
+  hint?: string
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen((now) => !now)}
+        aria-expanded={open}
+        className="mt-1 flex min-h-11 w-full items-center gap-1 text-left text-[12px]"
+      >
+        <span className="font-semibold">{title}</span>
+        {hint ? (
+          <span className="min-w-0 truncate text-ink-muted"> · {hint}</span>
+        ) : null}
+        <ChevronDownIcon
+          className={cn(
+            'size-4 shrink-0 transition-transform',
+            open && 'rotate-180',
+          )}
+          strokeWidth={1.75}
+          aria-hidden
+        />
+      </button>
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            className="overflow-hidden"
+          >
+            {children}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </>
+  )
+}
+
+/**
+ * The first way the Host gave is the red one and says the sum: Revolut, then
+ * the IBAN, then cash. It stays on the screen whatever else the page holds.
+ */
+function WaysToPay({
+  payment,
+  amount,
+  hostName,
+  quiet,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+  amount: string
+  hostName: string
+  /** The money may have gone already: nothing red. */
+  quiet: boolean
+}) {
+  const { hasRevolut, hasIban } = payment
+  const disabled = !payment.canPay || payment.busy
+  const first = {
+    type: 'button',
+    size: 'lg',
+    variant: quiet ? 'outline' : 'default',
+    // The sum and the way fit on the narrowest phone.
+    className:
+      'min-h-14 w-full px-3 text-[14px] min-[390px]:text-[15px] max-[389px]:[&_svg]:hidden',
+    disabled,
+  } as const
+  return (
+    <>
+      <div className="sticky bottom-0 z-10 -mx-5 bg-linear-to-b from-transparent to-paper to-[6px] px-5 pt-1 pb-3">
+        {payment.revolutBlocked && payment.revolutUrl ? (
+          <RevolutLink
+            payment={payment}
+            url={payment.revolutUrl}
+            quiet={quiet}
+          />
+        ) : hasRevolut ? (
+          <Button {...first} onClick={payment.payWithRevolut}>
+            <SendIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            {PAY_COPY.payRevolut(amount)}
+          </Button>
+        ) : hasIban ? (
+          <Button {...first} onClick={() => void payment.copyIban()}>
+            <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
+            {PAY_COPY.copyIbanFor(amount)}
+          </Button>
+        ) : (
+          <>
+            <p className="pb-3 text-[12px] leading-relaxed">
+              {PAY_COPY.noDetails(hostName)}
+            </p>
+            <Button {...first} onClick={payment.promiseCash}>
+              <BanknoteIcon className="size-4" strokeWidth={1.75} aria-hidden />
+              {PAY_COPY.cashFor(amount)}
+            </Button>
+          </>
+        )}
+      </div>
+      {payment.copyFailed ? <BankDetails payment={payment} /> : null}
+      {hasRevolut || hasIban ? (
+        <div className="flex gap-2">
+          {hasRevolut && hasIban && !payment.copyFailed ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="flex-1 px-2"
+              disabled={disabled}
+              onClick={() => void payment.copyIban()}
+            >
+              {PAY_COPY.copyIban}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            className="flex-1 px-2"
+            disabled={disabled}
+            onClick={payment.promiseCash}
+          >
+            {PAY_COPY.cash}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** The Host has word of it: what comes next, and what if it did not go. */
+function Waiting({
+  payment,
+  hostName,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+  hostName: string
+}) {
+  const { way, notInTransferCents } = payment
+  const cash = payment.cashPromised
+  const cancel = (
+    <Button
+      type="button"
+      variant="outline"
+      className="w-full text-[13px]"
+      onClick={() => void payment.cancelPending()}
+    >
+      {cash ? PAY_COPY.cancelCash : PAY_COPY.cancelTransfer}
+    </Button>
+  )
+  return (
+    <div className="mt-3 space-y-3 text-[13px]">
+      <p role="status" className="leading-relaxed">
+        <b>{(cash ? PAY_COPY.cashWaiting : PAY_COPY.waiting)(hostName)}</b>{' '}
+        {cash ? PAY_COPY.cashNext(hostName) : PAY_COPY.next}
+      </p>
+      {notInTransferCents > 0 ? (
+        <p
+          className="border-l-[3px] border-stamp bg-paper-2 px-3 py-2 text-[12px] leading-snug"
+          data-testid="pay-not-in-transfer"
+        >
+          {PAY_COPY.notInIt(formatEur(notInTransferCents), cash)}
+        </p>
+      ) : null}
+      {!cash && way !== 'revolut' && payment.hasIban ? (
+        <BankDetails payment={payment} />
+      ) : null}
+      {cash ? (
+        cancel
+      ) : (
+        <div className="space-y-2">
+          <p className="text-ink-muted">{PAY_COPY.didNotGo}</p>
+          {way !== 'iban' && payment.revolutUrl ? (
+            <Button asChild variant="outline" className="w-full text-[13px]">
+              <a
+                href={payment.revolutUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={payment.reopenRevolut}
+              >
+                <SendIcon className="size-4" strokeWidth={1.75} aria-hidden />
+                {PAY_COPY.reopenRevolut}
+              </a>
+            </Button>
+          ) : null}
+          {cancel}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** „Плати и за още хора“: closed, it says how many owe or who is picked. */
+function PayForOthers({
+  payment,
+  labels,
+}: {
+  payment: ReturnType<typeof useGuestPayment>
+  labels: Record<string, string>
+}) {
+  const { extraCandidates } = payment
+  const nameOf = (one: (typeof extraCandidates)[number]) =>
+    labels[one.participantId] ?? one.name
+  const picked = extraCandidates.filter((one) =>
+    payment.coveredIds.includes(one.participantId),
+  )
+  return (
+    <>
+      <Perforation className="-mx-5 mt-4" />
+      <Fold
+        title={PAY_COPY.payOthers}
+        hint={
+          picked.length > 0
+            ? PAY_COPY.payingFor(joinLabels(picked.map(nameOf)))
+            : PAY_COPY.owing(extraCandidates.length)
+        }
+      >
+        {extraCandidates.map((one) => (
+          <PayForRow
+            key={one.participantId}
+            label={nameOf(one)}
+            amountCents={one.remainingCents}
+            selected={picked.includes(one)}
+            locked={payment.selectionLocked}
+            onToggle={() => void payment.toggleExtra(one.participantId)}
+          />
+        ))}
+      </Fold>
+    </>
   )
 }
 
@@ -578,9 +773,11 @@ export function GuestPayView({
 function RevolutLink({
   payment,
   url,
+  quiet,
 }: {
   payment: ReturnType<typeof useGuestPayment>
   url: string
+  quiet: boolean
 }) {
   const disabled = !payment.canPay || payment.busy
   return (
@@ -589,6 +786,7 @@ function RevolutLink({
       <Button
         asChild
         size="lg"
+        variant={quiet ? 'outline' : 'default'}
         className="min-h-14 w-full text-[15px] aria-disabled:pointer-events-none aria-disabled:opacity-45"
       >
         <a
@@ -651,8 +849,8 @@ function Undelivered({
       </p>
       <Button
         type="button"
-        // Refused again as long as the reason holds: nothing to push for.
-        variant={refused ? 'outline' : 'default'}
+        // Never red: it sends the news again, not the money.
+        variant="outline"
         className="w-full"
         onClick={onRetry}
       >
@@ -666,11 +864,15 @@ function Undelivered({
       >
         {cash ? PAY_COPY.cancelCash : PAY_COPY.cancelTransfer}
       </Button>
+      {/* They may be filling in the bank's form right now. */}
+      {!cash && payment.way !== 'revolut' && payment.hasIban ? (
+        <BankDetails payment={payment} />
+      ) : null}
     </div>
   )
 }
 
-/** IBAN, recipient and reason, each copied on its own for the bank's form. */
+/** IBAN, recipient, sum and reason, each copied on its own for the bank's form. */
 function BankDetails({
   payment,
 }: {
@@ -692,7 +894,7 @@ function BankDetails({
           onClick={() => void payment.copyIban()}
         >
           <CopyIcon className="size-4" strokeWidth={1.75} aria-hidden />
-          Копирай IBAN
+          {PAY_COPY.copyIban}
         </Button>
       </div>
       {payment.copyFailed ? (
@@ -720,6 +922,13 @@ function BankDetails({
           onCopy={() =>
             void payment.copyForBank(recipientName, PAY_COPY.recipientCopied)
           }
+        />
+      ) : null}
+      {payment.canCopyAmount ? (
+        <BankField
+          label={PAY_COPY.amount}
+          value={formatEur(payment.amountCents)}
+          onCopy={() => void payment.copyAmount()}
         />
       ) : null}
       {paymentNote ? (
@@ -764,79 +973,18 @@ function BankField({
   )
 }
 
-/** „За кого плащаш“: own and Covered seats always, other guests optional. */
-function PayFor({
-  payment,
-  payerId,
-  mySeatIds,
-  labels,
-}: {
-  payment: ReturnType<typeof useGuestPayment>
-  payerId: string
-  mySeatIds: string[]
-  labels: Record<string, string>
-}) {
-  // Once sent, only who this payment is for: nobody can be added to it.
-  const waiting =
-    payment.transferInitiated ||
-    payment.undelivered !== null ||
-    payment.waitingIds.length > 0
-  const extras = waiting
-    ? payment.extraCandidates.filter((candidate) =>
-        payment.coveredIds.includes(candidate.participantId),
-      )
-    : payment.extraCandidates
-
-  return (
-    <section aria-label="За кого плащаш" className="space-y-1">
-      <p className="text-[12px] font-semibold">За кого плащаш</p>
-      {mySeatIds.map((id) => (
-        <PayForRow
-          key={id}
-          label={labels[id] ?? 'Участник'}
-          hint={id === payerId ? 'ти' : 'от този телефон'}
-          amountCents={payment.remainingOf(id)}
-          selected
-          locked
-        />
-      ))}
-      {extras.length > 0 ? (
-        <>
-          {waiting ? null : (
-            <p className="pt-2 text-[11px] text-ink-muted">
-              Можеш да платиш и за:
-            </p>
-          )}
-          {extras.map((candidate) => (
-            <PayForRow
-              key={candidate.participantId}
-              label={labels[candidate.participantId] ?? candidate.name}
-              amountCents={candidate.remainingCents}
-              selected={payment.coveredIds.includes(candidate.participantId)}
-              locked={payment.selectionLocked}
-              onToggle={() => void payment.toggleExtra(candidate.participantId)}
-            />
-          ))}
-        </>
-      ) : null}
-    </section>
-  )
-}
-
 function PayForRow({
   label,
-  hint,
   amountCents,
   selected,
   locked,
   onToggle,
 }: {
   label: string
-  hint?: string
   amountCents: number
   selected: boolean
   locked: boolean
-  onToggle?: () => void
+  onToggle: () => void
 }) {
   return (
     <button
@@ -859,7 +1007,6 @@ function PayForRow({
         {selected ? <CheckIcon className="size-3.5" strokeWidth={3} /> : null}
       </span>
       <span className="min-w-0 truncate font-medium">{label}</span>
-      {hint ? <span className="shrink-0 text-ink-muted">{hint}</span> : null}
       <span className="leader" aria-hidden />
       <span className="money shrink-0">{formatEur(amountCents)}</span>
     </button>
@@ -873,29 +1020,17 @@ function PayForRow({
 function PayWaitsForConnection({ onBack }: { onBack: () => void }) {
   return (
     <>
-      <BillHeaderSlot>
-        <Timeline phase="settle" />
-      </BillHeaderSlot>
+      <BackInHeader onBack={onBack} />
       <ReceiptMessage
         title={PAY_COPY.waitsForConnection}
         action={
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={onBack}>
-              <ArrowLeftIcon
-                className="size-4"
-                strokeWidth={1.75}
-                aria-hidden
-              />
-              Обратно към бележката
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => window.location.reload()}
-            >
-              Презареди
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => window.location.reload()}
+          >
+            Презареди
+          </Button>
         }
       >
         <p role="status">{PAY_COPY.waitsForConnectionWhy}</p>

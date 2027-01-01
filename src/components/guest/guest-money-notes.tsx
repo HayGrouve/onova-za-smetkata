@@ -16,6 +16,34 @@ import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-mess
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
+function overpaidText({ cents, forName, fromName }: PhoneOverpay): string {
+  return fromName === null
+    ? C.overpaidMine(formatEur(cents), forName)
+    : C.overpaidOther(fromName, formatEur(cents), forName)
+}
+
+function askBackText({ fromName }: PhoneOverpay, hostName: string): string {
+  return fromName === null
+    ? C.askMine(hostName)
+    : C.askOther(hostName, fromName)
+}
+
+/** The claim page's slip has one place for words: the same, as plain text. */
+export function moneyBackText(
+  items: readonly PhoneOverpay[],
+  returnedCents: number,
+  hostName: string,
+): string {
+  return [
+    ...items.map(
+      (item) => `${overpaidText(item)} ${askBackText(item, hostName)}`,
+    ),
+    ...(returnedCents > 0
+      ? [C.returned(hostName, formatEur(returnedCents))]
+      : []),
+  ].join(' ')
+}
+
 /**
  * On the Guest's slip: money paid above a Share, to get back. This phone's own
  * money reads „Даде 3,30 € повече за Мария.“; a Covered seat's own money
@@ -42,18 +70,7 @@ export function OverpaidNote({
             aria-hidden
           />
           <span>
-            <b>
-              {item.fromName === null
-                ? C.overpaidMine(formatEur(item.cents), item.forName)
-                : C.overpaidOther(
-                    item.fromName,
-                    formatEur(item.cents),
-                    item.forName,
-                  )}
-            </b>{' '}
-            {item.fromName === null
-              ? C.askMine(hostName)
-              : C.askOther(hostName, item.fromName)}
+            <b>{overpaidText(item)}</b> {askBackText(item, hostName)}
           </span>
         </p>
       ))}
@@ -128,22 +145,22 @@ export function TransferWaitingNote({
 }
 
 /**
- * „<Host> не вижда превода ти“: the Host rejected this phone's last transfer.
- * Shown on the claim and pay pages until the Guest closes it, once.
+ * The Host rejected this phone's last transfer and the Guest has not closed
+ * the news yet. The page asks, so it can keep its red button quiet meanwhile.
  */
-export function TransferRejectedNotice({
+export function useRejectedTransfer({
   billId,
   sessionToken,
-  hostName,
+  closed,
 }: {
   billId: Id<'bills'>
   sessionToken: string
-  hostName: string
+  closed: boolean
 }) {
-  const rejected = useQuery(api.combinedPayments.getRejectedForGuest, {
-    billId,
-    sessionToken,
-  })
+  const rejected = useQuery(
+    api.combinedPayments.getRejectedForGuest,
+    closed ? 'skip' : { billId, sessionToken },
+  )
   const dismiss = useMutation(api.combinedPayments.dismissRejection)
   const [hiddenId, setHiddenId] = useState<string | null>(null)
   if (!rejected || rejected.requestId === hiddenId) return null
@@ -157,8 +174,26 @@ export function TransferRejectedNotice({
     )
   }
 
+  return { ...rejected, close }
+}
+
+/**
+ * „<Host> не вижда превода ти“, on the claim and pay pages until the Guest
+ * closes it, once.
+ */
+export function TransferRejectedNotice({
+  rejected,
+  hostName,
+}: {
+  rejected: NonNullable<ReturnType<typeof useRejectedTransfer>>
+  hostName: string
+}) {
   return (
-    <MoneyNotice role="alert" testId="transfer-rejected" onClose={close}>
+    <MoneyNotice
+      role="alert"
+      testId="transfer-rejected"
+      onClose={rejected.close}
+    >
       {(rejected.method === 'cash'
         ? COMBINED_PAYMENT_MESSAGES.cashRejected
         : COMBINED_PAYMENT_MESSAGES.transferRejected
@@ -187,27 +222,27 @@ function MoneyNotice({
   return (
     <div
       role={role}
-      className="flow-root rounded-[18px] border-2 border-stamp bg-paper px-3 py-2.5 text-ink"
+      className="rounded-[18px] border-2 border-stamp bg-paper px-3 py-2.5 text-ink"
       data-testid={testId}
     >
-      {/* Floats let the text run under the icon and the close button, so
-          the notice stays at three lines for a usual Host name. */}
-      {onClose ? (
-        <button
-          type="button"
-          onClick={onClose}
-          className="float-right -my-3.5 -mr-3 ml-1 grid size-11 place-items-center rounded-full"
-          aria-label="Разбрах, скрий"
-        >
-          <XIcon className="size-4" strokeWidth={2} aria-hidden />
-        </button>
-      ) : null}
-      <AlertTriangleIcon
-        className="float-left mt-px mr-1.5 size-4 text-stamp"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <p className="text-xs leading-snug">{children}</p>
+      <div className="flex items-start gap-1.5">
+        <AlertTriangleIcon
+          className="mt-px size-4 shrink-0 text-stamp"
+          strokeWidth={2}
+          aria-hidden
+        />
+        <p className="min-w-0 flex-1 text-xs leading-snug">{children}</p>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className="-my-3.5 -mr-3 -ml-1 grid size-11 shrink-0 place-items-center rounded-full"
+            aria-label="Разбрах, скрий"
+          >
+            <XIcon className="size-4" strokeWidth={2} aria-hidden />
+          </button>
+        ) : null}
+      </div>
       {action}
     </div>
   )
@@ -216,25 +251,31 @@ function MoneyNotice({
 /** The page has just opened and sends it: usually it is there before this. */
 const SETTLE_MS = 2_000
 
+/** A payment to warn about on the claim page: the Host does not know of it. */
+export function useUndelivered(intent: GuestTransfers['intent']) {
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  const stuck = intent && !intent.delivered && (intent.late || intent.refused)
+  return settled && stuck ? intent : null
+}
+
 /**
  * On the claim page, where a phone lands after its seat lapsed in the bank
  * app: the Host does not know of the payment yet. The Pay step says the same
  * on the slip itself, with „Отмени“.
  */
 export function UndeliveredNotice({
-  transfers: { intent, retry },
+  intent,
+  retry,
   hostName,
 }: {
-  transfers: Pick<GuestTransfers, 'intent' | 'retry'>
+  intent: NonNullable<GuestTransfers['intent']>
+  retry: GuestTransfers['retry']
   hostName: string
 }) {
-  const [settled, setSettled] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(true), SETTLE_MS)
-    return () => clearTimeout(timer)
-  }, [])
-  if (!settled || !intent || intent.delivered) return null
-  if (!intent.late && !intent.refused) return null
   return (
     <MoneyNotice
       role="status"

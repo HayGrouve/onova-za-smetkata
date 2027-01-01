@@ -323,7 +323,7 @@ export function useGuestTransfers({
     send: (intentId: string) => {
       if (sessionToken) box.send(intentId, sessionToken)
     },
-    /** „Опитай сега“ */
+    /** „Прати съобщението пак“ */
     retry: () => {
       if (sessionToken) box.resend(unheard, sessionToken, { asked: true })
     },
