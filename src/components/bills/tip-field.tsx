@@ -31,13 +31,26 @@ export interface TipFieldProps {
   aside?: ReactNode
 }
 
+/** The first percent that gives exactly this tip; null when none does. */
+function percentGiving(
+  value: string,
+  itemsSubtotalCents: number,
+): TipPercent | null {
+  const tip = parseExtraInputToCents(value)
+  if (!tip.ok) return null
+  return (
+    TIP_PRESETS.find(
+      (percent) => centsFromPercent(itemsSubtotalCents, percent) === tip.cents,
+    ) ?? null
+  )
+}
+
 /**
- * The bill's tip is cents. Editing lines never changes it: a percent chip
- * lights only after the Host tapped it here (and while the tip still equals
- * it), and it applies the percent only when tapped. A tip of 0 lights 0 %
- * until something is tapped. When lines move a tapped percent away, one line
- * says what the tip is now and what the tap would make it. „Друг“ holds a tip
- * no percent was tapped for, as an amount.
+ * The bill's tip is cents. Editing lines never changes it: the percent that
+ * gives exactly this tip is lit, and it applies only when tapped. When lines
+ * move the lit percent away, one line says what the tip is now and what the
+ * tap would make it. „Друг“ holds any other tip, as an amount, and the one
+ * being typed there.
  */
 export function TipField({
   itemsSubtotalCents,
@@ -51,7 +64,10 @@ export function TipField({
 }: TipFieldProps) {
   const [otherOpen, setOtherOpen] = useState(false)
   const [focusOther, setFocusOther] = useState(false)
-  const [pickedPercent, setPickedPercent] = useState<TipPercent | null>(null)
+  /** Tapped here, or what the tip came to when the field opened. */
+  const [pickedPercent, setPickedPercent] = useState<TipPercent | null>(
+    () => percentGiving(value, itemsSubtotalCents) || null,
+  )
   const [suggestedPercent, setSuggestedPercent] = useState<TipPercent | null>(
     null,
   )
@@ -83,7 +99,7 @@ export function TipField({
   const tipCents = currentCents.ok ? currentCents.cents : null
   const isLit = (percent: TipPercent, cents: number) =>
     pickedPercent === null
-      ? percent === 0 && tipCents === 0 && !otherOpen
+      ? !otherOpen && percent === percentGiving(value, itemsSubtotalCents)
       : pickedPercent === percent && tipCents === cents
   // The tapped percent no longer gives the saved tip because lines changed.
   const driftedTo =
@@ -92,6 +108,8 @@ export function TipField({
           (chip) => chip.percent === pickedPercent && chip.cents !== tipCents,
         )
       : undefined
+
+  const percentNow = Math.round(((tipCents ?? 0) / itemsSubtotalCents) * 100)
 
   function handlePercentSelect(percent: TipPercent) {
     const cents = centsFromPercent(itemsSubtotalCents, percent)
@@ -115,9 +133,10 @@ export function TipField({
     }
   }
 
-  /** A tip typed here, or kept from before: an amount, not a percent. */
+  /** A tip typed here, or one no percent gives: an amount. */
   const other =
-    pickedPercent === null && (otherOpen || tipCents === null || tipCents > 0)
+    pickedPercent === null &&
+    (otherOpen || percentGiving(value, itemsSubtotalCents) === null)
 
   const head = (
     <div className="flex min-h-11 items-center justify-between gap-3">
@@ -227,9 +246,9 @@ export function TipField({
         </p>
       ) : driftedTo && tipCents !== null ? (
         <p className="text-xs text-foreground" data-testid="tip-drift">
-          Бакшишът е {formatEur(tipCents)}, вече е{' '}
-          {Math.round((tipCents / itemsSubtotalCents) * 100)}%. Натисни{' '}
-          {driftedTo.percent}% за {formatEur(driftedTo.cents)}.
+          Бакшишът е {formatEur(tipCents)}
+          {percentNow === driftedTo.percent ? '' : `, вече е ${percentNow}%`}.
+          Натисни {driftedTo.percent}% за {formatEur(driftedTo.cents)}.
         </p>
       ) : linesCents <= 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="tip-disabled">

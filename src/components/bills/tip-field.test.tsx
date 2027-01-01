@@ -44,7 +44,7 @@ const otherPill = () => screen.getByRole('button', { name: 'Друг' })
 const lit = (percent: number) => chip(percent).getAttribute('aria-pressed')
 
 describe('TipField', () => {
-  it('never auto-applies remembered tip and keeps reopened tip untouched without lighting a matching percent', () => {
+  it('never auto-applies a remembered tip', () => {
     writeTipPreference({ mode: 'percent', percent: 10 })
     const { onValidCents, onValueChange } = renderTip()
 
@@ -53,16 +53,41 @@ describe('TipField', () => {
     expect(lit(0)).toBe('true')
     for (const percent of [10, 15, 20]) expect(lit(percent)).toBe('false')
     expect(screen.getByText('10% е обичайно за теб.')).toBeTruthy()
+  })
 
-    // Reopened bill whose tip happens to equal 15% does not light 15% or emit
-    // drift: it is an amount, under „Друг“.
-    cleanup()
-    const reopened = renderTip('3,00', 2000)
-    expect(reopened.onValidCents).not.toHaveBeenCalled()
-    expect(lit(15)).toBe('false')
-    expect(otherPill().getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByLabelText('Бакшиш')).toHaveProperty('value', '3,00')
+  it('comes back with the percent that gives exactly this tip lit, and any other amount under „Друг“', () => {
+    // 10% of 503,90 €, as tapped before the Host left „Бележка“.
+    const { onValidCents, onValueChange, rerender } = renderTip('50,39', 50390)
+    expect(lit(10)).toBe('true')
+    expect(otherPill().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByLabelText('Бакшиш')).toBeNull()
     expect(screen.queryByTestId('tip-drift')).toBeNull()
+    expect(onValidCents).not.toHaveBeenCalled()
+    expect(onValueChange).not.toHaveBeenCalled()
+
+    // A line more: the amount stays, and the percent is one tap away.
+    rerender('50,39', 60390)
+    expect(lit(10)).toBe('false')
+    const drift = () =>
+      screen.getByTestId('tip-drift').textContent.replace(/\s/g, ' ')
+    expect(drift()).toBe(
+      'Бакшишът е 50,39 €, вече е 8%. Натисни 10% за 60,39 €.',
+    )
+    // Still 10% to the eye: no number that looks the same as the tap's.
+    rerender('50,39', 51390)
+    expect(drift()).toBe('Бакшишът е 50,39 €. Натисни 10% за 51,39 €.')
+
+    cleanup()
+    renderTip('50,40', 50390)
+    for (const percent of [0, 10, 15, 20]) expect(lit(percent)).toBe('false')
+    expect(otherPill().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText('Бакшиш')).toHaveProperty('value', '50,40')
+
+    // Being typed right now: an amount, whatever percent it passes.
+    fireEvent.change(screen.getByLabelText('Бакшиш'), {
+      target: { value: '50,39' },
+    })
+    expect(otherPill().getAttribute('aria-pressed')).toBe('true')
   })
 
   it('handles 100% discount amount mode and the no-priced-line rule (empty vs pre-existing tip)', () => {
