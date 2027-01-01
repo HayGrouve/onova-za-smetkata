@@ -105,6 +105,7 @@ function BillEditorContent({
     items,
     labels,
     metadata,
+    amountsKey,
     fieldErrors,
     derived,
     onboardingActive,
@@ -116,6 +117,7 @@ function BillEditorContent({
     scheduleValidatedSave,
     handleTipValidCents,
     handleExtraCents,
+    forgetAmount,
     setMetadata,
     setFieldErrors,
     setAddGuestFocused,
@@ -212,7 +214,7 @@ function BillEditorContent({
       0 ? (
       <>
         <TipField
-          key={bill._id}
+          key={`tip-${bill._id}-${amountsKey}`}
           itemsSubtotalCents={percentBaseCents(
             'tip',
             derived.itemsSubtotalCents,
@@ -226,6 +228,7 @@ function BillEditorContent({
             const validated = validateBillMetadataField('tip', value)
             if (!validated.ok) {
               setFieldErrors((prev) => ({ ...prev, tip: validated.message }))
+              forgetAmount('tip')
               return
             }
             clearFieldError('tip')
@@ -248,11 +251,12 @@ function BillEditorContent({
         {extrasOpen ? (
           <div className="mt-3">
             <ExtraFields
-              key={`extras-${bill._id}`}
+              key={`extras-${bill._id}-${amountsKey}`}
               linesCents={derived.itemsSubtotalCents}
               discountCents={bill.discountCents ?? 0}
               serviceCents={bill.serviceCents ?? 0}
               onChange={handleExtraCents}
+              onInvalid={forgetAmount}
             />
           </div>
         ) : null}
@@ -418,6 +422,7 @@ function BillEditorContent({
           duplicateOfNumber={receiptScan.reviewDuplicateNumber}
           besideOwnLines={receiptScan.reviewBesideOwnLines}
           asksCurrency={receiptScan.reviewAsksCurrency}
+          allowsImport={receiptScan.allowsReviewImport}
           onImportSuccess={receiptScan.handleReviewImported}
           onRemovePhoto={receiptScan.removeReviewedPhoto}
           scanId={receiptScan.activeScanId}

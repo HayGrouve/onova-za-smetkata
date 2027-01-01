@@ -19,6 +19,8 @@ export type ConfirmOptions = {
   lead?: string
   /** Separate points, shown left-aligned one under another. */
   reasons?: string[]
+  /** „Мария … платени 28,40 €“, one per line; the description goes under. */
+  rows?: Array<{ key: string; label: string; value: string }>
   confirmLabel?: string
   /** null: one button only, the dialog just tells something. */
   cancelLabel?: string | null
@@ -39,6 +41,7 @@ function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
     description: options.description ?? '',
     lead: options.lead ?? '',
     reasons: options.reasons ?? [],
+    rows: options.rows ?? [],
     confirmLabel: options.confirmLabel ?? DEFAULTS.confirmLabel,
     cancelLabel:
       options.cancelLabel === null
@@ -122,10 +125,21 @@ export function getItemDeleteCopy(name: string): ConfirmOptions {
   })
 }
 
-export function getParticipantRemoveCopy(name: string): ConfirmOptions {
+export function getParticipantRemoveCopy(
+  name: string,
+  /** Whether they hold Units alone, and Units shared with others. */
+  holds: { alone: boolean; shared: boolean },
+): ConfirmOptions {
+  const units = holds.alone
+    ? holds.shared
+      ? `Бройките на ${name} стават ничии, а споделените остават за другите. `
+      : `Бройките на ${name} стават ничии. `
+    : holds.shared
+      ? `Каквото ${name} дели, остава за другите. `
+      : ''
   return withDefaults({
     title: 'Премахване на участник?',
-    description: `Бройките на ${name} стават ничии. До 30 секунди след това можеш да отмениш.`,
+    description: `${units}До 30 секунди след това можеш да отмениш.`,
     confirmLabel: 'Премахни',
   })
 }
@@ -434,8 +448,8 @@ export const CLOSE_BLOCKED_COPY = {
   close: 'Затвори',
   freeUnits: (count: number) =>
     count === 1
-      ? '1 бройка е ничия. Дай я на някого в „Маса“.'
-      : `${count} бройки са ничии. Раздели ги в „Маса“.`,
+      ? '1 бройка е ничия. Виж я в „Маса“.'
+      : `${count} бройки са ничии. Виж ги в „Маса“.`,
   waits: (name: string) => `${name} чака твоето потвърждение.`,
   /** After the waiting transfers: the dock's „Потвърди“ is right below. */
   confirmBelow: (count: number) =>

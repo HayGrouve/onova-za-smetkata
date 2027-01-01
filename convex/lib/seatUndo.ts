@@ -22,6 +22,7 @@ import {
   findSeatNamed,
   validateParticipantCount,
 } from '../../shared/participant-schema'
+import { namesSeat } from '../../shared/seat-removal'
 import { sessionsForBill } from './guestSession'
 import {
   moveRejectionsToSeat,
@@ -30,7 +31,7 @@ import {
 } from './payRequest'
 import { openRejections } from './rejectionNotice'
 import { rememberRestoredSeat } from './seatHandoff'
-import { billPaymentsOf, namesSeat } from './seats'
+import { billPaymentsOf } from './seats'
 
 type RemovedSeat = Doc<'removedSeats'>
 type KeptUnit = RemovedSeat['units'][number]

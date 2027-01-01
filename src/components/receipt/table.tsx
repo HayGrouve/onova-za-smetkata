@@ -243,25 +243,39 @@ export function SeatsRail({
         )
       })}
       {onAdd ? (
-        <button
-          type="button"
-          onClick={onAdd}
-          className={cn(
-            'flex shrink-0 items-center rounded-2xl text-on-table hover:bg-table-2',
-            column
-              ? 'min-h-14 gap-3 px-2'
-              : 'w-[68px] flex-col px-1 pt-1 pb-1.5',
-          )}
-        >
-          <span className="grid size-11 place-items-center rounded-full border-2 border-dashed border-current">
-            <PlusIcon className="size-5" strokeWidth={1.75} aria-hidden />
-          </span>
-          <span className={cn('text-[11px]', !column && 'mt-1.5')}>
-            {addLabel}
-          </span>
-        </button>
+        <AddSeatButton onAdd={onAdd} label={addLabel} column={column} />
       ) : null}
     </div>
+  )
+}
+
+/** „Добави“, shaped like a seat: the last in a row, or on its own beside it. */
+export function AddSeatButton({
+  onAdd,
+  label = 'Добави',
+  column = false,
+  className,
+}: {
+  onAdd: () => void
+  label?: string
+  column?: boolean
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      className={cn(
+        'flex shrink-0 items-center rounded-2xl text-on-table hover:bg-table-2',
+        column ? 'min-h-14 gap-3 px-2' : 'w-[68px] flex-col px-1 pt-1 pb-1.5',
+        className,
+      )}
+    >
+      <span className="grid size-11 place-items-center rounded-full border-2 border-dashed border-current">
+        <PlusIcon className="size-5" strokeWidth={1.75} aria-hidden />
+      </span>
+      <span className={cn('text-[11px]', !column && 'mt-1.5')}>{label}</span>
+    </button>
   )
 }
 
@@ -388,25 +402,28 @@ export interface UndoEntry {
   undo: () => void
 }
 
+/** How long „Отмени“ stays for one tap on a line. */
+const UNDO_MS = 5000
+
 /**
- * A five-second undo for the last tap (paint a line, take a Unit). `push`
- * gives the entry's id; `clear(id)` drops only that one, so a tap refused
- * late never takes a newer tap's undo away.
+ * An undo for the last tap (paint a line, take a Unit), for five seconds unless
+ * `ms` says longer. `push` gives the entry's id; `clear(id)` drops only that
+ * one, so a tap refused late never takes a newer tap's undo away.
  */
 export function useUndo(): [
   UndoEntry | null,
-  (text: string, undo: () => void) => number,
+  (text: string, undo: () => void, ms?: number) => number,
   (id?: number) => void,
 ] {
   const [entry, setEntry] = useState<UndoEntry | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const seq = useRef(0)
   useEffect(() => () => window.clearTimeout(timer.current), [])
-  const push = useCallback((text: string, undo: () => void) => {
+  const push = useCallback((text: string, undo: () => void, ms = UNDO_MS) => {
     seq.current += 1
     setEntry({ id: seq.current, text, undo })
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setEntry(null), 5000)
+    timer.current = window.setTimeout(() => setEntry(null), ms)
     return seq.current
   }, [])
   const clear = useCallback((id?: number) => {

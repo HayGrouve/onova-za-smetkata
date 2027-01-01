@@ -1,7 +1,7 @@
 import { AnimatePresence } from 'motion/react'
 import { useMutation } from 'convex/react'
-import { useState } from 'react'
-import { BellIcon, CheckIcon, Undo2Icon } from 'lucide-react'
+import { Fragment, useState } from 'react'
+import { CheckIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Perforation } from '#/components/receipt/paper.tsx'
 import { SeatAvatar } from '#/components/receipt/seats.tsx'
@@ -9,7 +9,6 @@ import type { Seat } from '#/components/receipt/seats.tsx'
 import { Stamp } from '#/components/receipt/stamp.tsx'
 import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { GIVE_BACK_ATTR } from '#/lib/scroll-to-give-back.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
@@ -18,6 +17,7 @@ import { HOST_SLIP_COPY as C, overpayForWhom } from '#/lib/money-back-copy.ts'
 import { cn } from '#/lib/utils.ts'
 import type { ParticipantTotals } from '../../../shared/bill-calculations.ts'
 import type { SeatStatus } from '../../../shared/live-receipt.ts'
+import { ROUNDING_OVERPAY_CENTS } from '../../../shared/overpay.ts'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 
@@ -120,7 +120,13 @@ function slipSubtitle(
         : C.paysOther(pending.payerLabel),
     ]
   }
-  if (status === 'host') return [C.hostShare(formatEur(totals.owedCents))]
+  if (status === 'host') {
+    // A cent of the others' rounding is no Share yet: it goes with the free
+    // Units (`freeWithExtrasCents`).
+    return slip.units === 0 && totals.owedCents < ROUNDING_OVERPAY_CENTS
+      ? [C.nothingYet]
+      : [C.hostShare(formatEur(totals.owedCents))]
+  }
   if (status === 'paid') {
     // Net of refunds; the Share beside it only while money is to go back.
     const paid = slip.paidByLabel
@@ -144,8 +150,6 @@ export function HostSlip({
   slip,
   big,
   readOnly,
-  restaurantName,
-  joinUrl,
   onOpen,
 }: {
   billId: Id<'bills'>
@@ -153,8 +157,6 @@ export function HostSlip({
   /** „Плащане“: bigger amounts and every action. */
   big: boolean
   readOnly: boolean
-  restaurantName: string
-  joinUrl: string | null
   onOpen: () => void
 }) {
   const addPayment = useMutation(api.payments.add)
@@ -209,54 +211,9 @@ export function HostSlip({
     )
   }
 
-  async function remind() {
-    const where = restaurantName.trim()
-      ? `„${restaurantName.trim()}“`
-      : 'сметката'
-    try {
-      const result = await shareOrCopyText(
-        C.remindText(seat.label, where, formatEur(remaining), joinUrl ?? ''),
-        C.remindTitle,
-      )
-      if (result === 'copied') toast.success(C.remindCopied)
-    } catch (error) {
-      // The Host closed the share sheet.
-      if (error instanceof Error && error.name === 'AbortError') return
-      toast.error('Неуспешно копиране')
-    }
-  }
-
   // A Sent transfer is confirmed from the banner in the dock, which shows it in
   // every phase and also holds „Не виждам превода“: one „Потвърди“ per transfer.
-  const actions = readOnly ? null : status === 'owes' && big ? (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={busy}
-        aria-label={C.receivedAria(seat.label)}
-        onClick={() =>
-          void run(
-            () =>
-              addPayment({
-                billId,
-                participantId,
-                amountCents: remaining,
-                note: C.receivedNote,
-              }),
-            C.paidToast(seat.label),
-          )
-        }
-      >
-        <CheckIcon className="size-4" strokeWidth={1.75} aria-hidden />
-        {C.received}
-      </Button>
-      <Button type="button" variant="secondary" onClick={() => void remind()}>
-        <BellIcon className="size-4" strokeWidth={1.75} aria-hidden />
-        {C.remind}
-      </Button>
-    </>
-  ) : null
+  const canReceive = status === 'owes' && big && !readOnly
 
   const notes = slip.othersOnMe
   const showMoneyLines = open || returned || notes.length > 0
@@ -278,15 +235,25 @@ export function HostSlip({
             ) : null}
           </span>
           <span
-            className="block text-[11px] leading-snug text-ink-muted"
+            className={cn(
+              'block text-[11px] leading-snug',
+              canReceive ? 'font-semibold text-ink' : 'text-ink-muted',
+            )}
             data-testid="slip-subtitle"
           >
-            {slipSubtitle(slip).map((part, index) => (
-              <span key={part}>
-                {index > 0 ? ', ' : null}
-                {/* Drops to its own line, then wraps: never under the stamp. */}
-                <span className="inline-block">{part}</span>
-              </span>
+            {(canReceive
+              ? [C.owes(formatEur(remaining))]
+              : slipSubtitle(slip)
+            ).map((part, index, parts) => (
+              <Fragment key={part}>
+                {index > 0 ? ' ' : null}
+                {/* Drops to its own line, then wraps: never under the stamp.
+                    The comma stays with the part before it. */}
+                <span className="inline-block">
+                  {part}
+                  {index < parts.length - 1 ? ',' : null}
+                </span>
+              </Fragment>
             ))}
           </span>
           {gaveInAll ? (
@@ -299,7 +266,29 @@ export function HostSlip({
           ) : null}
         </button>
         <div className="relative flex min-h-9 shrink-0 items-center justify-end">
-          {status === 'owes' ? (
+          {canReceive ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              aria-label={C.receivedAria(seat.label)}
+              onClick={() =>
+                void run(
+                  () =>
+                    addPayment({
+                      billId,
+                      participantId,
+                      amountCents: remaining,
+                      note: C.receivedNote,
+                    }),
+                  C.paidToast(seat.label),
+                )
+              }
+            >
+              <CheckIcon className="size-4" strokeWidth={1.75} aria-hidden />
+              {C.received}
+            </Button>
+          ) : status === 'owes' ? (
             <span
               className={cn(
                 'font-display font-bold',
@@ -340,10 +329,6 @@ export function HostSlip({
           </AnimatePresence>
         </div>
       </div>
-      {/* Confirming a waiting transfer comes first, above any overpay. */}
-      {actions ? (
-        <div className="mt-2 flex flex-wrap justify-end gap-1.5">{actions}</div>
-      ) : null}
       {showMoneyLines ? (
         <ul className="mt-1.5 space-y-1.5">
           {open ? (
@@ -466,8 +451,6 @@ export function SlipStack(props: {
   slips: HostSlipModel[]
   big: boolean
   readOnly: boolean
-  restaurantName: string
-  joinUrl: string | null
   onOpen: (seatId: string) => void
 }) {
   return (
@@ -480,8 +463,6 @@ export function SlipStack(props: {
             slip={slip}
             big={props.big}
             readOnly={props.readOnly}
-            restaurantName={props.restaurantName}
-            joinUrl={props.joinUrl}
             onOpen={() => props.onOpen(slip.seat.id)}
           />
         </div>

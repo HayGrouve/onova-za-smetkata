@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import type { BillStep } from '#/lib/bill-steps.ts'
 import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
+import { useMoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
+import { whenTyped } from '#/lib/when-typed.ts'
 import { useNow } from '#/hooks/use-now.ts'
 import { useReceiptScan } from '#/hooks/use-receipt-scan.ts'
 import { useGuidanceFocus } from '#/lib/guidance-focus/use-guidance-focus.ts'
@@ -21,6 +23,7 @@ import { validateBillMetadataField } from '../../shared/bill-metadata-schema.ts'
 import type { BillMetadataPatchInput } from '../../shared/bill-metadata-schema.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { GUIDANCE_FOCUS_TIMING } from '../../shared/guidance-controller.ts'
+import { changeExtras } from '../../shared/money-moves.ts'
 import { formatEurInputValue } from '../../shared/tip-calculations.ts'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -46,6 +49,25 @@ function mapBillRelations(data: BillData): BillEditorRelations {
       unitIndex: assignment.unitIndex,
     })),
   }
+}
+
+/** The part of a save that changes what people owe; null when there is none. */
+function moneyPartOf(patch: BillMetadataPatchInput) {
+  const { tipCents, discountCents, serviceCents } = patch
+  const part = {
+    ...(tipCents !== undefined ? { tipCents } : {}),
+    ...(discountCents !== undefined ? { discountCents } : {}),
+    ...(serviceCents !== undefined ? { serviceCents } : {}),
+  }
+  return Object.keys(part).length > 0 ? part : null
+}
+
+/** The amount field being typed in: a question now would cut the number short. */
+function amountFieldInUse(): HTMLInputElement | null {
+  const field = document.activeElement
+  return field instanceof HTMLInputElement && field.inputMode === 'decimal'
+    ? field
+    : null
 }
 
 export interface UseBillEditorControllerOptions {
@@ -84,11 +106,13 @@ export function useBillEditorController({
   const [receiptUploadedForGuidance, setReceiptUploadedForGuidance] =
     useState(false)
 
+  const moneyGuard = useMoneyMoveGuard(billId)
   const receiptScan = useReceiptScan({
     billId,
     items,
     assignments,
     extras: bill,
+    money: moneyGuard,
     // Reading starts by itself: no step to point at until it fails.
     onReceiptUploaded: () => setReceiptUploadedForGuidance(true),
     onLastReceiptRemoved: () => setReceiptUploadedForGuidance(false),
@@ -104,9 +128,14 @@ export function useBillEditorController({
     date?: string
   }>({})
   const [addGuestFocused, setAddGuestFocused] = useState(false)
+  /** Changes when the Host takes an amount back: its field starts afresh. */
+  const [amountsKey, setAmountsKey] = useState(0)
+  const billRef = useRef(bill)
+  billRef.current = bill
   const initializedBillId = useRef(bill._id)
   const appliedRestaurantFromScanRef = useRef<Id<'receiptScans'> | null>(null)
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stopWaitingRef = useRef(() => {})
   const pendingSaveRef = useRef<{
     billId: Id<'bills'>
     patch: BillMetadataPatchInput
@@ -136,23 +165,66 @@ export function useBillEditorController({
     )
   }, [savedName])
 
-  /**
-   * Send every field edited since the last save in one update; false when it
-   * did not go through (it says so).
-   */
-  async function flushSave(): Promise<boolean> {
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = null
-    const pending = pendingSaveRef.current
-    pendingSaveRef.current = null
-    if (!pending) return true
+  async function sendSave(
+    toBill: Id<'bills'>,
+    patch: BillMetadataPatchInput,
+  ): Promise<boolean> {
     try {
-      await updateBill({ billId: pending.billId, ...pending.patch })
+      await updateBill({ billId: toBill, ...patch })
       return true
     } catch (error) {
       toast.error(getConvexErrorMessage(error))
       return false
     }
+  }
+
+  /**
+   * Send every field edited since the last save in one update. An amount that
+   * moves the sum of somebody who already paid is asked about first, once the
+   * Host is done typing it (`whenTyped`), or at once when `leaving` the
+   * fields. False when it did not go through (it says so, or the Host said
+   * „Назад“).
+   */
+  async function flushSave({ leaving = false } = {}): Promise<boolean> {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
+    saveTimeoutRef.current = null
+    const pending = pendingSaveRef.current
+    if (!pending) return true
+    const money = moneyPartOf(pending.patch)
+    const asks = money !== null && moneyGuard.moves(changeExtras(money))
+    const field = asks && !leaving ? amountFieldInUse() : null
+    if (field) {
+      // The tap that ends the typing („Покажи QR кода“, a stage) goes first:
+      // the question comes over what it opened and does not swallow it. With
+      // no tap it comes after some quiet seconds, so a reload loses nothing.
+      stopWaitingRef.current()
+      stopWaitingRef.current = whenTyped(
+        field,
+        (how) => void flushSaveRef.current({ leaving: how === 'quiet' }),
+      )
+      return false
+    }
+    stopWaitingRef.current()
+    pendingSaveRef.current = null
+    if (!asks) {
+      return await sendSave(pending.billId, pending.patch)
+    }
+    const rest = Object.fromEntries(
+      Object.entries(pending.patch).filter(([key]) => !(key in money)),
+    ) as BillMetadataPatchInput
+    const restSaved =
+      Object.keys(rest).length === 0 || (await sendSave(pending.billId, rest))
+    if (await moneyGuard.allows(changeExtras(money))) {
+      return (await sendSave(pending.billId, money)) && restSaved
+    }
+    const { tip } = createInitialBillEditorMetadata(
+      billRef.current,
+      formatEurInputValue,
+    )
+    setMetadata((prev) => ({ ...prev, tip }))
+    clearFieldError('tip')
+    setAmountsKey((key) => key + 1)
+    return false
   }
 
   function scheduleSave(patch: BillMetadataPatchInput) {
@@ -166,7 +238,7 @@ export function useBillEditorController({
       patch: { ...pendingSaveRef.current?.patch, ...patch },
     }
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(() => void flushSave(), 500)
+    saveTimeoutRef.current = setTimeout(() => void flushSaveRef.current(), 500)
   }
 
   function clearFieldError(field: keyof typeof fieldErrors) {
@@ -196,8 +268,13 @@ export function useBillEditorController({
   const flushSaveRef = useRef(flushSave)
   flushSaveRef.current = flushSave
   useEffect(() => {
-    return () => void flushSaveRef.current()
+    return () => void flushSaveRef.current({ leaving: true })
   }, [])
+  // On „Маса“ the amount fields are gone, without always saying so.
+  const amountsOnScreen = step < 3
+  useEffect(() => {
+    if (!amountsOnScreen) void flushSaveRef.current({ leaving: true })
+  }, [amountsOnScreen])
 
   useEffect(() => {
     if (!receiptScan.completedScan?.extractedRestaurantName?.trim()) return
@@ -374,6 +451,19 @@ export function useBillEditorController({
     if (tapped) void flushSave()
   }
 
+  /**
+   * An amount that turned invalid: what was typed on the way to it („5“, then
+   * „5a“) is not meant any more.
+   */
+  function forgetAmount(kind: 'tip' | 'discount' | 'service') {
+    const pending = pendingSaveRef.current
+    if (!pending) return
+    const patch = { ...pending.patch }
+    delete patch[`${kind}Cents`]
+    pendingSaveRef.current =
+      Object.keys(patch).length > 0 ? { ...pending, patch } : null
+  }
+
   function handleExtraCents(kind: 'discount' | 'service', cents: number) {
     scheduleSave(
       kind === 'discount' ? { discountCents: cents } : { serviceCents: cents },
@@ -387,6 +477,7 @@ export function useBillEditorController({
     assignments,
     labels,
     metadata,
+    amountsKey,
     fieldErrors,
     setAddGuestFocused,
     derived,
@@ -399,10 +490,11 @@ export function useBillEditorController({
     scheduleValidatedSave,
     handleTipValidCents,
     handleExtraCents,
+    forgetAmount,
     setMetadata,
     setFieldErrors,
     /** Send what is still waiting to be saved now. */
-    saveEdits: flushSave,
+    saveEdits: () => flushSave({ leaving: true }),
     goToStep,
   }
 }

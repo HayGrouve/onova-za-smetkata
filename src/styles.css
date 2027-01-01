@@ -537,6 +537,18 @@ a {
     border-color: var(--stamp);
   }
 
+  /* A shade at the foot of a list while there is more of it below. */
+  .scroll-more {
+    background:
+      linear-gradient(transparent, var(--paper) 70%) bottom / 100% 40px
+        no-repeat local,
+      linear-gradient(
+          transparent,
+          color-mix(in oklab, var(--ink) 18%, transparent)
+        )
+        bottom / 100% 12px no-repeat scroll;
+  }
+
   .scroll-x-quiet {
     scrollbar-width: none;
   }

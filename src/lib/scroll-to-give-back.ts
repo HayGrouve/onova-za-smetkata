@@ -1,7 +1,7 @@
 /** Marks a „Върнах ги“ button so the close-blocked dialog can lead to it. */
 export const GIVE_BACK_ATTR = 'data-give-back'
 
-/** Marks „Раздели поравно“ on „Маса“, where free Units are fixed. */
+/** Marks the row with the free Units: it offers „Раздели поравно“. */
 export const SPLIT_REST_ATTR = 'data-split-rest'
 
 /** Set for about a second on the button the dialog led to. */
@@ -15,13 +15,24 @@ function outline(button: HTMLElement) {
   }, FLASH_MS)
 }
 
+/** A slow phone may take a while to open the other stage. */
+const WAIT_MS = 3_000
+
 /**
- * After „Покажи“: bring the first slip with „Върнах ги“ into view and outline
- * its button for a moment. With reduced motion it jumps instead of gliding.
+ * Bring the first one on screen into view and outline it for a moment, as
+ * soon as it is there. With reduced motion it jumps instead of gliding.
  */
-export function scrollToFirstGiveBack(): void {
-  const button = document.querySelector<HTMLElement>(`[${GIVE_BACK_ATTR}]`)
-  if (!button) return
+function leadTo(attribute: string, until = Date.now() + WAIT_MS): void {
+  // A wide screen has the slips twice and shows one copy.
+  const button = [
+    ...document.querySelectorAll<HTMLElement>(`[${attribute}]`),
+  ].find((candidate) => candidate.getClientRects().length > 0)
+  if (!button) {
+    if (Date.now() < until) {
+      window.requestAnimationFrame(() => leadTo(attribute, until))
+    }
+    return
+  }
   const reduceMotion = window.matchMedia(
     '(prefers-reduced-motion: reduce)',
   ).matches
@@ -29,21 +40,21 @@ export function scrollToFirstGiveBack(): void {
     block: 'center',
     behavior: reduceMotion ? 'auto' : 'smooth',
   })
-  button.focus({ preventScroll: true })
   outline(button)
+  focusAfterDialog(button, until)
 }
 
-/**
- * After „Покажи“ switched to „Маса“: outline „Раздели поравно“ once it is
- * on screen (the switch renders it a frame or two later).
- */
-export function flashSplitRest(triesLeft = 20): void {
-  const button = document.querySelector<HTMLElement>(`[${SPLIT_REST_ATTR}]`)
-  if (button) {
-    outline(button)
+/** The dialog that led here gives focus back to its opener as it goes. */
+function focusAfterDialog(button: HTMLElement, until: number): void {
+  if (document.querySelector('[role="alertdialog"]') && Date.now() < until) {
+    window.requestAnimationFrame(() => focusAfterDialog(button, until))
     return
   }
-  if (triesLeft > 0) {
-    window.requestAnimationFrame(() => flashSplitRest(triesLeft - 1))
-  }
+  window.setTimeout(() => button.focus({ preventScroll: true }))
 }
+
+/** After „Покажи“: the first slip with „Върнах ги“. */
+export const scrollToFirstGiveBack = () => leadTo(GIVE_BACK_ATTR)
+
+/** After „Покажи“: the row with the free Units („Раздели поравно“). */
+export const scrollToFreeUnits = () => leadTo(SPLIT_REST_ATTR)

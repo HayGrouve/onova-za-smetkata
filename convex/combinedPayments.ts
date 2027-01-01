@@ -24,6 +24,7 @@ import {
   isAwaitingHostConfirmation,
   getCoveredParticipantIds,
 } from '../shared/combined-payment'
+import { seatAmountsOf } from './lib/waitingSeats'
 
 const priced = v.object({
   requestId: v.id('combinedPaymentRequests'),
@@ -126,7 +127,13 @@ export const dismissRejection = mutation({
 export const listPendingForBill = query({
   args: { billId: v.id('bills') },
   returns: v.array(
-    shownRequest.extend({ payerParticipantId: v.id('participants') }),
+    shownRequest.extend({
+      payerParticipantId: v.id('participants'),
+      /** What each seat gets once the Host confirms it. */
+      seats: v.array(
+        v.object({ participantId: v.id('participants'), cents: v.number() }),
+      ),
+    }),
   ),
   handler: async (ctx, args) => {
     await requireBillOwner(ctx, args.billId)
@@ -134,6 +141,7 @@ export const listPendingForBill = query({
     return sent.map((request) => ({
       ...toShownRequest(request),
       payerParticipantId: request.payerParticipantId,
+      seats: seatAmountsOf(request),
     }))
   },
 })

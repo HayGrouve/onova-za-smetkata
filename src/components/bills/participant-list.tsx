@@ -15,13 +15,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu.tsx'
-import { useSeatRemoval } from '#/hooks/use-seat-removal.ts'
+import {
+  useAskSeatRemoval,
+  useSeatRemoval,
+  useSeatRemovalRefusal,
+} from '#/hooks/use-seat-removal.ts'
 import { ICON } from '#/lib/app-icons.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
-import {
-  getClearAllGuestsCopy,
-  getParticipantRemoveCopy,
-} from '#/lib/destructive-action-copy.ts'
+import { getClearAllGuestsCopy } from '#/lib/destructive-action-copy.ts'
 import { summarizeAddMembersToBill } from '../../../shared/friend-group-schema.ts'
 import { isHostParticipant } from '../../../shared/host-bill-participant.ts'
 import {
@@ -72,6 +73,8 @@ export function ParticipantList({
   const nameInputRef = useRef<HTMLInputElement>(null)
   const addParticipant = useMutation(api.participants.add)
   const addGroupToBill = useMutation(api.friendGroups.addToBill)
+  const askRemoval = useAskSeatRemoval(billId)
+  const refusalFor = useSeatRemovalRefusal(billId)
   const removeSeat = useSeatRemoval()
   const removeAllGuests = useMutation(api.participants.removeAllGuests)
   const recentNames = useQuery(api.participants.listRecentNames, { limit: 12 })
@@ -148,8 +151,7 @@ export function ParticipantList({
 
   async function handleRemoveWithConfirm(participant: Doc<'participants'>) {
     const label = labels[participant._id] ?? participant.name
-    const confirmed = await confirm(getParticipantRemoveCopy(label))
-    if (!confirmed) return
+    if (!(await askRemoval(participant._id, label))) return
     try {
       await removeSeat(participant._id, label)
     } catch (error) {
@@ -158,6 +160,11 @@ export function ParticipantList({
   }
 
   async function handleClearAllGuestsWithConfirm() {
+    const refusal = refusalFor(guestParticipants.map((guest) => guest._id))
+    if (refusal) {
+      toast.error(refusal)
+      return
+    }
     const confirmed = await confirm(
       getClearAllGuestsCopy(guestParticipants.length),
     )

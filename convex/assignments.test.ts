@@ -366,3 +366,107 @@ describe('Host bulk assignment (assignAll)', () => {
     expect((await unitMembers(t, bread)).get(1)).toBeUndefined()
   })
 })
+
+describe('„Те са мои“ (takeLeftovers)', () => {
+  /** Ани has one of three beers; the rest is free, and a salad is shared. */
+  async function billWithLeftovers() {
+    const t = setupConvex()
+    const bill = await seedBill(t, {
+      items: [
+        { name: 'Бира', unitPriceCents: 300, quantity: 3 },
+        { name: 'Салата', unitPriceCents: 900, quantity: 1 },
+        { name: 'Вода', unitPriceCents: 200, quantity: 1 },
+      ],
+    })
+    const [beer, salad, water] = bill.itemIds
+    const ani = await joinAsGuest(t, bill, bill.seats['Ани'])
+    await t.mutation(api.assignments.takeUnit, { itemIds: [beer], ...ani })
+    await t.mutation(api.assignments.shareUnit, {
+      itemIds: [salad],
+      ...ani,
+      withParticipantIds: [bill.hostSeat],
+    })
+    const seen = [
+      { itemId: beer, unitIndex: 1 },
+      { itemId: beer, unitIndex: 2 },
+      { itemId: water, unitIndex: 0 },
+    ]
+    return { t, bill, ani, beer, salad, water, seen }
+  }
+
+  it('gives the Host exactly the free Units, and the undo only those', async () => {
+    const { t, bill, ani, beer, salad, water, seen } = await billWithLeftovers()
+    await bill.host.mutation(api.assignments.takeLeftovers, {
+      billId: bill.billId,
+      units: seen,
+    })
+
+    const host = bill.hostSeat
+    const aniSeat = bill.seats['Ани']
+    expect(await unitMembers(t, beer)).toEqual(
+      new Map([
+        [0, [aniSeat]],
+        [1, [host]],
+        [2, [host]],
+      ]),
+    )
+    expect((await unitMembers(t, salad)).get(0)).toHaveLength(2)
+    expect((await unitMembers(t, water)).get(0)).toEqual([host])
+
+    // Ани joins the water before the undo: that one stays as it is.
+    await t.mutation(api.assignments.joinUnit, {
+      itemId: water,
+      unitIndex: 0,
+      ...ani,
+    })
+    await expect(
+      bill.host.mutation(api.assignments.undoLeftovers, {
+        billId: bill.billId,
+        units: seen,
+      }),
+    ).resolves.toEqual({ kept: 1 })
+    expect(await unitMembers(t, beer)).toEqual(new Map([[0, [aniSeat]]]))
+    expect((await unitMembers(t, salad)).get(0)).toHaveLength(2)
+    expect((await unitMembers(t, water)).get(0)).toEqual([host, aniSeat])
+  })
+
+  it('changes nothing when the free Units are not the ones the Host saw', async () => {
+    const { t, bill, ani, beer, water, seen } = await billWithLeftovers()
+    const take = (units: typeof seen) =>
+      bill.host.mutation(api.assignments.takeLeftovers, {
+        billId: bill.billId,
+        units,
+      })
+
+    // One more was free than the Host saw.
+    await expect(take(seen.slice(1))).rejects.toThrow(
+      CLAIM_MESSAGES.leftoversChanged,
+    )
+    // One of them went to Ани meanwhile.
+    await t.mutation(api.assignments.takeUnit, { itemIds: [beer], ...ani })
+    await expect(take(seen)).rejects.toThrow(CLAIM_MESSAGES.leftoversChanged)
+    expect((await unitMembers(t, beer)).has(2)).toBe(false)
+    expect((await unitMembers(t, water)).size).toBe(0)
+  })
+
+  it('is for the owner of a draft only', async () => {
+    const { t, bill, water, seen } = await billWithLeftovers()
+    const args = { billId: bill.billId, units: seen }
+    const stranger = t.withIdentity({ subject: 'user_other' })
+    for (const action of [
+      api.assignments.takeLeftovers,
+      api.assignments.undoLeftovers,
+    ]) {
+      await expect(t.mutation(action, args)).rejects.toThrow()
+      await expect(stranger.mutation(action, args)).rejects.toThrow()
+    }
+    await setBillStatus(t, bill.billId, 'final')
+    await expect(
+      bill.host.mutation(api.assignments.takeLeftovers, args),
+    ).rejects.toThrow()
+    await expect(
+      bill.host.mutation(api.assignments.undoLeftovers, args),
+    ).rejects.toThrow()
+    expect((await unitMembers(t, water)).size).toBe(0)
+  })
+})

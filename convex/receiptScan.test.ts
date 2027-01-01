@@ -1189,6 +1189,17 @@ describe('a read the phone asked to go in by itself', () => {
             discountCents: 50,
           }),
       },
+      {
+        // Somebody paid: what they owe may move, and the Host is asked first.
+        meanwhile: async (bill) => {
+          await hostTakesUnits(bill, bill.itemIds[0], [bill.seats['Ани']])
+          await bill.host.mutation(api.payments.add, {
+            billId: bill.billId,
+            participantId: bill.seats['Ани'],
+            amountCents: 100,
+          })
+        },
+      },
     ]
     for (const { byItself, read, meanwhile } of cases) {
       const bill = await seedBill(t)

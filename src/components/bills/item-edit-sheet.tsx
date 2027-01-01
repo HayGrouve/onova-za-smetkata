@@ -1,10 +1,11 @@
 import { useMutation } from 'convex/react'
 import { toast } from 'sonner'
-import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { ItemFormSheet } from '#/components/bills/item-form-sheet.tsx'
+import { useMoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
 import { getItemDeleteCopy } from '#/lib/destructive-action-copy.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { api } from '../../../convex/_generated/api'
+import { addLine, changeLine, removeLine } from '../../../shared/money-moves.ts'
 import type { Doc, Id } from '../../../convex/_generated/dataModel'
 
 export interface ItemEditSheetProps {
@@ -37,11 +38,14 @@ export function ItemEditSheet({
   const addItem = useMutation(api.items.add)
   const updateItem = useMutation(api.items.update)
   const removeItem = useMutation(api.items.remove)
-  const { confirm } = useConfirmAction()
+  const { allows } = useMoneyMoveGuard(billId)
 
   async function handleDelete() {
     if (!item) return
-    const confirmed = await confirm(getItemDeleteCopy(item.name))
+    const confirmed = await allows(
+      removeLine(item._id),
+      getItemDeleteCopy(item.name),
+    )
     if (!confirmed) return
     try {
       await removeItem({ itemId: item._id })
@@ -61,6 +65,9 @@ export function ItemEditSheet({
       defaultName={defaultName}
       receiptLine={receiptLine}
       onSave={async (data, changes) => {
+        const change = item ? changeLine(item._id, changes) : addLine(data)
+        // „Назад“ leaves the sheet open, with what was typed.
+        if (!(await allows(change))) return false
         try {
           if (item) {
             // Send only what was edited here: another tab or phone may have

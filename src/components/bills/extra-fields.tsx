@@ -28,11 +28,14 @@ export function ExtraFields({
   discountCents,
   serviceCents,
   onChange,
+  onInvalid,
 }: {
   linesCents: number
   discountCents: number
   serviceCents: number
   onChange: (kind: PrintedExtraKind, cents: number) => void
+  /** What is in the field is no amount: nothing typed before it counts. */
+  onInvalid?: (kind: PrintedExtraKind) => void
 }) {
   const [opened, setOpened] = useState<ReadonlySet<PrintedExtraKind>>(
     () => new Set(),
@@ -71,6 +74,7 @@ export function ExtraFields({
             setOpen(kind, true)
             onChange(kind, next)
           }}
+          onInvalid={() => onInvalid?.(kind)}
           onRemove={() => {
             setOpen(kind, false)
             onChange(kind, 0)
@@ -114,6 +118,7 @@ function ExtraField({
   cents,
   autoFocus,
   onCents,
+  onInvalid,
   onRemove,
 }: {
   kind: PrintedExtraKind
@@ -125,6 +130,7 @@ function ExtraField({
   cents: number
   autoFocus: boolean
   onCents: (cents: number) => void
+  onInvalid: () => void
   onRemove: () => void
 }) {
   const label = EXTRA_LABELS[kind]
@@ -170,10 +176,12 @@ function ExtraField({
     if (nextUnit === 'percent') {
       const typed = parsePercent(nextText)
       if (typed !== null) send(centsFromPercent(baseCents, typed))
+      else onInvalid()
       return
     }
     const typed = parseExtraInputToCents(nextText)
     if (typed.ok) send(typed.cents)
+    else onInvalid()
   }
 
   const id = `extra-${kind}`

@@ -11,6 +11,7 @@ import {
   SheetTitle,
 } from '#/components/ui/sheet.tsx'
 import { SeatAvatar, useSeatLookup } from '#/components/receipt/seats.tsx'
+import { useSettled } from '#/hooks/use-settled.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY } from '#/lib/money-back-copy.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
@@ -74,26 +75,6 @@ function PaymentLine({
       {unnamed > 0 ? ` и още ${unnamed}` : null}
     </span>
   )
-}
-
-/**
- * A payment that just came under the Host's finger, by whatever way (the one
- * before it was answered or taken back, or a first one arrived): for this long
- * its buttons wait, so no tap ever confirms money nobody saw.
- */
-const NEW_PAYMENT_GUARD_MS = 700
-
-/** False for a moment after `key` changes, from the very same render. */
-function useSettled(key: string): boolean {
-  const [settledKey, setSettledKey] = useState<string | null>(null)
-  useEffect(() => {
-    const timer = window.setTimeout(
-      () => setSettledKey(key),
-      NEW_PAYMENT_GUARD_MS,
-    )
-    return () => window.clearTimeout(timer)
-  }, [key])
-  return settledKey === key
 }
 
 /**

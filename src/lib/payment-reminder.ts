@@ -47,3 +47,28 @@ export function buildPaymentReminder(
     `Общо ${formatEur(debtor.outstandingCents)}. Благодаря!`,
   ].join('\n')
 }
+
+/**
+ * One message for the chat of this bill's table: who still owes and how much.
+ * With one person it is their own reminder.
+ */
+export function buildTableReminder(input: {
+  bill: Pick<DebtorBill, 'restaurantName' | 'date'>
+  /** Only people on this bill. */
+  owes: ReadonlyArray<{ name: string; cents: number }>
+  joinUrl: string | null
+}): string {
+  const sums = input.owes.map(({ name, cents }) => ({
+    name,
+    sum: formatEur(cents),
+  }))
+  const link = input.joinUrl
+    ? ` Може да ${sums.length === 1 ? 'платиш' : 'платите'} от линка: ${input.joinUrl}`
+    : ''
+  const where = describeBill(input.bill)
+  if (sums.length === 1) {
+    return `Здрасти, ${sums[0].name}! За ${where} остава ${sums[0].sum}.${link}`
+  }
+  const people = sums.map(({ name, sum }) => `${name} ${sum}`).join(', ')
+  return `Здравейте! За ${where} остават: ${people}.${link}`
+}

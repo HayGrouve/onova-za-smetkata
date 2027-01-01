@@ -29,6 +29,7 @@ import { BILL_ITEMS_MAX } from '../shared/validation/constants'
 import { validateReceiptImportItems } from '../shared/receipt-import-schema'
 import { assertRateLimit } from './lib/rateLimit'
 import { touchBill } from './lib/touchBill'
+import { sentPayRequestsForBill } from './lib/payRequest'
 import { assertHostMayStartOcr, recordOcrStart } from './lib/ocrStart'
 import { takeReceiptExtrasOff, UNREAD_RECEIPT } from './lib/receiptExtras'
 import { sha256Hex } from './lib/sessionTokenHash'
@@ -585,6 +586,20 @@ async function billStateKey(
   )
 }
 
+/** Money is in, or a Guest marked some as sent. */
+async function somebodyPaid(
+  ctx: MutationCtx,
+  billId: Id<'bills'>,
+): Promise<boolean> {
+  const payment = await ctx.db
+    .query('payments')
+    .withIndex('by_billId', (q) => q.eq('billId', billId))
+    .first()
+  return (
+    payment !== null || (await sentPayRequestsForBill(ctx, billId)).length > 0
+  )
+}
+
 /**
  * Put a read asked to go in by itself on the bill, in the same transaction
  * that lands it: once, whatever phones are open or none. False leaves it for
@@ -605,7 +620,9 @@ async function importByItself(
     !receipt ||
     !readNeedsNoCheck({ scan: { ...scan, items }, receipts, lines }) ||
     lines.length + items.length > BILL_ITEMS_MAX ||
-    (await billStateKey(ctx, bill)) !== scan.importIfUnchanged
+    (await billStateKey(ctx, bill)) !== scan.importIfUnchanged ||
+    // Somebody paid: new lines may move their sum, and the Host is asked first.
+    (await somebodyPaid(ctx, bill._id))
   ) {
     return false
   }

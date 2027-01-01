@@ -63,6 +63,7 @@ export function ParticipantDetailSheet({
         <div className="overflow-y-auto px-4 pb-4">
           {manageName !== undefined ? (
             <SeatManageSection
+              billId={billId}
               participantId={participantId}
               name={manageName}
               heldByPhone={heldByPhone}

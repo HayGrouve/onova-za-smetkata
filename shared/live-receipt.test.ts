@@ -123,6 +123,32 @@ describe('live-receipt', () => {
     expect(tippedLive.outstandingCents).toBe(330)
   })
 
+  it('asks for the free Units exactly what the Host pays once they are taken', () => {
+    // Ани's and Боби's halves of a cent both round up, so 1 cent less is left.
+    const items = [{ ...bill.items[0], quantity: 4 }]
+    const atHost = (unitIndex: number) => ({
+      itemId: 'beer1',
+      participantId: 'host',
+      unitIndex,
+    })
+    const taken = [
+      { ...atHost(0), participantId: 'ani' },
+      { ...atHost(1), participantId: 'bobi' },
+    ]
+    for (const tipCents of [100, 101, 102, 103]) {
+      const live = receipt({ items, assignments: taken, tipCents })
+      const { byParticipant } = calculateBillTotals({
+        participants: live.seatOrder,
+        items: live.breakdownInput.items,
+        assignments: [...taken, atHost(2), atHost(3)],
+        payments: [],
+        tipCents,
+        hostParticipantId: 'host',
+      })
+      expect(live.freeWithExtrasCents).toBe(byParticipant.host.owedCents)
+    }
+  })
+
   it('derives table presence labels (including self-added away) and empty status', () => {
     const live = receipt({ joinedSeatIds: ['ani'] })
     expect(live.seats.map((s) => [s.name, seatPresenceLabel(s)])).toEqual([

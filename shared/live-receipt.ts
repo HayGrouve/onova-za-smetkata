@@ -1,11 +1,13 @@
 import {
   billFoodCents,
+  calculateBillTotals,
   countedExtras,
   extrasForFood,
   extrasSumCents,
 } from './bill-calculations'
 import type {
   BillBreakdownInput,
+  BillCalculationInput,
   BillExtras,
   BillTotals,
   ParticipantInput,
@@ -218,7 +220,7 @@ export interface LiveReceipt {
   totalUnits: number
   freeUnits: number
   freeCents: number
-  /** Free Units' price with the bill's extras they carry. */
+  /** What the Host would pay for the free Units (`freeUnitsShareCents`). */
   freeWithExtrasCents: number
   /** Seats in table order, for Unit splits and seat pickers. */
   seatOrder: ParticipantInput[]
@@ -233,6 +235,44 @@ export interface LiveReceipt {
   outstandingCents: number
   /** Input for one seat's Share lines. */
   breakdownInput: BillBreakdownInput
+}
+
+/**
+ * The one sum of the free Units: what the Host's Share grows by when they take
+ * them all, so the dock, „Остават“ and the closing question never differ by a
+ * cent. A Host who has nothing yet may carry a cent or two of the others'
+ * rounding; they count here, the first Units bring them along.
+ */
+function freeUnitsShareCents(
+  input: BillCalculationInput,
+  free: readonly UnitRef[],
+): number {
+  const hostId = input.hostParticipantId
+  const foodCents = billFoodCents(input.items)
+  if (!input.participants.some((seat) => seat.id === hostId) || !hostId) {
+    const priceOf = new Map(
+      input.items.map((item) => [item.id, item.unitPriceCents]),
+    )
+    const freeCents = free.reduce(
+      (sum, unit) => sum + (priceOf.get(unit.itemId) ?? 0),
+      0,
+    )
+    return (
+      freeCents + extrasSumCents(extrasForFood(freeCents, foodCents, input))
+    )
+  }
+  const shareWith = (assignments: BillCalculationInput['assignments']) =>
+    calculateBillTotals({ ...input, assignments }).byParticipant[hostId]
+      .owedCents
+  const hasSomething = input.assignments.some(
+    (row) => row.participantId === hostId,
+  )
+  return (
+    shareWith([
+      ...input.assignments,
+      ...free.map((unit) => ({ ...unit, participantId: hostId })),
+    ]) - (hasSomething || foodCents <= 0 ? shareWith(input.assignments) : 0)
+  )
 }
 
 /**
@@ -258,19 +298,19 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
   const membersOf = (unit: UnitRef) => membersByUnit.get(unitKey(unit)) ?? []
 
   let totalUnits = 0
-  let freeUnits = 0
   let freeCents = 0
+  const free: UnitRef[] = []
   for (const line of lines) {
     for (const unit of line.units) {
       totalUnits += 1
       if (membersOf(unit).length === 0) {
-        freeUnits += 1
+        free.push(unit)
         freeCents += line.unitPriceCents
       }
     }
   }
 
-  const { breakdownInput } = toBillCalculationSnapshot(
+  const { breakdownInput, calculationInput } = toBillCalculationSnapshot(
     {
       participants: [...input.participants],
       items: [...input.items],
@@ -283,7 +323,7 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
   const subtotalCents = billFoodCents(breakdownInput.items)
   const extras = countedExtras(subtotalCents, input)
   const freeWithExtrasCents =
-    freeCents + extrasSumCents(extrasForFood(freeCents, subtotalCents, extras))
+    free.length > 0 ? freeUnitsShareCents(calculationInput, free) : 0
 
   const unitCounts = new Map<string, number>()
   for (const assignment of assignments) {
@@ -330,7 +370,7 @@ export function buildLiveReceipt(input: LiveReceiptInput): LiveReceipt {
     subtotalCents,
     extras,
     totalUnits,
-    freeUnits,
+    freeUnits: free.length,
     freeCents,
     seatOrder,
     seats,

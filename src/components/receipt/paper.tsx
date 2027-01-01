@@ -110,9 +110,11 @@ export function ReceiptHeader({
 export function RestaurantTitle({
   name,
   as: Tag = 'h2',
+  className,
 }: {
   name: string
   as?: 'h2' | 'p'
+  className?: string
 }) {
   const trimmed = name.trim()
   return (
@@ -120,6 +122,7 @@ export function RestaurantTitle({
       className={cn(
         'font-display text-[22px] leading-[1.1] font-bold tracking-[-0.01em] text-ink uppercase sm:text-[26px]',
         !trimmed && 'text-ink-muted italic',
+        className,
       )}
     >
       {trimmed || 'Без име'}

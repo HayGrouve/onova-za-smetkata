@@ -5,6 +5,7 @@ import {
 } from '#/lib/destructive-action-copy.ts'
 import type { ConfirmOptions } from '#/lib/destructive-action-copy.ts'
 import { formatEur } from '#/lib/format-currency.ts'
+import { getCloseCopy } from '#/lib/table-dock-copy.ts'
 import {
   billContextOf,
   toBillCalculationSnapshot,
@@ -16,6 +17,7 @@ import {
 import type { ValidationError } from '../../shared/bill-calculations.ts'
 import { buildSeatLedger, seatStatus } from '../../shared/live-receipt.ts'
 import type { SeatStatus } from '../../shared/live-receipt.ts'
+import { coveringSenderOf } from '../../shared/overpay.ts'
 import { countFreeUnits } from '../../shared/unit-coverage.ts'
 
 export interface CloseSeat {
@@ -27,8 +29,6 @@ export interface CloseSeat {
 }
 
 export interface CloseBlockers {
-  /** For the footer, without who waits: the payment above it says that. */
-  glimpse: string[]
   /** Free Units are among the reasons: „Покажи“ leads to „Маса“. */
   leadsToTable: boolean
   /** „Още не можеш да приключиш“, with every reason. */
@@ -75,10 +75,6 @@ export function buildCloseBlockers(input: {
   ]
   if (all.length === 0) return null
   return {
-    glimpse: [
-      ...missing,
-      ...unpaid.filter((seat) => seat.status === 'owes').map(owes),
-    ],
     leadsToTable,
     copy: getCloseBlockedCopy({
       open: all,
@@ -94,15 +90,17 @@ export function buildCloseBlockers(input: {
 
 type SnapshotSource = Parameters<typeof toBillCalculationSnapshot>[0]
 
-/** The same reasons from the bill as stored, for the header menu. */
-export function closeBlockersOfBill(input: {
+interface StoredBill {
   bill: Parameters<typeof billContextOf>[0]
   participants: ReadonlyArray<{ _id: string; name: string; sortOrder: number }>
   items: SnapshotSource['items']
   assignments: SnapshotSource['assignments']
   payments: SnapshotSource['payments']
   sentRequests: Parameters<typeof buildSeatLedger>[0]['sentRequests']
-}): CloseBlockers | null {
+}
+
+/** Every seat's money from the bill as stored, in table order. */
+function seatsOfBill(input: StoredBill) {
   const participants = [...input.participants].sort(
     (a, b) => a.sortOrder - b.sortOrder,
   )
@@ -124,17 +122,53 @@ export function closeBlockersOfBill(input: {
     hostParticipantId: hostId,
   })
   const labels = buildParticipantLabels(participants)
+  return {
+    calculationInput,
+    labelOf: (id: string) => labels[id] ?? 'Участник',
+    seats: participants.map(({ _id }) => ({
+      id: _id,
+      label: labels[_id],
+      status: seatStatus({ isHost: _id === hostId, money: ledger[_id] }),
+      totals: totals.byParticipant[_id],
+      requestId: ledger[_id].sent?.requestId,
+    })),
+  }
+}
+
+/** The same reasons from the bill as stored, for the header menu. */
+export function closeBlockersOfBill(input: StoredBill): CloseBlockers | null {
+  const { calculationInput, seats } = seatsOfBill(input)
   return buildCloseBlockers({
     freeUnits: countFreeUnits(
       calculationInput.items,
       calculationInput.assignments,
     ),
     validationErrors: validateBillForFinalize(calculationInput),
-    seats: participants.map(({ _id, name }) => ({
-      label: labels[_id] ?? name,
-      status: seatStatus({ isHost: _id === hostId, money: ledger[_id] }),
-      balanceCents: totals.byParticipant[_id].balanceCents,
-      requestId: ledger[_id].sent?.requestId,
+    seats: seats.map(({ label, status, totals, requestId }) => ({
+      label,
+      status,
+      balanceCents: totals.balanceCents,
+      requestId,
     })),
   })
+}
+
+/** „Приключваш ли?“, the one question before closing: dock and header menu. */
+export function closeQuestionOfBill(input: StoredBill): ConfirmOptions {
+  const { seats, labelOf } = seatsOfBill(input)
+  return getCloseCopy(
+    seats.map(({ id, label, status, totals }) => {
+      const sender = coveringSenderOf(input.payments, id)
+      return {
+        id,
+        label,
+        status,
+        units: input.assignments.filter((row) => row.participantId === id)
+          .length,
+        paidCents: totals.paidCents,
+        paidByLabel: sender ? labelOf(sender) : null,
+        owedCents: totals.owedCents,
+      }
+    }),
+  )
 }

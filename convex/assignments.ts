@@ -18,6 +18,8 @@ import {
 } from '../shared/unit-claim-plan'
 import { GUEST_FLOW_MESSAGES } from '../shared/guest-flow-messages'
 import { evenSplitSeats, isSameSeatSet } from '../shared/even-split'
+import { unitKey } from '../shared/claim-groups'
+import { freeUnits, isSameUnitSet } from '../shared/unit-coverage'
 import { sentPayRequestsForBill } from './lib/payRequest'
 import { loadBillRelations } from './lib/billListSummary'
 import { calculateBillTotals } from '../shared/bill-calculations'
@@ -577,5 +579,86 @@ export const assignAll = mutation({
       }
     }
     await touchBill(ctx, args.billId)
+  },
+})
+
+/** The owner's own seat on a draft: whose the leftovers become. */
+async function requireHostSeatOnDraft(ctx: MutationCtx, billId: Id<'bills'>) {
+  const bill = await requireBillOwner(ctx, billId)
+  assertBillDraft(bill)
+  if (!bill.hostParticipantId) {
+    throw new ConvexError(CLAIM_MESSAGES.noHostSeat)
+  }
+  return bill.hostParticipantId
+}
+
+/**
+ * „Те са мои“: the Host takes every free Unit of the bill. `units` is what the
+ * Host saw as free; when it is not the same any more, nothing changes, so the
+ * Host never pays for a Unit the button did not name. A Unit somebody has is
+ * never touched.
+ */
+export const takeLeftovers = mutation({
+  args: { billId: v.id('bills'), units: v.array(unitRefValidator) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const hostSeatId = await requireHostSeatOnDraft(ctx, args.billId)
+    const items = await ctx.db
+      .query('items')
+      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
+      .collect()
+    const assignments = await ctx.db
+      .query('itemAssignments')
+      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
+      .collect()
+    const free = freeUnits(
+      items.map((item) => ({ id: item._id, quantity: item.quantity })),
+      assignments,
+    )
+    if (free.length === 0 || !isSameUnitSet(free, args.units)) {
+      throw new ConvexError(CLAIM_MESSAGES.leftoversChanged)
+    }
+    for (const unit of args.units) {
+      await insertUnitMembership(ctx, {
+        billId: args.billId,
+        ...unit,
+        participantId: hostSeatId,
+      })
+    }
+    await touchBill(ctx, args.billId)
+    return null
+  },
+})
+
+/**
+ * Undo of „Те са мои“: those Units are free again, except one that somebody
+ * joined since; taking the Host off it would change what that person owes.
+ * `kept` is how many stay with the Host for that reason.
+ */
+export const undoLeftovers = mutation({
+  args: { billId: v.id('bills'), units: v.array(unitRefValidator) },
+  returns: v.object({ kept: v.number() }),
+  handler: async (ctx, args) => {
+    const hostSeatId = await requireHostSeatOnDraft(ctx, args.billId)
+    const assignments = await ctx.db
+      .query('itemAssignments')
+      .withIndex('by_billId', (q) => q.eq('billId', args.billId))
+      .collect()
+    const wanted = new Set(args.units.map(unitKey))
+    const shared = new Set(
+      assignments
+        .filter((row) => row.participantId !== hostSeatId)
+        .map(unitKey),
+    )
+    let kept = 0
+    for (const row of assignments) {
+      if (row.participantId !== hostSeatId || !wanted.has(unitKey(row))) {
+        continue
+      }
+      if (shared.has(unitKey(row))) kept += 1
+      else await ctx.db.delete(row._id)
+    }
+    await touchBill(ctx, args.billId)
+    return { kept }
   },
 })

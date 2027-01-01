@@ -12,6 +12,7 @@ function renderFields(start: {
   service?: number
 }) {
   const onChange = vi.fn()
+  const onInvalid = vi.fn()
   const view = render(<div />)
   const show = (lines: number, discount: number, service = 0) =>
     view.rerender(
@@ -20,10 +21,11 @@ function renderFields(start: {
         discountCents={discount}
         serviceCents={service}
         onChange={onChange}
+        onInvalid={onInvalid}
       />,
     )
   show(start.lines, start.discount ?? 0, start.service ?? 0)
-  return { onChange, show }
+  return { onChange, onInvalid, show }
 }
 
 const discountField = () => screen.getByLabelText(EXTRA_LABELS.discount)
@@ -34,12 +36,17 @@ const typeDiscount = (value: string) =>
 
 describe('ExtraFields', () => {
   it('handles discount & service € input, preserves in-progress typing over stale saves, and reflects external updates', () => {
-    const { onChange, show } = renderFields({ lines: 4000 })
+    const { onChange, onInvalid, show } = renderFields({ lines: 4000 })
     expect(screen.queryByRole('textbox')).toBeNull()
 
     addDiscount()
     typeDiscount('4,50')
     expect(onChange).toHaveBeenLastCalledWith('discount', 450)
+    expect(onInvalid).not.toHaveBeenCalled()
+    // What was typed on the way to no amount must not be saved.
+    typeDiscount('4,50a')
+    expect(onInvalid).toHaveBeenLastCalledWith('discount')
+    expect(onChange).toHaveBeenCalledOnce()
 
     // Stale save coming back does not clobber what is currently being typed.
     typeDiscount('1')

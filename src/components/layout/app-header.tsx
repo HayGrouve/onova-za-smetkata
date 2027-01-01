@@ -231,7 +231,6 @@ export function AppHeader() {
   const { handleBillAction, dialogs, closeBlocked } = useBillHeaderMenuActions({
     billId,
     billData: bill,
-    unpaidCount: billMenuEligibility.unpaidCount,
     giveBack: billMenuEligibility.giveBack,
   })
 
