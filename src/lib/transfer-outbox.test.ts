@@ -201,39 +201,60 @@ describe('the sum marked for each seat', () => {
     ])
   })
 
-  it('goes again at once without it when the server crashes on it, and only then', async () => {
-    // A server from before it existed: the crash is all it says.
-    {
-      const { open, deliver } = phone()
-      deliver.mockRejectedValueOnce(
-        new Error('[Request ID: 43139fba301371fd] Server Error'),
-      )
-      const page = open()
-      const id = page.keep(FOR_TWO)
-      page.send(id, 'token')
-      await settle()
-      expect(deliver).toHaveBeenCalledTimes(2)
-      expect(deliver.mock.lastCall?.[0]).toMatchObject({
-        intentId: id,
-        otherParticipantIds: ['bobi'],
-      })
-      expect(deliver.mock.lastCall?.[0]).not.toHaveProperty('markedCents')
-      expect(page.list()[0].delivered).toBe(true)
-    }
+  const crash = () => new Error('[Request ID: 43139fba301371fd] Server Error')
+  /** The deliveries so far, as „with the sums“ or not. */
+  const withSums = (deliver: ReturnType<typeof phone>['deliver']) =>
+    deliver.mock.calls.map(([args]) => 'markedCents' in (args as object))
 
-    // Without an answer, or with a reason, it stays as marked.
-    for (const failure of [
-      new TypeError('Failed to fetch'),
-      new Error('500 Internal Server Error'),
-      new ConvexError(COMBINED_PAYMENT_MESSAGES.payerCoveredByOther),
+  it('reaches a server that does not know it, once that is sure', async () => {
+    const { open, deliver } = phone()
+    deliver.mockImplementation((args) =>
+      'markedCents' in (args as object)
+        ? Promise.reject(crash())
+        : Promise.resolve(),
+    )
+    const page = open()
+    page.send(page.keep(FOR_TWO), 'token')
+    await settle()
+    // Twice in the same second may be one hiccup.
+    page.resend(page.list(), 'token')
+    await settle()
+    expect(withSums(deliver)).toEqual([true, true])
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    const after = open()
+    after.resend(after.list(), 'token')
+    await settle()
+    expect(withSums(deliver)).toEqual([true, true, true, false])
+    expect(after.list()[0].delivered).toBe(true)
+  })
+
+  it('stays as marked after one crash, or any other failure', async () => {
+    for (const failures of [
+      [crash()],
+      [crash(), new TypeError('Failed to fetch'), crash()],
+      [new Error('500 Internal Server Error'), new Error('503')],
+      [new ConvexError(COMBINED_PAYMENT_MESSAGES.payerCoveredByOther)],
     ]) {
       const { open, deliver } = phone()
-      deliver.mockRejectedValue(failure)
+      for (const failure of failures) deliver.mockRejectedValueOnce(failure)
       const page = open()
-      page.send(page.keep(FOR_TWO), 'token')
-      await settle()
-      expect(deliver).toHaveBeenCalledOnce()
+      page.keep(FOR_TWO)
+      for (const _ of [...failures, 'then it works']) {
+        page.resend(page.list(), 'token', { asked: true })
+        await vi.advanceTimersByTimeAsync(5_000)
+      }
+      expect(withSums(deliver)).toEqual([...failures.map(() => true), true])
+      expect(page.list()[0].delivered).toBe(true)
     }
+  })
+
+  it('cash goes without it', async () => {
+    const { open, deliver } = phone()
+    const page = open()
+    page.send(page.keep({ ...FOR_TWO, method: 'cash' }), 'token')
+    await settle()
+    expect(withSums(deliver)).toEqual([false])
   })
 })
 
