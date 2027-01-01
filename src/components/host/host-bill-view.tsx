@@ -518,7 +518,7 @@ function HostBillTable({
       <Button
         type="button"
         variant="outline"
-        className="shrink-0 px-3"
+        className="shrink-0 px-2.5"
         onClick={() => showQr(true)}
         aria-label="Покажи QR кода"
       >
@@ -889,7 +889,7 @@ function HostBillTable({
                 {onAddPeople ? (
                   <AddSeatButton
                     onAdd={onAddPeople}
-                    className="mt-2 w-[56px] px-0"
+                    className="mt-2 w-12 px-0"
                   />
                 ) : null}
                 {qrAction ? (

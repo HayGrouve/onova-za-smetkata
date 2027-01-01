@@ -37,6 +37,7 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
   await expect(
     host.getByText(new RegExp(`${ani} отбеляза превод 4,00`)),
   ).toBeVisible({ timeout: 15_000 })
+  await host.getByRole('button', { name: 'Друг', exact: true }).click()
   await host.locator('#tip').fill('3,00')
   await host.locator('#tip').blur()
   const question = host.getByRole('alertdialog')
@@ -44,7 +45,10 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
     new RegExp(`${ani} вече отбеляза плащане. Ще дължи още 1,00`),
   )
   await question.getByRole('button', { name: 'Назад' }).click()
-  await expect(host.locator('#tip')).toHaveValue('')
+  await expect(host.getByRole('button', { name: /^0%/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
 
   await goToBillStep(host, 3)
   await host.getByRole('button', { name: 'Потвърди' }).click()

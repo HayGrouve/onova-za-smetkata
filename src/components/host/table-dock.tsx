@@ -113,6 +113,13 @@ interface DockView {
 }
 
 /**
+ * What two lines beside the button hold on the narrowest phone. A longer text
+ * goes above it: the sum is at its end and must not be the part that is cut.
+ */
+const BESIDE_REMIND = 34
+const BESIDE_SHOW = 44
+
+/**
  * The dock of „Маса“ and „Плащане“: the one next step (`tableDock`), with one
  * button. A payment that waits has its own card above, so this shows nothing.
  */
@@ -251,15 +258,18 @@ export function TableDockActions({
     switch (dock.kind) {
       case 'waits':
         return null
-      case 'giveBack':
+      case 'giveBack': {
+        const text = giveBack ? C.giveBack(giveBack.text) : null
         return {
-          text: giveBack ? C.giveBack(giveBack.text) : null,
+          text,
+          stacked: text !== null && text.length > BESIDE_SHOW,
           button: { label: C.show, onClick: showGiveBack },
           link: {
             label: C.closeAnyway,
             onClick: () => void closeWithMoneyBack(),
           },
         }
+      }
       case 'owes': {
         // Beside the QR code people are still coming in and choosing.
         if (qrOpen) return { text: nobodyJoined ? C.nobodyYet : C.choosing }
@@ -273,8 +283,10 @@ export function TableDockActions({
         }
         // „Плащане“ has the sums and „Получих“ on the paper already.
         if (phase === 'settle') return { text: null, stacked: true, button }
+        const text = C.owes(dock.seatIds.map(labelOf), formatEur(dock.cents))
         return {
-          text: C.owes(dock.seatIds.map(labelOf), formatEur(dock.cents)),
+          text,
+          stacked: text.length > BESIDE_REMIND,
           button,
           link: {
             label: C.gotItOtherwise,
@@ -358,7 +370,10 @@ export function TableDockActions({
           role="status"
           className={cn(
             'min-w-0 text-[12px] leading-snug',
-            stacked ? 'contents' : 'flex min-h-11 flex-1 items-center',
+            stacked
+              ? 'contents'
+              : // In a tablet's narrow column the button goes under the words.
+                'flex min-h-11 flex-1 items-center md:basis-44',
           )}
         >
           {view.text ? (
@@ -403,7 +418,7 @@ export function TableDockActions({
           )}
         >
           {undoBeside ? null : undoButton}
-          {link && !(stacked && undoButton) ? (
+          {link && !(view.details && undoButton) ? (
             <button
               type="button"
               disabled={busy}

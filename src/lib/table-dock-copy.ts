@@ -57,7 +57,11 @@ export const TABLE_DOCK_COPY = {
   who: (paid: string[], empty: string[]) => {
     const took = many(paid, 'плати', 'платиха')
     if (empty.length === 0) return took
-    const nothing = many(empty, 'още нищо не взе', 'още нищо не взеха')
+    const nothing =
+      empty.length > NAMED_MAX
+        ? // „… и още 2 още нищо не взеха“ trips over itself.
+          `Още нищо не взеха: ${shortList(empty)}.`
+        : many(empty, 'още нищо не взе', 'още нищо не взеха')
     const both = `${took} ${nothing}`
     return both.length > WHO_CHARS && paid.length > 1
       ? `${paid.length} души платиха. ${nothing}`

@@ -100,7 +100,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
             {request?.rows.length ? (
               // Who and what, like lines on the receipt, then the note.
               <AlertDialogDescription asChild>
-                <div className="space-y-3">
+                <div className="scroll-more space-y-3">
                   <ul className="space-y-2 text-left text-foreground">
                     {request.rows.map((row) => (
                       <li key={row.key}>
