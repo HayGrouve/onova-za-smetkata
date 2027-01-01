@@ -393,8 +393,8 @@ export const CLOSE_BLOCKED_COPY = {
   close: 'Затвори',
   freeUnits: (count: number) =>
     count === 1
-      ? '1 бройка е ничия. Дай я на някого в „На масата“.'
-      : `${count} бройки са ничии. Раздели ги в „На масата“.`,
+      ? '1 бройка е ничия. Дай я на някого в „Маса“.'
+      : `${count} бройки са ничии. Раздели ги в „Маса“.`,
   waits: (name: string) => `${name} чака твоето потвърждение.`,
   /** After the waiting transfers: the dock's „Потвърди“ is right below. */
   confirmBelow: (count: number) =>

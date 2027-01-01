@@ -1,7 +1,7 @@
 /** Marks a „Върнах ги“ button so the close-blocked dialog can lead to it. */
 export const GIVE_BACK_ATTR = 'data-give-back'
 
-/** Marks „Раздели поравно“ on На масата, where free Units are fixed. */
+/** Marks „Раздели поравно“ on „Маса“, where free Units are fixed. */
 export const SPLIT_REST_ATTR = 'data-split-rest'
 
 /** Set for about a second on the button the dialog led to. */
@@ -34,7 +34,7 @@ export function scrollToFirstGiveBack(): void {
 }
 
 /**
- * After „Покажи“ switched to На масата: outline „Раздели поравно“ once it is
+ * After „Покажи“ switched to „Маса“: outline „Раздели поравно“ once it is
  * on screen (the switch renders it a frame or two later).
  */
 export function flashSplitRest(triesLeft = 20): void {

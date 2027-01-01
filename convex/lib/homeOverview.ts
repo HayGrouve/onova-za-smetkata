@@ -190,7 +190,6 @@ export function buildHomeOverview(
       missing:
         nextAction === 'finish'
           ? describeMissingForBill({
-              restaurantName: bill.restaurantName,
               hasPricedItems: summary.listHasPricedItems,
               freeUnitCount: summary.listFreeUnitCount,
             })

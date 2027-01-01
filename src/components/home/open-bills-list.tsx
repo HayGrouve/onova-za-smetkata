@@ -31,12 +31,12 @@ function orderOf(bill: OpenBill): number {
 
 /** The bill's phase, in the words of its own timeline. */
 function phaseOf(bill: OpenBill): string {
-  if (bill.nextAction !== 'finish') return 'Разплащане'
+  if (bill.nextAction !== 'finish') return 'Плащане'
   // The lines are in (or someone already sent money): people are claiming.
   const atTheTable =
     (bill.guestCount > 0 && bill.firstIncompleteStep >= 3) ||
     (bill.waitingCents ?? 0) > 0
-  return atTheTable ? 'На масата' : 'Сглобяване'
+  return atTheTable ? 'Маса' : 'Бележка'
 }
 
 export interface OpenBillsListProps {

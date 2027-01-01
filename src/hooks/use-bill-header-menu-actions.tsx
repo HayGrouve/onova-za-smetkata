@@ -19,7 +19,11 @@ import {
   billContextOf,
   toBillCalculationSnapshot,
 } from '../../shared/bill-calculation-snapshot.ts'
-import { buildBillJoinUrl, resolveAppOrigin } from '#/lib/bill-join-url.ts'
+import {
+  buildBillJoinUrl,
+  joinLinkMessage,
+  resolveAppOrigin,
+} from '#/lib/bill-join-url.ts'
 import { formatBillShareText, shareOrCopyText } from '#/lib/bill-share.ts'
 import {
   getBillDeleteCopy,
@@ -32,6 +36,7 @@ import {
   flashSplitRest,
   scrollToFirstGiveBack,
 } from '#/lib/scroll-to-give-back.ts'
+import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
 import { buildParticipantLabels } from '#/lib/participant-labels.ts'
@@ -143,6 +148,8 @@ export function useBillHeaderMenuActions({
     if (closeBlockers) {
       const understood = await confirm(closeBlockers.copy)
       if (understood && closeBlockers.leadsToTable && billId) {
+        // „Раздели поравно“ is with the lines.
+        setTableQrChoice(billId, 'folded')
         await navigate({
           to: '/bills/$billId',
           params: { billId },
@@ -166,7 +173,14 @@ export function useBillHeaderMenuActions({
     if (!billId || !billData?.bill.shareToken) return
     const origin = resolveAppOrigin(window.location.origin)
     const joinUrl = buildBillJoinUrl(billId, origin, billData.bill.shareToken)
-    await shareJoinLink(billId, joinUrl)
+    await shareJoinLink(
+      billId,
+      joinUrl,
+      joinLinkMessage({
+        restaurantName: billData.bill.restaurantName,
+        totalCents: totals?.billTotalCents ?? 0,
+      }),
+    )
   }
 
   async function handleRotateConfirm() {

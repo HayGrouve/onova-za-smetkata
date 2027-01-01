@@ -4,11 +4,13 @@ import { getFunctionName } from 'convex/server'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HostBillView } from './host-bill-view.tsx'
+import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /** What `combinedPayments.listPendingForBill` answers. */
 let waiting: unknown[] = []
+let paymentDetails: 'loading' | 'configured' | 'unconfigured' = 'configured'
 vi.mock('convex/react', () => ({
   useMutation: () => vi.fn(),
   useQuery: (query: Parameters<typeof getFunctionName>[0]) =>
@@ -17,7 +19,7 @@ vi.mock('convex/react', () => ({
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('#/hooks/use-active-seats.ts', () => ({ useActiveSeats: () => [] }))
 vi.mock('#/components/bills/payment-settings-provider.tsx', () => ({
-  usePaymentSettings: () => ({ settings: null }),
+  usePaymentSettings: () => ({ settings: null, status: paymentDetails }),
   usePaymentSettingsSheet: () => ({ openPaymentSettings: vi.fn() }),
 }))
 vi.mock('#/components/host-onboarding/host-onboarding-provider.tsx', () => ({
@@ -49,6 +51,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   waiting = []
+  paymentDetails = 'configured'
+  setTableQrChoice('bill', null)
   vi.unstubAllGlobals()
 })
 
@@ -96,8 +100,9 @@ const lineName = () =>
     .getAttribute('aria-label')
     ?.replace(/^.*свободни/, 'свободни')
 
-it('the seat picked on На масата is one of the holders on Разплащане, never „твои“', () => {
+it('the seat picked on „Маса“ is one of the holders on „Плащане“, never „твои“', () => {
   const page = render(view('table'))
+  fireEvent.click(screen.getByText('Виж редовете'))
   fireEvent.click(screen.getAllByLabelText(/^Избери Ани/)[0])
   expect(lineName()).toBe('свободни 0 от 3, за Ани 2, взето и от Боби')
 
@@ -109,7 +114,7 @@ it('the seat picked on На масата is one of the holders on Разплащ
 const assemble: Props['assemble'] = {
   title: 'Механа',
   body: 'редове',
-  primary: { label: 'Сложи я на масата', onClick: vi.fn(), ready: true },
+  primary: { label: 'Покажи QR кода', onClick: vi.fn(), ready: true },
   blockers: [],
 }
 const aniPays = {
@@ -128,8 +133,8 @@ it('across assemble, table, and settle a waiting payment and the next step alway
   waiting = [aniPays]
   const { confirm } = COMBINED_PAYMENT_MESSAGES
   for (const [phase, next] of [
-    ['assemble', 'Сложи я на масата'],
-    ['table', 'Към разплащане'],
+    ['assemble', 'Покажи QR кода'],
+    ['table', 'Към плащане'],
     ['settle', 'Приключи'],
   ] as const) {
     cleanup()
@@ -147,5 +152,19 @@ it('across assemble, table, and settle a waiting payment and the next step alway
       expect(buttons).toHaveLength(1)
       expect(hiddenOnPhone(buttons[0])).toBe(false)
     }
+  }
+})
+
+it('says Guests cannot transfer money only once it is known that there is neither Revolut nor IBAN', () => {
+  const warning = () => screen.queryByText('Няма как да ти преведат')
+  for (const [status, shown] of [
+    ['loading', false],
+    ['configured', false],
+    ['unconfigured', true],
+  ] as const) {
+    cleanup()
+    paymentDetails = status
+    render(view('table'))
+    expect(warning() !== null).toBe(shown)
   }
 })

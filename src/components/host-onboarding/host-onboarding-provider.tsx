@@ -68,12 +68,10 @@ const SHEET_LOADERS = [welcomeSheet.preload, paymentCheckpointSheet.preload]
 export interface BillGuidanceInput {
   billId: Id<'bills'>
   step: BillStep
-  restaurantName: string
   guests: Array<{ id: string; seatedAt: number }>
   claims: Array<{ participantId: string; takenAt: number }>
-  /** A Guest has sat down from the link, so it is out however it got there. */
+  /** A Guest came in by the link or the QR code: it is out, however. */
   linkUsed: boolean
-  guestsMayAdd?: boolean
   items: { id: string; unitPriceCents: number; quantity: number }[]
   assignments: {
     itemId: string
@@ -111,7 +109,11 @@ interface HostOnboardingContextValue {
    * Every way of sending a bill's join link goes through here: the first time
    * a Host with no payment details shares, it asks for them once.
    */
-  shareJoinLink: (billId: Id<'bills'>, joinUrl: string) => Promise<void>
+  shareJoinLink: (
+    billId: Id<'bills'>,
+    joinUrl: string,
+    message: string,
+  ) => Promise<void>
   /** Напътствия are on: the first guided bill, or „Помощ и напътствия“. */
   guidanceOn: boolean
   stopGuidance: () => Promise<void>
@@ -154,6 +156,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
   const [pendingShare, setPendingShare] = useState<{
     billId: Id<'bills'>
     joinUrl: string
+    message: string
   } | null>(null)
   const [billSessionVersion, setBillSessionVersion] = useState(0)
   const [replayActive, setReplayActive] = useState(isReplayActiveThisSession)
@@ -202,9 +205,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
           : undefined)
       return computeGuidanceState({
         bill: {
-          restaurantName: input.restaurantName,
           guestCount: input.guests.length,
-          guestsMayAdd: input.guestsMayAdd,
           paymentsWaiting: input.paymentsWaiting,
           items: input.items,
           assignments: input.assignments,
@@ -227,10 +228,15 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
   )
 
   const performShare = useCallback(
-    async (billId: Id<'bills'>, joinUrl: string): Promise<void> => {
+    async (
+      billId: Id<'bills'>,
+      joinUrl: string,
+      message: string,
+    ): Promise<void> => {
       const result: ShareLinkResult = await shareLink({
         url: joinUrl,
         title: 'Онова за сметката',
+        text: message,
       })
       if (result === 'failed') toast.error('Неуспешно споделяне')
       if (result !== 'shared' && result !== 'copied') return
@@ -245,7 +251,7 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
   )
 
   const shareJoinLink = useCallback(
-    async (billId: Id<'bills'>, joinUrl: string) => {
+    async (billId: Id<'bills'>, joinUrl: string, message: string) => {
       // While either answer is still loading the link goes out: a lost tap is
       // worse than a question asked next time.
       if (
@@ -253,11 +259,11 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
         onboarding?.paymentCheckpointDismissed === false &&
         !checkpointAnswered
       ) {
-        setPendingShare({ billId, joinUrl })
+        setPendingShare({ billId, joinUrl, message })
         setCheckpointOpen(true)
         return
       }
-      await performShare(billId, joinUrl)
+      await performShare(billId, joinUrl, message)
     },
     [
       checkpointAnswered,
@@ -432,9 +438,9 @@ export function HostOnboardingProvider({ children }: { children: ReactNode }) {
 
   function shareAfterCheckpoint() {
     if (!pendingShare) return
-    const { billId, joinUrl } = pendingShare
+    const { billId, joinUrl, message } = pendingShare
     // The share sheet opens only from a tap: nothing may be awaited before it.
-    void performShare(billId, joinUrl)
+    void performShare(billId, joinUrl, message)
     answerCheckpoint()
   }
 

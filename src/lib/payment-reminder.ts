@@ -1,4 +1,5 @@
 import { formatEur } from '#/lib/format-currency.ts'
+import { readsAsDefaultBillName } from '../../shared/default-bill-name.ts'
 import type { Debtor, DebtorBill } from '../../shared/bill-collection.ts'
 
 const reminderDateFormatter = new Intl.DateTimeFormat('bg-BG', {
@@ -9,7 +10,7 @@ const reminderDateFormatter = new Intl.DateTimeFormat('bg-BG', {
 function describeBill(bill: Pick<DebtorBill, 'restaurantName' | 'date'>) {
   const date = reminderDateFormatter.format(new Date(bill.date))
   const restaurant = bill.restaurantName.trim()
-  return restaurant
+  return restaurant && !readsAsDefaultBillName(restaurant)
     ? `сметката в „${restaurant}“ (${date})`
     : `сметката от ${date}`
 }

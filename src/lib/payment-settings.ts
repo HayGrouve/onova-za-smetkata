@@ -1,3 +1,4 @@
+import { readsAsDefaultBillName } from '../../shared/default-bill-name.ts'
 import { joinLabels } from '#/lib/participant-labels.ts'
 
 export interface PaymentSettings {
@@ -52,9 +53,11 @@ export function buildRevolutPaymentNote(
   if (names.length === 0) return undefined
   const joinedNames = joinLabels(names)
   const restaurant = restaurantName.trim()
-  const note = restaurant
-    ? `${restaurant} сметка за ${joinedNames}`
-    : `сметка за ${joinedNames}`
+  const note = readsAsDefaultBillName(restaurant)
+    ? `${restaurant} за ${joinedNames}`
+    : restaurant
+      ? `${restaurant} сметка за ${joinedNames}`
+      : `сметка за ${joinedNames}`
   return note.length <= REVOLUT_NOTE_MAX
     ? note
     : `${note.slice(0, REVOLUT_NOTE_MAX - 1).trimEnd()}…`

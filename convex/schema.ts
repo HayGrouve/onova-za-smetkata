@@ -88,6 +88,11 @@ export default defineSchema({
   bills: defineTable({
     ownerId: v.id('users'),
     restaurantName: v.string(),
+    /**
+     * The name is „Сметка 31.12“, filled in because nobody typed one: a name
+     * the Host types or a receipt prints takes its place, a new date moves it.
+     */
+    restaurantNameIsDefault: v.optional(v.boolean()),
     date: v.number(),
     note: v.optional(v.string()),
     status: v.union(v.literal('draft'), v.literal('final')),

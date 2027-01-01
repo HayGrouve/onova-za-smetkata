@@ -23,7 +23,7 @@ function relations(input: {
 describe('buildListSummaryFields', () => {
   it('computes totals, readiness, guest balances, and excludes Host from outstanding', () => {
     const empty = buildListSummaryFields(
-      { restaurantName: '', tipCents: 200 },
+      { tipCents: 200 },
       relations({
         participants: [{ _id: 'p1', name: 'Иван', sortOrder: 0 }],
         items: [{ _id: 'i1', unitPriceCents: 1000, quantity: 2 }],
@@ -32,13 +32,13 @@ describe('buildListSummaryFields', () => {
     expect(empty).toMatchObject({
       listBillTotalCents: 2200,
       listPrepared: false,
-      listFirstIncompleteStep: 1,
+      listFirstIncompleteStep: 3,
       listFreeUnitCount: 2,
       listHasPricedItems: true,
     })
 
     const withHost = buildListSummaryFields(
-      { restaurantName: 'Механа', tipCents: 0, hostParticipantId: 'p1' },
+      { tipCents: 0, hostParticipantId: 'p1' },
       relations({
         participants: [
           { _id: 'p1', name: 'Домакин', sortOrder: 0 },
