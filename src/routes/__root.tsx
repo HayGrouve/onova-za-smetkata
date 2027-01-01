@@ -2,12 +2,15 @@ import { RefreshCwIcon } from 'lucide-react'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import {
   HeadContent,
+  Navigate,
   Outlet,
   Scripts,
   createRootRoute,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
+import { useEffect } from 'react'
+import { toast } from 'sonner'
 import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 
@@ -30,10 +33,20 @@ import appCss from '../styles.css?url'
 import unboundedCyrillicUrl from '@fontsource-variable/unbounded/files/unbounded-cyrillic-wght-normal.woff2?url'
 import unboundedLatinUrl from '@fontsource-variable/unbounded/files/unbounded-latin-wght-normal.woff2?url'
 
+/** Back can still reach a deleted bill, once for each step taken in it. */
+function GoneBill({ reason }: { reason: string }) {
+  useEffect(() => {
+    toast(reason, { id: 'gone-bill' })
+  }, [reason])
+  return <Navigate to="/" replace />
+}
+
 function RootError({ error }: ErrorComponentProps) {
-  // A reason the server gave on purpose („Сметката не е намерена“) beats a
-  // generic one; a reload cannot fix it, so offer the way home as well.
+  // A reason the server gave on purpose beats a generic one.
   const reason = getConvexErrorData(error)
+  if (reason && isDefiniteErrorReason(reason)) {
+    return <GoneBill reason={reason} />
+  }
   return (
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-4 text-center">
       <div>
@@ -47,16 +60,14 @@ function RootError({ error }: ErrorComponentProps) {
           </p>
         ) : null}
       </div>
-      {isDefiniteErrorReason(reason) ? null : (
-        <Button
-          type="button"
-          className="h-11"
-          onClick={() => window.location.reload()}
-        >
-          <RefreshCwIcon className={ICON.button} aria-hidden />
-          Опитай отново
-        </Button>
-      )}
+      <Button
+        type="button"
+        className="h-11"
+        onClick={() => window.location.reload()}
+      >
+        <RefreshCwIcon className={ICON.button} aria-hidden />
+        Опитай отново
+      </Button>
       <Button asChild variant="outline" className="h-11">
         <a href="/">Към началото</a>
       </Button>

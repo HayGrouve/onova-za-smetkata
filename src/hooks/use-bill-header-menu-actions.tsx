@@ -219,8 +219,9 @@ export function useBillHeaderMenuActions({
     if (!confirmed) return
     setIsDeleting(true)
     try {
+      // Off the bill first: its page would go on reading what is deleted.
+      await navigate({ to: '/', replace: true })
       await removeBill({ billId })
-      await navigate({ to: '/' })
     } catch {
       toast.error('Неуспешно изтриване на сметката')
     } finally {

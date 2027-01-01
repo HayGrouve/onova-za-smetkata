@@ -43,7 +43,7 @@ export function DataSheet({ open, onOpenChange }: DataSheetProps) {
     setDeleting(true)
     try {
       // Off an open bill first: its page would go on reading what is erased.
-      await navigate({ to: '/' })
+      await navigate({ to: '/', replace: true })
       await deleteMyData({})
       // The quick bill lives only on this phone, out of the server's reach.
       writeQuickBill(null)

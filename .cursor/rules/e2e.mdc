@@ -23,7 +23,7 @@ Playwright covers critical-path guest/host browser flows. Full setup and failure
 | `host-account-route.spec.ts` | Avatar menu (only „Акаунт“ to the hub and „Изход“), Изход, `/abonament` and the `/user-profile` 308, no avatar on Guest pages |
 | `sign-in-bounce.spec.ts` | Signed-out Започни, deep links and old `/login` links bounce to Clerk sign-in with the full return URL |
 | `not-found.spec.ts` | 404 page; `/privacy`, `/terms`, `/user-profile/*` answer 308 |
-| `back-closes-layers.spec.ts` | Back closes the open question, sheet or menu, newest first, and only then leaves the bill |
+| `phone-back.spec.ts` | A close request (Android's Back) closes one layer at a time; Back gets past a closed or deleted bill |
 | `host-onboarding.spec.ts` | One guidance line on a new bill, stopped from the menu; welcome dismiss |
 
 ## Prerequisites
