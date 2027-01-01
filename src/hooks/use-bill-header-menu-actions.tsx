@@ -34,8 +34,8 @@ import {
 } from '#/lib/close-blockers.ts'
 import { stepForPhase } from '#/components/receipt/timeline.tsx'
 import {
-  flashSplitRest,
   scrollToFirstGiveBack,
+  scrollToFreeUnits,
 } from '#/lib/scroll-to-give-back.ts'
 import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
@@ -137,6 +137,17 @@ export function useBillHeaderMenuActions({
     })
   }, [billData, pendingRequests])
 
+  /** „Покажи“ leads to lines and slips, from any stage. */
+  async function openPhase(phase: 'table' | 'settle') {
+    if (!billId) return
+    setTableQrChoice(billId, 'folded')
+    await navigate({
+      to: '/bills/$billId',
+      params: { billId },
+      search: { step: stepForPhase(phase) },
+    })
+  }
+
   /** The tap on „Приключи сметката“: the footer's reasons, then its asks. */
   async function startFinalize() {
     // Nothing may sit on top of either dialog.
@@ -144,22 +155,20 @@ export function useBillHeaderMenuActions({
     if (!billData) return
     if (closeBlockers) {
       const understood = await confirm(closeBlockers.copy)
-      if (understood && closeBlockers.leadsToTable && billId) {
-        // „Раздели поравно“ is with the lines.
-        setTableQrChoice(billId, 'folded')
-        await navigate({
-          to: '/bills/$billId',
-          params: { billId },
-          search: { step: stepForPhase('table') },
-        })
-        flashSplitRest()
+      if (understood && closeBlockers.leadsToTable) {
+        await openPhase('table')
+        scrollToFreeUnits()
       }
       return
     }
     if (giveBack) {
       // Money still to give back is asked once, then closing goes on.
       const choice = await choose(getCloseWithMoneyBackCopy(giveBack))
-      if (choice === 'confirm') scrollToFirstGiveBack()
+      if (choice === 'confirm') {
+        // „Върнах ги“ is not on „Бележка“, nor under the QR code.
+        await openPhase('settle')
+        scrollToFirstGiveBack()
+      }
       if (choice === 'secondary') await handleFinalize()
       return
     }

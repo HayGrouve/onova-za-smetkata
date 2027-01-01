@@ -15,19 +15,21 @@ function outline(button: HTMLElement) {
   }, FLASH_MS)
 }
 
+/** A slow phone may take a while to open the other stage. */
+const WAIT_MS = 3_000
+
 /**
- * After „Покажи“: bring the first slip with „Върнах ги“ into view and outline
- * its button for a moment. With reduced motion it jumps instead of gliding.
+ * Bring the first one on screen into view and outline it for a moment, as
+ * soon as it is there. With reduced motion it jumps instead of gliding.
  */
-export function scrollToFirstGiveBack(triesLeft = 20): void {
+function leadTo(attribute: string, until = Date.now() + WAIT_MS): void {
   // A wide screen has the slips twice and shows one copy.
   const button = [
-    ...document.querySelectorAll<HTMLElement>(`[${GIVE_BACK_ATTR}]`),
+    ...document.querySelectorAll<HTMLElement>(`[${attribute}]`),
   ].find((candidate) => candidate.getClientRects().length > 0)
   if (!button) {
-    // Coming back from the QR code they render a frame or two later.
-    if (triesLeft > 0) {
-      window.requestAnimationFrame(() => scrollToFirstGiveBack(triesLeft - 1))
+    if (Date.now() < until) {
+      window.requestAnimationFrame(() => leadTo(attribute, until))
     }
     return
   }
@@ -42,17 +44,8 @@ export function scrollToFirstGiveBack(triesLeft = 20): void {
   outline(button)
 }
 
-/**
- * After „Покажи“ switched to „Маса“: outline „Раздели поравно“ once it is
- * on screen (the switch renders it a frame or two later).
- */
-export function flashSplitRest(triesLeft = 20): void {
-  const button = document.querySelector<HTMLElement>(`[${SPLIT_REST_ATTR}]`)
-  if (button) {
-    outline(button)
-    return
-  }
-  if (triesLeft > 0) {
-    window.requestAnimationFrame(() => flashSplitRest(triesLeft - 1))
-  }
-}
+/** After „Покажи“: the first slip with „Върнах ги“. */
+export const scrollToFirstGiveBack = () => leadTo(GIVE_BACK_ATTR)
+
+/** After „Покажи“: the row with the free Units („Раздели поравно“). */
+export const scrollToFreeUnits = () => leadTo(SPLIT_REST_ATTR)

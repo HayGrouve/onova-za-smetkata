@@ -336,6 +336,10 @@ it('keeps saying who owes while „Отмени“ is up', async () => {
     page.rerender(viewOf(later))
     expect(screen.getByLabelText('Отмени: 2 бройки са твои')).toBeTruthy()
     expect(dockText()).toBe('Чакаме Боби, 3,00 €')
+    // The sum is at the end: nothing may cut the text there.
+    const dock = screen.getByTestId('dock-text')
+    expect(dock.querySelector('[class*="line-clamp"], .truncate')).toBeNull()
+    expect(dock.closest('[class*="line-clamp"], .truncate')).toBeNull()
   } finally {
     vi.useRealTimers()
   }

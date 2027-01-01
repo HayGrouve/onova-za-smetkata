@@ -100,7 +100,7 @@ interface DockView {
   text: string | null
   /** After the bold line, in plain type. */
   details?: string
-  /** Text above a button as wide as the dock. */
+  /** Text above a button as wide as the dock: always with a sum in it. */
   stacked?: boolean
   button?: {
     label: string
@@ -111,13 +111,6 @@ interface DockView {
   }
   link?: { label: string; onClick: () => void }
 }
-
-/**
- * What two lines beside the button hold on the narrowest phone. A longer text
- * goes above it: the sum is at its end and must not be the part that is cut.
- */
-const BESIDE_REMIND = 34
-const BESIDE_SHOW = 44
 
 /**
  * The dock of „Маса“ and „Плащане“: the one next step (`tableDock`), with one
@@ -264,7 +257,7 @@ export function TableDockActions({
         )
         return {
           text,
-          stacked: text.length > BESIDE_SHOW,
+          stacked: true,
           button: { label: C.show, onClick: showGiveBack },
           ...(dock.canClose
             ? {
@@ -292,7 +285,7 @@ export function TableDockActions({
         const text = C.owes(dock.seatIds.map(labelOf), formatEur(dock.cents))
         return {
           text,
-          stacked: text.length > BESIDE_REMIND,
+          stacked: true,
           button,
           link: {
             label: C.gotItOtherwise,
@@ -388,7 +381,15 @@ export function TableDockActions({
                 dock.kind === 'giveBack' ? 'settle-money-back' : 'dock-text'
               }
             >
-              <b className="line-clamp-2 font-semibold">{view.text}</b>
+              {/* A text with a sum is never cut: its names already are. */}
+              <b
+                className={cn(
+                  'font-semibold',
+                  view.details ? 'line-clamp-2' : 'block',
+                )}
+              >
+                {view.text}
+              </b>
               {view.details ? (
                 <>
                   {' '}
