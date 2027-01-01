@@ -150,7 +150,11 @@ function BillEditorContent({
   const phase = phaseForStep(step)
   // Names are optional: Guests add themselves from the link, and a bill with
   // no restaurant goes on as „Сметка 31.12“.
-  const blockers = items.length === 0 ? ['Добави поне един ред.'] : []
+  const noLinesYet =
+    receiptScan.status.tone === 'busy'
+      ? 'Още четем бележката.'
+      : 'Добави поне един ред.'
+  const blockers = items.length === 0 ? [noLinesYet] : []
 
   const restaurantField = (
     <div>
