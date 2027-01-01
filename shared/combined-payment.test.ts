@@ -10,6 +10,7 @@ import {
   isSoloPaymentRequest,
   getCoveredParticipantIds,
   getCoveredAmountsFromRequest,
+  notInRequestCents,
 } from './combined-payment'
 import type { BillTotals, ParticipantTotals } from './bill-calculations'
 
@@ -190,5 +191,22 @@ describe('request status and covered-seat helpers', () => {
         coveredAmountCents: 920,
       }),
     ).toEqual({ p2: 920 })
+  })
+})
+
+describe('notInRequestCents', () => {
+  it('counts per seat what was taken after sending, and lets a cheaper seat hide nothing', () => {
+    const left = (owes: Record<string, number>) =>
+      notInRequestCents(
+        { amountBySeat: { ani: 350, bobi: 500 } },
+        Object.keys(owes),
+        (id) => owes[id],
+      )
+    expect(left({ ani: 350, bobi: 500 })).toBe(0)
+    expect(left({ ani: 530, bobi: 500 })).toBe(180)
+    // Боби gave a Unit back: Ани still owes what she took.
+    expect(left({ ani: 530, bobi: 200 })).toBe(180)
+    // A seat that owed nothing when it was sent is not in it at all.
+    expect(left({ ani: 350, viki: 120 })).toBe(120)
   })
 })

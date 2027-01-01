@@ -171,3 +171,21 @@ export function getCoveredAmountsFromRequest(
   }
   return {}
 }
+
+/**
+ * What these seats still owe beyond a Sent request: Units taken after it went.
+ * Seat by seat, so one that got cheaper does not hide what another took.
+ */
+export function notInRequestCents(
+  request: { amountBySeat?: Partial<Record<string, number>> } | null,
+  seatIds: readonly string[],
+  remainingOf: (seatId: string) => number,
+): number {
+  const inIt = request?.amountBySeat
+  // Nothing sent, or a server from before it said so.
+  if (!inIt) return 0
+  return seatIds.reduce(
+    (sum, id) => sum + Math.max(0, remainingOf(id) - (inIt[id] ?? 0)),
+    0,
+  )
+}

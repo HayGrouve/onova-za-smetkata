@@ -1044,7 +1044,14 @@ describe('privacy projections and authorization', () => {
         billId: billA.billId,
         sessionToken: ani.sessionToken,
       }),
-    ).toEqual(onScreen)
+    ).toEqual({
+      ...onScreen,
+      // Its own request only: what it pays for each seat.
+      amountBySeat: {
+        [billA.seats['Ани']]: 300,
+        [billA.seats['Боби']]: 300,
+      },
+    })
     expect(
       await billA.host.query(api.combinedPayments.listPendingForBill, {
         billId: billA.billId,

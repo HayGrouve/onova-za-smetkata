@@ -57,12 +57,26 @@ export const getPendingForGuest = query({
     billId: v.id('bills'),
     sessionToken: v.string(),
   },
-  returns: v.union(shownRequest, v.null()),
+  returns: v.union(
+    shownRequest.extend({
+      /** What it pays for each of its seats, the sender's own included. */
+      amountBySeat: v.record(v.string(), v.number()),
+    }),
+    v.null(),
+  ),
   handler: async (ctx, args) => {
     const guest = await findGuest(ctx, args)
     if (!guest) return null
     const pending = await pendingPayRequestOf(ctx, guest.session)
-    return pending && toShownRequest(pending)
+    return (
+      pending && {
+        ...toShownRequest(pending),
+        amountBySeat: {
+          ...getCoveredAmountsFromRequest(pending),
+          [pending.payerParticipantId]: pending.payerAmountCents,
+        },
+      }
+    )
   },
 })
 
