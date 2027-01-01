@@ -52,22 +52,37 @@ export function useStartBill() {
   function mayStart(kind: BillStart['kind']): boolean {
     if (attemptRef.current || saysOffline()) return false
     const now = Date.now()
-    const usedUp = [
-      ...(limits?.bill ?? []),
-      ...(kind === 'photos' ? (limits?.scan ?? []) : []),
-    ].find((limit) => limit.until > now)
+    const isUsedUp = (limit: { until: number }) => limit.until > now
+    const noBill = limits?.bill.find(isUsedUp)
+    const noScan = kind === 'photos' ? limits?.scan.find(isUsedUp) : undefined
+    const usedUp = noBill ?? noScan
     if (!usedUp) return true
     if (usedUp.quota) openPaywall(usedUp.quota, usedUp.message)
-    else toast.error(usedUp.message)
+    else if (noBill) toast.error(usedUp.message)
+    else {
+      // The toast lies over the button of the same name, so it has its own.
+      toast.error(usedUp.message, {
+        action: {
+          label: 'Въведи на ръка',
+          onClick: () => {
+            if (mayStart('manual')) void start({ kind: 'manual' })
+          },
+        },
+        actionButtonStyle: { height: 44 },
+      })
+    }
     return false
   }
 
-  /** Make the bill and open it on „Бележка“, where the photos go up. */
+  /**
+   * Make the bill and open it on „Бележка“, where the photos go up. False when
+   * nothing came of it here: given up on, refused, or the Host went on.
+   */
   async function start(
     begin: BillStart,
     create: () => Promise<Id<'bills'>> = () => createBill({}),
-  ) {
-    if (attemptRef.current) return
+  ): Promise<boolean> {
+    if (attemptRef.current) return false
     const attempt = Symbol()
     const givenUp = () => attemptRef.current !== attempt
     attemptRef.current = attempt
@@ -79,7 +94,7 @@ export function useStartBill() {
     try {
       const billId = await create()
       // Left empty, it is the bill the next start opens.
-      if (givenUp()) return
+      if (givenUp()) return false
       leaveStartFor(billId, begin)
       const open = () =>
         navigate({
@@ -92,15 +107,21 @@ export function useStartBill() {
         router.history.location.pathname !== startedOn
       ) {
         // The Host went on with something else: it waits for them on Home.
-        toast('Новата сметка е готова и те чака в началото.', {
-          action: { label: 'Отвори', onClick: () => void open() },
-        })
-        return
+        // The photo lives in this page only, so the toast asks for it now.
+        toast(
+          begin.kind === 'photos'
+            ? 'Новата сметка е готова. Отвори я, за да влезе снимката.'
+            : 'Новата сметка е готова и те чака в началото.',
+          { action: { label: 'Отвори', onClick: () => void open() } },
+        )
+        return mountedRef.current
       }
       await open()
+      return true
     } catch (error) {
-      if (givenUp() || handleMutationError(error)) return
+      if (givenUp() || handleMutationError(error)) return false
       toast.error(getConvexErrorData(error) ?? BILL_NOT_MADE)
+      return false
     } finally {
       clearTimeout(slowTimer)
       if (!givenUp()) {

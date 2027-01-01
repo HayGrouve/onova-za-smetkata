@@ -21,7 +21,7 @@ export const OCR_SCANS_PER_HOST_PER_HOUR = 20
 export const OCR_SCANS_PER_DAY = 25 * OCR_SCANS_PER_HOST_PER_HOUR
 
 export const OCR_DAY_LIMIT_MESSAGE =
-  'Днес са прочетени твърде много бележки. Добави редовете ръчно или опитай пак утре.'
+  'Днес са прочетени твърде много бележки. Пак можеш утре.'
 
 /**
  * Receipt scans one Host may start in a day (UTC), so no single Акаунт can use
@@ -30,7 +30,7 @@ export const OCR_DAY_LIMIT_MESSAGE =
 export const OCR_SCANS_PER_HOST_PER_DAY = 60
 
 export const HOST_OCR_DAY_LIMIT_MESSAGE =
-  'Стигна дневния лимит за четене на бележки. Добави редовете ръчно или опитай пак утре.'
+  'Стигна дневния лимит за четене на бележки. Пак можеш утре.'
 
 export function dayKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10)
