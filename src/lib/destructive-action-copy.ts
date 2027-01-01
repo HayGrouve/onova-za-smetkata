@@ -14,6 +14,8 @@ export type ConfirmOptions = {
   lead?: string
   /** Separate points, shown left-aligned one under another. */
   reasons?: string[]
+  /** „Мария … платени 28,40 €“, one per line; the description goes under. */
+  rows?: Array<{ key: string; label: string; value: string }>
   confirmLabel?: string
   /** null: one button only, the dialog just tells something. */
   cancelLabel?: string | null
@@ -34,6 +36,7 @@ function withDefaults(options: ConfirmOptions): Required<ConfirmOptions> {
     description: options.description ?? '',
     lead: options.lead ?? '',
     reasons: options.reasons ?? [],
+    rows: options.rows ?? [],
     confirmLabel: options.confirmLabel ?? DEFAULTS.confirmLabel,
     cancelLabel:
       options.cancelLabel === null

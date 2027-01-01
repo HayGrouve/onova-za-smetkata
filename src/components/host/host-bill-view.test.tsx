@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { getFunctionName } from 'convex/server'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { HostBillView } from './host-bill-view.tsx'
 import { setTableQrChoice } from '#/lib/table-qr.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
@@ -11,13 +12,31 @@ import type { Id } from '../../../convex/_generated/dataModel'
 /** What `combinedPayments.listPendingForBill` answers. */
 let waiting: unknown[] | undefined = []
 let paymentDetails: 'loading' | 'configured' | 'unconfigured' = 'configured'
+const mutate = vi.hoisted(() =>
+  vi.fn((_name: string, _args: unknown): Promise<unknown> =>
+    Promise.resolve(null),
+  ),
+)
 vi.mock('convex/react', () => ({
-  useMutation: () => vi.fn(),
+  useMutation:
+    (ref: Parameters<typeof getFunctionName>[0]) => (args: unknown) =>
+      mutate(getFunctionName(ref), args),
   useQuery: (query: Parameters<typeof getFunctionName>[0]) =>
     getFunctionName(query) === 'bills:get' ? data : waiting,
 }))
+const confirm = vi.hoisted(() => vi.fn())
+const shareOrCopyText = vi.hoisted(() => vi.fn())
+vi.mock('#/lib/bill-share.ts', () => ({ shareOrCopyText }))
+vi.mock('sonner', () => ({
+  toast: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}))
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
-vi.mock('#/hooks/use-active-seats.ts', () => ({ useActiveSeats: () => [] }))
+let active: Array<{ participantId: string }> = []
+vi.mock('#/hooks/use-active-seats.ts', () => ({ useActiveSeats: () => active }))
 vi.mock('#/components/bills/payment-settings-provider.tsx', () => ({
   usePaymentSettings: () => ({ settings: null, status: paymentDetails }),
   usePaymentSettingsSheet: () => ({ openPaymentSettings: vi.fn() }),
@@ -29,7 +48,7 @@ vi.mock('#/components/host-onboarding/host-onboarding-provider.tsx', () => ({
   }),
 }))
 vi.mock('#/components/confirm-action-provider.tsx', () => ({
-  useConfirmAction: () => ({ confirm: vi.fn() }),
+  useConfirmAction: () => ({ confirm, choose: vi.fn() }),
 }))
 
 beforeEach(() => {
@@ -55,6 +74,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   waiting = []
+  active = []
+  vi.clearAllMocks()
   paymentDetails = 'configured'
   setTableQrChoice('bill', null)
   vi.unstubAllGlobals()
@@ -111,7 +132,7 @@ it('the seat picked on „Маса“ is one of the holders on „Плащане
   expect(lineName()).toBe('свободни 0 от 3, за Ани 2, взето и от Боби')
 
   page.rerender(view('settle'))
-  fireEvent.click(screen.getByText('Покажи'))
+  fireEvent.click(screen.getByText('Редове и суми'))
   expect(lineName()).toBe('свободни 0 от 3, взето от Ани, Боби')
 })
 
@@ -133,14 +154,10 @@ const aniPays = {
 const hiddenOnPhone = (element: HTMLElement) =>
   element.closest('[class~="max-md:hidden"], [class~="hidden"]') !== null
 
-it('across assemble, table, and settle a waiting payment and the next step always show, even on a phone that once folded the dock', () => {
+it('a waiting payment shows in every phase, even on a phone that once folded the dock, and on „Маса“ and „Плащане“ it is the only step', () => {
   waiting = [aniPays]
-  const { confirm } = COMBINED_PAYMENT_MESSAGES
-  for (const [phase, next] of [
-    ['assemble', 'Покажи QR кода'],
-    ['table', 'Към плащане'],
-    ['settle', 'Приключи'],
-  ] as const) {
+  const confirmIt = COMBINED_PAYMENT_MESSAGES.confirm
+  for (const phase of ['assemble', 'table', 'settle'] as const) {
     cleanup()
     render(
       <HostBillView
@@ -151,10 +168,13 @@ it('across assemble, table, and settle a waiting payment and the next step alway
       />,
     )
     // One „Потвърди“ per transfer.
-    for (const name of [confirm, 'Не виждам превода', next]) {
+    for (const name of [confirmIt, 'Не виждам превода']) {
       const buttons = screen.getAllByRole('button', { name })
       expect(buttons).toHaveLength(1)
       expect(hiddenOnPhone(buttons[0])).toBe(false)
+    }
+    for (const name of ['Напомни в чата', 'Приключи', 'Те са мои']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
     }
   }
 })
@@ -229,5 +249,133 @@ it('says Guests cannot transfer money only once it is known that there is neithe
     paymentDetails = status
     render(view('table'))
     expect(warning() !== null).toBe(shown)
+  }
+})
+
+/** Ани has one beer of three and paid for it; `extra` changes the bill. */
+const aniPaid = (extra: Partial<Props['data']> = {}) =>
+  ({
+    ...data,
+    assignments: data.assignments.slice(0, 1),
+    payments: [
+      { _id: 'p1', participantId: 'Ани', amountCents: 300, paidAt: 1 },
+    ],
+    ...extra,
+  }) as Props['data']
+
+const show = (bill: Props['data'], phase: Props['phase'] = 'table') =>
+  render(
+    <HostBillView
+      billId={'bill' as Id<'bills'>}
+      data={bill}
+      phase={phase}
+      onPhase={vi.fn()}
+    />,
+  )
+/** Past the moment a button that just came up waits. */
+const settle = () => act(() => vi.advanceTimersByTime(800))
+const tap = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await Promise.resolve()
+  })
+}
+const dockText = () =>
+  screen.getByTestId('dock-text').textContent.replaceAll('\u00a0', ' ')
+
+it('once everybody who took something paid, „Те са мои“ takes exactly the Units on screen and can be undone', async () => {
+  vi.useFakeTimers()
+  try {
+    show(aniPaid())
+    const button = () => screen.getByRole('button', { name: 'Те са мои' })
+    expect(dockText()).toBe('Ани плати. Остават 2 бройки за 6,00 €:2 × Бира')
+    // It may stand where „Потвърди“ just was: not tappable at once.
+    expect(button()).toHaveProperty('disabled', true)
+    settle()
+    expect(button().getAttribute('data-variant')).toBe('default')
+
+    await tap('Те са мои')
+    const units = [
+      { itemId: 'beer', unitIndex: 1 },
+      { itemId: 'beer', unitIndex: 2 },
+    ]
+    expect(mutate).toHaveBeenLastCalledWith('assignments:takeLeftovers', {
+      billId: 'bill',
+      units,
+    })
+    mutate.mockResolvedValueOnce({ kept: 0 })
+    await tap('Отмени: 2 бройки са твои')
+    expect(mutate).toHaveBeenLastCalledWith('assignments:undoLeftovers', {
+      billId: 'bill',
+      units,
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('names who came in and took nothing, and then „Те са мои“ is not the red button', () => {
+  active = [{ participantId: 'Ани' }, { participantId: 'Боби' }]
+  show(aniPaid())
+  expect(dockText()).toContain('Ани плати. Боби още нищо не взе.')
+  expect(
+    screen
+      .getByRole('button', { name: 'Те са мои' })
+      .getAttribute('data-variant'),
+  ).toBe('outline')
+})
+
+it('closes from „Маса“ once nothing is free and nobody owes, after saying who paid what', async () => {
+  vi.useFakeTimers()
+  try {
+    confirm.mockResolvedValueOnce(true)
+    show(
+      aniPaid({
+        assignments: data.assignments.map((row, index) => ({
+          ...row,
+          participantId: index === 0 ? 'Ани' : 'host',
+        })) as Props['data']['assignments'],
+      }),
+    )
+    settle()
+    await tap('Приключи')
+    const [question] = confirm.mock.calls[0] as [
+      { rows: Array<{ label: string; value: string }> },
+    ]
+    expect(
+      question.rows.map(({ label, value }) =>
+        `${label}: ${value}`.replaceAll('\u00a0', ' '),
+      ),
+    ).toEqual(['Ани: платени 3,00 €', 'Боби: нищо не взе', 'Ти: 6,00 €'])
+    expect(mutate).toHaveBeenCalledWith('bills:finalize', { billId: 'bill' })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('sends one reminder naming everybody who owes; a closed share sheet is no error', async () => {
+  vi.useFakeTimers()
+  try {
+    for (const phase of ['table', 'settle'] as const) {
+      cleanup()
+      vi.clearAllMocks()
+      setTableQrChoice('bill', 'folded')
+      show(data, phase)
+      settle()
+      shareOrCopyText.mockRejectedValueOnce(
+        Object.assign(new Error('closed'), { name: 'AbortError' }),
+      )
+      await tap('Напомни в чата')
+      const [text] = shareOrCopyText.mock.calls[0] as [string]
+      expect(text.replaceAll('\u00a0', ' ')).toContain(
+        'Ани 6,00 €, Боби 3,00 €',
+      )
+      expect(toast.error).not.toHaveBeenCalled()
+      shareOrCopyText.mockRejectedValueOnce(new Error('denied'))
+      await tap('Напомни в чата')
+      expect(toast.error).toHaveBeenCalledTimes(1)
+    }
+  } finally {
+    vi.useRealTimers()
   }
 })

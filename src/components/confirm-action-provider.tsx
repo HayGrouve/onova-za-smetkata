@@ -21,6 +21,7 @@ import { Button, buttonVariants } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
 import { Label } from '#/components/ui/label.tsx'
 import { cn } from '#/lib/utils.ts'
+import { LeaderRow } from '#/components/receipt/paper.tsx'
 import type { ConfirmOptions } from '#/lib/destructive-action-copy.ts'
 import { createConfirmActionState } from '#/lib/confirm-action-state.ts'
 import type { ConfirmChoice } from '#/lib/confirm-action-state.ts'
@@ -57,6 +58,7 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
       description: options.description ?? '',
       lead: options.lead ?? '',
       reasons: options.reasons ?? [],
+      rows: options.rows ?? [],
       confirmLabel: options.confirmLabel ?? 'Потвърди',
       cancelLabel:
         options.cancelLabel === null ? null : (options.cancelLabel ?? 'Отказ'),
@@ -94,7 +96,21 @@ export function ConfirmActionProvider({ children }: { children: ReactNode }) {
         <AlertDialogContent className="max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>{request?.title}</AlertDialogTitle>
-            {request?.lead ? (
+            {request?.rows.length ? (
+              // Who and what, like lines on the receipt, then the note.
+              <AlertDialogDescription asChild>
+                <div className="space-y-3">
+                  <ul className="space-y-2 text-left text-foreground">
+                    {request.rows.map((row) => (
+                      <li key={row.key}>
+                        <LeaderRow label={row.label} value={row.value} strong />
+                      </li>
+                    ))}
+                  </ul>
+                  <p>{request.description}</p>
+                </div>
+              </AlertDialogDescription>
+            ) : request?.lead ? (
               // A bold first line, then the points under it, left-aligned.
               <AlertDialogDescription asChild>
                 <div className="space-y-1.5 text-left">

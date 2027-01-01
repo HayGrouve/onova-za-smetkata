@@ -2,15 +2,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import {
-  ArrowRightIcon,
-  ChevronDownIcon,
-  LockIcon,
-  QrCodeIcon,
-  Share2Icon,
-  SplitIcon,
-} from 'lucide-react'
+import type { ComponentProps, ReactNode } from 'react'
+import { ChevronDownIcon, LockIcon, QrCodeIcon, Share2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { CombinedPaymentBanner } from '#/components/bills/combined-payment-banner.tsx'
 import { ParticipantDetailSheet } from '#/components/bills/participant-detail-sheet.tsx'
@@ -25,6 +18,11 @@ import {
 import type { HostSlipModel } from '#/components/host/host-slips.tsx'
 import { HostUnitDrawer } from '#/components/host/host-unit-drawer.tsx'
 import { preloadJoinQr } from '#/components/host/join-qr.tsx'
+import {
+  DockBox,
+  FreeUnitsRow,
+  TableDockActions,
+} from '#/components/host/table-dock.tsx'
 import { TableQr } from '#/components/host/table-qr.tsx'
 import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { ClaimLine } from '#/components/receipt/claim-line.tsx'
@@ -40,19 +38,17 @@ import {
   ActivityFeed,
   SeatsRail,
   TransientTicker,
-  UndoButton,
   toRailSeats,
   useUndo,
 } from '#/components/receipt/table.tsx'
-import type { RailSeat, UndoEntry } from '#/components/receipt/table.tsx'
+import type { RailSeat } from '#/components/receipt/table.tsx'
 import { ReceiptLoading } from '#/components/receipt/receipt-states.tsx'
 import { Timeline } from '#/components/receipt/timeline.tsx'
 import type { Phase } from '#/components/receipt/timeline.tsx'
 import { Button } from '#/components/ui/button.tsx'
-import { freeUnitsText, freeUnitsWord } from '../../../shared/unit-coverage.ts'
-import { useConfirmAction } from '#/components/confirm-action-provider.tsx'
 import { useBillActivity } from '#/hooks/use-bill-activity.ts'
 import { useDockInset } from '#/hooks/use-dock-inset.ts'
+import { useSplitRest } from '#/hooks/use-split-rest.ts'
 import { useTableQr, useTableQrDecided } from '#/hooks/use-table-qr.ts'
 import { useShortPhone } from '#/hooks/use-short-phone.ts'
 import { useFlashError } from '#/hooks/use-flash-error.ts'
@@ -65,21 +61,11 @@ import { formatEur } from '#/lib/format-currency.ts'
 import { GuidanceTarget } from '#/lib/guidance-focus/guidance-target.tsx'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import type { GuidanceFocusHandle } from '#/lib/guidance-focus/use-guidance-focus.ts'
-import { navigateToFinalBillSummary } from '#/lib/navigate-to-final-bill-summary.ts'
-import { buildParticipantLabels, joinLabels } from '#/lib/participant-labels.ts'
-import { buildCloseBlockers } from '#/lib/close-blockers.ts'
-import {
-  getCloseWithMoneyBackCopy,
-  getEvenSplitCopy,
-  EVEN_SPLIT_COPY,
-} from '#/lib/destructive-action-copy.ts'
+import { buildTableReminder } from '#/lib/payment-reminder.ts'
+import { buildParticipantLabels } from '#/lib/participant-labels.ts'
 import { linesCopy } from '#/lib/scan-lines-toast.ts'
 import { cn } from '#/lib/utils.ts'
-import {
-  calculateBillTotals,
-  validateBillForFinalize,
-} from '../../../shared/bill-calculations.ts'
-import type { ValidationError } from '../../../shared/bill-calculations.ts'
+import { calculateBillTotals } from '../../../shared/bill-calculations.ts'
 import {
   billContextOf,
   toBillCalculationSnapshot,
@@ -94,13 +80,8 @@ import {
   coveringSenderOf,
   netSentBySeat,
 } from '../../../shared/overpay.ts'
-import {
-  SPLIT_REST_ATTR,
-  flashSplitRest,
-  scrollToFirstGiveBack,
-} from '#/lib/scroll-to-give-back.ts'
-import type { EvenSplitSeats } from '../../../shared/even-split.ts'
 import type { ClaimGroup, UnitRef } from '../../../shared/claim-groups.ts'
+import { tableDock } from '../../../shared/table-dock.ts'
 import {
   buildLiveReceipt,
   buildSeatLedger,
@@ -439,7 +420,63 @@ function HostBillTable({
     }
   }
 
-  const finalizeErrors = validateBillForFinalize(snapshot.calculationInput)
+  const [linesShown, setLinesShown] = useState(false)
+  const leftLines = receipt.lines
+    .map((line) => ({
+      name: line.name,
+      units: line.units.filter((unit) => membersOf(unit).length === 0),
+    }))
+    .filter((line) => line.units.length > 0)
+  const extrasText = withExtrasText(receipt.extras)
+  const { splitRest, disabled: cannotSplit } = useSplitRest({
+    billId,
+    hostId: bill.hostParticipantId,
+    split: evenSplitSeats({
+      participants: receipt.seatOrder,
+      hostParticipantId: bill.hostParticipantId,
+      payments,
+      owedCents: Object.fromEntries(
+        Object.entries(totals.byParticipant).map(([id, seat]) => [
+          id,
+          seat.owedCents,
+        ]),
+      ),
+      sentRequests: pendingRequests ?? [],
+    }),
+    labels,
+    freeUnits,
+    freeCents,
+    freeWithExtrasCents: receipt.freeWithExtrasCents,
+    extrasText,
+    freeUnitName: freeUnits === 1 ? (leftLines[0]?.name ?? '') : '',
+    othersOpenOn: Object.fromEntries(
+      slips.map((slip) => [
+        slip.seat.id,
+        slip.othersOnMe.filter((note) => note.state === 'open'),
+      ]),
+    ),
+  })
+  const freeUnitsRow =
+    freeUnits > 0 ? (
+      <FreeUnitsRow
+        count={freeUnits}
+        cents={freeCents}
+        disabled={cannotSplit}
+        onSplit={splitRest}
+      />
+    ) : null
+  const giveBack = giveBackOf(
+    moneyBackToGive.map((back) => ({
+      name: back.toLabel,
+      amount: formatEur(back.cents),
+    })),
+  )
+  const moneyBackCents = moneyBackToGive.reduce(
+    (sum, back) => sum + back.cents,
+    0,
+  )
+  // Nothing left to collect but money to give back: say that instead of 0.
+  const owedBack = receipt.outstandingCents === 0 && moneyBackCents > 0
 
   const lines = assembling ? (
     assemble.body
@@ -455,7 +492,6 @@ function HostBillTable({
       setOpenKey={setOpenKey}
       onPaint={(group) => void paint(group)}
       lineError={lineError}
-      freeUnits={freeUnits}
       onBackToAssemble={onPhase ? () => onPhase('assemble') : undefined}
     />
   )
@@ -464,15 +500,9 @@ function HostBillTable({
     ? labels[bill.hostParticipantId]
     : undefined
 
-  // A waiting payment takes the seats' place: on „Бележка“ always (the people
-  // are on the page too), on „Маса“ when a short phone has no room for both.
-  // A picked person stays in sight, since taps give lines to them. With the QR
-  // open there is nothing to give: who came in is under the code.
-  const railInDock =
-    (activePhase === 'assemble' && !paymentsWait) ||
-    (activePhase === 'table' &&
-      !qrOpen &&
-      !(noRoomForSeats && paymentsWait && !brushId))
+  // On „Бележка“ a waiting payment takes the seats' place: the people are on
+  // the page too. On „Маса“ they are over the lines.
+  const railInDock = activePhase === 'assemble' && !paymentsWait
   // While the table waits, the dock's red button is „Сподели линка“.
   const dockShares =
     waitingForGuests || (qrOpen && nobodyJoined && freeUnits > 0)
@@ -500,110 +530,158 @@ function HostBillTable({
   // With adding off, somebody has to be on the bill for a Guest to come in as.
   const canJoin = bill.guestsMayAdd !== false || !waitingForGuests
 
-  const paper = qrOpen ? (
-    <TableQr
-      restaurantName={shownBillName(bill)}
-      joinUrl={joinUrl}
-      whatToDo={
-        !canJoin
-          ? 'Добави хората, после да сканират.'
-          : bill.guestsMayAdd === false ||
-              guestSeats.some((p) => !p.addedByGuest)
-            ? 'Сканирай, избери име, отбележи своето.'
-            : 'Сканирай, въведи име, отбележи своето.'
-      }
-      lineCount={receipt.lines.length}
-      totalCents={totals.billTotalCents}
-      joinedSeats={railSeats.filter(
-        ({ seat, joined }) => !seat.isHost && (joined || seat.addedByGuest),
-      )}
-      onSeat={setDetailId}
-      // On a short phone a payment to confirm needs the room more.
-      saysNoWayToPay={!(noRoomForSeats && paymentsWait)}
-      onShowLines={() => showQr(false)}
-      guidanceFocus={guidanceFocus}
+  const slipStack = (
+    <SlipStack
+      billId={billId}
+      slips={slips}
+      big={activePhase !== 'table'}
+      readOnly={final}
+      onOpen={setDetailId}
     />
-  ) : (
-    <div className="relative">
+  )
+
+  const paper =
+    activePhase === 'settle' ? (
+      // „Плащане“: what is left and the people; the lines are folded away.
       <div className="paper-shadow">
-        <div className="paper paper-top thermal relative px-4 pb-4 sm:px-6">
-          <ReceiptHeader
-            date={bill.date}
-            right={hostName ? `Маса на ${hostName}` : undefined}
-            title={
-              assembling ? (
-                assemble.title
-              ) : (
-                <div className="flex items-start justify-between gap-3">
-                  <RestaurantTitle name={bill.restaurantName} />
-                  {/* On phones it sits with the people, while they are there. */}
-                  {railInDock || !qrAction ? null : (
-                    <div className="md:hidden">{qrAction}</div>
-                  )}
-                </div>
-              )
-            }
-          >
-            {bill.note && !assembling ? (
-              <p className="mt-2 text-[12px] text-ink-muted">{bill.note}</p>
-            ) : null}
-          </ReceiptHeader>
-          <Rule />
-          {guidanceFocus && activePhase === 'table' ? (
-            // Watching people claim, then giving out the leftovers: both on the lines.
-            <GuidanceTarget stepId="claims" focus={guidanceFocus}>
-              <GuidanceTarget stepId="allocation" focus={guidanceFocus}>
-                {lines}
-              </GuidanceTarget>
-            </GuidanceTarget>
-          ) : (
-            lines
-          )}
-          <Rule />
-          <ReceiptTotals
-            subtotalCents={receipt.subtotalCents}
-            extras={receipt.extras}
-          >
-            {freeUnits > 0 && !assembling ? (
-              <div className="flex items-baseline text-ink-muted">
-                <span>{freeUnitsWord(freeUnits)}</span>
-                <span className="leader" aria-hidden />
-                <span>
-                  {freeUnits} бр., {formatEur(freeCents)}
-                </span>
-              </div>
-            ) : null}
-          </ReceiptTotals>
-          {final ? (
-            // On its own strip of paper: it must not lie over „Покажи“.
-            <motion.div
-              initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
-              animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 18 }}
-              className="pointer-events-none mt-6 mb-3 flex justify-center"
-            >
-              <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
-                Приключена
+        <div className="paper paper-top thermal relative px-4 pb-3 sm:px-6">
+          <p className="truncate text-[11px] text-ink-muted">
+            {shownBillName(bill)}
+          </p>
+          <div className="mt-1 flex flex-wrap items-end justify-between gap-x-3">
+            <p className="leading-tight">
+              <span className="block text-[12px] text-ink-muted">
+                {owedBack ? 'Да върнеш' : 'Остават'}
               </span>
-            </motion.div>
-          ) : null}
+              <span
+                className="font-display text-[26px] font-bold"
+                data-testid="settle-amount"
+              >
+                {formatEur(
+                  owedBack ? moneyBackCents : receipt.outstandingCents,
+                )}
+              </span>
+            </p>
+            {owedBack ? null : (
+              <span className="pb-1 text-[12px] text-ink-muted">
+                от {formatEur(totals.billTotalCents)}
+              </span>
+            )}
+          </div>
+          {freeUnitsRow}
         </div>
-        {/* Slips continue the paper on phones; wider screens give them a column. */}
-        <div className={cn('paper', assembling ? 'hidden' : 'md:hidden')}>
-          <SlipStack
-            billId={billId}
-            slips={slips}
-            big={activePhase !== 'table'}
-            readOnly={final}
-            restaurantName={bill.restaurantName}
-            joinUrl={joinUrl}
-            onOpen={setDetailId}
-          />
+        <div className="paper">{slipStack}</div>
+        <div className="paper bg-paper px-4 sm:px-6">
+          <Rule className="my-0" />
+          <button
+            type="button"
+            aria-expanded={linesShown}
+            className="flex min-h-12 w-full items-center justify-between gap-3 text-left text-[12px] font-semibold"
+            onClick={() => setLinesShown((shown) => !shown)}
+          >
+            Редове и суми
+            <ChevronDownIcon
+              className={cn('size-4', linesShown && 'rotate-180')}
+              strokeWidth={1.75}
+              aria-hidden
+            />
+          </button>
+          {linesShown ? (
+            <div className="pb-2">
+              {lines}
+              <Rule />
+              <ReceiptTotals
+                subtotalCents={receipt.subtotalCents}
+                extras={receipt.extras}
+              />
+            </div>
+          ) : null}
         </div>
         <div className="paper-end" aria-hidden />
       </div>
-    </div>
-  )
+    ) : qrOpen ? (
+      <TableQr
+        restaurantName={shownBillName(bill)}
+        joinUrl={joinUrl}
+        whatToDo={
+          !canJoin
+            ? 'Добави хората, после да сканират.'
+            : bill.guestsMayAdd === false ||
+                guestSeats.some((p) => !p.addedByGuest)
+              ? 'Сканирай, избери име, отбележи своето.'
+              : 'Сканирай, въведи име, отбележи своето.'
+        }
+        lineCount={receipt.lines.length}
+        totalCents={totals.billTotalCents}
+        joinedSeats={railSeats.filter(
+          ({ seat, joined }) => !seat.isHost && (joined || seat.addedByGuest),
+        )}
+        onSeat={setDetailId}
+        // On a short phone a payment to confirm needs the room more.
+        saysNoWayToPay={!(noRoomForSeats && paymentsWait)}
+        onShowLines={() => showQr(false)}
+        guidanceFocus={guidanceFocus}
+      />
+    ) : (
+      <div className="relative">
+        <div className="paper-shadow">
+          <div className="paper paper-top thermal relative px-4 pb-4 sm:px-6">
+            <ReceiptHeader
+              date={bill.date}
+              right={hostName ? `Маса на ${hostName}` : undefined}
+              title={
+                assembling ? (
+                  assemble.title
+                ) : (
+                  <RestaurantTitle name={bill.restaurantName} />
+                )
+              }
+            >
+              {bill.note && !assembling ? (
+                <p className="mt-2 text-[12px] text-ink-muted">{bill.note}</p>
+              ) : null}
+            </ReceiptHeader>
+            {freeUnitsRow && !assembling ? (
+              <div className="mt-1 -mb-3">{freeUnitsRow}</div>
+            ) : null}
+            <Rule />
+            {guidanceFocus && activePhase === 'table' ? (
+              // Watching people claim, then giving out the leftovers: both on the lines.
+              <GuidanceTarget stepId="claims" focus={guidanceFocus}>
+                <GuidanceTarget stepId="allocation" focus={guidanceFocus}>
+                  {lines}
+                </GuidanceTarget>
+              </GuidanceTarget>
+            ) : (
+              lines
+            )}
+            <Rule />
+            <ReceiptTotals
+              subtotalCents={receipt.subtotalCents}
+              extras={receipt.extras}
+            />
+            {final ? (
+              // On its own strip of paper: it must not lie over „Покажи“.
+              <motion.div
+                initial={{ scale: 1.6, rotate: -18, opacity: 0 }}
+                animate={{ scale: 1, rotate: -6, opacity: 0.9 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+                className="pointer-events-none mt-6 mb-3 flex justify-center"
+              >
+                <span className="stamp rotate-0! px-4 text-[min(30px,7.6vw)] sm:text-[36px]">
+                  Приключена
+                </span>
+              </motion.div>
+            ) : null}
+          </div>
+          {/* Slips continue the paper on phones; wider screens give them a column. */}
+          <div className={cn('paper', assembling ? 'hidden' : 'md:hidden')}>
+            {slipStack}
+          </div>
+          <div className="paper-end" aria-hidden />
+        </div>
+      </div>
+    )
 
   const actions = (
     <PhaseActions
@@ -611,17 +689,12 @@ function HostBillTable({
       phase={activePhase}
       assemble={assemble}
       onPhase={onPhase}
-      undo={undo}
-      clearUndo={clearUndo}
-      freeUnits={freeUnits}
-      freeCents={freeCents}
       shares={dockShares}
       qrOpen={qrOpen}
       onStartQr={() => {
         focusPaperRef.current = true
         tableQr.start()
       }}
-      onFoldQr={() => tableQr.choose(false)}
       canJoin={canJoin}
       onAddPeople={onAddPeople}
       onShare={() => {
@@ -637,39 +710,49 @@ function HostBillTable({
         )
       }}
       shareGuidance={guidanceFocus}
-      freeWithExtrasCents={receipt.freeWithExtrasCents}
-      extrasText={withExtrasText(receipt.extras)}
-      freeUnitName={
-        freeUnits === 1
-          ? (receipt.lines.find((line) =>
-              line.units.some((unit) => membersOf(unit).length === 0),
-            )?.name ?? '')
-          : ''
-      }
-      hostId={bill.hostParticipantId}
-      moneyBack={moneyBackToGive}
-      othersOpenOn={Object.fromEntries(
-        slips.map((slip) => [
-          slip.seat.id,
-          slip.othersOnMe.filter((note) => note.state === 'open'),
-        ]),
-      )}
-      split={evenSplitSeats({
-        participants: receipt.seatOrder,
-        hostParticipantId: bill.hostParticipantId,
-        payments,
-        owedCents: Object.fromEntries(
-          Object.entries(totals.byParticipant).map(([id, seat]) => [
-            id,
-            seat.owedCents,
-          ]),
-        ),
-        sentRequests: pendingRequests ?? [],
-      })}
-      labels={labels}
-      outstandingCents={receipt.outstandingCents}
-      slips={slips}
-      finalizeErrors={finalizeErrors}
+      next={{
+        dock: tableDock({
+          waiting: (pendingRequests ?? []).length,
+          seats: receipt.seats.map((seat) => ({
+            id: seat.id,
+            status: seat.status,
+            remainingCents: seat.remainingCents,
+            here: seat.joined || seatOf(seat.id)?.addedByGuest === true,
+          })),
+          freeUnits,
+          moneyBack: moneyBackToGive,
+          hasLines: receipt.subtotalCents > 0,
+        }),
+        slips,
+        leftovers: {
+          units: leftLines.flatMap((line) => line.units),
+          lines: leftLines.map((line) => ({
+            name: line.name,
+            free: line.units.length,
+          })),
+          amount: [formatEur(receipt.freeWithExtrasCents), extrasText]
+            .filter(Boolean)
+            .join(' '),
+        },
+        giveBack,
+        hasLines: items.length > 0,
+        nobodyJoined,
+        canShowQr: joinUrl !== null && items.length > 0,
+        onShowQr: showQr,
+        reminderText: buildTableReminder({
+          bill,
+          owes: slips
+            .filter((slip) => slip.status === 'owes')
+            .map((slip) => ({
+              name: slip.seat.label,
+              cents: Math.max(0, slip.totals.balanceCents),
+            })),
+          joinUrl,
+        }),
+        undo,
+        clearUndo,
+        pushUndo,
+      }}
     />
   )
 
@@ -708,7 +791,11 @@ function HostBillTable({
       {activePhase === 'table' ? (
         // Under the guidance line, then under the header once it scrolls away.
         <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+var(--notice-height,0px))] z-30 h-0 lg:hidden">
-          <TransientTicker latest={events[0]} />
+          <TransientTicker
+            latest={events[0]}
+            // Under the faces, so it never hides who is picked.
+            className={cn(!qrOpen && 'max-md:top-[92px]')}
+          />
         </div>
       ) : null}
 
@@ -739,6 +826,7 @@ function HostBillTable({
             holdHint={holdHint}
             holdHintFrees={activeIds.length > 0}
             action={qrAction}
+            onAdd={brushable ? onAddPeople : undefined}
           />
           {activePhase !== 'assemble' ? (
             <ActivityFeed events={events} emptyText={feedEmptyText} />
@@ -755,6 +843,39 @@ function HostBillTable({
             <span data-testid="join-url" hidden>
               {joinUrl}
             </span>
+          ) : null}
+          {brushable ? (
+            <div
+              className={cn(
+                '-mx-3 mb-1 px-3 md:hidden',
+                // Lines are given to the picked person: who it is stays in sight.
+                brushId &&
+                  'sticky top-[calc(3.5rem+env(safe-area-inset-top)+var(--notice-height,0px))] z-20 bg-table pb-1',
+              )}
+            >
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <SeatsRail
+                    seats={railSeats}
+                    meId={bill.hostParticipantId}
+                    liveIds={liveIds}
+                    brushId={brushId}
+                    onSeat={toggleBrush}
+                    onSeatHold={seatHold}
+                    markSelfAdded={markSelfAdded}
+                    onAdd={onAddPeople}
+                    addLabel="Добави"
+                    label="Избери човек"
+                  />
+                </div>
+                {qrAction ? (
+                  <div className="mt-3 shrink-0">{qrAction}</div>
+                ) : null}
+              </div>
+              {holdHint && !paymentsWait && !brushId ? (
+                <SeatHoldHint frees={activeIds.length > 0} />
+              ) : null}
+            </div>
           ) : null}
           {paper}
         </section>
@@ -785,6 +906,7 @@ function HostBillTable({
               holdHint={holdHint}
               holdHintFrees={activeIds.length > 0}
               action={qrAction}
+              onAdd={brushable ? onAddPeople : undefined}
             />
           </div>
           <div
@@ -795,46 +917,30 @@ function HostBillTable({
             <div className="flex max-h-[55dvh] flex-col gap-2 short:gap-1 rounded-t-[26px] bg-table-2 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-16px_40px_-20px_var(--paper-shadow)] md:max-h-none md:rounded-none md:bg-transparent md:p-0 md:shadow-none">
               {railInDock ? (
                 <div className="-mt-1.5 min-h-0 overflow-y-auto overscroll-contain pt-1.5 md:hidden">
-                  <div className="flex items-start gap-2">
-                    <div className="min-w-0 flex-1">
-                      <SeatsRail
-                        seats={railSeats}
-                        meId={bill.hostParticipantId}
-                        liveIds={liveIds}
-                        brushId={brushable ? brushId : null}
-                        onSeat={seatTap}
-                        seatAction={brushable ? 'brush' : 'open'}
-                        onSeatHold={seatHold}
-                        markSelfAdded={markSelfAdded}
-                        onAdd={
-                          activePhase === 'assemble'
-                            ? () =>
-                                document
-                                  .getElementById('bill-people')
-                                  ?.scrollIntoView({
-                                    behavior: 'smooth',
-                                    block: 'start',
-                                  })
-                            : undefined
-                        }
-                        addNote="(по желание)"
-                        label={brushable ? 'Избери човек' : 'Хората на масата'}
-                      />
-                    </div>
-                    {qrAction ? (
-                      <div className="mt-2 shrink-0">{qrAction}</div>
-                    ) : null}
-                  </div>
-                  {holdHint && !paymentsWait ? (
-                    <SeatHoldHint frees={activeIds.length > 0} />
-                  ) : null}
+                  <SeatsRail
+                    seats={railSeats}
+                    meId={bill.hostParticipantId}
+                    liveIds={liveIds}
+                    onSeat={seatTap}
+                    seatAction="open"
+                    markSelfAdded={markSelfAdded}
+                    onAdd={() =>
+                      document.getElementById('bill-people')?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      })
+                    }
+                    addNote="(по желание)"
+                    label="Хората на масата"
+                  />
                 </div>
               ) : null}
               {final ? null : <CombinedPaymentBanner billId={billId} />}
               <div className="shrink-0">{actions}</div>
             </div>
           </div>
-          {!assembling ? (
+          {/* On „Плащане“ the people are on the paper itself. */}
+          {!assembling && activePhase !== 'settle' ? (
             <div className="hidden space-y-3 md:block">
               {sortSlips(slips).map((slip) => (
                 <div key={slip.seat.id} className="paper-lift">
@@ -844,8 +950,6 @@ function HostBillTable({
                       slip={slip}
                       big={activePhase !== 'table'}
                       readOnly={final}
-                      restaurantName={bill.restaurantName}
-                      joinUrl={joinUrl}
                       onOpen={() => setDetailId(slip.seat.id)}
                     />
                   </div>
@@ -904,7 +1008,6 @@ function LineList({
   setOpenKey,
   onPaint,
   lineError,
-  freeUnits,
   onBackToAssemble,
 }: {
   groups: ClaimGroup[]
@@ -916,11 +1019,10 @@ function LineList({
   setOpenKey: (key: string | null) => void
   onPaint: (group: ClaimGroup) => void
   lineError: { key: string; text: string } | null
-  freeUnits: number
   onBackToAssemble?: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const collapsed = (phase === 'settle' || phase === 'final') && !expanded
+  const collapsed = phase === 'final' && !expanded
   const totalUnits = groups.reduce((sum, group) => sum + group.units.length, 0)
 
   if (groups.length === 0) {
@@ -951,7 +1053,6 @@ function LineList({
         <span>
           {linesCopy(groups.length)},{' '}
           {totalUnits === 1 ? '1 бройка' : `${totalUnits} бройки`}
-          {freeUnits > 0 ? `, ${freeUnitsText(freeUnits)}` : ''}
         </span>
         <span className="flex items-center gap-1 font-semibold">
           Покажи
@@ -1052,6 +1153,7 @@ function TableColumn({
   holdHint,
   holdHintFrees,
   action,
+  onAdd,
 }: {
   seats: RailSeat[]
   hostId: string | undefined
@@ -1067,6 +1169,7 @@ function TableColumn({
   holdHintFrees: boolean
   /** „QR“, beside the heading. */
   action?: ReactNode
+  onAdd?: () => void
 }) {
   return (
     <section aria-label="Масата" className="space-y-3">
@@ -1089,6 +1192,8 @@ function TableColumn({
         seatAction={seatAction}
         onSeatHold={onSeatHold}
         markSelfAdded={markSelfAdded}
+        onAdd={onAdd}
+        addLabel="Добави"
         label={
           onSeat
             ? seatAction === 'brush'
@@ -1102,106 +1207,45 @@ function TableColumn({
   )
 }
 
-function Box({ children, tight }: { children: ReactNode; tight?: boolean }) {
-  return (
-    <div
-      className={cn(
-        'rounded-[22px] bg-table md:bg-table-2',
-        tight ? 'px-3 py-2' : 'p-3',
-      )}
-    >
-      {children}
-    </div>
-  )
-}
-
 /** Below this the dock has no room for the seats and a waiting payment. */
 const SEATS_AND_PAYMENT_MIN_PX = 700
-
-/** Reasons „Приключи“ waits for, as lines in the dock. */
-const DOCK_REASONS_MAX = 2
 
 function PhaseActions({
   billId,
   phase,
   assemble,
   onPhase,
-  undo,
-  clearUndo,
-  freeUnits,
-  freeCents,
   shares,
   qrOpen,
   onStartQr,
-  onFoldQr,
   canJoin,
   onAddPeople,
   onShare,
   shareGuidance,
-  freeWithExtrasCents,
-  extrasText,
-  freeUnitName,
-  hostId,
-  moneyBack,
-  othersOpenOn,
-  split,
-  labels,
-  outstandingCents,
-  slips,
-  finalizeErrors,
+  next,
 }: {
   billId: Id<'bills'>
   phase: Phase | 'final'
   assemble?: AssembleSlots
   onPhase?: (phase: Phase) => void
-  undo: UndoEntry | null
-  clearUndo: () => void
-  freeUnits: number
-  freeCents: number
   /** Nobody has opened the link yet: the next step is to send it. */
   shares: boolean
   qrOpen: boolean
   onStartQr: () => void
-  onFoldQr: () => void
   /** There is a name to pick, or Guests may add themselves from the link. */
   canJoin: boolean
   onAddPeople?: () => void
   onShare: () => void
   /** Onboarding: the dock's share button is the share step while waiting. */
   shareGuidance?: GuidanceFocusHandle
-  /** Free Units' price with the bill's extras they carry. */
-  freeWithExtrasCents: number
-  /** „с бакшиша“, „с отстъпката и бакшиша“; empty with no extras. */
-  extrasText: string
-  /** The one free Unit's line name, when exactly one is free. */
-  freeUnitName: string
-  hostId: string | undefined
-  /** Overpay still to give back, summed per person. */
-  moneyBack: Array<{ toId: string; toLabel: string; cents: number }>
-  /** Someone else's overpay still on each seat (its Slip's grey note). */
-  othersOpenOn: Record<string, HostSlipModel['othersOnMe']>
-  /** Who „Раздели поравно“ splits among, and who is left out. */
-  split: EvenSplitSeats
-  labels: Record<string, string>
-  outstandingCents: number
-  slips: HostSlipModel[]
-  finalizeErrors: ValidationError[]
+  /** The next step on „Маса“ and „Плащане“, and what it acts on. */
+  next: Omit<
+    ComponentProps<typeof TableDockActions>,
+    'billId' | 'phase' | 'onPhase' | 'qrOpen'
+  >
 }) {
   const navigate = useNavigate()
-  const giveBack = giveBackOf(
-    moneyBack.map((back) => ({
-      name: back.toLabel,
-      amount: formatEur(back.cents),
-    })),
-  )
-  const moneyBackCents = moneyBack.reduce((sum, back) => sum + back.cents, 0)
-  // Nothing left to collect but money to give back: say that instead of 0.
-  const owedBack = outstandingCents === 0 && moneyBackCents > 0
-  const assignAll = useMutation(api.assignments.assignAll)
-  const finalizeBill = useMutation(api.bills.finalize)
-  const { confirm, choose } = useConfirmAction()
   const [triedNext, setTriedNext] = useState(false)
-  const [busy, setBusy] = useState(false)
   const shareButton = (
     <Button
       type="button"
@@ -1219,7 +1263,7 @@ function PhaseActions({
 
   if (phase === 'final') {
     return (
-      <Box>
+      <DockBox>
         <p className="flex items-center gap-2 text-[12px]">
           <LockIcon className="size-4" strokeWidth={1.75} aria-hidden />
           Сметката е приключена и заключена.
@@ -1232,14 +1276,14 @@ function PhaseActions({
         >
           Към сметките
         </Button>
-      </Box>
+      </DockBox>
     )
   }
 
   if (phase === 'assemble' && assemble) {
     const showBlockers = triedNext && assemble.blockers.length > 0
     return (
-      <Box>
+      <DockBox>
         {showBlockers ? (
           <ul
             className="mb-2 space-y-0.5 text-[12px] font-semibold"
@@ -1279,310 +1323,74 @@ function PhaseActions({
             {assemble.primary.label}
           </Button>
         </div>
-      </Box>
+      </DockBox>
     )
   }
 
-  async function splitRest() {
-    const name = (id: string) =>
-      id === hostId ? 'теб' : (labels[id] ?? 'Участник')
-    const left = (reason: 'paid' | 'sent') =>
-      split.excluded
-        .filter((seat) => seat.reason === reason)
-        .map((seat) => name(seat.id))
-    const eachCents = Math.round(
-      freeWithExtrasCents / Math.max(1, split.includedIds.length),
-    )
-    const onlyHostLeft =
-      split.excluded.length > 0 &&
-      split.includedIds.length === 1 &&
-      split.includedIds[0] === hostId
-    const confirmed = await confirm(
-      getEvenSplitCopy({
-        freeUnits,
-        foodAmount: formatEur(freeCents),
-        withExtrasAmount: formatEur(freeWithExtrasCents),
-        extrasText,
-        freeUnitName,
-        eachAmount: formatEur(eachCents),
-        includedNames: split.includedIds.map(name),
-        paidNames: left('paid'),
-        sentNames: left('sent'),
-        // Боби's 3,30 € on Мария's seat pays for what she gets now; she adds
-        // roughly the rest of her part.
-        alreadyGave: split.includedIds.flatMap((id) => {
-          const notes = othersOpenOn[id] ?? []
-          if (notes.length === 0) return []
-          const given = notes.reduce((sum, note) => sum + note.cents, 0)
-          return [
-            EVEN_SPLIT_COPY.alreadyGave(
-              joinLabels(notes.map((note) => note.fromLabel)),
-              formatEur(given),
-              name(id),
-              eachCents > given ? formatEur(eachCents - given) : null,
-            ),
-          ]
-        }),
-        onlyHostLeft,
-      }),
-    )
-    if (!confirmed) return
-    setBusy(true)
-    try {
-      await assignAll({
-        billId,
-        participantIds: split.includedIds as Id<'participants'>[],
-      })
-      toast.success(
-        onlyHostLeft
-          ? EVEN_SPLIT_COPY.hostKept(freeUnits)
-          : EVEN_SPLIT_COPY.splitDone(freeUnits),
-      )
-    } catch (error) {
-      toast.error(getConvexErrorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const blockers = buildCloseBlockers({
-    freeUnits,
-    validationErrors: finalizeErrors,
-    seats: slips.map((slip) => ({
-      label: slip.seat.label,
-      status: slip.status,
-      balanceCents: slip.totals.balanceCents,
-      requestId: slip.pending?.requestId,
-    })),
-  })
-  // Money to give back never blocks: closing asks about it once.
-  const blocked = blockers !== null
-  // Under „Приключи“ only a glimpse: who waits is on the payment above, and
-  // the tap lists everything.
-  const reasons = blockers?.glimpse ?? []
-  const shownReasons =
-    reasons.length > DOCK_REASONS_MAX + 1
-      ? [
-          ...reasons.slice(0, DOCK_REASONS_MAX),
-          `и още ${reasons.length - DOCK_REASONS_MAX}`,
-        ]
-      : reasons
-
-  async function finalize() {
-    // Nothing may sit on top of either dialog.
-    toast.dismiss()
-    if (blockers) {
-      const understood = await confirm(blockers.copy)
-      if (understood && blockers.leadsToTable) {
-        // „Раздели поравно“ is with the lines.
-        onFoldQr()
-        onPhase?.('table')
-        flashSplitRest()
-      }
-      return
-    }
-    if (giveBack) {
-      // „Покажи“ leads to the first „Върнах ги“; „Приключи все пак“ closes
-      // as it is (the Guest left the money), recording nothing.
-      const choice = await choose(getCloseWithMoneyBackCopy(giveBack))
-      if (choice === 'confirm') scrollToFirstGiveBack()
-      if (choice === 'secondary') await closeBill()
-      return
-    }
-    const confirmed = await confirm({
-      title: 'Приключване на сметката?',
-      description:
-        'Всички са платили. След приключване бележката се заключва: редовете и плащанията не могат да се променят.',
-      confirmLabel: 'Приключи',
-      variant: 'default',
-    })
-    if (confirmed) await closeBill()
-  }
-
-  async function closeBill() {
-    setBusy(true)
-    try {
-      await finalizeBill({ billId })
-      toast.success('Сметката е приключена')
-      await navigateToFinalBillSummary(navigate, billId)
-    } catch (error) {
-      toast.error(getConvexErrorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  /** „Отмени“ takes the note's place; the button beside it stays. */
-  const undoCell = undo ? (
-    <UndoButton
-      entry={undo}
-      onDone={clearUndo}
-      className="flex-1 md:basis-36"
-    />
-  ) : null
-
-  return (
-    <>
-      {phase === 'table' ? (
-        <Box tight>
-          {shares ? (
-            <div
-              className={cn(
-                'flex gap-2',
-                // With the QR open the button is all there is to do.
-                qrOpen || !canJoin
-                  ? 'flex-col'
-                  : 'items-center max-[359px]:flex-wrap md:flex-wrap',
-              )}
-            >
-              {undoCell ?? (
-                <span
-                  className={cn(
-                    'min-w-0 flex-1 text-[12px] leading-snug max-[359px]:basis-full md:basis-36',
-                    (qrOpen || !canJoin) && 'basis-auto! text-center',
-                    // The QR says it; a short phone needs the room.
-                    qrOpen && canJoin && 'short:hidden',
-                  )}
-                >
-                  {!canJoin
-                    ? 'Гостите не могат да се добавят сами. Добави ги или го позволи от ⋮.'
-                    : qrOpen
-                      ? 'Чакаме хората на масата.'
-                      : 'Чакаме гостите. Ще се появят тук, щом се добавят.'}
-                </span>
-              )}
-              <div
-                className={cn(
-                  canJoin
-                    ? !qrOpen && 'shrink-0'
-                    : 'grid grid-cols-2 gap-2 md:grid-cols-1',
-                )}
-              >
-                {shareGuidance ? (
-                  <GuidanceTarget stepId="share" focus={shareGuidance}>
-                    {shareButton}
-                  </GuidanceTarget>
-                ) : (
-                  shareButton
-                )}
-                {canJoin ? null : (
-                  <Button
-                    type="button"
-                    className="w-full px-2"
-                    onClick={onAddPeople}
-                  >
-                    Добави хората
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : freeUnits > 0 ? (
-            // One row in the phone dock; in the narrow side column from md
-            // up, the button drops under the count instead of squeezing it.
-            <div className="flex items-center gap-2 md:flex-wrap">
-              {undoCell ?? (
-                <div className="min-w-0 flex-1 leading-tight md:basis-36">
-                  <span className="block text-[11px] text-on-table-muted">
-                    {freeUnitsWord(freeUnits)}
-                  </span>
-                  <span className="font-display text-[15px] font-bold">
-                    <span className="whitespace-nowrap">{freeUnits} бр.</span>{' '}
-                    <span className="text-on-table-muted">/</span>{' '}
-                    <span className="whitespace-nowrap">
-                      {formatEur(freeCents)}
-                    </span>
-                  </span>
-                </div>
-              )}
+  if (phase !== 'table' && phase !== 'settle') return null
+  // While nobody is there to choose, the next step is the link.
+  if (phase === 'table' && shares && next.dock.kind === 'choosing') {
+    return (
+      <DockBox tight>
+        <div
+          className={cn(
+            'flex gap-2',
+            // With the QR open the button is all there is to do.
+            qrOpen || !canJoin
+              ? 'flex-col'
+              : 'items-center max-[359px]:flex-wrap md:flex-wrap',
+          )}
+        >
+          <span
+            className={cn(
+              'min-w-0 flex-1 text-[12px] leading-snug max-[359px]:basis-full md:basis-36',
+              (qrOpen || !canJoin) && 'basis-auto! text-center',
+              // The QR says it; a short phone needs the room.
+              qrOpen && canJoin && 'short:hidden',
+            )}
+          >
+            {!canJoin
+              ? 'Гостите не могат да се добавят сами. Добави ги или го позволи от ⋮.'
+              : qrOpen
+                ? 'Чакаме хората на масата.'
+                : 'Чакаме гостите. Ще се появят тук, щом се добавят.'}
+          </span>
+          <div
+            className={cn(
+              canJoin
+                ? !qrOpen && 'shrink-0'
+                : 'grid grid-cols-2 gap-2 md:grid-cols-1',
+            )}
+          >
+            {shareGuidance ? (
+              <GuidanceTarget stepId="share" focus={shareGuidance}>
+                {shareButton}
+              </GuidanceTarget>
+            ) : (
+              shareButton
+            )}
+            {canJoin ? null : (
               <Button
                 type="button"
-                variant="outline"
-                // Outlined for a moment when the close-blocked dialog leads here.
-                className="shrink-0 px-3! data-[flash]:ring-2 data-[flash]:ring-stamp motion-safe:transition-shadow min-[360px]:px-4!"
-                disabled={busy || split.includedIds.length === 0}
-                {...{ [SPLIT_REST_ATTR]: true }}
-                onClick={() => void splitRest()}
+                className="w-full px-2"
+                onClick={onAddPeople}
               >
-                <SplitIcon
-                  className="size-4 max-[359px]:hidden"
-                  strokeWidth={1.75}
-                  aria-hidden
-                />
-                Раздели поравно
+                Добави хората
               </Button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              {undoCell ?? (
-                <span className="min-w-0 flex-1 text-[12px] leading-snug">
-                  Всичко е разпределено.
-                </span>
-              )}
-              <Button type="button" onClick={() => onPhase?.('settle')}>
-                Към плащане
-                <ArrowRightIcon
-                  className="size-4"
-                  strokeWidth={2}
-                  aria-hidden
-                />
-              </Button>
-            </div>
-          )}
-          {qrOpen ? null : (
-            <p className="mt-1 hidden pb-1 text-[11px] leading-snug text-on-table-muted md:block">
-              Гостите отбелязват сами от линка. Ти довършваш с избрания човек.
-            </p>
-          )}
-        </Box>
-      ) : null}
-
-      {phase === 'settle' ? (
-        <Box tight>
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1 leading-tight">
-              <span className="block text-[11px] text-on-table-muted">
-                {owedBack ? 'Да върнеш' : 'Остават'}
-              </span>
-              <span
-                className="font-display text-[18px] font-bold"
-                data-testid="settle-amount"
-              >
-                {formatEur(owedBack ? moneyBackCents : outstandingCents)}
-              </span>
-            </div>
-            {/* Faded while blocked, still tappable: the tap says why. */}
-            <Button
-              type="button"
-              disabled={busy}
-              data-blocked={blocked || undefined}
-              // Faded, but the label stays readable in both themes.
-              className={cn(
-                blocked && 'bg-primary/35 text-foreground hover:bg-primary/45',
-              )}
-              onClick={() => void finalize()}
-            >
-              Приключи
-            </Button>
+            )}
           </div>
-          {shownReasons.length > 0 || owedBack ? (
-            <ul className="mt-1 space-y-0.5 pb-1 text-[11px] leading-snug text-on-table-muted">
-              {/* Only once nothing is left to collect, so „Остават“ and
-                  the money to give back never show side by side. */}
-              {owedBack ? (
-                <li
-                  className="font-semibold text-on-table"
-                  data-testid="settle-money-back"
-                >
-                  {giveBack?.text}
-                </li>
-              ) : null}
-              {shownReasons.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-          ) : null}
-        </Box>
-      ) : null}
-    </>
+        </div>
+      </DockBox>
+    )
+  }
+
+  return (
+    <TableDockActions
+      billId={billId}
+      phase={phase}
+      onPhase={onPhase}
+      qrOpen={qrOpen}
+      {...next}
+    />
   )
 }

@@ -17,6 +17,7 @@ const forPart = (whom: string | null) => (whom ? ` за ${whom}` : '')
 /** Everything a Host's Slip says. Amounts come in already formatted. */
 export const HOST_SLIP_COPY = {
   host: 'домакин',
+  owes: (amount: string) => `дължи ${amount}`,
   hostShare: (amount: string) => `твой дял ${amount}`,
   owesNothing: 'не дължи',
   paidStamp: 'Платено',
@@ -58,10 +59,7 @@ export const HOST_SLIP_COPY = {
   receivedAria: (name: string) => `Получих парите от ${name}`,
   /** Kept with the payment; says nothing about how the money came. */
   receivedNote: 'Получено',
-  remind: 'Напомни',
   remindTitle: 'Напомняне',
-  remindText: (name: string, where: string, amount: string, link: string) =>
-    `Здрасти, ${name}! За ${where} остава ${amount}.${link ? ` Може да платиш от линка: ${link}` : ''}`,
   remindCopied: 'Напомнянето е копирано',
   paidToast: (name: string) => `${name}: платено`,
   breakdownAria: (name: string) => `Разбивка за ${name}`,

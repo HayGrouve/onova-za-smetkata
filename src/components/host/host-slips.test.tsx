@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HostSlip } from './host-slips.tsx'
 import type { HostSlipModel } from './host-slips.tsx'
-import { shareOrCopyText } from '#/lib/bill-share.ts'
 import { formatEur } from '#/lib/format-currency.ts'
 import { HOST_SLIP_COPY as C } from '#/lib/money-back-copy.ts'
 import { COMBINED_PAYMENT_MESSAGES } from '../../../shared/combined-payment-messages.ts'
@@ -20,8 +18,6 @@ vi.mock('#/components/confirm-action-provider.tsx', () => ({
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
-
-vi.mock('#/lib/bill-share.ts', () => ({ shareOrCopyText: vi.fn() }))
 
 afterEach(() => {
   cleanup()
@@ -66,8 +62,6 @@ function renderSlip(model: HostSlipModel, readOnly = false) {
       slip={model}
       big
       readOnly={readOnly}
-      restaurantName=""
-      joinUrl={null}
       onOpen={() => {}}
     />,
   )
@@ -324,42 +318,6 @@ describe('HostSlip', () => {
     const subtitle = screen.getByTestId('slip-subtitle').textContent
     expect(subtitle).toContain(C.units(2))
     expect(subtitle).not.toContain(C.nothingYet)
-  })
-
-  it('„Напомни“ toasts on share failure but stays silent on AbortError', async () => {
-    const tapRemind = async () => {
-      cleanup()
-      vi.clearAllMocks()
-      renderSlip(
-        slip({
-          status: 'owes',
-          totals: {
-            owedCents: 330,
-            paidCents: 0,
-            balanceCents: 330,
-            status: 'unpaid',
-          },
-          paidCents: 0,
-          sentCents: 0,
-        }),
-      )
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: C.remind }))
-        await Promise.resolve()
-      })
-    }
-
-    vi.mocked(shareOrCopyText).mockRejectedValueOnce(new Error('denied'))
-    await tapRemind()
-    expect(toast.error).toHaveBeenCalledTimes(1)
-    expect(toast.success).not.toHaveBeenCalled()
-
-    vi.mocked(shareOrCopyText).mockRejectedValueOnce(
-      Object.assign(new Error('closed'), { name: 'AbortError' }),
-    )
-    await tapRemind()
-    expect(shareOrCopyText).toHaveBeenCalledTimes(1)
-    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('„Получих“ records the whole rest in one tap, without claiming how it came', async () => {

@@ -27,8 +27,6 @@ export interface CloseSeat {
 }
 
 export interface CloseBlockers {
-  /** For the footer, without who waits: the payment above it says that. */
-  glimpse: string[]
   /** Free Units are among the reasons: „Покажи“ leads to „Маса“. */
   leadsToTable: boolean
   /** „Още не можеш да приключиш“, with every reason. */
@@ -75,10 +73,6 @@ export function buildCloseBlockers(input: {
   ]
   if (all.length === 0) return null
   return {
-    glimpse: [
-      ...missing,
-      ...unpaid.filter((seat) => seat.status === 'owes').map(owes),
-    ],
     leadsToTable,
     copy: getCloseBlockedCopy({
       open: all,

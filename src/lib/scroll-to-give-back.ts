@@ -1,7 +1,7 @@
 /** Marks a „Върнах ги“ button so the close-blocked dialog can lead to it. */
 export const GIVE_BACK_ATTR = 'data-give-back'
 
-/** Marks „Раздели поравно“ on „Маса“, where free Units are fixed. */
+/** Marks the row with the free Units: it offers „Раздели поравно“. */
 export const SPLIT_REST_ATTR = 'data-split-rest'
 
 /** Set for about a second on the button the dialog led to. */
@@ -19,9 +19,18 @@ function outline(button: HTMLElement) {
  * After „Покажи“: bring the first slip with „Върнах ги“ into view and outline
  * its button for a moment. With reduced motion it jumps instead of gliding.
  */
-export function scrollToFirstGiveBack(): void {
-  const button = document.querySelector<HTMLElement>(`[${GIVE_BACK_ATTR}]`)
-  if (!button) return
+export function scrollToFirstGiveBack(triesLeft = 20): void {
+  // A wide screen has the slips twice and shows one copy.
+  const button = [
+    ...document.querySelectorAll<HTMLElement>(`[${GIVE_BACK_ATTR}]`),
+  ].find((candidate) => candidate.getClientRects().length > 0)
+  if (!button) {
+    // Coming back from the QR code they render a frame or two later.
+    if (triesLeft > 0) {
+      window.requestAnimationFrame(() => scrollToFirstGiveBack(triesLeft - 1))
+    }
+    return
+  }
   const reduceMotion = window.matchMedia(
     '(prefers-reduced-motion: reduce)',
   ).matches
