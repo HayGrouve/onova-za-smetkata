@@ -523,6 +523,7 @@ describe('readStatus', () => {
       lines,
       extras: {},
       uploading: false,
+      uploadSlow: false,
       reading: state === 'reading',
       readingReceiptId: state === 'reading' ? 'r1' : null,
       unreviewedReceiptId: state === 'unreviewed' ? 'r1' : null,
@@ -570,8 +571,8 @@ describe('readStatus', () => {
       (s) => ({ ...s, lostRetake: false }),
       (s) => ({ ...s, failedRead: null }),
       (s) => ({ ...s, undoNote: null }),
-      (s) => ({ ...s, importNote: null }),
       (s) => ({ ...s, receipts: s.receipts.slice(0, 1) }),
+      (s) => ({ ...s, importNote: null }),
     ]
     for (const drop of drops) {
       const now = readStatus(current)
@@ -588,8 +589,8 @@ describe('readStatus', () => {
       'lost',
       'failed',
       'undone',
-      'imported',
       'unread',
+      'imported',
       'check',
     ])
   })
@@ -736,6 +737,13 @@ describe('readStatus', () => {
       }),
     ).toEqual(['retry'])
     expect(kinds({ lostRetake: true })).toEqual(['camera'])
+
+    const slow = { uploading: true, uploadSlow: true, reading: true }
+    expect(kinds(slow)).toEqual(['cancelUpload'])
+    expect(kinds({ ...slow, lines: [] })).toEqual([
+      'typeMeanwhile',
+      'cancelUpload',
+    ])
   })
 
   it('compares totals with extras and lists numbered add-missing buttons per short receipt', () => {

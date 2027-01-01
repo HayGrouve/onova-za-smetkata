@@ -8,7 +8,11 @@ import {
 } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Doc, Id } from './_generated/dataModel'
-import schema, { extractedItemValidator, foreignReadValidator } from './schema'
+import schema, {
+  extractedItemValidator,
+  foreignReadValidator,
+  importedLineValidator,
+} from './schema'
 import { assertBillDraft } from './lib/assertBillDraft'
 import { importLines, linesOfBill } from './lib/importLines'
 import { requireBillOwner } from './lib/auth'
@@ -228,13 +232,6 @@ export const getScan = query({
     await requireBillOwner(ctx, scan.billId)
     return scan
   },
-})
-
-const importedLineValidator = v.object({
-  itemId: v.id('items'),
-  name: v.string(),
-  unitPriceCents: v.number(),
-  quantity: v.number(),
 })
 
 /**
@@ -609,6 +606,7 @@ async function importByItself(
       service: scan.serviceCents ?? 0,
     },
     total: { receiptTotalCents: scan.receiptTotalCents, foreign: undefined },
+    byItself: true,
   })
   // „Сметка 31.12“ gives way to what the receipt says; a typed name stays.
   if (bill.restaurantNameIsDefault || !bill.restaurantName.trim()) {
