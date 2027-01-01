@@ -14,9 +14,17 @@ export type QuickScanState =
   | { phase: 'failed'; message: string }
   | { phase: 'read' }
 
+/** The draft bill this quick bill was copied from, until the draft is gone. */
+export interface MovedFrom {
+  billId: string
+  /** What was copied (`movedContentKey`). */
+  content: string
+}
+
 export interface StoredQuickBill {
   bill: QuickBill
   scan: QuickScanState
+  movedFrom?: MovedFrom
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -38,6 +46,14 @@ function parseScan(value: unknown): QuickScanState | null {
   return null
 }
 
+function parseMovedFrom(value: unknown): MovedFrom | undefined {
+  return isRecord(value) &&
+    typeof value.billId === 'string' &&
+    typeof value.content === 'string'
+    ? { billId: value.billId, content: value.content }
+    : undefined
+}
+
 function parseStored(raw: string | null): StoredQuickBill | null {
   if (!raw) return null
   try {
@@ -45,7 +61,9 @@ function parseStored(raw: string | null): StoredQuickBill | null {
     if (!isRecord(value)) return null
     const bill = parseQuickBill(value.bill)
     const scan = parseScan(value.scan)
-    return bill && scan ? { bill, scan } : null
+    if (!bill || !scan) return null
+    const movedFrom = parseMovedFrom(value.movedFrom)
+    return movedFrom ? { bill, scan, movedFrom } : { bill, scan }
   } catch {
     return null
   }
@@ -86,6 +104,24 @@ export function writeQuickBill(next: StoredQuickBill | null): void {
     unsaved = { value: next }
   }
   for (const listener of listeners) listener()
+}
+
+/**
+ * Replace the quick bill only if the phone really keeps it: false, with the
+ * one before untouched, when storage refuses. For a copy whose original is
+ * about to go.
+ */
+export function keepQuickBill(next: StoredQuickBill): boolean {
+  const raw = JSON.stringify(next)
+  try {
+    localStorage.setItem(QUICK_BILL_STORAGE_KEY, raw)
+    if (localStorage.getItem(QUICK_BILL_STORAGE_KEY) !== raw) return false
+  } catch {
+    return false
+  }
+  unsaved = null
+  for (const listener of listeners) listener()
+  return true
 }
 
 /** Change the current quick bill; touching it keeps it from expiring. */

@@ -690,7 +690,7 @@ function totalsCheck(
     tone: diff === 0 ? 'ok' : 'warn',
     message:
       diff === 0
-        ? `${hasExtras ? 'Сметката дава' : 'Редовете дават'} ${formatEur(checkTotal.totalCents)}, колкото е и ${onPaper}.`
+        ? `Колкото ${onPaper}`
         : diff < 0
           ? `Липсват ${formatEur(-diff)} до сумата ${onPaper}. Има ли пропуснат ред или ${hasService ? 'по-голяма такса' : 'такса'}?`
           : `${hasExtras ? 'Сметката е' : 'Редовете са'} с ${formatEur(diff)} повече от сумата ${onPaper}. Има ли излишен ред или ${hasDiscount ? 'по-голяма отстъпка' : 'отстъпка'}?`,

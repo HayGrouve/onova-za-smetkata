@@ -30,9 +30,6 @@ function renderStrip(
       scanningReceiptId={null}
       waitingReceiptId={waitingReceiptId}
       busy={false}
-      canAdd
-      onTakePhoto={() => undefined}
-      onPickFromGallery={() => undefined}
       {...handlers}
     />,
   )

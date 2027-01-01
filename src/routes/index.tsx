@@ -3,10 +3,11 @@ import type { ErrorInfo, ReactNode } from 'react'
 import { LandingPage } from '#/components/landing/landing-page.tsx'
 import { ReceiptLoading } from '#/components/receipt/receipt-states.tsx'
 import { useHomeView } from '#/hooks/use-home-view.ts'
+import { useFinishMoveToPhone } from '#/hooks/use-move-to-phone.ts'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { toast } from 'sonner'
-import { CameraIcon, Loader2Icon, PlusIcon } from 'lucide-react'
+import { Loader2Icon } from 'lucide-react'
 import {
   PaymentSettingsOpenButton,
   usePaymentSettingsStatus,
@@ -15,9 +16,8 @@ import { usePaymentSettingsSheet } from '#/components/bills/payment-settings-pro
 import { BillHistory } from '#/components/home/bill-history.tsx'
 import { DebtorsList } from '#/components/home/debtors-list.tsx'
 import { OpenBillsList } from '#/components/home/open-bills-list.tsx'
-import { OwedSummaryCard } from '#/components/home/owed-summary-card.tsx'
+import { StartBill } from '#/components/home/start-bill.tsx'
 import { QuickBillResume } from '#/components/quick-bill/quick-bill-resume.tsx'
-import { QuickCameraButton } from '#/components/quick-bill/quick-camera-button.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { QueryErrorPanel } from '#/components/ui/query-error-panel.tsx'
 import { Skeleton } from '#/components/ui/skeleton.tsx'
@@ -100,10 +100,34 @@ function HomeGate() {
 }
 
 function Home() {
+  const [resetKey, setResetKey] = useState(0)
+  useFinishMoveToPhone()
+
+  return (
+    <div className="mx-auto w-full max-w-[1180px] px-4 pt-5 pb-24 sm:px-6 lg:pt-10">
+      <HomeSectionErrorBoundary
+        resetKey={resetKey}
+        onRetry={() => setResetKey((n) => n + 1)}
+      >
+        <CollectionOverview
+          key={resetKey}
+          start={
+            <div className="flex flex-col gap-4">
+              <StartBill />
+              <QuickBillResume />
+              <HomeNudges />
+            </div>
+          }
+        />
+      </HomeSectionErrorBoundary>
+    </div>
+  )
+}
+
+/** What may wait for the Host besides a new bill; nothing on most days. */
+function HomeNudges() {
   const navigate = useNavigate()
   const { handleMutationError } = useSubscriptionPaywall()
-  const createBill = useMutation(api.bills.create)
-  const [resetKey, setResetKey] = useState(0)
   const [isCreating, setIsCreating] = useState(false)
   const paymentSettingsStatus = usePaymentSettingsStatus()
   const { openPaymentSettings } = usePaymentSettingsSheet()
@@ -113,24 +137,6 @@ function Home() {
     api.hostOnboarding.startAnotherGuidedBill,
   )
   const onboarding = useQuery(api.hostOnboarding.getForViewer, {})
-
-  async function handleCreateBill() {
-    setIsCreating(true)
-    try {
-      const billId = await createBill()
-      await navigate({
-        to: '/bills/$billId',
-        params: { billId },
-        search: { step: 1 },
-      })
-    } catch (error) {
-      if (!handleMutationError(error)) {
-        toast.error('Неуспешно създаване на сметка')
-      }
-    } finally {
-      setIsCreating(false)
-    }
-  }
 
   async function handleResumeGuidedBill() {
     if (!resumeGuidedBillId) return
@@ -160,35 +166,30 @@ function Home() {
     }
   }
 
-  const showResumeGuidedBill =
-    onboarding?.lifecycle === 'active' && resumeGuidedBillId !== undefined
-
-  const creatingSpinner = (
-    <Loader2Icon
-      className={cn(ICON.button, 'animate-spin motion-reduce:animate-none')}
-      aria-hidden
-    />
-  )
-
-  const actions = (
-    <div className="flex flex-col gap-2 sm:max-w-[360px]">
-      <PwaInstallBanner />
-      {paymentSettingsStatus === 'unconfigured' ? (
-        <PaymentSettingsOpenButton onClick={openPaymentSettings} />
-      ) : null}
-
-      {showResumeGuidedBill ? (
-        <Button onClick={() => void handleResumeGuidedBill()}>
+  return (
+    <div className="flex flex-col gap-2 empty:hidden">
+      {onboarding?.lifecycle === 'active' &&
+      resumeGuidedBillId !== undefined ? (
+        <Button variant="outline" onClick={() => void handleResumeGuidedBill()}>
           {HOST_ONBOARDING_HOME.resumeGuidedBill}
         </Button>
       ) : null}
 
       {needsAnotherGuidedBill ? (
         <Button
+          variant="outline"
           disabled={isCreating}
           onClick={() => void handleStartAnotherGuidedBill()}
         >
-          {isCreating ? creatingSpinner : null}
+          {isCreating ? (
+            <Loader2Icon
+              className={cn(
+                ICON.button,
+                'animate-spin motion-reduce:animate-none',
+              )}
+              aria-hidden
+            />
+          ) : null}
           {HOST_ONBOARDING_HOME.startNewGuidedBill}
         </Button>
       ) : null}
@@ -199,106 +200,57 @@ function Home() {
         </Button>
       ) : null}
 
-      <Button
-        size="lg"
-        variant={
-          showResumeGuidedBill || needsAnotherGuidedBill ? 'outline' : 'default'
-        }
-        onClick={handleCreateBill}
-        disabled={isCreating}
-      >
-        {isCreating ? (
-          creatingSpinner
-        ) : (
-          <PlusIcon strokeWidth={2} aria-hidden />
-        )}
-        Нова сметка
-      </Button>
-
-      <QuickBillResume />
-      <QuickCameraButton
-        mode="new"
-        size="lg"
-        variant="outline"
-        disabled={isCreating}
-        onStarted={() => void navigate({ to: '/quick-bill', search: {} })}
-      >
-        <CameraIcon strokeWidth={2} aria-hidden />
-        Бърза сметка
-      </QuickCameraButton>
-      <p className="-mt-1 text-[11px] leading-relaxed text-on-table-muted">
-        Чисти сметки, добри приятели.
-      </p>
-    </div>
-  )
-
-  return (
-    <div className="mx-auto w-full max-w-[1180px] px-4 pt-5 pb-24 sm:px-6 lg:pt-10">
-      <HomeSectionErrorBoundary
-        resetKey={resetKey}
-        onRetry={() => setResetKey((n) => n + 1)}
-      >
-        <CollectionOverview key={resetKey} actions={actions} />
-      </HomeSectionErrorBoundary>
+      {paymentSettingsStatus === 'unconfigured' ? (
+        <PaymentSettingsOpenButton onClick={openPaymentSettings} />
+      ) : null}
+      <PwaInstallBanner />
     </div>
   )
 }
 
 /**
- * The receipt shelf: what is still out there, the live receipts on top, and
- * older bills as stamped stubs.
+ * The start first, then what is still out there: the open bills, who owes,
+ * and the closed ones. Two columns on a wide screen, the start and the money
+ * on the left.
  */
-function CollectionOverview({ actions }: { actions: ReactNode }) {
+function CollectionOverview({ start }: { start: ReactNode }) {
   const overview = useQuery(api.bills.homeOverview, {})
 
-  // Unfinished drafts have no settled Shares yet; the money line only makes
-  // sense once a bill is collecting or ready to close, or money waits on one.
-  const hasMoneyLine =
-    overview !== undefined &&
-    (overview.owedCents > 0 ||
-      overview.openBills.some((bill) => bill.nextAction !== 'finish'))
-
   return (
-    <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] lg:gap-16">
-      <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-16 lg:gap-y-10">
+      <div className="lg:col-start-1 lg:row-start-1">{start}</div>
+      <div className="empty:hidden lg:col-start-2 lg:row-span-2 lg:row-start-1">
         {overview === undefined ? (
           <div className="space-y-3" aria-busy>
-            <Skeleton className="h-3 w-24" />
-            <Skeleton className="h-11 w-48" />
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-32 w-full" />
           </div>
-        ) : hasMoneyLine ? (
-          <OwedSummaryCard
-            owedCents={overview.owedCents}
-            collectedCents={overview.collectedCents}
-            debtorCount={overview.debtors.length}
-            owingBillCount={overview.owingBillCount}
-          />
-        ) : (
+        ) : overview.openBills.length === 0 ? (
           <section aria-label="Онова за сметката">
             <p className="font-display text-[26px] leading-tight font-bold sm:text-[32px]">
               Безплатен обяд няма!
             </p>
             <p className="mt-2 max-w-[36ch] text-[12px] leading-relaxed text-on-table-muted">
-              Снимаш бележката, пращаш линка в групата, всеки отбелязва своето и
+              Снимаш бележката, масата сканира QR кода, всеки отбелязва своето и
               плаща.
             </p>
           </section>
-        )}
-        {actions}
-        {overview ? <DebtorsList debtors={overview.debtors} /> : null}
-      </div>
-      <div className="flex flex-col gap-10">
-        {overview === undefined ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" aria-busy>
-            <Skeleton className="h-40 w-full" />
-            <Skeleton className="h-40 w-full" />
-          </div>
         ) : (
           <OpenBillsList
             bills={overview.openBills}
             truncated={overview.truncated}
           />
         )}
+      </div>
+      <div className="empty:hidden lg:col-start-1 lg:row-span-2 lg:row-start-2">
+        {overview ? (
+          <DebtorsList
+            debtors={overview.debtors}
+            owedCents={overview.owedCents}
+          />
+        ) : null}
+      </div>
+      <div className="lg:col-start-2 lg:row-start-3">
         <BillHistory />
       </div>
     </div>

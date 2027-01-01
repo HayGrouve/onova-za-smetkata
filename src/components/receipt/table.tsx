@@ -67,7 +67,6 @@ export function SeatsRail({
   onSeat,
   onAdd,
   addLabel = 'Добави хора',
-  addNote,
   label,
   onTable = true,
   markSelfAdded = false,
@@ -84,8 +83,6 @@ export function SeatsRail({
   onSeat?: (id: string) => void
   onAdd?: () => void
   addLabel?: string
-  /** A second line under the add label, kept whole („(по желание)“). */
-  addNote?: string
   label?: string
   /** Rendered on the table surface (vs on paper). */
   onTable?: boolean
@@ -253,10 +250,7 @@ export function SeatsRail({
             'flex shrink-0 items-center rounded-2xl text-on-table hover:bg-table-2',
             column
               ? 'min-h-14 gap-3 px-2'
-              : cn(
-                  addNote ? 'min-w-[68px]' : 'w-[68px]',
-                  'flex-col px-1 pt-1 pb-1.5',
-                ),
+              : 'w-[68px] flex-col px-1 pt-1 pb-1.5',
           )}
         >
           <span className="grid size-11 place-items-center rounded-full border-2 border-dashed border-current">
@@ -264,16 +258,6 @@ export function SeatsRail({
           </span>
           <span className={cn('text-[11px]', !column && 'mt-1.5')}>
             {addLabel}
-            {addNote ? (
-              <span
-                className={cn(
-                  'text-[10px] whitespace-nowrap opacity-75',
-                  column ? 'ml-1' : 'block',
-                )}
-              >
-                {addNote}
-              </span>
-            ) : null}
           </span>
         </button>
       ) : null}

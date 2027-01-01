@@ -10,6 +10,7 @@ import {
   ReceiptMessage,
 } from '#/components/receipt/receipt-states.tsx'
 import { Button } from '#/components/ui/button.tsx'
+import { useFinishMoveToPhone } from '#/hooks/use-move-to-phone.ts'
 import { useQuickBill } from '#/hooks/use-quick-bill.ts'
 import { useQuickScanResult } from '#/hooks/use-quick-scan.ts'
 import { useRequireHostAuth } from '#/hooks/use-require-host-auth.ts'
@@ -38,6 +39,7 @@ function QuickBillPage() {
   const { isAuthenticated, isLoading } = useRequireHostAuth('/quick-bill')
   const stored = useQuickBill()
   useQuickScanResult(stored)
+  useFinishMoveToPhone()
 
   if (isLoading || !isAuthenticated) return <ReceiptLoading />
 

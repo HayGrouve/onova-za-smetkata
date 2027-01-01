@@ -26,13 +26,13 @@ export function billsPerHostPerHour(): number {
 export const BILLS_HOUR_LIMIT_MESSAGE =
   'Твърде много нови сметки за един час. Опитай по-късно.'
 
-/** How many of the Host's newest drafts „Нова сметка“ looks through. */
+/** How many of the Host's newest drafts a new bill looks through. */
 const DRAFTS_TO_CHECK = 20
 
 /**
  * The newest draft nobody has touched: no restaurant, note, lines, photos or
- * Guests. „Нова сметка“ opens it again instead of leaving a „Без име“ behind
- * with every tap.
+ * Guests. A new bill opens it again instead of leaving a „Без име“ behind
+ * each time.
  */
 export async function findUntouchedDraft(
   ctx: QueryCtx,
@@ -78,7 +78,7 @@ export async function findUntouchedDraft(
 /**
  * The one way a bill comes to exist: an empty draft with a share link and the
  * Host's seat, counted against the Host's monthly bill quota. Every entry point
- * (home „Нова сметка“, Напътствия first bill, guided bills) goes through here.
+ * (Home's photo or „Въведи на ръка“, Напътствия first bill, guided bills) goes through here.
  */
 export async function createBillForOwner(
   ctx: MutationCtx,

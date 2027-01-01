@@ -496,6 +496,11 @@ a {
     padding: 6px 2px;
     outline: none;
   }
+  /* The bill's name on „Бележка“: reads as the title, still a field. */
+  .paper-input-quiet {
+    border-bottom: 1px dotted var(--rule);
+    padding-inline: 0;
+  }
   .paper-input::placeholder {
     color: var(--ink-muted);
   }

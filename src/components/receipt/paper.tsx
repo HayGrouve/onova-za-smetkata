@@ -87,18 +87,21 @@ export function ReceiptHeader({
   title,
   children,
 }: {
-  date: number
+  /** Absent while the bill is put together: no date line. */
+  date?: number
   right?: ReactNode
   title: ReactNode
   children?: ReactNode
 }) {
   return (
     <header className="pb-1">
-      <div className="flex items-baseline justify-between gap-3 text-[11px] text-ink-muted">
-        <span suppressHydrationWarning>{formatReceiptDate(date)}</span>
-        {right ? <span className="min-w-0 truncate">{right}</span> : null}
-      </div>
-      <div className="mt-2">{title}</div>
+      {date === undefined ? null : (
+        <div className="flex items-baseline justify-between gap-3 text-[11px] text-ink-muted">
+          <span suppressHydrationWarning>{formatReceiptDate(date)}</span>
+          {right ? <span className="min-w-0 truncate">{right}</span> : null}
+        </div>
+      )}
+      <div className={date === undefined ? undefined : 'mt-2'}>{title}</div>
       {children}
     </header>
   )
