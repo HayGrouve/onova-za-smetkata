@@ -259,3 +259,13 @@ it('for an undelivered Revolut transfer, suppresses success toast and places act
     ).toBeTruthy()
   }
 })
+
+it('a marked payment goes out with the sum on the slip, seat by seat', () => {
+  vi.stubGlobal('open', () => ({}))
+  payPage('checked')
+  fireEvent.click(button('Плати с Revolut')!)
+  const [, init] = send.mock.calls[0] as unknown as [string, { body: string }]
+  expect(JSON.parse(init.body)).toMatchObject({
+    args: [{ markedCents: { [BOBI]: 300 } }],
+  })
+})

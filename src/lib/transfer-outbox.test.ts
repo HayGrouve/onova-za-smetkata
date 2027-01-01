@@ -179,6 +179,64 @@ describe('a marked payment', () => {
   })
 })
 
+describe('the sum marked for each seat', () => {
+  const marked = { ani: 300, bobi: 690 }
+  const FOR_TWO = {
+    ...TAP,
+    otherIds: ['bobi'],
+    amountCents: 990,
+    seatCents: marked,
+  }
+
+  it('is kept over a reload and sent; a tap saved before it existed sends its total', async () => {
+    const { open, deliver } = phone()
+    open().keep(FOR_TWO)
+    open().keep(TAP)
+    const page = open()
+    page.resend(page.list(), 'token')
+    await settle()
+    expect(deliver.mock.calls.map(([args]) => args)).toEqual([
+      expect.objectContaining({ markedCents: marked }),
+      expect.objectContaining({ markedCents: 300 }),
+    ])
+  })
+
+  it('goes again at once without it when the server crashes on it, and only then', async () => {
+    // A server from before it existed: the crash is all it says.
+    {
+      const { open, deliver } = phone()
+      deliver.mockRejectedValueOnce(
+        new Error('[Request ID: 43139fba301371fd] Server Error'),
+      )
+      const page = open()
+      const id = page.keep(FOR_TWO)
+      page.send(id, 'token')
+      await settle()
+      expect(deliver).toHaveBeenCalledTimes(2)
+      expect(deliver.mock.lastCall?.[0]).toMatchObject({
+        intentId: id,
+        otherParticipantIds: ['bobi'],
+      })
+      expect(deliver.mock.lastCall?.[0]).not.toHaveProperty('markedCents')
+      expect(page.list()[0].delivered).toBe(true)
+    }
+
+    // Without an answer, or with a reason, it stays as marked.
+    for (const failure of [
+      new TypeError('Failed to fetch'),
+      new Error('500 Internal Server Error'),
+      new ConvexError(COMBINED_PAYMENT_MESSAGES.payerCoveredByOther),
+    ]) {
+      const { open, deliver } = phone()
+      deliver.mockRejectedValue(failure)
+      const page = open()
+      page.send(page.keep(FOR_TWO), 'token')
+      await settle()
+      expect(deliver).toHaveBeenCalledOnce()
+    }
+  })
+})
+
 describe('taking it back', () => {
   it('aborts an in-flight delivery, sends withdraw, and persists failed withdrawals across reload', async () => {
     // Aborts the active delivery and tells the server to withdraw instead.
