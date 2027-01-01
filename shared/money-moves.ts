@@ -102,10 +102,21 @@ export function moneyMoves(input: {
   holders.delete(bill.bill.hostParticipantId ?? '')
   if (holders.size === 0) return []
 
+  const changed = input.change(bill)
+  // Somebody removed takes what came in and went back for them along.
+  const stays = new Set(changed.participants.map((seat) => seat._id))
   const before = positions(bill, payments)
-  const after = positions(input.change(bill), payments)
+  const after = positions(
+    changed,
+    payments.filter(
+      (row) =>
+        stays.has(row.participantId) &&
+        (row.paidByParticipantId === undefined ||
+          stays.has(row.paidByParticipantId)),
+    ),
+  )
   const confirmed = peopleWithMoney(bill.participants, bill.payments)
-  return [...bill.participants]
+  return [...changed.participants]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .filter(({ _id: id }) => holders.has(id))
     .flatMap(({ _id: seatId }) => {
@@ -232,6 +243,15 @@ export function addLine(line: LineMoney): MoneyChange {
 
 export function removeLine(itemId: string): MoneyChange {
   return (data) => withoutLines(data, new Set([itemId]))
+}
+
+/** A person leaves, and their part of every Unit with them. */
+export function removeSeat(seatId: string): MoneyChange {
+  return (data) => ({
+    ...data,
+    participants: data.participants.filter((seat) => seat._id !== seatId),
+    assignments: data.assignments.filter((row) => row.participantId !== seatId),
+  })
 }
 
 /** A receipt and its part of the bill's discount and service charge. */

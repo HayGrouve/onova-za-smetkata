@@ -39,7 +39,7 @@ test('after everybody paid the Host takes the leftovers and closes without leavi
   ).toBeVisible({ timeout: 15_000 })
   await host.getByRole('button', { name: 'Друг', exact: true }).click()
   await host.locator('#tip').fill('3,00')
-  await host.locator('#tip').blur()
+  // Still in the field: asked after some quiet seconds, so it is never lost.
   const question = host.getByRole('alertdialog')
   await expect(question).toContainText(
     new RegExp(`${ani} вече отбеляза плащане. Ще дължи още 1,00`),

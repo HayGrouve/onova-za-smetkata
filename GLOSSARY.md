@@ -170,7 +170,7 @@ A seat's part of the bill's tip (product UI „според консумация
 _Avoid_: tip split equally per head; „1/N“ labels for the tip
 
 **Outstanding**:
-Money still to collect toward the bill: the Guests' balances plus the free Units with the discount, service charge and tip they carry (`freeWithExtrasCents` in `shared/live-receipt.ts`), so the „Плащане“ footer never reads „Остават 0,00 €“ while the bill cannot close. The host never has outstanding. The footer switches to „Да върнеш …“ only when Outstanding is 0 and money is still to give back.
+Money still to collect toward the bill: the Guests' balances plus the free Units with the discount, service charge and tip they carry (`freeWithExtrasCents` in `shared/live-receipt.ts`), so the „Плащане“ footer never reads „Остават 0,00 €“ while the bill cannot close. The host never has outstanding. The footer switches to „Да върнеш …“ only when Outstanding is 0 and money is still to give back; with every line deleted it offers only „Покажи“, since a bill without lines cannot be closed.
 _Avoid_: unpaid balance for the host
 
 **Overpaid**:
@@ -190,7 +190,7 @@ The free Units once at least one Guest paid and every Guest who took something h
 _Avoid_: giving leftovers to the Host without the tap; „остатък“ (that is money, Outstanding)
 
 **Sum change after a payment**:
-Changing a line, the tip, the Discount, the Service charge or the receipts asks first when somebody who paid, sent a transfer or is paid for would owe or get back a different amount: „Мария вече плати. Ще дължи още 2,84 €.“, or with money already to give back the new whole sum („Мария ще получи обратно 8,77 €.“), with „Промени“ / „Назад“, or inside the question the change asks anyway. A Sent payment for somebody else is „отбелязано“, never „платено“. It asks nothing when nobody's sum moves by 0,05 € or more, or about somebody whose money all went back. A receipt's read never goes in by itself once somebody paid. Computed by running the usual calculation before and after (`shared/money-moves.ts`). Claims, by Guests or with the Brush, never ask.
+Changing a line, the tip, the Discount, the Service charge or the receipts, or removing a person, asks first when somebody who paid, sent a transfer or is paid for would owe or get back a different amount: „Мария вече плати. Ще дължи още 2,84 €.“, or with money already to give back the new whole sum („Мария ще получи обратно 8,77 €.“), with „Промени“ / „Назад“, or inside the question the change asks anyway. A Sent payment for somebody else is „отбелязано“, never „платено“. It asks nothing when nobody's sum moves by 0,05 € or more, or about somebody whose money all went back. It is worked out again after the yes, and asked again if a payment landed meanwhile. A typed amount is asked about once its field is left or has been quiet for 3 seconds. A receipt's read never goes in by itself once somebody paid. Computed by running the usual calculation before and after (`shared/money-moves.ts`). Claims, by Guests or with the Brush, never ask.
 _Avoid_: a second calculation for the question
 
 **Even split**:

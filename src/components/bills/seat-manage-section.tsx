@@ -11,10 +11,9 @@ import {
 } from '#/components/receipt/seats.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { Input } from '#/components/ui/input.tsx'
-import { useSeatRemoval } from '#/hooks/use-seat-removal.ts'
+import { useAskSeatRemoval, useSeatRemoval } from '#/hooks/use-seat-removal.ts'
 import { getConvexErrorMessage } from '#/lib/convex-error.ts'
 import {
-  getParticipantRemoveCopy,
   getSeatFreeCopy,
   getSeatMergeCopy,
 } from '#/lib/destructive-action-copy.ts'
@@ -28,11 +27,13 @@ import type { Id } from '../../../convex/_generated/dataModel'
  * remove it. Leaving calls `onGone` so the sheet can close.
  */
 export function SeatManageSection({
+  billId,
   participantId,
   name,
   heldByPhone,
   onGone,
 }: {
+  billId: Id<'bills'>
   participantId: Id<'participants'>
   name: string
   /** A Guest's phone holds or covers this seat right now. */
@@ -43,6 +44,7 @@ export function SeatManageSection({
   const seats = useSeats()
   const seat = seatOf(participantId)
   const merge = useMutation(api.participants.merge)
+  const askRemoval = useAskSeatRemoval(billId)
   const removeSeat = useSeatRemoval()
   const freeSeat = useMutation(api.guestSessions.freeSeat)
   const { confirm } = useConfirmAction()
@@ -89,7 +91,7 @@ export function SeatManageSection({
   }
 
   async function handleRemove() {
-    if (!(await confirm(getParticipantRemoveCopy(label)))) return
+    if (!(await askRemoval(participantId, label))) return
     if (await run(() => removeSeat(participantId, label))) onGone()
   }
 

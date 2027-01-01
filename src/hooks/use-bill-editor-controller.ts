@@ -6,6 +6,7 @@ import type { BillStep } from '#/lib/bill-steps.ts'
 import { useHostOnboarding } from '#/components/host-onboarding/host-onboarding-provider.tsx'
 import { useActiveSeats } from '#/hooks/use-active-seats.ts'
 import { useMoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
+import { whenTyped } from '#/lib/when-typed.ts'
 import { useNow } from '#/hooks/use-now.ts'
 import { useReceiptScan } from '#/hooks/use-receipt-scan.ts'
 import { useGuidanceFocus } from '#/lib/guidance-focus/use-guidance-focus.ts'
@@ -49,9 +50,6 @@ function mapBillRelations(data: BillData): BillEditorRelations {
     })),
   }
 }
-
-/** From the finger down, which ends the typing, to the tap itself. */
-const TAP_MS = 300
 
 /** The part of a save that changes what people owe; null when there is none. */
 function moneyPartOf(patch: BillMetadataPatchInput) {
@@ -137,6 +135,7 @@ export function useBillEditorController({
   const initializedBillId = useRef(bill._id)
   const appliedRestaurantFromScanRef = useRef<Id<'receiptScans'> | null>(null)
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stopWaitingRef = useRef(() => {})
   const pendingSaveRef = useRef<{
     billId: Id<'bills'>
     patch: BillMetadataPatchInput
@@ -182,8 +181,9 @@ export function useBillEditorController({
   /**
    * Send every field edited since the last save in one update. An amount that
    * moves the sum of somebody who already paid is asked about first, once the
-   * Host is done typing it, or at once when `leaving` the fields. False when
-   * it did not go through (it says so, or the Host said „Назад“).
+   * Host is done typing it (`whenTyped`), or at once when `leaving` the
+   * fields. False when it did not go through (it says so, or the Host said
+   * „Назад“).
    */
   async function flushSave({ leaving = false } = {}): Promise<boolean> {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
@@ -195,14 +195,16 @@ export function useBillEditorController({
     const field = asks && !leaving ? amountFieldInUse() : null
     if (field) {
       // The tap that ends the typing („Покажи QR кода“, a stage) goes first:
-      // the question comes over what it opened and does not swallow it.
-      field.addEventListener(
-        'blur',
-        () => setTimeout(() => void flushSaveRef.current(), TAP_MS),
-        { once: true },
+      // the question comes over what it opened and does not swallow it. With
+      // no tap it comes after some quiet seconds, so a reload loses nothing.
+      stopWaitingRef.current()
+      stopWaitingRef.current = whenTyped(
+        field,
+        (how) => void flushSaveRef.current({ leaving: how === 'quiet' }),
       )
       return false
     }
+    stopWaitingRef.current()
     pendingSaveRef.current = null
     if (!asks) {
       return await sendSave(pending.billId, pending.patch)

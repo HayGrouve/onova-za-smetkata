@@ -6,6 +6,7 @@ import {
   importReceipt,
   moneyMoves,
   removeLine,
+  removeSeat,
   takeReceiptOff,
 } from './money-moves'
 import type {
@@ -107,6 +108,27 @@ describe('whose sum a change moves after they paid', () => {
         ],
       ),
     ).toEqual([move('maria', 'sent', { backCents: 1000 })])
+  })
+
+  it('a person who leaves a shared Unit leaves their part to who paid', () => {
+    const shared = bill({
+      bill: { hostParticipantId: 'host' },
+      assignments: [
+        { itemId: 'steak', participantId: 'maria', unitIndex: 0 },
+        { itemId: 'steak', participantId: 'petar', unitIndex: 0 },
+      ],
+      payments: [
+        { participantId: 'maria', amountCents: 1000, paidAt: 1 },
+        // Money that came and went back leaves with the seat.
+        { participantId: 'petar', amountCents: 300, paidAt: 2 },
+        { participantId: 'petar', amountCents: -300, paidAt: 3 },
+      ],
+    })
+    expect(moves(removeSeat('petar'), shared)).toEqual([
+      move('maria', 'paid', { owesCents: 1000 }),
+    ])
+    // Their own Units only become free.
+    expect(moves(removeSeat('petar'), bill({ bill: {} }))).toEqual([])
   })
 
   it('is silent when nobody who paid is touched', () => {

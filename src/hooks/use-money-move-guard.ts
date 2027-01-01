@@ -20,8 +20,8 @@ export interface MoneyMoveGuard {
 }
 
 /**
- * Every way to change the tip, the discount, the service charge or a line
- * asks here first. Works it out from the bill as it is at that moment.
+ * Every way to change the tip, the discount, the service charge, a line or
+ * who is on the bill asks here first. Works it out from the bill as it is at that moment.
  */
 export function useMoneyMoveGuard(billId: Id<'bills'>): MoneyMoveGuard {
   const data = useQuery(api.bills.get, { billId })
@@ -49,9 +49,17 @@ export function useMoneyMoveGuard(billId: Id<'bills'>): MoneyMoveGuard {
   )
   const allows = useCallback(
     async (change: MoneyChange, base?: ConfirmOptions) => {
-      const lines = linesFor(change)
-      if (lines.length > 0) return await confirm(getMoneyMoveCopy(lines, base))
-      return base ? await confirm(base) : true
+      let lines = linesFor(change)
+      if (lines.length === 0 && !base) return true
+      for (;;) {
+        const question = lines.length > 0 ? getMoneyMoveCopy(lines, base) : base
+        if (question && !(await confirm(question))) return false
+        // A payment may have landed while it was open: what the Host said yes
+        // to must still be what happens.
+        const now = linesFor(change)
+        if (now.length === 0 || now.join('\n') === lines.join('\n')) return true
+        lines = now
+      }
     },
     [linesFor, confirm],
   )

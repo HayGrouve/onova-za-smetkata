@@ -1,10 +1,13 @@
-import { useMutation } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import { useCallback } from 'react'
 import { toast } from 'sonner'
 import type { Action } from 'sonner'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
+import { useMoneyMoveGuard } from '#/hooks/use-money-move-guard.ts'
 import { getConvexErrorData } from '#/lib/convex-error.ts'
+import { getParticipantRemoveCopy } from '#/lib/destructive-action-copy.ts'
+import { removeSeat } from '../../shared/money-moves.ts'
 
 /**
  * How long „Отмени“ stays on screen (named in `getParticipantRemoveCopy`).
@@ -15,6 +18,37 @@ const UNDO_SHOWN_MS = 30_000
 
 /** A refusal says why and what to do instead: give it time to be read. */
 const REFUSAL_SHOWN_MS = 12_000
+
+/**
+ * „Премахване на участник?“, with what becomes of their Units and of the sums
+ * of people who already paid. True when the Host says yes.
+ */
+export function useAskSeatRemoval(billId: Id<'bills'>) {
+  const assignments = useQuery(api.bills.get, { billId })?.assignments
+  const { allows } = useMoneyMoveGuard(billId)
+
+  return useCallback(
+    (participantId: Id<'participants'>, label: string) => {
+      const rows = assignments ?? []
+      const held = rows.filter((row) => row.participantId === participantId)
+      const isShared = (unit: (typeof held)[number]) =>
+        rows.some(
+          (row) =>
+            row.itemId === unit.itemId &&
+            row.unitIndex === unit.unitIndex &&
+            row.participantId !== participantId,
+        )
+      return allows(
+        removeSeat(participantId),
+        getParticipantRemoveCopy(label, {
+          alone: held.some((unit) => !isShared(unit)),
+          shared: held.some(isShared),
+        }),
+      )
+    },
+    [assignments, allows],
+  )
+}
 
 /**
  * Remove a person from the bill and offer „Отмени“, which brings them back
